@@ -22,7 +22,6 @@ vi.mock("../../components/ui", () => ({
   CustomAgentModal: () => null,
 }));
 vi.mock("../../components/Config/CustomAgentsModal", () => ({ CustomAgentsModal: () => null }));
-vi.mock("../../components/Config/MarketplaceModal", () => ({ MarketplaceModal: () => null }));
 vi.mock("../../components/Config/InstallExtensionDialog", () => ({ InstallExtensionDialog: () => null }));
 vi.mock("../../components/Config/LayoutEditor", () => ({
   LayoutEditor: () => null,
@@ -47,8 +46,7 @@ vi.mock("./pages/ShortcutsPage", () => ({ ShortcutsPage: () => <div>shortcuts bo
 vi.mock("./pages/SystemPage", () => ({ SystemPage: () => <div>system body</div> }));
 vi.mock("./pages/voice", () => ({
   VoiceInputPage: () => <div>voice input</div>,
-  VoiceControlPage: () => <div>voice control</div>,
-  AgentVoicePage: () => <div>agent voice</div>,
+  CallPage: () => <div>call</div>,
   AIProvidersPage: () => <div>ai providers</div>,
 }));
 vi.mock("../../api", () => ({
@@ -58,6 +56,7 @@ vi.mock("../../api", () => ({
   listApplications: vi.fn(),
   listCustomAgents: vi.fn(),
 }));
+vi.mock("../../components/Config/MarketplaceModal", () => ({ MarketplaceModal: () => null }));
 vi.mock("../../api/marketplace", () => ({ listMarketplace: vi.fn() }));
 vi.mock("../../api/extension", () => ({ getExtensionStatusDetails: vi.fn() }));
 
@@ -171,7 +170,10 @@ describe("OrbitSettingsPage", () => {
   it("shows the Agents sections and flags the missing chat agent", async () => {
     await render();
     expect(container.querySelector("h1")?.textContent).toBe("Agents");
-    expect(groupLabels()).toEqual(["Default agent", "Manage", "Browser control", "Computer use", "Sending", "Chat history", "Render window"]);
+    // Agents is the wall of the user's agents with Discover below; search and Add custom sit in the header.
+    expect(container.querySelector('[aria-label="Your agents"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Discover"]')).not.toBeNull();
+    expect(container.querySelector(".oui-hdr input[aria-label=\"Search agents\"]")).not.toBeNull();
     expect(navItem("Agents")?.querySelector('[aria-label="Needs setup"]')).not.toBeNull();
   });
 
@@ -195,7 +197,7 @@ describe("OrbitSettingsPage", () => {
   });
 
   it("saves how messages send while the agent works", async () => {
-    await render("Agents");
+    await render("Chat");
     click(buttonByText("Interrupt"));
     expect(patchConfig).toHaveBeenCalledWith({ web: { send_mode: "interrupt" } });
   });
@@ -224,20 +226,20 @@ describe("OrbitSettingsPage", () => {
 
   it("only lists sub-sections while the page content overflows", async () => {
     contentHeight = 800;
-    await render();
+    await render("Chat");
     const openSubs = () => [...container.querySelectorAll(".ost-subs.is-open .ost-sub")].map((sub) => sub.textContent);
     expect(openSubs()).toEqual([]);
     resizeContent(803);
     expect(openSubs()).toEqual([]);
     resizeContent(1400);
-    expect(openSubs()).toEqual(["Default agent", "Manage", "Browser control", "Computer use", "Sending", "Chat history", "Render window"]);
+    expect(openSubs()).toEqual(["Sending", "Chat history", "Render window"]);
     resizeContent(700);
     expect(openSubs()).toEqual([]);
   });
 
-  it("shows Browser control inside Agents, without the MCP server group", async () => {
-    await render();
-    expect(container.querySelector("h1")?.textContent).toBe("Agents");
+  it("shows Browser control under Permissions, without the MCP server group", async () => {
+    await render("Permissions");
+    expect(container.querySelector("h1")?.textContent).toBe("Permissions");
     expect(container.textContent).toContain("Allow AI browser action");
     expect(container.textContent).not.toContain("MCP");
     expect(navItem("Browser Control")).toBeUndefined();

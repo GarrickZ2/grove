@@ -34,7 +34,6 @@ vi.mock("../../api/marketplace", () => ({
   patchAgent: mocks.patchAgent,
 }));
 vi.mock("../../hooks/useAgentCatalogRevision", () => ({ useAgentCatalogRevision: () => 0 }));
-vi.mock("../../components/Config/MarketplaceModal", () => ({ MarketplaceModal: () => null }));
 vi.mock("../../components/Layout/GroveIcon", () => ({ GroveIcon: () => null }));
 vi.mock("../../api/browser", () => ({
   getComputerPermissions: vi.fn(async () => mocks.permissions),
@@ -128,22 +127,37 @@ afterEach(() => {
 const render = () => act(async () => root.render(<OrbitSetup onDone={onDone} />));
 const button = (text: string) => [...host.querySelectorAll("button")].find((item) => item.textContent === text);
 const click = (text: string) => act(async () => button(text)!.click());
-const row = (name: string) => host.querySelector(`[role="checkbox"][aria-label="${name}"]`)!;
+const row = (name: string) => host.querySelector(`.ose-ag[aria-label="${name}"]`)!;
 const heading = () => host.querySelector("h1")?.textContent;
 
 it("starts with every agent that can run here, and Continue keeps only the picked ones", async () => {
   await render();
   await click("Get started");
-  expect(row("Claude Agent").getAttribute("aria-checked")).toBe("true");
-  expect(row("Claude Agent").textContent).toContain("Installed");
+  // Already on this computer: shown as Detected, with nothing to tick.
+  expect(row("Claude Agent").getAttribute("role")).toBeNull();
+  expect(row("Claude Agent").textContent).toContain("Detected");
   expect(row("Codex").getAttribute("aria-checked")).toBe("true");
-  expect(row("Codex").textContent).toContain("Download");
+  expect(row("Codex").textContent).not.toContain("Download");
 
   await act(async () => (row("Codex") as HTMLElement).click());
   await click("Continue");
   expect(mocks.patchAgent).toHaveBeenCalledTimes(1);
   expect(mocks.patchAgent).toHaveBeenCalledWith("codex-acp", { hidden: true });
   expect(mocks.settings.setAcpAgent).toHaveBeenCalledWith("claude-acp");
+});
+
+it("lets an agent Grove downloaded be turned down, unlike one found on the computer", async () => {
+  mocks.agents = [
+    agent("claude-acp", "Claude Agent", "auto-detected", "external"),
+    agent("antigravity-acp", "Google Antigravity", "grove-installed", "binary"),
+  ];
+  await render();
+  await click("Get started");
+  expect(row("Google Antigravity").getAttribute("aria-checked")).toBe("true");
+  expect(row("Google Antigravity").textContent).not.toContain("Detected");
+  await act(async () => (row("Google Antigravity") as HTMLElement).click());
+  await click("Continue");
+  expect(mocks.patchAgent).toHaveBeenCalledWith("antigravity-acp", { hidden: true });
 });
 
 it("makes a picked agent the default when asked", async () => {
@@ -254,9 +268,8 @@ async function toYours() {
   expect(heading()).toBe("Make it yours");
 }
 const radio = (label: string) => host.querySelector<HTMLElement>(`[role="radio"][aria-label="${label}"]`);
-const group = (label: string) => host.querySelector(`[role="radiogroup"][aria-label="${label}"]`);
 
-const menu = (label: string) => group(label)!.querySelector<HTMLElement>('[data-testid="app-menu"]')!;
+const menu = (label: string) => host.querySelector<HTMLElement>(`[role="group"][aria-label="${label}"] [data-testid="app-menu"]`);
 
 
 it("offers Grove's own themes and icons, and the editors and terminals found on the machine", async () => {
@@ -269,41 +282,16 @@ it("offers Grove's own themes and icons, and the editors and terminals found on 
   await act(async () => radio("Moss")!.click());
   expect(mocks.select).toHaveBeenCalledWith("moss");
 
-  const editors = [...group("Editor")!.querySelectorAll('[role="radio"]')];
-  expect(editors.map((item) => item.textContent)).toEqual(["VS Code", "Zed"]);
-  expect(editors[1].getAttribute("aria-checked")).toBe("true");
-  await act(async () => (editors[0] as HTMLElement).click());
-  expect(mocks.settings.setIdeCommand).toHaveBeenCalledWith("/Applications/Visual Studio Code.app");
-  expect([...group("Terminal")!.querySelectorAll('[role="radio"]')].map((item) => item.textContent)).toEqual(["Ghostty"]);
-  // Other installed editors are in the menu beside the known ones; with none left there is no menu.
-  expect(menu("Editor").textContent).toBe("Other");
-  expect(menu("Editor").dataset.value).toBe("");
+  // One picker per job, as in Settings, showing what is chosen.
+  expect(menu("Editor")!.dataset.value).toBe("/Applications/Zed.app");
+  expect(menu("Terminal")).not.toBeNull();
+});
+
+it("leaves a job out when the machine reports no app for it", async () => {
+  mocks.settings.applications = [app("Safari")];
+  await toYours();
+  expect(menu("Editor")).toBeNull();
   expect(menu("Terminal")).toBeNull();
-});
-
-it("offers the menu alone when none of the installed apps is a known editor, showing one picked from it", async () => {
-  mocks.settings.applications = [app("Safari"), app("Android Studio")];
-  mocks.settings.ideCommand = "/Applications/Android Studio.app";
-  await toYours();
-  expect(group("Editor")!.querySelectorAll('[role="radio"]')).toHaveLength(0);
-  expect(menu("Editor").textContent).toBe("Choose");
-  expect(menu("Editor").dataset.value).toBe("/Applications/Android Studio.app");
-});
-
-it("leaves the editor and terminal out where the machine reports no apps", async () => {
-  await toYours();
-  expect(group("Theme")).not.toBeNull();
-  expect(group("Application icon")).not.toBeNull();
-  expect(group("Editor")).toBeNull();
-  expect(group("Terminal")).toBeNull();
-});
-
-it("shows a few known apps as chips, keeping the chosen one among them", async () => {
-  mocks.settings.applications = ["Visual Studio Code", "Cursor", "Zed", "Sublime Text", "Nova", "Xcode"].map(app);
-  mocks.settings.ideCommand = "/Applications/Xcode.app";
-  await toYours();
-  const names = [...group("Editor")!.querySelectorAll('[role="radio"]')].map((item) => item.textContent);
-  expect(names).toEqual(["VS Code", "Cursor", "Xcode"]);
 });
 
 async function toPermissions() {

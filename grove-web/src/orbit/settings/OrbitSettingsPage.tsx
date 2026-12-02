@@ -17,6 +17,8 @@ import {
   type SettingsPageId,
 } from "./settingsModel";
 import { AgentsPage } from "./pages/AgentsPage";
+import { ChatPage } from "./pages/ChatPage";
+import { PermissionsPage } from "./pages/PermissionsPage";
 import { TerminalPage } from "./pages/TerminalPage";
 import { WorktreesPage } from "./pages/WorktreesPage";
 import { AppearancePage } from "./pages/AppearancePage";
@@ -24,13 +26,12 @@ import { GeneralPage } from "./pages/GeneralPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { ShortcutsPage } from "./pages/ShortcutsPage";
 import { SystemPage } from "./pages/SystemPage";
-import { AgentVoicePage, AIProvidersPage, VoiceControlPage, VoiceInputPage } from "./pages/voice";
+import { AIProvidersPage, CallPage, VoiceInputPage } from "./pages/voice";
 import { applyThemePreview } from "./themePreview";
 import "./orbit-settings.css";
 
 const VOICE_SAVE_EVENTS = [
   "grove:audio-settings-changed",
-  "grove:voice-control-settings-changed",
   "grove:speaking-profiles-changed",
   "grove:providers-changed",
 ] as const;
@@ -46,9 +47,11 @@ function prefersReducedMotion() {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 }
 
-function renderPage(pageId: SettingsPageId, settings: SettingsState, onPreviewTheme: (theme: Theme | null) => void) {
+function renderPage(pageId: SettingsPageId, settings: SettingsState, onPreviewTheme: (theme: Theme | null) => void, headerSlot: HTMLElement | null) {
   switch (pageId) {
-    case "agents": return <AgentsPage settings={settings} />;
+    case "agents": return <AgentsPage settings={settings} headerSlot={headerSlot} />;
+    case "permissions": return <PermissionsPage settings={settings} />;
+    case "chat": return <ChatPage settings={settings} />;
     case "worktrees": return <><TerminalPage settings={settings} /><WorktreesPage settings={settings} /></>;
     case "general": return <GeneralPage settings={settings} />;
     case "appearance": return <AppearancePage onPreviewTheme={onPreviewTheme} />;
@@ -56,8 +59,7 @@ function renderPage(pageId: SettingsPageId, settings: SettingsState, onPreviewTh
     case "notifications": return <NotificationsPage settings={settings} />;
     case "system": return <SystemPage />;
     case "voice": return <VoiceInputPage />;
-    case "vcontrol": return <VoiceControlPage />;
-    case "avoice": return <AgentVoicePage />;
+    case "call": return <CallPage />;
     case "providers": return <AIProvidersPage />;
   }
 }
@@ -76,6 +78,8 @@ export function OrbitSettingsPage() {
   useEffect(() => (previewing ? applyThemePreview(previewing) : undefined), [previewing]);
 
   const [pageId, setPageId] = useState<SettingsPageId>(DEFAULT_SETTINGS_PAGE);
+  // A page may put its own controls in the header (Agents: search and Add custom).
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const [spySub, setSpySub] = useState<string | null>(null);
@@ -270,13 +274,14 @@ export function OrbitSettingsPage() {
             aside={(
               <>
                 {previewing ? <span className="oui-chipnote ost-previewing" role="status"><i />Previewing {previewing.name}</span> : null}
+                {page.id === "agents" ? <span ref={setHeaderSlot} className="ost-hdr-slot" /> : null}
                 <SavedChip count={settings.savedCount + voiceSaves} />
               </>
             )}
           />
           <div ref={innerRef} className="ost-inner">
             <div key={page.id} className="ost-sec">
-              {renderPage(page.id, settings, setPreviewTheme)}
+              {renderPage(page.id, settings, setPreviewTheme, page.id === "agents" ? headerSlot : null)}
             </div>
           </div>
         </div>

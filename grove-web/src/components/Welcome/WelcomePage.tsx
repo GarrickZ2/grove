@@ -13,6 +13,8 @@ export type WelcomeAction = "existing" | "git" | "new" | "studio";
 
 interface WelcomePageProps {
   onAction: (action: WelcomeAction) => void;
+  /** First-run setup is Orbit's page, shown in either interface. */
+  setupPending?: boolean;
 }
 
 const ACTIONS: { id: WelcomeAction; icon: LucideIcon; title: string; description: string }[] = [
@@ -25,9 +27,9 @@ const ACTIONS: { id: WelcomeAction; icon: LucideIcon; title: string; description
 const EASE = [0.16, 1, 0.3, 1] as const;
 
 /** First page when Grove has no projects; Orbit has its own presentation. */
-export function WelcomePage({ onAction }: WelcomePageProps) {
+export function WelcomePage({ onAction, setupPending = false }: WelcomePageProps) {
   const orbit = useOrbitLook();
-  return orbit ? <OrbitWelcome onAction={onAction} /> : <WorkbenchWelcomePage onAction={onAction} />;
+  return orbit || setupPending ? <OrbitWelcome onAction={onAction} /> : <WorkbenchWelcomePage onAction={onAction} />;
 }
 
 /**

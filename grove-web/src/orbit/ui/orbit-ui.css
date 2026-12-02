@@ -283,6 +283,8 @@
   /* Grouped rows: the control drops under long copy instead of squeezing it. */
   .oui-row{flex-wrap:wrap;row-gap:8px}
   .oui-row-copy{flex-basis:min(100%,160px)}
+  /* A title alone keeps its control beside it unless the two really don't fit. */
+  .oui-row-copy:not(:has(.oui-row-desc)){flex-basis:auto}
   .oui-row-control{flex-wrap:wrap;max-width:100%}
   .oui-sheet,.oui-sheet.is-wide{inset:0;width:auto;max-width:none;border-radius:0;border:0}
   .oui-sheet-head{padding:calc(12px + env(safe-area-inset-top,0px)) 8px 10px 16px}

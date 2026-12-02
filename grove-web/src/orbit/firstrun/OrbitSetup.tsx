@@ -1,17 +1,18 @@
-import { createElement, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Bell, GitBranch, Globe, Hexagon, Loader2, Monitor, PanelTop, RotateCw, X, type LucideIcon } from "lucide-react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Bell, GitBranch, Globe, Hexagon, Loader2, Monitor, PanelTop, Plus, RotateCw, X, type LucideIcon } from "lucide-react";
 import { invalidateAgentCatalog } from "../../api/agentCatalogChanges";
 import { listMarketplace, patchAgent, type MarketplaceAgent } from "../../api/marketplace";
 import { requestComputerPermission, type ComputerPermission } from "../../api/browser";
 import { getSetupTools, installSetupTool, type SetupTool, type SetupToolId } from "../../api/setup";
 import { InstallExtensionDialog } from "../../components/Config/InstallExtensionDialog";
-import { MarketplaceModal } from "../../components/Config/MarketplaceModal";
+import { AddAgents } from "../agents/AgentLibrary";
+import { useAgentLibrary } from "../agents/useAgentLibrary";
 import { isIdeApp, isTerminalApp } from "../../components/Config/settingsConstants";
 import { useAppIconSelection } from "../../components/Config/useAppIconSelection";
 import { useSettingsState, type SettingsState } from "../../components/Config/useSettingsState";
 import { GroveIcon } from "../../components/Layout/GroveIcon";
 import type { AppInfo } from "../../api/config";
-import { AppIcon, AppPicker, ideAppOptions, pickableApps, terminalAppOptions, type PickableApp } from "../../components/ui";
+import { AppPicker, ideAppOptions, pickableApps, terminalAppOptions } from "../../components/ui";
 import { useTheme } from "../../context";
 import { APP_ICON_DESIGNS, appIconAssetUrl } from "../../data/appIcons";
 import { useAgentCatalogRevision } from "../../hooks/useAgentCatalogRevision";
@@ -135,6 +136,8 @@ interface SetupAgent {
   hidden: boolean;
   /** Already on this computer, as opposed to downloaded on first use. */
   installed: boolean;
+  /** The user's own install that Grove found; Grove only shows it, never turns it down. */
+  found: boolean;
 }
 
 function toSetupAgent(agent: MarketplaceAgent): SetupAgent {
@@ -145,6 +148,7 @@ function toSetupAgent(agent: MarketplaceAgent): SetupAgent {
     hidden: agent.installed?.hidden ?? false,
     installed: agent.install_state === "auto-detected"
       || channels.some((channel) => channel.method === "external" || channel.method === "binary"),
+    found: agent.install_state === "auto-detected" || channels.some((channel) => channel.method === "external"),
   };
 }
 
@@ -179,7 +183,7 @@ function AgentsStep({ agents, npx, choice, onChoice }: {
   choice: AgentChoice;
   onChoice: (next: AgentChoice) => void;
 }) {
-  const [marketplaceOpen, setMarketplaceOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
   const listed = new Set((agents ?? []).map((agent) => agent.id));
   const toggle = (id: string) => {
     const picked = new Set(choice.picked);
@@ -189,30 +193,35 @@ function AgentsStep({ agents, npx, choice, onChoice }: {
   };
   return (
     <>
-      <h1>Choose your agents</h1>
-      <div className="oui-group ose-list" role="group" aria-label="Coding agents">
+      <h1>{adding ? "Add agents" : "Choose your agents"}</h1>
+      {adding ? <SetupAddAgents onAdded={() => setAdding(false)} /> : <div className="oui-group ose-list" role="group" aria-label="Coding agents">
         {agents === null ? [0, 1, 2, 3].map((index) => (
           <div key={index} className="oui-row ose-ag is-loading" aria-hidden="true"><span className="oui-lead" /><span className="oui-skel ose-skel" /></div>
         )) : agents.map((agent, index) => {
-          const on = choice.picked.has(agent.id);
+          // One already on this computer is just shown: Grove neither turns it down nor removes it.
+          const fixed = agent.found;
+          const on = fixed || choice.picked.has(agent.id);
           const isDefault = choice.defaultId === agent.id;
+          const pickable = fixed ? {} : {
+            role: "checkbox",
+            tabIndex: 0,
+            "aria-checked": on,
+            onClick: () => toggle(agent.id),
+            onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => {
+              if (event.target === event.currentTarget && (event.key === " " || event.key === "Enter")) {
+                event.preventDefault();
+                event.stopPropagation();
+                toggle(agent.id);
+              }
+            },
+          };
           return (
             <div
               key={agent.id}
-              className="oui-row ose-ag"
-              role="checkbox"
-              tabIndex={0}
-              aria-checked={on}
+              className={`oui-row ose-ag${fixed ? " is-fixed" : ""}`}
               aria-label={agent.name}
               style={{ animationDelay: `${index * 40}ms` }}
-              onClick={() => toggle(agent.id)}
-              onKeyDown={(event) => {
-                if (event.target === event.currentTarget && (event.key === " " || event.key === "Enter")) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  toggle(agent.id);
-                }
-              }}
+              {...pickable}
             >
               <Lead>{createElement(agentIconComponent(agent.id), { size: 17 })}</Lead>
               <span className="oui-row-copy">
@@ -230,21 +239,32 @@ function AgentsStep({ agents, npx, choice, onChoice }: {
                   ) : null}
                 </span>
               </span>
-              <span className={`ose-state${agent.installed ? " is-here" : npx ? "" : " is-blocked"}`}>
-                <i />{agent.installed ? "Installed" : npx ? "Download" : "Needs Node.js"}
-              </span>
-              <span className="ose-box" aria-hidden="true">{on ? <DrawnCheck /> : null}</span>
+              {/* Only the user's own install gets a label; one Grove runs needs none, unless it can't run here. */}
+              {fixed ? <span className="ose-state is-here"><i />Detected</span>
+                : agent.installed || npx ? null : <span className="ose-state is-blocked"><i />Needs Node.js</span>}
+              <span className={`ose-box${fixed ? " is-fixed" : ""}`} aria-hidden="true">{on ? <DrawnCheck /> : null}</span>
             </div>
           );
         })}
-      </div>
+      </div>}
       <div className="ose-under">
-        <button type="button" className="ose-link" onClick={() => setMarketplaceOpen(true)}>All agents</button>
-        <button type="button" className="ose-link" onClick={invalidateAgentCatalog}><RotateCw size={12} aria-hidden="true" />Check again</button>
+        {adding ? (
+          <button type="button" className="ose-link" onClick={() => setAdding(false)}>Back to your agents</button>
+        ) : (
+          <>
+            <button type="button" className="ose-link" onClick={() => setAdding(true)}><Plus size={12} aria-hidden="true" />Add agents</button>
+            <button type="button" className="ose-link" onClick={invalidateAgentCatalog}><RotateCw size={12} aria-hidden="true" />Check again</button>
+          </>
+        )}
       </div>
-      <MarketplaceModal open={marketplaceOpen} initialTab="explore" onClose={() => { setMarketplaceOpen(false); invalidateAgentCatalog(); }} />
     </>
   );
+}
+
+/** The full catalog inside the setup card; whatever gets added shows up in the list on the way back. */
+function SetupAddAgents({ onAdded }: { onAdded: () => void }) {
+  const library = useAgentLibrary();
+  return <AddAgents library={library} autoFocus className="ose-list" onAdded={onAdded} />;
 }
 
 function ShortcutStep({ settings }: { settings: SettingsState }) {
@@ -358,13 +378,7 @@ function PermissionsStep({ settings }: { settings: SettingsState }) {
 }
 
 /** Known apps shown as chips; every other installed app is in the menu beside them. */
-const APP_CHIP_LIMIT = 3;
-const KNOWN_ONLY = () => false;
-
-/**
- * One job's app, from what the machine reports: the apps Grove knows as chips,
- * and a menu of everything else installed. Left out where no apps are reported.
- */
+/** One job's app: the same picker as Settings. Left out where no apps are reported. */
 function AppRow({ title, options, others, applications, loading, value, onChange }: {
   title: string;
   options: typeof ideAppOptions;
@@ -375,38 +389,21 @@ function AppRow({ title, options, others, applications, loading, value, onChange
   value: string;
   onChange: (path: string) => void;
 }) {
-  const known = useMemo(() => pickableApps(options, applications, KNOWN_ONLY), [options, applications]);
-  const all = useMemo(() => pickableApps(options, applications, others), [options, applications, others]);
-  if (all.length === 0) return null;
-  const isPicked = (item: PickableApp) => item.app.path === value || (!!value && item.command === value) || (!value && item.id === "system");
-  let chips = known.slice(0, APP_CHIP_LIMIT);
-  const picked = known.find(isPicked);
-  if (picked && !chips.includes(picked)) chips = [...chips.slice(0, APP_CHIP_LIMIT - 1), picked];
-  const chipPaths = chips.map((item) => item.app.path);
+  const any = useMemo(() => pickableApps(options, applications, others).length > 0, [options, applications, others]);
+  if (!any) return null;
   return (
     <div className="oui-row ose-pick">
       <span className="oui-row-title">{title}</span>
-      <div className="ose-chips" role="radiogroup" aria-label={title}>
-        {chips.map((item) => (
-          <button key={item.app.path} type="button" role="radio" aria-checked={isPicked(item)} className="ose-chip" onClick={() => onChange(item.app.path)}>
-            <AppIcon app={item.app} className="ose-app" />{item.id === "system" ? item.app.name : item.label}
-          </button>
-        ))}
-        {/* The menu holds what the chips do not, and is left out when they hold everything. */}
-        {all.length > chips.length ? (
-          <div className={`ose-menu${chips.length ? "" : " is-alone"}`}>
-            <AppPicker
-              options={options}
-              value={picked && chips.includes(picked) ? "" : value}
-              onChange={onChange}
-              placeholder={chips.length ? "Other" : "Choose"}
-              applications={applications}
-              isLoadingApps={loading}
-              appFilter={others}
-              exclude={chipPaths}
-            />
-          </div>
-        ) : null}
+      <div className="ose-menu" role="group" aria-label={title}>
+        <AppPicker
+          options={options}
+          value={value}
+          onChange={onChange}
+          placeholder="Choose"
+          applications={applications}
+          isLoadingApps={loading}
+          appFilter={others}
+        />
       </div>
     </div>
   );
@@ -497,12 +494,12 @@ export function OrbitSetup({ onDone }: { onDone: () => void }) {
   // What the person picked, once they touch the list; until then, every agent that can run here.
   const [edited, setEdited] = useState<AgentChoice | null>(null);
   const suggested = useMemo<AgentChoice>(() => {
-    const usable = (catalog?.agents ?? []).filter((agent) => !agent.hidden && (agent.installed || catalog?.npx));
+    const usable = (catalog?.agents ?? []).filter((agent) => agent.found || (!agent.hidden && (agent.installed || catalog?.npx)));
     const picked = new Set(usable.map((agent) => agent.id));
     const current = settings.acpAgent && picked.has(settings.acpAgent) ? settings.acpAgent : null;
     return { picked, defaultId: current ?? [...picked][0] ?? null };
   }, [catalog, settings.acpAgent]);
-  // An agent that appeared after the person chose (installed from "All agents", or usable now that Node.js is there) joins the choice.
+  // An agent that appeared after the person chose (added here, or usable now that Node.js is there) joins the choice.
   const choice = useMemo<AgentChoice>(() => {
     if (!edited) return suggested;
     const picked = new Set(edited.picked);
@@ -510,10 +507,11 @@ export function OrbitSetup({ onDone }: { onDone: () => void }) {
     return { ...edited, picked, defaultId: edited.defaultId ?? [...picked][0] ?? null };
   }, [edited, suggested]);
 
+  // Unpicked agents are hidden from agent menus, never uninstalled.
   const applyAgents = () => {
     if (!catalog || choice.picked.size === 0) return;
     for (const agent of catalog.agents) {
-      const picked = choice.picked.has(agent.id);
+      const picked = agent.found || choice.picked.has(agent.id);
       // One that cannot run here yet was never offered as a choice: leave it as it is.
       if (!picked && !agent.installed && !catalog.npx) continue;
       if (picked === agent.hidden) void patchAgent(agent.id, { hidden: !picked }).catch(() => {});
@@ -549,7 +547,7 @@ export function OrbitSetup({ onDone }: { onDone: () => void }) {
         <button type="button" className="ose-skip" onClick={onDone}>Skip setup</button>
       </div>
       <div className="ose-steps">
-        <div key={step} className={`ose-step${back ? " is-back" : ""}${step === "welcome" ? " is-welcome" : ""}`}>
+        <div key={step} className={`ose-step${back ? " is-back" : ""}${step === "welcome" ? " is-welcome" : ""}${step === "agents" ? " is-agents" : ""}`}>
           {step === "welcome" ? (
             <>
               <div className="owl-mark"><GroveIcon size={104} /></div>

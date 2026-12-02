@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
   invokeQuiet: vi.fn(async () => null),
 }));
 vi.mock("../../api", () => ({ getVersion: vi.fn(async () => ({ version: "1.0.0" })), patchConfig: state.patchConfig }));
-vi.mock("../../context", () => ({ useConfig: () => ({ config: state.config, loading: state.loading, refresh: state.refresh }) }));
+vi.mock("../../context", () => ({ useConfig: () => ({ config: state.config, loading: state.loading, refresh: state.refresh }), useProject: () => ({ projects: [] }) }));
 vi.mock("../../utils/tauriShell", () => ({ invokeQuiet: state.invokeQuiet }));
 vi.mock("../ui/interfaceContext", () => ({ useOrbitInterface: () => state.orbit }));
 vi.mock("./useDetectedAgents", () => ({
@@ -105,10 +105,8 @@ it("opens the Marketplace only when asked", async () => {
   expect(marketplace()).not.toBeNull();
 });
 
-it("skips setup, without spending it, on Workbench", async () => {
+it("runs setup on Workbench too", async () => {
   state.orbit = false;
   await render();
-  expect(setup()).toBeNull();
-  expect(button("Open a folder")).toBeDefined();
-  expect(state.patchConfig).not.toHaveBeenCalled();
+  expect(setup()).not.toBeNull();
 });

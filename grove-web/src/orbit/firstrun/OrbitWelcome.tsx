@@ -1,4 +1,5 @@
 import { OrbitMachineMenu } from "../../components/Layout/OrbitMachineMenu";
+import { useProject } from "../../context";
 import { createElement, useEffect, useState, type CSSProperties } from "react";
 import { motion } from "framer-motion";
 import { Check, FolderOpen, FolderPlus, GitBranch, Palette, RotateCw, type LucideIcon } from "lucide-react";
@@ -9,7 +10,6 @@ import { GroveIcon } from "../../components/Layout/GroveIcon";
 import type { WelcomeAction } from "../../components/Welcome/WelcomePage";
 import { agentIconComponent } from "../../utils/agentIcon";
 import { invokeQuiet } from "../../utils/tauriShell";
-import { useOrbitInterface } from "../ui/interfaceContext";
 import { OrbitSetup } from "./OrbitSetup";
 import { useDetectedAgents, type AgentDetection } from "./useDetectedAgents";
 import "../tokens.css";
@@ -87,12 +87,13 @@ export function OrbitWelcome({ onAction }: { onAction: (action: WelcomeAction) =
   const [marketplaceOpen, setMarketplaceOpen] = useState(false);
   const { detection, checking, recheck } = useDetectedAgents();
   const isRemote = typeof window !== "undefined" && !!(window as unknown as Record<string, unknown>).__GROVE_REMOTE__;
-  const orbit = useOrbitInterface();
+  // With the default Studio there, finishing setup goes straight on to it.
+  const hasProjects = useProject().projects.length > 0;
   // Setup runs once per machine: the machine remembers, whichever browser, app or phone asks.
   const { config, loading, refresh } = useConfig();
   // The config setup was finished on: holds until the saved flag arrives, and says nothing about another machine's.
   const [finishedOn, setFinishedOn] = useState<typeof config>(null);
-  const showSetup = !!config && config.web?.setup_done !== true && finishedOn !== config && orbit;
+  const showSetup = !!config && config.web?.setup_done !== true && finishedOn !== config;
   const finishSetup = () => {
     setFinishedOn(config);
     void patchConfig({ web: { setup_done: true } }).then(refresh).catch(() => {});
@@ -118,7 +119,7 @@ export function OrbitWelcome({ onAction }: { onAction: (action: WelcomeAction) =
     >
       <div className="owl-aurora" aria-hidden="true"><i className="a1" /><i className="a2" /><i className="a3" /></div>
       <div className="owl-veil" aria-hidden="true" />
-      {showSetup ? <OrbitSetup onDone={finishSetup} /> : !settled ? null : (
+      {showSetup ? <OrbitSetup onDone={finishSetup} /> : !settled || hasProjects ? null : (
         <>
           <div className="owl-center">
             <div className="owl-mark"><GroveIcon size={96} /></div>

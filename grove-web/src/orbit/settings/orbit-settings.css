@@ -217,5 +217,11 @@
   .ost-icons{grid-template-columns:repeat(3,minmax(0,1fr))}
   .ost .oui-row{flex-wrap:wrap}
   .ost .oui-row-copy{flex:1 1 180px}
+  .ost .oui-row-copy:not(:has(.oui-row-desc)){flex-basis:auto}
   .ost-picker{width:100%}
 }
+.ost-hdr-slot{display:contents}
+/* A page with its own header controls (Agents): the title stays whole, the controls give way, and wrap below when there's no room. */
+.oui-hdr:has(.ost-hdr-slot){flex-wrap:wrap;row-gap:12px}
+.oui-hdr:has(.ost-hdr-slot) .oui-hdr-copy{flex:0 0 auto}
+.oui-hdr:has(.ost-hdr-slot) .oui-hdr-aside{flex:1 1 auto;min-width:0;justify-content:flex-end}

@@ -19,7 +19,7 @@ describe("searchSettingsPages", () => {
 
   it("points at the sub-section whose label matched", () => {
     expect(searchSettingsPages(SETTINGS_PAGES, "code indexing")).toEqual([{ pageId: "worktrees", subId: "indexing" }]);
-    expect(searchSettingsPages(SETTINGS_PAGES, "render window")).toEqual([{ pageId: "agents", subId: "render" }]);
+    expect(searchSettingsPages(SETTINGS_PAGES, "render window")).toEqual([{ pageId: "chat", subId: "render" }]);
   });
 
   it("matches keywords and requires every term", () => {
@@ -75,7 +75,8 @@ describe("resolveSettingsTarget", () => {
   it("resolves Orbit page ids and maps moved Workbench sections", () => {
     expect(resolveSettingsTarget("worktrees")).toEqual({ pageId: "worktrees" });
     expect(resolveSettingsTarget("terminal")).toEqual({ pageId: "worktrees", subId: "mode" });
-    expect(resolveSettingsTarget("browserControl")).toEqual({ pageId: "agents", subId: "browser" });
+    expect(resolveSettingsTarget("browserControl")).toEqual({ pageId: "permissions", subId: "browser" });
+    expect(resolveSettingsTarget("chat")).toEqual({ pageId: "chat" });
     expect(resolveSettingsTarget("nope")).toBeNull();
     expect(resolveSettingsTarget("toString")).toBeNull();
     for (const id of ["terminal", "layout", "autolink", "indexing", "browserControl", "browser", "chat"]) {

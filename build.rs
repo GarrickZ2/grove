@@ -115,6 +115,7 @@ fn build_tauri() {
                 "buddy_mini_close",
                 "buddy_mini_open_in_main",
                 "launch_reveal",
+                "setup_window_end",
             ]),
         ))
         .expect("failed to run tauri-build");

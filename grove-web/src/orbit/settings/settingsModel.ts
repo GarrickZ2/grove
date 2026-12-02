@@ -2,8 +2,10 @@ import {
   Bell,
   FolderGit2,
   Keyboard,
+  MessageSquare,
   MonitorCog,
   Palette,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkle,
   type LucideIcon,
@@ -13,10 +15,11 @@ import { VOICE_PAGE_META } from "./pages/voice/voicePages";
 
 export type SettingsPageId =
   | "agents"
+  | "permissions"
+  | "chat"
   | "worktrees"
   | "voice"
-  | "vcontrol"
-  | "avoice"
+  | "call"
   | "providers"
   | "general"
   | "appearance"
@@ -50,16 +53,33 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
     icon: Sparkle,
     hue: { from: "#a78bfa", to: "#6d28d9", glow: "rgba(124,58,237,.16)", strong: "rgba(109,40,217,.7)" },
     group: 0,
+    subs: [],
+    keywords: ["coding agent", "default agent", "discover", "marketplace", "preset", "custom agents", "persona", "other agent", "agent servers", "acp", "install", "detected"],
+  },
+  {
+    id: "permissions",
+    title: "Permissions",
+    icon: ShieldCheck,
+    hue: { from: "#5eead4", to: "#0f766e", glow: "rgba(13,148,136,.14)", strong: "rgba(15,118,110,.7)" },
+    group: 0,
     subs: [
-      { id: "default", label: "Default agent" },
-      { id: "manage", label: "Manage" },
       { id: "browser", label: "Browser control" },
       { id: "computer", label: "Computer use" },
+    ],
+    keywords: ["browser control", "chrome", "companion", "extension", "tab groups", "browser automation", "web", "computer use", "screen recording", "accessibility"],
+  },
+  {
+    id: "chat",
+    title: "Chat",
+    icon: MessageSquare,
+    hue: { from: "#93c5fd", to: "#1d4ed8", glow: "rgba(37,99,235,.14)", strong: "rgba(29,78,216,.7)" },
+    group: 0,
+    subs: [
       { id: "sending", label: "Sending" },
       { id: "history", label: "Chat history" },
       { id: "render", label: "Render window" },
     ],
-    keywords: ["coding agent", "marketplace", "custom agents", "persona", "agent servers", "acp", "messages", "agent replies", "narration", "media", "tool calls", "browser control", "chrome", "companion", "extension", "tab groups", "browser automation", "web"],
+    keywords: ["messages", "queue", "interrupt", "agent replies", "narration", "media", "tool calls", "sessions in memory"],
   },
   {
     id: "general",
@@ -128,6 +148,15 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
     keywords: ["terminal", "tmux", "zellij", "multiplexer", "direct", "panes", "shell", "terminal agent", "worktree", "symlink", "glob", "node_modules", "patterns", "languages", "cmd+click", "navigation"],
   },
   {
+    id: "providers",
+    title: VOICE_PAGE_META.providers.title,
+    icon: VOICE_PAGE_META.providers.icon,
+    hue: VOICE_HUE,
+    group: 3,
+    subs: VOICE_PAGE_META.providers.subs,
+    keywords: VOICE_PAGE_META.providers.keywords,
+  },
+  {
     id: "voice",
     title: VOICE_PAGE_META.voice.title,
     icon: VOICE_PAGE_META.voice.icon,
@@ -137,32 +166,13 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
     keywords: VOICE_PAGE_META.voice.keywords,
   },
   {
-    id: "vcontrol",
-    title: VOICE_PAGE_META.vcontrol.title,
-    icon: VOICE_PAGE_META.vcontrol.icon,
+    id: "call",
+    title: VOICE_PAGE_META.call.title,
+    icon: VOICE_PAGE_META.call.icon,
     hue: VOICE_HUE,
     group: 3,
-    subs: VOICE_PAGE_META.vcontrol.subs,
-    keywords: VOICE_PAGE_META.vcontrol.keywords,
-  },
-  {
-    id: "avoice",
-    title: VOICE_PAGE_META.avoice.title,
-    icon: VOICE_PAGE_META.avoice.icon,
-    hue: VOICE_HUE,
-    group: 3,
-    // "Voice character" only renders for some providers, so it stays out of the nav.
-    subs: VOICE_PAGE_META.avoice.subs.filter((sub) => sub.id !== "character"),
-    keywords: VOICE_PAGE_META.avoice.keywords,
-  },
-  {
-    id: "providers",
-    title: VOICE_PAGE_META.providers.title,
-    icon: VOICE_PAGE_META.providers.icon,
-    hue: VOICE_HUE,
-    group: 3,
-    subs: VOICE_PAGE_META.providers.subs,
-    keywords: VOICE_PAGE_META.providers.keywords,
+    subs: VOICE_PAGE_META.call.subs,
+    keywords: VOICE_PAGE_META.call.keywords,
   },
   {
     id: "system",
@@ -192,9 +202,12 @@ const LEGACY_SETTINGS_TARGETS: Record<string, { pageId: SettingsPageId; subId?: 
   layout: { pageId: "worktrees", subId: "layout" },
   autolink: { pageId: "worktrees", subId: "autolink" },
   indexing: { pageId: "worktrees", subId: "indexing" },
-  browserControl: { pageId: "agents", subId: "browser" },
-  browser: { pageId: "agents", subId: "browser" },
-  chat: { pageId: "agents" },
+  browserControl: { pageId: "permissions", subId: "browser" },
+  browser: { pageId: "permissions", subId: "browser" },
+  // Voice control was removed; its old links land on Voice input.
+  vcontrol: { pageId: "voice" },
+  // Agent voice gave way to Call.
+  avoice: { pageId: "call" },
 };
 
 /** A settings link target (`#settings-<id>`): an Orbit page id, or a legacy

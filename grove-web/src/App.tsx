@@ -2,7 +2,7 @@ import { BuddyOverlay } from "./components/Buddy/BuddyOverlay";
 import { BUDDY_NAVIGATE_EVENT } from "./components/Buddy/buddyNavigation";
 import { useBuddyOpen } from "./hooks/useBuddyOpen";
 import { BuddyLaunchContext } from "./components/Buddy/buddyLaunchContext";
-import { isTauriShell as inTauriShell } from "./utils/tauriShell";
+import { invokeQuiet, isTauriShell as inTauriShell } from "./utils/tauriShell";
 import { IosLiveActivity } from "./ios/IosLiveActivity";
 import { isIosClient } from "./utils/platform";
 import { useState, useContext, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, type CSSProperties } from "react";
@@ -57,7 +57,7 @@ import { SharedTaskPage } from "./components/Share/SharedTaskPage";
 import { ShareOpener } from "./components/Share/ShareOpener";
 import { HelpOverlay } from "./components/Tasks/HelpOverlay";
 import { SkillsPage } from "./components/Skills";
-import { AIPage, GlobalAgentVoiceRuntime, GlobalAudioRecorder, GlobalVoiceControlRecorder } from "./components/AI";
+import { AIPage, GlobalAgentVoiceRuntime, GlobalAudioRecorder } from "./components/AI";
 import { AutomationPage } from "./components/Automation/AutomationPage";
 import { MemoryPage } from "./components/Memory";
 import { ProjectStatsPage } from "./components/Stats/ProjectStatsPage";
@@ -87,7 +87,7 @@ import { readNavigationState, restoredTaskNavigation, writeNavigationState } fro
 import { isStandaloneDisplay } from "./utils/standalone";
 import { updateView } from "./utils/viewReporter";
 import { fuzzyFindByName } from "./utils/fuzzySearch";
-import { useCommand, useContextKey, commandRegistry, useVoiceControlContext } from "./keyboard";
+import { useCommand, useContextKey, commandRegistry } from "./keyboard";
 import { ActionCommandPalette } from "./components/Palette/ActionCommandPalette";
 import { OrbitInterfaceProvider } from "./orbit/ui/OrbitInterfaceProvider";
 import { OrbitFirstRun } from "./orbit/firstrun/OrbitFirstRun";
@@ -211,7 +211,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     }
     const tab = window.sessionStorage.getItem("grove:ai-settings-tab");
     window.sessionStorage.removeItem("grove:ai-settings-tab");
-    const page = tab === "agent_voice" ? "avoice" : tab === "providers" ? "providers" : tab === "voice_control" ? "vcontrol" : "voice";
+    const page = tab === "agent_voice" ? "call" : tab === "providers" ? "providers" : "voice";
     setActiveItem("settings");
     // OrbitSettingsPage opens the page named by #settings-<id>.
     setTimeout(() => {
@@ -393,21 +393,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   }, []);
   const { selectedProject, currentProjectId, isLoading, selectProject, projects, addProject, createNewProject, cloneProject, refreshProjects, refreshSelectedProject } = useProject();
   useReportDebugId("projectId", selectedProject?.id ?? null);
-  useVoiceControlContext("projects_list", () => ({
-    selectedProjectId: selectedProject?.id ?? null,
-    projects: projects.map((p, index) => {
-      const nameParts = p.name.split(/[_-]+/);
-      const displayName = nameParts.map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
-      return {
-        index: index + 1,
-        id: p.id,
-        name: p.name,
-        displayName,
-        aliases: [p.name, p.name.toLowerCase().replace(/_agent$/, ""), nameParts.join(" ")],
-        path: p.path,
-      };
-    }),
-  }));
   const [showAddProject, setShowAddProject] = useState(false);
   const [addProjectInitialMode, setAddProjectInitialMode] = useState<"coding" | "studio">("coding");
   const [addProjectInitialTab, setAddProjectInitialTab] = useState<CodingTab>("existing");
@@ -820,8 +805,18 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     setIsAddingProject(false);
   };
 
-  // Welcome is the first page until a project exists.
-  const shouldShowWelcome = projects.length === 0;
+  // First-run setup shows until this machine has finished or skipped it, whatever
+  // the interface or projects; past that, Welcome is only for a Grove with no project.
+  const setupPending = !!globalConfig && globalConfig.web?.setup_done !== true;
+  const shouldShowWelcome = projects.length === 0 || setupPending;
+
+  // The desktop app opens a first start in a small, fixed-size setup window. Once
+  // setup is not pending — finished here, finished elsewhere, or skipped — give
+  // the window its usual size back; calling again does nothing.
+  const setupSettled = !!globalConfig && !setupPending;
+  useEffect(() => {
+    if (setupSettled) void invokeQuiet("setup_window_end");
+  }, [setupSettled]);
 
   // Update document title based on current view
   useEffect(() => {
@@ -1600,7 +1595,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   if (shouldShowWelcome) {
     return (
       <>
-        <WelcomePage onAction={handleWelcomeAction} />
+        <WelcomePage onAction={handleWelcomeAction} setupPending={setupPending} />
         {addProjectDialog}
       </>
     );
@@ -2088,7 +2083,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
         onTaskSelect={handleTaskSelectFromPalette}
       />
       <GlobalAudioRecorder projectId={selectedProject?.id ?? null} />
-      <GlobalVoiceControlRecorder isLoading={isLoading} />
       <HelpOverlay isOpen={!isMobile && showHelp} onClose={() => setShowHelp(false)} />
       {!isMobile && selectedProject && <InterfaceChoiceDialog />}
       {addLibraryDialog}

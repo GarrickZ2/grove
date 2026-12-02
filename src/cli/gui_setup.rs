@@ -16,16 +16,10 @@ static COMPACT: AtomicBool = AtomicBool::new(false);
 /// The window's size before it was made small, in logical pixels.
 static USUAL_SIZE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
-/// Whether this start opens on first-run setup. The same conditions as the
-/// page (`OrbitWelcome`), read once the backend is ready; if the two ever
-/// disagree the page asks for `setup_window_end` and the window grows.
+/// Whether this start opens on first-run setup: until this machine has finished
+/// or skipped it, the same condition as the page (`App`'s `setupPending`).
 fn setup_pending() -> bool {
-    let config = crate::storage::config::load_config();
-    !config.web.setup_done
-        && config.web.interface.as_deref() == Some("orbit")
-        && crate::storage::workspace::load_projects()
-            .map(|projects| projects.is_empty())
-            .unwrap_or(false)
+    !crate::storage::config::load_config().web.setup_done
 }
 
 /// Call right before the main window is first shown, on the main thread.

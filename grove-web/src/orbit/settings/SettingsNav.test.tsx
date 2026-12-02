@@ -54,17 +54,17 @@ describe("SettingsNav", () => {
   it("lists every page, agents first, with separators between groups", () => {
     render({ activePage: "agents" });
     expect(navLabels()).toEqual([
-      "Agents",
+      "Agents", "Permissions", "Chat",
       "General", "Appearance", "Notifications", "Keyboard Shortcuts",
       "Workspace",
-      "Voice input", "Voice control", "Agent voice", "AI providers",
+      "AI providers", "Voice input", "Call",
       "System",
     ]);
     const separatorsAfter = [...container.querySelectorAll(".ost-sep")].map((sep) =>
       sep.previousElementSibling?.classList.contains("ost-subs")
         ? sep.previousElementSibling.previousElementSibling?.textContent
         : sep.previousElementSibling?.textContent);
-    expect(separatorsAfter).toEqual(["Agents", "Keyboard Shortcuts", "Workspace", "AI providers"]);
+    expect(separatorsAfter).toEqual(["Chat", "Keyboard Shortcuts", "Workspace", "Call"]);
     expect(container.querySelector('[aria-current="page"]')?.textContent).toContain("Agents");
   });
 
@@ -89,7 +89,7 @@ describe("SettingsNav", () => {
     press("ArrowDown");
     expect(onSelect).toHaveBeenLastCalledWith("appearance");
     press("ArrowUp");
-    expect(onSelect).toHaveBeenLastCalledWith("agents");
+    expect(onSelect).toHaveBeenLastCalledWith("chat");
   });
 
   it("wraps from the first page to the last", () => {
