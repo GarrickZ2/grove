@@ -23,6 +23,7 @@ import {
   type Point,
   type View,
 } from "./graphLayout";
+import { commonLabel, countsText, type StatusCounts, type SummaryNode } from "./graphScale";
 
 export type GraphSelection = { kind: "node"; id: string } | { kind: "edge"; id: number } | null;
 
@@ -56,6 +57,18 @@ interface GraphCanvasProps {
   tidyNonce?: number;
   /** The fit button lives elsewhere (the panel header); keep the cluster to zoom. */
   hideFitButton?: boolean;
+  /** Stack and group nodes standing in for many agents, by placeholder id. */
+  summaries?: Map<string, SummaryNode>;
+  /** Names of the agents a summary stands for, for its label. */
+  memberNames?: (ids: string[]) => string[];
+  /** Click on a stack or group node. */
+  onPickSummary?: (id: string) => void;
+  /** The summary whose list is open. */
+  openSummary?: string | null;
+  /** Height kept clear at the bottom for the shelf of unconnected agents. */
+  bottomInset?: number;
+  /** The agent a connection drag is over, so targets outside the canvas can light up. */
+  onLinkHover?: (hover: { id: string; ok: boolean } | null) => void;
 }
 
 const DRAG_THRESHOLD_PX = 4;
@@ -95,7 +108,9 @@ export function GraphCanvas(props: GraphCanvasProps) {
     nodes, edges, getNodeStatus, deriveEdgeState, queuedFor, checkEdge, selection,
     onSelect, onPickNode, onEditNode, onSpawnFrom, onConnectDrop, onCanvasDoubleClick,
     pendingLink = null, fitNonce = 0, tidyNonce = 0, hideFitButton = false,
+    summaries, memberNames, onPickSummary, openSummary = null, bottomInset = 0, onLinkHover,
   } = props;
+  const barInset = BAR_INSET + bottomInset;
   const viewportRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
 
@@ -123,12 +138,12 @@ export function GraphCanvas(props: GraphCanvasProps) {
   const arrangedCompact = arrangement ? arrangement.compact : null;
   const { compact, layout } = useMemo(() => {
     const lw = w || 400;
-    const lh = Math.max(160, (h || 400) - ZOOM_INSET - BAR_INSET);
+    const lh = Math.max(160, (h || 400) - ZOOM_INSET - barInset);
     // Once the user has arranged agents the node size is frozen, so new
     // agents land consistently and a resize only refits the view.
     if (arrangedCompact !== null) return { compact: arrangedCompact, layout: layoutGraph(ids, pairs, { width: lw, height: lh, compact: arrangedCompact }) };
     return chooseLayout(ids, pairs, lw, lh);
-  }, [ids, pairs, w, h, arrangedCompact]);
+  }, [ids, pairs, w, h, arrangedCompact, barInset]);
   const metrics = compact ? METRICS.compact : METRICS.regular;
   const dense = ids.length >= DENSE_COUNT;
   const positionOf = (id: string): Point | undefined => arrangement?.pos.get(id) ?? layout.positions.get(id);
@@ -141,7 +156,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
   // ── View: follows the fit until the user pans, zooms or drags ────────────
   const fitKey = `${fitNonce}|${tidyNonce}|${compact ? "s" : "m"}|${ids.join(",")}`;
   const [manual, setManual] = useState<{ key: string; view: View } | null>(null);
-  const fittedRaw = size ? fitView(boundsOf(positions.values(), metrics), size.w, size.h - ZOOM_INSET - BAR_INSET) : { x: 0, y: 0, k: 1 };
+  const fittedRaw = size ? fitView(boundsOf(positions.values(), metrics), size.w, size.h - ZOOM_INSET - barInset) : { x: 0, y: 0, k: 1 };
   // Fit between the zoom cluster and the action bar so neither covers an agent.
   const fitted = { ...fittedRaw, y: fittedRaw.y + (size ? ZOOM_INSET : 0) };
   const view = manual && manual.key === fitKey ? manual.view : fitted;
@@ -235,6 +250,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
         ? (() => { const v = checkEdge(g.from, over); return v.ok ? { id: over, ok: true } : { id: over, ok: false, reason: v.reason }; })()
         : null;
       setLink({ from: g.from, to: toWorld(event.clientX, event.clientY), hover });
+      onLinkHover?.(hover ? { id: hover.id, ok: hover.ok } : null);
       return;
     }
     const dx = event.clientX - g.x;
@@ -271,17 +287,28 @@ export function GraphCanvas(props: GraphCanvasProps) {
     if (g.kind === "link") {
       const hover = cancelled ? null : link?.hover ?? null;
       setLink(null);
+      onLinkHover?.(null);
       const to = hover?.id ?? (cancelled ? null : cardUnder(event.clientX, event.clientY));
       if (to && to !== g.from) {
         const p = positionOf(to);
         const v = latest.current.view;
-        onConnectDrop(g.from, to, p ? { x: v.x + p.x * v.k, y: v.y + p.y * v.k } : { x: 0, y: 0 });
+        onConnectDrop(g.from, to, p ? { x: v.x + p.x * v.k, y: v.y + p.y * v.k } : anchorOf(to));
       }
       return;
     }
     if (cancelled || g.moved) return;
-    if (g.kind === "node") onPickNode(g.chat);
-    else onSelect(null);
+    if (g.kind === "node") {
+      if (summaries?.has(g.chat)) onPickSummary?.(g.chat);
+      else onPickNode(g.chat);
+    } else onSelect(null);
+  };
+
+  // An agent outside the canvas (on the shelf): the center of its element, in canvas pixels.
+  const anchorOf = (id: string): Point => {
+    const el = [...document.querySelectorAll<HTMLElement>("[data-graph-node]")].find((node) => node.dataset.graphNode === id);
+    const box = viewportRef.current?.getBoundingClientRect();
+    const rect = el?.getBoundingClientRect();
+    return rect && box ? { x: rect.left + rect.width / 2 - box.left, y: rect.top + rect.height / 2 - box.top } : { x: 0, y: 0 };
   };
 
   const zoomBy = (factor: number) => {
@@ -343,14 +370,16 @@ export function GraphCanvas(props: GraphCanvasProps) {
             return (
               <g key={edge.edge_id} className={`ogr-edge is-${state}${selected ? " is-sel" : ""}${isHot(edge) ? " is-hot" : ""}${edgeDim(edge) ? " is-dim" : ""}`}>
                 <motion.path className="ogr-edge-line" initial={false} animate={{ d }} transition={moveTransition} markerEnd={`url(#ogr-arrow-${state})`} />
-                <path
-                  className="ogr-edge-hit"
-                  d={d}
-                  data-graph-hit=""
-                  onClick={(event) => { event.stopPropagation(); onSelect({ kind: "edge", id: edge.edge_id }); }}
-                >
-                  <title>{edgeTitle(edge, nodes)}</title>
-                </path>
+                {edge.edge_id < 0 ? null : (
+                  <path
+                    className="ogr-edge-hit"
+                    d={d}
+                    data-graph-hit=""
+                    onClick={(event) => { event.stopPropagation(); onSelect({ kind: "edge", id: edge.edge_id }); }}
+                  >
+                    <title>{edgeTitle(edge, nodes)}</title>
+                  </path>
+                )}
               </g>
             );
           })}
@@ -389,6 +418,47 @@ export function GraphCanvas(props: GraphCanvasProps) {
         {nodes.map((node, index) => {
           const p = positions.get(node.chat_id);
           if (!p) return null;
+          const summary = summaries?.get(node.chat_id);
+          if (summary) {
+            const names = memberNames?.(summary.members) ?? [];
+            const label = summary.kind === "stack" ? commonLabel(names) : node.name;
+            const agent = resolveAgentIcon(node.agent);
+            const Icon = agent.Component;
+            const need = summary.counts.failed + summary.counts.asking;
+            const open = openSummary === node.chat_id;
+            return (
+              <motion.div
+                key={node.chat_id}
+                role="button"
+                tabIndex={0}
+                data-graph-node={node.chat_id}
+                className={`ogr-node ogr-sum is-${summary.kind}${open ? " is-sel" : ""}${touches(node.chat_id) || link ? "" : " is-dim"}${draggingCard === node.chat_id ? " is-dragged" : ""}`}
+                style={{ "--ogr-agent": agentColor(node.agent) } as CSSProperties}
+                initial={{ x: p.x, y: p.y, opacity: 0, scale: 0.86 }}
+                animate={{ x: p.x, y: p.y, opacity: 1, scale: 1 }}
+                transition={draggingCard === node.chat_id ? { ...INSTANT, opacity: { duration: 0.24 } } : NODE_SPRING}
+                aria-pressed={summary.kind === "stack" ? open : undefined}
+                aria-label={`${label}, ${summary.members.length} agents, ${countsText(summary.counts)}`}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onPickSummary?.(node.chat_id); }
+                }}
+              >
+                <span className="ogr-av" aria-hidden="true">
+                  <SummaryRing counts={summary.counts} total={summary.members.length} />
+                  {summary.kind === "stack"
+                    ? <span className="ogr-sum-n oui-tnum">{summary.members.length}</span>
+                    : <span className="ogr-icon"><Icon size={compact ? 15 : 19} /></span>}
+                  {need > 0 ? <span className="ogr-badge is-err oui-tnum">{need}</span> : null}
+                  {summary.kind === "group" ? <span className="ogr-sum-c oui-tnum">{summary.members.length}</span> : null}
+                </span>
+                <span className="ogr-nl">
+                  <b>{label}{summary.kind === "stack" ? <em className="oui-tnum"> ×{summary.members.length}</em> : null}</b>
+                  {compact ? null : <small>{countsText(summary.counts)}</small>}
+                </span>
+              </motion.div>
+            );
+          }
           const status = getNodeStatus(node.chat_id);
           const meta = statusMeta(status);
           const ring = statusRing(status);
@@ -460,6 +530,31 @@ export function GraphCanvas(props: GraphCanvasProps) {
         )}
       </div>
     </div>
+  );
+}
+
+/** Progress ring of a stack or group: done, working, waiting and failed arcs in turn. */
+function SummaryRing({ counts, total }: { counts: StatusCounts; total: number }) {
+  const r = 46;
+  const c = 2 * Math.PI * r;
+  const arcs: { n: number; cls: string }[] = [
+    { n: counts.done, cls: "is-done" },
+    { n: counts.working, cls: "is-work" },
+    { n: counts.asking, cls: "is-ask" },
+    { n: counts.failed, cls: "is-err" },
+  ];
+  let offset = 0;
+  return (
+    <svg className="ogr-sum-ring" viewBox="0 0 100 100">
+      <circle className="ogr-sum-track" cx="50" cy="50" r={r} />
+      {arcs.map(({ n, cls }) => {
+        if (!n || !total) return null;
+        const len = (n / total) * c;
+        const el = <circle key={cls} className={`ogr-sum-arc ${cls}`} cx="50" cy="50" r={r} strokeDasharray={`${Math.max(len - 1.5, 1)} ${c}`} strokeDashoffset={-offset} />;
+        offset += len;
+        return el;
+      })}
+    </svg>
   );
 }
 

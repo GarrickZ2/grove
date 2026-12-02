@@ -125,7 +125,7 @@ describe("OrbitTaskGraph", () => {
   it("dims what the selection doesn't touch, and clears on empty space", async () => {
     getTaskGraph.mockResolvedValue({
       nodes: [...GRAPH.nodes, { chat_id: "c3", name: "Reviewer", agent: "claude", status: "disconnected", pending_in: 0, pending_out: 0, pending_messages: [] }],
-      edges: GRAPH.edges,
+      edges: [...GRAPH.edges, { edge_id: 8, from: "c2", to: "c3", state: "idle" }],
     });
     render();
     await flush();

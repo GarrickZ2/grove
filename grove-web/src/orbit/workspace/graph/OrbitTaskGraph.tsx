@@ -21,6 +21,9 @@ import {
 import { GraphCanvas, type GraphSelection } from "./GraphCanvas";
 import { ConnectPrompt, GraphInspector, type GraphForm, type QueuedMessage } from "./GraphInspector";
 import { graphSummary, nodeDisplayStatus, type GraphNodeStatus, type Point } from "./graphLayout";
+import { commonLabel, scaleGraph, shelfHeight, type StackNode } from "./graphScale";
+import { GraphShelf, StackList } from "./GraphShelf";
+import { useGlobalActiveChatId } from "../../../components/Tasks/TaskView/useActiveChatId";
 import "./orbit-graph.css";
 
 interface OrbitTaskGraphProps {
@@ -47,6 +50,11 @@ export function OrbitTaskGraph({ projectId, taskId }: OrbitTaskGraphProps) {
   const [fitNonce, setFitNonce] = useState(0);
   const [tidyNonce, setTidyNonce] = useState(0);
   const inShell = useInPanelShell();
+  const currentId = useGlobalActiveChatId();
+  const [openStack, setOpenStack] = useState<string | null>(null);
+  const [allGroups, setAllGroups] = useState(false);
+  const [shelfOpen, setShelfOpen] = useState(false);
+  const [linkHover, setLinkHover] = useState<{ id: string; ok: boolean } | null>(null);
 
   const nodes = useMemo(() => graph.data?.nodes ?? [], [graph.data]);
   const edges = useMemo(() => graph.data?.edges ?? [], [graph.data]);
@@ -68,6 +76,36 @@ export function OrbitTaskGraph({ projectId, taskId }: OrbitTaskGraphProps) {
   // What each agent shows: live status, or its last turn's error / done once idle.
   const displayStatus = (chatId: string): GraphNodeStatus =>
     nodeDisplayStatus(graph.getNodeStatus(chatId), graph.getNodeOutcome(chatId), queuedFor(chatId) > 0);
+
+  // Many agents: fold big fan-outs into stacks, other groups into one node
+  // each, and unconnected agents onto the shelf (see graphScale).
+  const statusKey = nodes.map((n) => displayStatus(n.chat_id)).join(",");
+  const scaled = useMemo(
+    () => scaleGraph(nodes, edges, { currentId, statusOf: displayStatus, allGroups }),
+    // displayStatus reads live maps; statusKey stands for them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [nodes, edges, currentId, allGroups, statusKey],
+  );
+  const nodeById = useMemo(() => new Map(nodes.map((n) => [n.chat_id, n])), [nodes]);
+  const memberNames = (ids: string[]) => ids.map((id) => nodeById.get(id)?.name ?? "");
+  const isSummary = (id: string) => scaled.summaries.has(id);
+  const scaledEdgeState: typeof graph.deriveEdgeState = (from, to) => {
+    const stack = scaled.summaries.get(to);
+    if (stack?.kind !== "stack") return graph.deriveEdgeState(from, to);
+    const states = stack.members.map((m) => graph.deriveEdgeState(from, m));
+    return states.includes("in_flight") ? "in_flight" : states.includes("blocked") ? "blocked" : "idle";
+  };
+  const scaledCheckEdge: typeof actions.checkEdgeValidity = (from, to) =>
+    isSummary(from) || isSummary(to) ? { ok: false, reason: "Open it to connect one agent" } : actions.checkEdgeValidity(from, to);
+  const scaledQueuedFor = (chatId: string) => (isSummary(chatId) ? 0 : queuedFor(chatId));
+  const openStackNode = openStack ? scaled.summaries.get(openStack) : undefined;
+  const pickSummary = (id: string) => {
+    const summary = scaled.summaries.get(id);
+    if (!summary) return;
+    if (summary.kind === "group") { openGraphChat(summary.rootId); return; }
+    setOpenStack((prev) => (prev === id ? null : id));
+  };
+  const shelfInset = shelfHeight(scaled.shelf.length, shelfOpen);
 
   const ready = !graph.loading && !graph.error;
   const summary = nodes.length ? graphSummary(nodes, displayStatus, queued.length) : "No agents";
@@ -190,12 +228,18 @@ export function OrbitTaskGraph({ projectId, taskId }: OrbitTaskGraphProps) {
     return (
       <div className="ogr-stage">
         <GraphCanvas
-          nodes={nodes}
-          edges={edges}
+          nodes={scaled.nodes}
+          edges={scaled.edges}
           getNodeStatus={displayStatus}
-          deriveEdgeState={graph.deriveEdgeState}
-          queuedFor={queuedFor}
-          checkEdge={actions.checkEdgeValidity}
+          deriveEdgeState={scaledEdgeState}
+          queuedFor={scaledQueuedFor}
+          checkEdge={scaledCheckEdge}
+          summaries={scaled.summaries}
+          memberNames={memberNames}
+          onPickSummary={pickSummary}
+          openSummary={openStack}
+          bottomInset={shelfInset}
+          onLinkHover={setLinkHover}
           selection={selection}
           onSelect={select}
           onPickNode={pickNode}
@@ -208,6 +252,23 @@ export function OrbitTaskGraph({ projectId, taskId }: OrbitTaskGraphProps) {
           tidyNonce={tidyNonce}
           hideFitButton={inShell}
         />
+        <GraphShelf nodes={scaled.shelf} statusOf={displayStatus} expanded={shelfOpen} onExpand={setShelfOpen} onPick={pickNode} drop={linkHover} />
+        {scaled.hiddenGroups > 0 || allGroups ? (
+          <button type="button" className="ogr-more-groups" onClick={() => setAllGroups((v) => !v)}>
+            {allGroups ? "Fewer groups" : `+${scaled.hiddenGroups} groups`}
+          </button>
+        ) : null}
+        {openStackNode?.kind === "stack" ? (
+          <StackList
+            key={openStackNode.id}
+            stack={openStackNode as StackNode}
+            title={commonLabel(memberNames(openStackNode.members))}
+            nodes={nodeById}
+            statusOf={displayStatus}
+            onPick={pickNode}
+            onClose={() => setOpenStack(null)}
+          />
+        ) : null}
         {inShell ? null : (
           <div className="ogr-corner">
             <Button variant="secondary" size="sm" onClick={newAgent}><Plus />New agent</Button>
@@ -228,7 +289,7 @@ export function OrbitTaskGraph({ projectId, taskId }: OrbitTaskGraphProps) {
           />
         ) : null}
         {edges.length === 0 && nodes.length > 1 && !showDock && !linkPrompt ? (
-          <div className="ogr-tip" role="note">
+          <div className="ogr-tip" role="note" style={shelfInset ? { bottom: shelfInset + 12 } : undefined}>
             <ArrowRight aria-hidden="true" />
             <span className="oui-truncate">No delegations yet. Drag the dot on an agent onto another to hand off work.</span>
           </div>
