@@ -108,7 +108,7 @@ export interface SpeakingProfileEditorOptions {
  */
 export function useSpeakingProfileEditor({ profiles, providers, loadError, onCreate, onUpdate, onDelete, onListVoices, onGetProviderSchema, onPreview }: SpeakingProfileEditorOptions) {
   const speakingProviders = useMemo(() => providers.filter((provider) => provider.supportsSpeaking), [providers]);
-  const defaultProviderId = speakingProviders.find((provider) => provider.status === "verified")?.id ?? "";
+  const defaultProviderId = (speakingProviders.find((provider) => provider.status === "verified") ?? speakingProviders[0])?.id ?? "";
   const [selectedId, setSelectedId] = useState<string | null>(profiles[0]?.id ?? null);
   const selected = profiles.find((profile) => profile.id === selectedId) ?? null;
   const [draft, setDraft] = useState<ProfileDraft>(() => selected ? { ...selected, config: { ...selected.config } } : newDraft(defaultProviderId));
@@ -299,7 +299,7 @@ export function useSpeakingProfileEditor({ profiles, providers, loadError, onCre
 
   const saveProfile = async () => {
     const missingRequired = schema?.fields.some((field) => field.required && isMissingRequiredValue(draft.config[field.key]));
-    if (!draft.name.trim() || !draft.providerId || missingRequired) { setError("Complete the profile name and required Provider settings."); return; }
+    if (!draft.name.trim() || !draft.providerId || missingRequired) { setError("Complete the profile name and required Provider settings."); return false; }
     setSaving(true);
     setSavedSignature(null);
     setError(null);
@@ -316,20 +316,23 @@ export function useSpeakingProfileEditor({ profiles, providers, loadError, onCre
         savedFeedbackTimerRef.current = null;
       }, 2200);
       profileNameTouchedRef.current = true;
+      return true;
     } catch (reason) {
       setError(formatProviderError(reason, { fallback: "Could not save Speaking Profile" }));
+      return false;
     } finally { setSaving(false); }
   };
 
   const deleteProfile = async () => {
-    if (!draft.id || !window.confirm(`Delete Speaking Profile “${draft.name}”?`)) return;
+    if (!draft.id || !window.confirm(`Delete Speaking Profile “${draft.name}”?`)) return false;
     try {
       await onDelete(draft.id);
       const next = profiles.find((profile) => profile.id !== draft.id);
       setSelectedId(next?.id ?? null);
       setDraft(next ? { ...next, config: { ...next.config } } : newDraft(defaultProviderId));
       setSelectedVoice(null);
-    } catch (reason) { setError(formatProviderError(reason, { fallback: "Could not delete Speaking Profile" })); }
+      return true;
+    } catch (reason) { setError(formatProviderError(reason, { fallback: "Could not delete Speaking Profile" })); return false; }
   };
 
   const playAudio = useCallback(async (voice: SpeakingVoice | null) => {

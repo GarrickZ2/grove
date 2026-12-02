@@ -15,6 +15,8 @@ export interface OrbitFirstMessage {
   chat?: ChatSessionResponse;
   /** Picked on the New page; files are uploaded by TaskChat when the prompt is sent. */
   attachments?: Attachment[];
+  /** Started with the call button: the Session opens straight into a call, and text is empty. */
+  call?: boolean;
 }
 
 const pending = new Map<string, OrbitFirstMessage>();

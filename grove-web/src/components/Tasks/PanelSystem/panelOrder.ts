@@ -12,12 +12,12 @@ export const MORE = "more";
 const DEFAULT_GROUPS = {
   coding: [
     ["review", "editor", "terminal"],
-    ["browser", "git", "comments", "notes", "graph", "stats"],
+    ["browser", "git", "comments", "notes", "calls", "graph", "stats"],
   ],
   studio: [
     ["design", "sketch", "artifacts"],
     ["browser", "review", "editor", "terminal"],
-    ["notes", "graph", "stats"],
+    ["notes", "calls", "graph", "stats"],
   ],
 };
 

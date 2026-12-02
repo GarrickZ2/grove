@@ -145,6 +145,9 @@
 .ocv-user-row { margin-top: 14px; }
 .ocv-user-bubble {
   position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin-left: auto;
   padding: 9px 14px;
   border-radius: 18px 18px 6px 18px;
   background: color-mix(in oklab, var(--color-text) 5.5%, var(--color-bg));

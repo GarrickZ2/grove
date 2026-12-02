@@ -51,7 +51,7 @@ vi.mock("../../../hooks", () => ({
 }));
 vi.mock("../../../hooks/useIsMobile", () => ({ useIsMobile: () => ({ isMobile: false, isTablet: false }) }));
 vi.mock("../../../keyboard", () => ({
-  useCommand: () => {}, useContextKey: () => {}, useVoiceControlContext: () => {},
+  useCommand: () => {}, useContextKey: () => {},
   useKeyboardScope: () => {}, useDefineCommand: () => {},
 }));
 vi.mock("./useACPAvailability", () => ({ useACPAvailability: () => mocks.availability }));

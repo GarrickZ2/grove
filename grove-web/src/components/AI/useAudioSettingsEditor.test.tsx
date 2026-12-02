@@ -112,19 +112,19 @@ describe("useAudioSettingsEditor", () => {
     expect(persistRemoveOverride).toHaveBeenCalledWith("audio.ptt.start");
   });
 
-  it("edits the revision instruction per scope and only applies it on save", async () => {
-    act(() => editor.prompt.startEdit());
-    act(() => editor.prompt.setDraft("Project rules"));
-    expect(editor.audio.revisePromptProject).toBe("");
-    act(() => editor.prompt.cancelEdit());
-    expect(editor.prompt.draft).toBe("");
-
-    act(() => editor.prompt.startEdit());
-    act(() => editor.prompt.setScope("global"));
+  it("saves the revision instruction on its own once typing stops", async () => {
+    vi.useFakeTimers();
     act(() => editor.prompt.setDraft("Global rules"));
-    await act(async () => editor.prompt.saveEdit());
+    expect(editor.audio.revisePromptGlobal).toBe("");
+    await act(async () => { vi.advanceTimersByTime(900); });
     expect(editor.audio.revisePromptGlobal).toBe("Global rules");
-    expect(editor.prompt.isEditing).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it("saves the revision instruction on blur", async () => {
+    act(() => editor.prompt.setDraft("Rules"));
+    await act(async () => editor.prompt.commit());
+    expect(editor.audio.revisePromptGlobal).toBe("Rules");
   });
 
   it("re-syncs when new settings arrive from upstream", () => {

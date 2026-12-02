@@ -104,11 +104,12 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
     recorderRef.current = recorder;
   });
 
-  // ── Streaming mode ──────────────────────────────────────────────────────
-  // A second recorder pipeline (AudioWorklet + WebSocket) used when the user
-  // picks "streaming" mode. Both hooks are always mounted (hooks can't be
-  // conditional); we route start/stop/status to whichever mode is active.
-  const isStreaming = settings?.transcribeMode === "streaming";
+  // ── Live mode ───────────────────────────────────────────────────────────
+  // A second recorder pipeline (AudioWorklet + WebSocket) used when the speech
+  // provider has a realtime API, so text appears while the user talks. Both
+  // hooks are always mounted (hooks can't be conditional); we route
+  // start/stop/status to whichever one is active.
+  const isStreaming = settings?.liveTranscription === true;
   const isStreamingRef = useRef(isStreaming);
   useEffect(() => { isStreamingRef.current = isStreaming; });
 

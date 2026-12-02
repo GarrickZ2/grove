@@ -14,7 +14,7 @@ import type { CSSProperties, ElementType, ReactNode } from "react";
 import {
   Terminal, MessageSquare, Code, FileCode, BarChart3, GitBranch, FileText,
   MessageCircle, FolderOpen, Pencil, Network, Info, Puzzle, Sparkle, Globe, Frame,
-  FileDiff, LineSquiggle, Notebook, Palette,
+  FileDiff, LineSquiggle, Notebook, Palette, Phone,
 } from "lucide-react";
 import { PanelShell, PanelEmpty, PANEL_HUES, type PanelHue } from "../../../orbit/ui";
 import type { Task } from "../../../data/types";
@@ -33,6 +33,7 @@ import { SketchPage } from "../../Studio/SketchPage";
 import { DesignPage } from "../../Studio/DesignPage";
 import { PluginFrame } from "../../Plugins/PluginFrame";
 import { BrowserPanel } from "../BrowserPanel/BrowserPanel";
+import { CallsPanel } from "../TaskView/call/CallsPanel";
 import { commandRegistry, userKeymapStore, effectiveBindings, formatKeyDisplay } from "../../../keyboard";
 import type { LinkedReviewProject } from "../../../hooks/useLinkedReviewProjects";
 
@@ -319,6 +320,16 @@ export const BUILT_IN_PANELS: PanelDescriptor[] = [
     available: (c) => !c.isStudio,
     orbit: { hue: PANEL_HUES.orange, context: (ctx) => ctx.task.branch || undefined, body: "scroll" },
     render: (ctx) => <GitTab projectId={ctx.projectId} task={ctx.task} />,
+  },
+  {
+    key: "calls",
+    label: "Calls",
+    icon: Phone,
+    color: "var(--color-success)",
+    category: "info",
+    available: always,
+    orbit: { hue: PANEL_HUES.green, body: "fill" },
+    render: (ctx) => <CallsPanel projectId={ctx.projectId} taskId={ctx.task.id} />,
   },
   {
     key: "notes",

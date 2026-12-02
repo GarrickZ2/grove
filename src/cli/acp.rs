@@ -384,6 +384,7 @@ pub async fn execute(agent: String, cwd: String) {
                         eprint!("{}", text);
                     }
                 }
+                Ok(AcpUpdate::CallLog { .. }) => {}
                 Ok(AcpUpdate::SessionNotice {
                     severity,
                     title,
@@ -435,6 +436,9 @@ pub async fn execute(agent: String, cwd: String) {
                     | AcpUpdate::UserMessage { .. }
                     | AcpUpdate::UserMessageTime { .. }
                     | AcpUpdate::QuietTurn { .. }
+                    | AcpUpdate::BuddySay { .. }
+                    | AcpUpdate::BuddyReaction { .. }
+                    | AcpUpdate::BuddyLook { .. }
                     | AcpUpdate::TurnInterrupted { .. }
                     | AcpUpdate::ModeChanged { .. }
                     | AcpUpdate::ModelChanged { .. }

@@ -16,28 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { appendHmacToUrl } from '../api/client';
-import { transcribeStreamWsUrl, type StreamServerMsg, type StreamTuning } from '../api/ai';
-
-/**
- * Hot-tunable streaming parameters. Tweak to trade off latency / cost WITHOUT
- * recompiling the backend — sent as query params, override the server defaults.
- *
- *   minChunkMs           ↑ fewer Whisper calls (cheaper, fewer 429s), slower
- *                        live refresh. default 1000
- *   intraSentenceRefresh false = transcribe only per-sentence → the fewest
- *                        calls (one per sentence), no intra-sentence live
- *                        replace. default true
- *   silenceRms           ↑ treats more as silence (splits earlier). default 0.01
- *   silenceHoldMs        ↓ splits on shorter pauses (choppier). default 700
- *   maxBufferMs          safety cap for non-stop speech. default 30000
- */
-export const STREAMING_TUNING: StreamTuning = {
-  // Lowered from the backend default (1000) to cut Whisper calls ~1/3 and ease
-  // rate limits, while keeping live updates responsive. Raise further (2000–3000)
-  // or set intraSentenceRefresh:false if you still hit 429s.
-  minChunkMs: 1500,
-  // intraSentenceRefresh: false,  // fewest API calls (one per sentence)
-};
+import { transcribeStreamWsUrl, type StreamServerMsg } from '../api/ai';
 
 export type StreamStatus = 'idle' | 'recording' | 'finishing' | 'error';
 
@@ -63,12 +42,10 @@ interface Options {
   /** Max seconds before the stream auto-finishes. 0 = no limit. */
   maxDuration?: number;
   onMaxReached?: (result: StreamingResult | null) => void;
-  /** Algorithm tuning override; defaults to `STREAMING_TUNING`. */
-  tuning?: StreamTuning;
 }
 
 export function useStreamingTranscription(options: Options = {}): StreamingTranscriptionResult {
-  const { projectId, maxDuration = 0, onMaxReached, tuning = STREAMING_TUNING } = options;
+  const { projectId, maxDuration = 0, onMaxReached } = options;
 
   const [status, setStatus] = useState<StreamStatus>('idle');
   const [elapsed, setElapsed] = useState(0);
@@ -227,7 +204,7 @@ export function useStreamingTranscription(options: Options = {}): StreamingTrans
       nodeRef.current = node;
 
       // Open the WebSocket and wire PCM frames to it.
-      const url = await appendHmacToUrl(transcribeStreamWsUrl(projectId, tuning));
+      const url = await appendHmacToUrl(transcribeStreamWsUrl(projectId));
       const ws = new WebSocket(url);
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
@@ -300,7 +277,7 @@ export function useStreamingTranscription(options: Options = {}): StreamingTrans
 
     startFrequencyUpdates();
     startingRef.current = false;
-  }, [projectId, maxDuration, tuning, fullCleanup, startFrequencyUpdates, handleServerMsg, resolveDone]);
+  }, [projectId, maxDuration, fullCleanup, startFrequencyUpdates, handleServerMsg, resolveDone]);
 
   const stop = useCallback(async (): Promise<StreamingResult | null> => {
     const ws = wsRef.current;

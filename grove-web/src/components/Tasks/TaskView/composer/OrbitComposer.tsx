@@ -33,6 +33,10 @@ interface OrbitComposerProps {
   setup?: ReactNode;
   usage?: ReactNode;
   orb: ReactNode;
+  /** A call is on: this stands in for the input and its tools. */
+  call?: ReactNode;
+  /** One line above the input (a call that couldn't start). */
+  notice?: ReactNode;
 }
 
 /**
@@ -41,7 +45,7 @@ interface OrbitComposerProps {
  * live pieces it's given (status bar, setup chip, usage ring, orb) are
  * memoized on their own so a streamed chunk re-renders none of them.
  */
-export function OrbitComposer({ shellRef, className = "", running, phone = false, dragging = false, onDragOver, onDragLeave, onDrop, statusBar, tray, ask, sessionApproval, children, tools, hint, setup, usage, orb }: OrbitComposerProps) {
+export function OrbitComposer({ shellRef, className = "", running, phone = false, dragging = false, onDragOver, onDragLeave, onDrop, statusBar, tray, ask, sessionApproval, children, tools, hint, setup, usage, orb, call, notice }: OrbitComposerProps) {
   return (
     <div
       ref={shellRef}
@@ -56,8 +60,11 @@ export function OrbitComposer({ shellRef, className = "", running, phone = false
       {tray && <div className="oc-tray">{tray}</div>}
       {sessionApproval}
       {ask && <div className="oc-ask">{ask}</div>}
-      <div className="oc-body">{children}</div>
-      <div className="oc-bar">
+      {notice}
+      {/* The input stays mounted under a call so its draft survives. */}
+      {call}
+      <div className="oc-body" hidden={!!call}>{children}</div>
+      <div className="oc-bar" hidden={!!call}>
         <div className="oc-tools">
           {tools}
           {hint && <span className="oc-hint" aria-live="polite">{hint}</span>}

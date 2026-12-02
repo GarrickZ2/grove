@@ -1,17 +1,16 @@
-import { useEffect, useState } from "react";
-import { Headphones, Loader2, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Headphones, Loader2, Pause, Pencil, Play, Plus, Trash2, Volume2 } from "lucide-react";
 import { getSpeakingProviderSchema, listSpeakingVoices, previewSpeakingProfile } from "../../../../api";
 import { Combobox, type ComboboxOption } from "../../../../components/ui";
 import { VoiceIdentityIcon } from "../../../../components/AI/components/VoiceIdentityIcon";
 import { MetaPill, RichModelPicker, RichVoicePicker } from "../../../../components/AI/components/SpeakingPickers";
 import { useProviderProfiles, useSpeakingProfiles, type SpeakingProfilesState } from "../../../../components/AI/useAISettingsData";
-import { SPOKEN_LIMITS, useSpeakingProfileEditor, voiceMeta } from "../../../../components/AI/useSpeakingProfileEditor";
-import type { ProviderProfile, SpeakingProfileConfig, SpeakingProviderField, SpeakingVoice } from "../../../../components/AI/types";
-import { Block, Button, DrawnCheck, Group, Row, Toggle } from "../../../ui";
+import { SPOKEN_LIMITS, useSpeakingProfileEditor, voiceMeta, type SpeakingProfileEditor } from "../../../../components/AI/useSpeakingProfileEditor";
+import type { ProviderProfile, SpeakingProfile, SpeakingProfileConfig, SpeakingProviderField, SpeakingVoice } from "../../../../components/AI/types";
+import { Block, Button, Group, Lead, Row, Toggle } from "../../../ui";
 import { LoadingGroup, Notice } from "./VoiceControls";
+import { openProviders } from "./voiceFormat";
 import "./voice.css";
-
-const PREVIEW_HINT = "Open the voice picker to search and preview voices available to this provider account.";
 
 export function AgentVoicePage() {
   const { providers, loading: providersLoading } = useProviderProfiles();
@@ -26,10 +25,13 @@ export function AgentVoicePage() {
       </div>
     );
   }
-  return <SpeakingProfileSettings speaking={speaking} providers={providers} />;
+  return <SpeakingProfiles speaking={speaking} providers={providers} />;
 }
 
-function SpeakingProfileSettings({ speaking, providers }: { speaking: SpeakingProfilesState; providers: ProviderProfile[] }) {
+/** Which profile's editor is open: a saved one, a new one, or none. */
+type Editing = { id: string } | "new" | null;
+
+function SpeakingProfiles({ speaking, providers }: { speaking: SpeakingProfilesState; providers: ProviderProfile[] }) {
   const editor = useSpeakingProfileEditor({
     profiles: speaking.profiles,
     providers,
@@ -41,13 +43,84 @@ function SpeakingProfileSettings({ speaking, providers }: { speaking: SpeakingPr
     onGetProviderSchema: getSpeakingProviderSchema,
     onPreview: previewSpeakingProfile,
   });
+  const [editing, setEditing] = useState<Editing>(null);
+  const hasProvider = editor.speakingProviders.length > 0;
+
+  const open = (next: Editing) => {
+    if (next === "new") editor.startCreate();
+    else if (next) editor.selectProfile(next.id);
+    setEditing(next);
+  };
+  const editingId = editing && editing !== "new" ? editing.id : null;
+
+  return (
+    <Group
+      title="Speaking profiles"
+      anchorId="profiles"
+      actions={hasProvider && speaking.profiles.length > 0 ? (
+        <Button onClick={() => open("new")} disabled={editing !== null}><Plus />New profile</Button>
+      ) : undefined}
+    >
+      {!hasProvider ? (
+        <Row
+          leading={<Lead><Volume2 /></Lead>}
+          title="Connect a voice provider"
+          description="Agents speak through an ElevenLabs account."
+        >
+          <Button variant="primary" onClick={openProviders}>Add provider</Button>
+        </Row>
+      ) : speaking.profiles.length === 0 && editing !== "new" ? (
+        <Row leading={<Lead><Volume2 /></Lead>} title="No speaking profiles yet">
+          <Button variant="primary" onClick={() => open("new")}>Create profile</Button>
+        </Row>
+      ) : null}
+
+      {editing === "new" ? <ProfileForm editor={editor} onClose={() => setEditing(null)} /> : null}
+
+      {speaking.profiles.map((profile) => (
+        <ProfileRow
+          key={profile.id}
+          profile={profile}
+          editing={editingId === profile.id}
+          locked={editing !== null && editingId !== profile.id}
+          onEdit={() => open({ id: profile.id })}
+        >
+          {editingId === profile.id ? <ProfileForm editor={editor} onClose={() => setEditing(null)} /> : null}
+        </ProfileRow>
+      ))}
+    </Group>
+  );
+}
+
+function ProfileRow({ profile, editing, locked, onEdit, children }: {
+  profile: SpeakingProfile;
+  editing: boolean;
+  locked: boolean;
+  onEdit: () => void;
+  children: ReactNode;
+}) {
+  const voice = typeof profile.config.voiceName === "string" ? profile.config.voiceName : null;
+  const model = typeof profile.config.modelId === "string" ? profile.config.modelId : null;
+  return (
+    <>
+      <Row
+        leading={<VoiceIdentityIcon kind="profile" id={profile.id} size="sm" />}
+        title={profile.name}
+        description={[voice, model].filter(Boolean).join(" · ") || undefined}
+      >
+        {!editing ? (
+          <Button variant="ghost" iconOnly title="Edit profile" aria-label={`Edit ${profile.name}`} disabled={locked} onClick={onEdit}>
+            <Pencil />
+          </Button>
+        ) : null}
+      </Row>
+      {children}
+    </>
+  );
+}
+
+function ProfileForm({ editor, onClose }: { editor: SpeakingProfileEditor; onClose: () => void }) {
   const { draft, catalog, providerConnected, activeVoice, playingVoiceId } = editor;
-  const profileOptions: ComboboxOption[] = speaking.profiles.map((profile) => ({
-    id: profile.id,
-    value: profile.id,
-    label: profile.name,
-    icon: <VoiceIdentityIcon kind="profile" id={profile.id} size="xs" />,
-  }));
   const providerOptions: ComboboxOption[] = editor.speakingProviders.map((item) => ({
     id: item.id,
     value: item.id,
@@ -55,75 +128,56 @@ function SpeakingProfileSettings({ speaking, providers }: { speaking: SpeakingPr
     description: item.status === "verified" ? "Connected" : "Connection required",
   }));
   const messages = [editor.error, ...editor.providerIssueMessages].filter((message): message is string => Boolean(message));
+  const save = async () => {
+    if (await editor.saveProfile()) onClose();
+  };
+  const remove = async () => {
+    if (await editor.deleteProfile()) onClose();
+  };
 
   return (
-    <>
-      {messages.map((message) => <Notice key={message} standalone>{message}</Notice>)}
-
-      <Group title="Speaking profiles" anchorId="profiles">
-        <Row title="Profile" description={draft.id ? "Editing a saved profile." : "New profile, not saved yet."}>
-          <div className="ost-picker">
-            <Combobox
-              options={profileOptions}
-              value={editor.selectedId ?? ""}
-              onChange={editor.selectProfile}
-              placeholder={speaking.profiles.length === 0 ? "No saved profiles" : "Select profile"}
-              allowCustom={false}
-              disabled={speaking.profiles.length === 0}
-              size="compact"
+    <Block>
+      {messages.map((message) => <Notice key={message}>{message}</Notice>)}
+      {editor.provider && !providerConnected ? (
+        <Notice tone="warn">Test this provider's connection in AI providers to load its voices.</Notice>
+      ) : null}
+      <div className="ost-v-profile">
+        <VoicePreview
+          voice={activeVoice}
+          playing={Boolean(activeVoice && playingVoiceId === activeVoice.voiceId)}
+          previewing={editor.previewing}
+          onPreview={() => void editor.playAudio(activeVoice)}
+        />
+        <div className="ost-v-form">
+          <label>
+            Name
+            <input
+              className="oui-field"
+              aria-label="Speaking Profile name"
+              value={draft.name}
+              onChange={(event) => editor.setName(event.target.value)}
             />
-          </div>
-          {draft.id ? (
-            <Button variant="ghost" iconOnly className="ost-danger" aria-label="Delete profile" title="Delete profile" onClick={() => void editor.deleteProfile()}>
-              <Trash2 />
-            </Button>
+          </label>
+          {editor.speakingProviders.length > 1 ? (
+            <div className="ost-v-form-label">
+              Provider
+              <Combobox
+                options={providerOptions}
+                value={draft.providerId}
+                onChange={editor.selectProvider}
+                placeholder="Select provider"
+                allowCustom={false}
+                size="compact"
+              />
+            </div>
           ) : null}
-          <Button onClick={editor.startCreate}><Plus />New</Button>
-        </Row>
-        <Row title="Profile name">
-          <input
-            className="oui-field ost-v-input"
-            aria-label="Speaking Profile name"
-            value={draft.name}
-            onChange={(event) => editor.setName(event.target.value)}
-          />
-        </Row>
-        <Row title="Speaking provider" description="The provider account that supplies voices.">
-          <div className="ost-picker">
-            <Combobox
-              options={providerOptions}
-              value={draft.providerId}
-              onChange={editor.selectProvider}
-              placeholder="Select provider"
-              allowCustom={false}
-              size="compact"
-            />
-          </div>
-        </Row>
-        {editor.provider && !providerConnected ? (
-          <Notice tone="warn">This provider must pass its connection test before voices can be loaded.</Notice>
-        ) : null}
-        {!draft.providerId ? (
-          <Notice tone="warn">Create or select a speaking provider in AI providers before choosing a voice.</Notice>
-        ) : null}
-      </Group>
-
-      <Group title="Voice and model" anchorId="voice">
-        <Block>
-          <VoicePreview
-            voice={activeVoice}
-            playing={Boolean(activeVoice && playingVoiceId === activeVoice.voiceId)}
-            previewing={editor.previewing}
-            onPreview={() => void editor.playAudio(activeVoice)}
-          />
-        </Block>
-        <Row title={editor.voiceField?.label ?? "Voice"} dim={!providerConnected}>
-          <div className="ost-v-picker-wide">
+          <div className="ost-v-form-label">
+            {editor.voiceField?.label ?? "Voice"}
             <RichVoicePicker
               voices={catalog.voices}
               value={editor.selectedVoiceId}
               disabled={!providerConnected}
-              disabledLabel="Connect a provider first"
+              disabledLabel="Connect the provider first"
               loading={catalog.loading}
               search={catalog.search}
               onOpen={catalog.open}
@@ -138,68 +192,46 @@ function SpeakingProfileSettings({ speaking, providers }: { speaking: SpeakingPr
               onChange={editor.selectVoice}
             />
           </div>
-        </Row>
-        <Row title={editor.modelField?.label ?? "Model"} dim={!providerConnected || !editor.modelField}>
-          <div className="ost-v-picker-wide">
-            <RichModelPicker
-              options={editor.modelField?.options ?? []}
-              value={editor.currentModel}
-              disabled={!providerConnected || !editor.modelField}
-              onChange={editor.selectModel}
-            />
-          </div>
-        </Row>
-      </Group>
-
-      {editor.visibleTuningFields.length > 0 ? (
-        <Group title="Voice character" anchorId="character">
-          {editor.visibleTuningFields.map((field) => (
-            <FieldRow key={field.key} field={field} value={draft.config[field.key]} onChange={(value) => editor.patchConfig(field.key, value)} />
-          ))}
-        </Group>
-      ) : null}
-
-      <Group title="Spoken limits" hint="Longer replies are cut short; the full reply stays in chat." anchorId="limits">
-        <Row title="Characters" description="Most characters spoken per update.">
+          {editor.modelField ? (
+            <div className="ost-v-form-label">
+              {editor.modelField.label}
+              <RichModelPicker
+                options={editor.modelField.options ?? []}
+                value={editor.currentModel}
+                disabled={!providerConnected}
+                onChange={editor.selectModel}
+              />
+            </div>
+          ) : null}
+        </div>
+      </div>
+      <div className="ost-v-fields">
+        {editor.visibleTuningFields.map((field) => (
+          <FieldRow key={field.key} field={field} value={draft.config[field.key]} onChange={(value) => editor.patchConfig(field.key, value)} />
+        ))}
+        <Row title="Most characters per update">
           <LimitInput label="Characters" limit="maxCharacters" value={draft.maxCharacters} onChange={(value) => editor.setLimit("maxCharacters", value)} />
         </Row>
-        <Row title="Duration" description="Longest an update may speak.">
+        <Row title="Longest an update may speak">
           <LimitInput label="Duration in seconds" limit="maxDurationSeconds" unit="sec" value={draft.maxDurationSeconds} onChange={(value) => editor.setLimit("maxDurationSeconds", value)} />
         </Row>
         {editor.additionalFields.map((field) => (
           <FieldRow key={field.key} field={field} value={draft.config[field.key]} onChange={(value) => editor.patchConfig(field.key, value)} />
         ))}
-      </Group>
-
-      <SaveBar editor={editor} />
-    </>
-  );
-}
-
-/** Slides in only while there is something to save, then says "Saved" and leaves. */
-function SaveBar({ editor }: { editor: ReturnType<typeof useSpeakingProfileEditor> }) {
-  const [flash, setFlash] = useState(false);
-  useEffect(() => {
-    if (!flash) return;
-    const timer = window.setTimeout(() => setFlash(false), 1400);
-    return () => window.clearTimeout(timer);
-  }, [flash]);
-  const saved = flash && editor.showSaved;
-  const visible = !editor.saveDisabled || editor.saving || saved;
-  const save = async () => {
-    await editor.saveProfile();
-    setFlash(true);
-  };
-  return (
-    <div className={`ost-v-savebar${visible ? " is-on" : ""}`} aria-hidden={!visible}>
-      <div className="ost-v-savebar-in">
-        <span className="ost-v-savebar-text">{saved ? "Profile saved" : editor.draft.id ? "Unsaved changes" : "New profile"}</span>
-        <Button variant="primary" disabled={!visible || editor.saveDisabled} tabIndex={visible ? 0 : -1} onClick={() => void save()}>
-          {saved ? <DrawnCheck /> : null}
-          {editor.saving ? "Saving…" : saved ? "Saved" : "Save profile"}
+      </div>
+      <div className="ost-v-form-actions">
+        {draft.id ? (
+          <Button variant="ghost" className="ost-danger" onClick={() => void remove()}>
+            <Trash2 />Delete
+          </Button>
+        ) : null}
+        <span className="ost-v-spacer" />
+        <Button onClick={onClose} disabled={editor.saving}>Cancel</Button>
+        <Button variant="primary" onClick={() => void save()} disabled={editor.saveDisabled}>
+          {editor.saving ? "Saving…" : "Save profile"}
         </Button>
       </div>
-    </div>
+    </Block>
   );
 }
 
@@ -227,7 +259,7 @@ function VoicePreview({ voice, playing, previewing, onPreview }: { voice: Speaki
       </span>
       <span className="ost-v-voice-copy">
         <b>{voice?.name ?? "Choose a voice"}</b>
-        <p>{voice?.description ?? PREVIEW_HINT}</p>
+        {voice?.description ? <p>{voice.description}</p> : null}
         {meta.length > 0 ? <span className="ost-v-pills">{meta.map((item) => <MetaPill key={item}>{item}</MetaPill>)}</span> : null}
       </span>
     </div>

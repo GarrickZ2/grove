@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect, forwardRef, useImperativeHandle, useSyncExternalStore } from 'react';
+import { OPEN_CALLS_EVENT, type OpenCallsDetail } from '../TaskView/call/callStore';
 import { createPortal } from 'react-dom';
 import { commandRegistry, userKeymapStore } from '../../../keyboard';
 import { Layout, Model, TabNode, Actions, DockLocation, TabSetNode, BorderNode, Node as FlexNode } from 'flexlayout-react';
@@ -565,6 +566,19 @@ export const FlexLayoutContainer = forwardRef<
     window.addEventListener(OPEN_BROWSER_EVENT, handler);
     return () => window.removeEventListener(OPEN_BROWSER_EVENT, handler);
   }, [projectId, task.id, getAllTabs, addPanel]);
+
+  // The call bar, a call card or a chip asked for the Calls panel.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<OpenCallsDetail>).detail;
+      if (detail?.projectId !== projectId || detail.taskId !== task.id) return;
+      const existing = getAllTabs().find((tab) => tab.getId().startsWith('calls-'));
+      if (existing) model.doAction(Actions.selectTab(existing.getId()));
+      else addPanel('calls');
+    };
+    window.addEventListener(OPEN_CALLS_EVENT, handler);
+    return () => window.removeEventListener(OPEN_CALLS_EVENT, handler);
+  }, [projectId, task.id, model, getAllTabs, addPanel]);
 
   // Ensure a panel of the given type exists. If one already exists, select it.
   // Otherwise, create a new one.

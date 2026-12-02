@@ -1,50 +1,54 @@
-//! Streaming speech-to-text over WebSocket.
+//! Live speech-to-text over WebSocket.
 //!
-//! Reuses the existing batch Whisper endpoint (`call_transcription_api`) but
-//! drives it in a streaming fashion at the algorithm layer:
+//! The browser captures PCM via an AudioWorklet, resamples to 16 kHz mono and
+//! streams raw `f32` frames as binary WS messages. This handler relays them to
+//! the provider's own realtime transcription socket and passes the text back as
+//! it arrives:
 //!
-//! - The browser captures PCM via an AudioWorklet, resamples to 16 kHz mono,
-//!   and streams raw `f32` frames as binary WS messages.
-//! - The backend keeps a growing PCM buffer for the **current sentence**. Every
-//!   ~1 s of new audio it re-transcribes the whole current sentence and pushes
-//!   an `Update` whose `current` field *replaces* the previously shown text —
-//!   so earlier mis-recognized words get corrected live ("full refresh until
-//!   final").
-//! - A simple energy VAD splits speech into sentences. When trailing silence
-//!   exceeds a threshold the current sentence is **finalized** (frozen into the
-//!   `finalized` list) and the buffer is cleared, so re-transcription cost stays
-//!   bounded to the current sentence.
-//! - On `flush` (user released the shortcut) we run one last transcription,
-//!   assemble the full text, optionally revise it once, and send `Done`.
+//! - **ElevenLabs** — Scribe Realtime (`/v1/speech-to-text/realtime`).
+//! - **OpenAI** — Realtime transcription (`/v1/realtime?intent=transcription`).
 //!
-//! See `docs`/the plan for the rationale; this deliberately avoids token-level
-//! LocalAgreement commit because the product wants the whole current sentence
-//! to stay refreshable until it's spoken out.
+//! Other providers have no realtime API; the client records and transcribes
+//! once instead (`POST /ai/transcribe`). On `flush` (the user stopped talking)
+//! the last segment is committed, the full text is assembled, revised once if
+//! revision is on, and sent as `Done`.
 
-use crate::api::device_auth::RevocableWebSocketUpgrade as WebSocketUpgrade;
+use std::time::Duration;
+
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::Query;
 use axum::response::Response;
+use base64::Engine;
+use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::Message as UpMessage;
 
-use super::ai::{build_revision_prompt, call_revision_api, call_transcription_api};
-use crate::storage::ai;
+use super::ai::{build_revision_prompt, call_revision_api, language_to_iso};
+use crate::api::device_auth::RevocableWebSocketUpgrade as WebSocketUpgrade;
+use crate::storage::ai::{self, ProviderProfile};
 
-// ─── Tunable algorithm parameters ───────────────────────────────────────────
+/// The worklet resamples to this before sending.
+const CLIENT_RATE: u32 = 16_000;
+/// OpenAI's realtime transcription takes 24 kHz PCM16.
+const OPENAI_RATE: u32 = 24_000;
+/// Audio is forwarded upstream in ~100 ms pieces.
+const SEND_CHUNK_SAMPLES: usize = (CLIENT_RATE as usize) / 10;
+/// After `flush`, how long to wait for the provider's last segment.
+const FLUSH_GRACE: Duration = Duration::from_secs(5);
+/// OpenAI models that stream deltas only for turns the client commits.
+const OPENAI_CLIENT_COMMIT_MODELS: &[&str] = &["gpt-live-transcribe", "gpt-realtime-whisper"];
+const OPENAI_REALTIME_MODELS: &[&str] = &[
+    "gpt-live-transcribe",
+    "gpt-realtime-whisper",
+    "gpt-4o-transcribe",
+    "gpt-4o-mini-transcribe",
+    "whisper-1",
+];
+const OPENAI_DEFAULT_MODEL: &str = "gpt-4o-mini-transcribe";
 
-/// Target sample rate (the worklet resamples to this before sending).
-const SAMPLE_RATE: u32 = 16_000;
-/// Re-transcribe once this many new samples have arrived (~1 s).
-const MIN_CHUNK_SAMPLES: usize = SAMPLE_RATE as usize;
-/// RMS below this is considered silence (~-40 dB).
-const SILENCE_RMS: f32 = 0.01;
-/// Trailing silence this long finalizes the current sentence (~700 ms).
-const SILENCE_HOLD_SAMPLES: usize = (SAMPLE_RATE as usize) * 7 / 10;
-/// Hard cap — finalize even without silence so the buffer can't grow forever (~30 s).
-const MAX_BUFFER_SAMPLES: usize = (SAMPLE_RATE as usize) * 30;
-
-// ─── Wire messages ──────────────────────────────────────────────────────────
+// ─── Wire messages (browser ⇄ Grove) ────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -56,9 +60,9 @@ enum ClientMsg {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ServerMsg {
-    /// Sent once the session is ready to receive audio.
+    /// Sent once the provider is connected.
     Ready,
-    /// Live transcript: stable finalized sentences + the (replaceable) current one.
+    /// Live transcript: settled segments + the one still being spoken.
     Update {
         finalized: Vec<String>,
         current: String,
@@ -78,45 +82,49 @@ enum ServerMsg {
 pub struct StreamQuery {
     #[serde(default)]
     pub project_id: Option<String>,
-    // ── Optional algorithm tuning (hot-tunable from the client; falls back to
-    //    the constants above so you can iterate without recompiling). ──
-    /// Re-transcribe once this many ms of new audio arrives (default 1000).
-    #[serde(default)]
-    pub min_chunk_ms: Option<u32>,
-    /// RMS silence threshold (default 0.01).
-    #[serde(default)]
-    pub silence_rms: Option<f32>,
-    /// Trailing silence (ms) that finalizes a sentence (default 700).
-    #[serde(default)]
-    pub silence_hold_ms: Option<u32>,
-    /// Hard buffer cap (ms) that forces finalization (default 30000).
-    #[serde(default)]
-    pub max_buffer_ms: Option<u32>,
-    /// Refresh the current sentence on every chunk (default true). Set false to
-    /// transcribe only on sentence boundaries / flush — far fewer API calls.
-    #[serde(default)]
-    pub intra_refresh: Option<bool>,
 }
 
-fn ms_to_samples(ms: u32) -> usize {
-    (ms as usize) * (SAMPLE_RATE as usize) / 1000
+// ─── Which providers can do it ──────────────────────────────────────────────
+
+enum Live {
+    ElevenLabs,
+    OpenAi { model: String, client_commit: bool },
 }
 
-// ─── A transcription round's result, delivered back to the select loop ───────
-
-struct TranscribeResult {
-    text: String,
-    /// How many samples were in the snapshot that produced `text`.
-    snapshot_len: usize,
-    /// Freeze the current sentence after applying this result.
-    will_finalize: bool,
-    /// Assemble + revise + send `Done` after applying this result.
-    will_flush: bool,
-    /// Carries an error string instead of text (transcription API failed).
-    error: Option<String>,
+fn is_elevenlabs(provider: &ProviderProfile) -> bool {
+    provider.provider_type.eq_ignore_ascii_case("elevenlabs")
 }
 
-// ─── WebSocket upgrade handler ──────────────────────────────────────────────
+fn is_openai(provider: &ProviderProfile) -> bool {
+    provider.provider_type.eq_ignore_ascii_case("openai")
+        && provider.base_url.contains("api.openai.com")
+}
+
+fn live_kind(provider: &ProviderProfile) -> Option<Live> {
+    if is_elevenlabs(provider) {
+        return Some(Live::ElevenLabs);
+    }
+    if is_openai(provider) {
+        let model = if OPENAI_REALTIME_MODELS.contains(&provider.model.as_str()) {
+            provider.model.clone()
+        } else {
+            OPENAI_DEFAULT_MODEL.to_string()
+        };
+        let client_commit = OPENAI_CLIENT_COMMIT_MODELS.contains(&model.as_str());
+        return Some(Live::OpenAi {
+            model,
+            client_commit,
+        });
+    }
+    None
+}
+
+/// Whether text can appear while the user is still talking.
+pub fn supports_live_transcription(provider: &ProviderProfile) -> bool {
+    live_kind(provider).is_some()
+}
+
+// ─── Upgrade handler ────────────────────────────────────────────────────────
 
 /// GET /api/v1/ai/transcribe-stream
 pub async fn transcribe_stream_ws_handler(
@@ -126,292 +134,264 @@ pub async fn transcribe_stream_ws_handler(
     ws.on_upgrade(move |socket| handle_stream(socket, params))
 }
 
-/// Snapshot of provider config taken at connect time (so blocking calls don't
-/// need to touch storage).
-struct Provider {
-    base_url: String,
-    api_key: String,
-    model: String,
-    language: Option<String>,
+fn encode(msg: &ServerMsg) -> Message {
+    Message::Text(serde_json::to_string(msg).unwrap_or_default().into())
 }
 
-struct Session {
-    provider: Provider,
-    global: ai::AudioSettingsGlobal,
-    project: Option<ai::AudioSettingsProject>,
-
-    // Algorithm tuning (resolved from query params or the default constants).
-    min_chunk_samples: usize,
-    silence_rms: f32,
-    silence_hold_samples: usize,
-    max_buffer_samples: usize,
-    /// Whether to re-transcribe the current sentence between boundaries.
-    intra_refresh: bool,
-    /// Ticks remaining in an error backoff (e.g. after a 429). 0 = none.
-    cooldown_ticks: u32,
-
-    /// PCM for the sentence currently being spoken (16 kHz mono f32).
-    buffer: Vec<f32>,
-    /// Sentences already frozen (stable, never rewritten).
-    finalized: Vec<String>,
-    /// Latest transcription of the current sentence (replaceable).
-    current: String,
-
-    samples_at_last_transcribe: usize,
-    trailing_silence: usize,
-    /// Whether the current sentence has contained any non-silent audio.
-    has_voice: bool,
-
-    in_flight: bool,
-    pending_finalize: bool,
-    pending_flush: bool,
-    done: bool,
-
-    msg_tx: mpsc::UnboundedSender<String>,
-    result_tx: mpsc::UnboundedSender<TranscribeResult>,
+async fn fail(socket: &mut WebSocket, message: impl Into<String>) {
+    let _ = socket
+        .send(encode(&ServerMsg::Error {
+            message: message.into(),
+        }))
+        .await;
+    let _ = socket.send(Message::Close(None)).await;
 }
 
-impl Session {
-    /// Append a freshly received PCM frame and update VAD state.
-    fn ingest(&mut self, pcm: &[f32]) {
-        if pcm.is_empty() {
-            return;
-        }
-        let rms = samples_rms(pcm);
-        if rms < self.silence_rms {
-            self.trailing_silence += pcm.len();
-        } else {
-            self.trailing_silence = 0;
-            self.has_voice = true;
-        }
-        self.buffer.extend_from_slice(pcm);
+/// Turn an `https://host/...` base URL into `wss://host`.
+fn ws_origin(base_url: &str, fallback: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(fallback);
+    let host = rest
+        .split('/')
+        .next()
+        .filter(|h| !h.is_empty())
+        .unwrap_or(fallback);
+    format!("wss://{host}")
+}
 
-        // Finalize on a long silent tail, or hard-cap the buffer.
-        if self.has_voice
-            && (self.trailing_silence >= self.silence_hold_samples
-                || self.buffer.len() >= self.max_buffer_samples)
-        {
-            self.pending_finalize = true;
-        }
-    }
+type Upstream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-    fn send(&self, msg: ServerMsg) {
-        if let Ok(json) = serde_json::to_string(&msg) {
-            let _ = self.msg_tx.send(json);
-        }
-    }
-
-    fn send_update(&self) {
-        self.send(ServerMsg::Update {
-            finalized: self.finalized.clone(),
-            current: self.current.clone(),
-        });
-    }
-
-    /// Decide and kick off the next action. Idempotent — safe to call after any
-    /// state change; the 250 ms tick also calls it so multi-step flows settle.
-    async fn pump(&mut self) {
-        if self.in_flight || self.done {
-            return;
-        }
-        if self.cooldown_ticks > 0 {
-            // Backing off after a transcription error (e.g. 429). Don't hammer
-            // the API; if the user is flushing, finish with what we have.
-            if self.pending_flush {
-                self.finish_done().await;
-            }
-            return;
-        }
-        let new_since = self
-            .buffer
-            .len()
-            .saturating_sub(self.samples_at_last_transcribe);
-
-        // Intra-sentence refresh is optional (off → far fewer API calls);
-        // finalize and flush always transcribe so sentences still get captured.
-        let want_regular = new_since >= self.min_chunk_samples && self.intra_refresh;
-        if self.has_voice
-            && (want_regular || self.pending_finalize || (self.pending_flush && new_since > 0))
-        {
-            self.start_transcribe();
-            return;
-        }
-
-        // Finalize a silence-only stretch (no voice) — just reset, no API call.
-        if self.pending_finalize {
-            self.reset_sentence();
-            self.pending_finalize = false;
-            self.send_update();
-        }
-
-        // Flush with nothing left to transcribe — assemble and finish.
-        if self.pending_flush {
-            self.finish_done().await;
-        }
-    }
-
-    /// Spawn a blocking transcription of the current buffer snapshot.
-    fn start_transcribe(&mut self) {
-        let snapshot: Vec<f32> = self.buffer.clone();
-        let snapshot_len = snapshot.len();
-        let will_finalize = self.pending_finalize;
-        let will_flush = self.pending_flush;
-
-        self.in_flight = true;
-        // NB: don't mark `samples_at_last_transcribe` here. We only advance it
-        // when the round *succeeds* (in apply_result); on error the old value is
-        // kept so the failed audio is retried after the cooldown instead of
-        // being skipped.
-
-        let base_url = self.provider.base_url.clone();
-        let api_key = self.provider.api_key.clone();
-        let model = self.provider.model.clone();
-        let language = self.provider.language.clone();
-        let tx = self.result_tx.clone();
-
-        tokio::task::spawn_blocking(move || {
-            let wav = pcm_to_wav(&snapshot, SAMPLE_RATE);
-            let outcome = call_transcription_api(
-                &base_url,
-                &api_key,
-                &model,
-                &wav,
-                "chunk.wav",
-                language.as_deref(),
+async fn connect(
+    provider: &ProviderProfile,
+    live: &Live,
+    language: Option<&str>,
+) -> Result<Upstream, String> {
+    let (url, header, value) = match live {
+        Live::ElevenLabs => {
+            let mut url = format!(
+                "{}/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_16000&commit_strategy=vad",
+                ws_origin(&provider.base_url, "api.elevenlabs.io")
             );
-            let result = match outcome {
-                Ok(text) => TranscribeResult {
-                    text,
-                    snapshot_len,
-                    will_finalize,
-                    will_flush,
-                    error: None,
-                },
-                Err(e) => TranscribeResult {
-                    text: String::new(),
-                    snapshot_len,
-                    will_finalize,
-                    will_flush,
-                    error: Some(e),
-                },
-            };
-            let _ = tx.send(result);
+            if let Some(lang) = language {
+                url.push_str(&format!("&language_code={}", language_to_iso(lang)));
+            }
+            (url, "xi-api-key", provider.api_key.clone())
+        }
+        Live::OpenAi { .. } => (
+            format!(
+                "{}/v1/realtime?intent=transcription",
+                ws_origin(&provider.base_url, "api.openai.com")
+            ),
+            "Authorization",
+            format!("Bearer {}", provider.api_key),
+        ),
+    };
+    let mut request = url
+        .into_client_request()
+        .map_err(|e| format!("Bad provider address: {e}"))?;
+    request.headers_mut().insert(
+        header,
+        value
+            .parse()
+            .map_err(|_| "The provider's API key can't be sent".to_string())?,
+    );
+    let (mut socket, _) = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio_tungstenite::connect_async(request),
+    )
+    .await
+    .map_err(|_| "The speech provider didn't answer".to_string())?
+    .map_err(|e| format!("Couldn't reach the speech provider: {e}"))?;
+
+    if let Live::OpenAi {
+        model,
+        client_commit,
+    } = live
+    {
+        let mut transcription = json!({ "model": model });
+        if let Some(lang) = language {
+            transcription["language"] = json!(language_to_iso(lang));
+        }
+        let turn_detection = if *client_commit {
+            Value::Null
+        } else {
+            json!({ "type": "server_vad", "silence_duration_ms": 600 })
+        };
+        let update = json!({
+            "type": "session.update",
+            "session": {
+                "type": "transcription",
+                "audio": { "input": {
+                    "format": { "type": "audio/pcm", "rate": OPENAI_RATE },
+                    "noise_reduction": { "type": "near_field" },
+                    "transcription": transcription,
+                    "turn_detection": turn_detection,
+                }},
+            },
         });
+        socket
+            .send(UpMessage::Text(update.to_string().into()))
+            .await
+            .map_err(|e| format!("Couldn't start transcription: {e}"))?;
+    }
+    Ok(socket)
+}
+
+// ─── Transcript state ───────────────────────────────────────────────────────
+
+/// Segments in spoken order. A segment is settled once the provider commits it.
+#[derive(Default)]
+struct Transcript {
+    finalized: Vec<String>,
+    /// Unsettled segments: (provider item id, text so far, settled).
+    pending: Vec<(String, String, bool)>,
+}
+
+impl Transcript {
+    fn entry(&mut self, id: &str) -> &mut (String, String, bool) {
+        if let Some(index) = self.pending.iter().position(|(item, _, _)| item == id) {
+            return &mut self.pending[index];
+        }
+        self.pending.push((id.to_string(), String::new(), false));
+        self.pending.last_mut().expect("just pushed")
     }
 
-    /// Apply a finished transcription round.
-    async fn apply_result(&mut self, result: TranscribeResult) {
-        self.in_flight = false;
+    fn set(&mut self, id: &str, text: &str, settled: bool) {
+        let entry = self.entry(id);
+        entry.1 = text.trim().to_string();
+        entry.2 = settled;
+        self.settle();
+    }
 
-        if let Some(err) = result.error {
-            eprintln!("[transcribe-stream] transcription error: {}", err);
-            // Back off so we don't hammer the API (especially 429 rate limits) —
-            // ~4s at 250ms/tick. The next pump after cooldown retries.
-            self.cooldown_ticks = 16;
-            // Don't kill the session on a transient error; keep listening.
-            // But if the user was flushing, finish with what we have.
-            if result.will_flush {
-                self.finish_done().await;
+    fn append(&mut self, id: &str, delta: &str) {
+        self.entry(id).1.push_str(delta);
+    }
+
+    /// Move settled segments at the front into `finalized`.
+    fn settle(&mut self) {
+        while self.pending.first().is_some_and(|(_, _, settled)| *settled) {
+            let (_, text, _) = self.pending.remove(0);
+            if !text.trim().is_empty() {
+                self.finalized.push(text.trim().to_string());
             }
-            return;
         }
-
-        self.current = result.text.trim().to_string();
-        // Round succeeded — advance the watermark so the next `new_since` only
-        // counts audio that arrived after this snapshot.
-        self.samples_at_last_transcribe = result.snapshot_len;
-        self.send_update();
-
-        if result.will_finalize {
-            if !self.current.is_empty() {
-                self.finalized.push(self.current.clone());
-            }
-            // Drop the finalized audio but keep anything that arrived mid-round
-            // (the start of the next sentence).
-            let drain = result.snapshot_len.min(self.buffer.len());
-            self.buffer.drain(0..drain);
-            self.samples_at_last_transcribe = 0;
-            self.current.clear();
-            self.trailing_silence = 0;
-            // Only the buffer tail (~100 ms) — a long silent carry-over would
-            // otherwise average a brief voice onset below threshold.
-            let tail_start = self.buffer.len().saturating_sub(1600);
-            self.has_voice = samples_rms(&self.buffer[tail_start..]) >= self.silence_rms;
-            self.pending_finalize = false;
-            self.send_update();
-        }
-
-        if result.will_flush {
-            self.finish_done().await;
-            return;
-        }
-
-        // Re-evaluate in case a flush/finalize landed while in flight.
-        Box::pin(self.pump()).await;
     }
 
-    /// Assemble the full transcript, optionally revise once, send `Done`, stop.
-    async fn finish_done(&mut self) {
-        let mut parts = self.finalized.clone();
-        if !self.current.trim().is_empty() {
-            parts.push(self.current.clone());
-        }
-        let full = parts.join(" ").trim().to_string();
-
-        let revised = self.maybe_revise(&full).await;
-        self.send(ServerMsg::Done { full, revised });
-        self.done = true;
+    fn all_settled(&self) -> bool {
+        self.pending.iter().all(|(_, _, settled)| *settled)
     }
 
-    /// Run the revision pass once over the full text, if enabled & configured.
-    async fn maybe_revise(&self, full: &str) -> Option<String> {
-        if !self.global.revise_enabled || full.is_empty() {
-            return None;
-        }
-        let providers = ai::load_providers();
-        let provider = providers
-            .providers
+    fn current(&self) -> String {
+        self.pending
             .iter()
-            .find(|p| p.id == self.global.revise_provider)
-            .or_else(|| {
-                providers
-                    .providers
-                    .iter()
-                    .find(|p| p.name == self.global.revise_provider)
-            })?;
-
-        let system_prompt = build_revision_prompt(&self.global, self.project.as_ref(), full);
-        let base_url = provider.base_url.clone();
-        let api_key = provider.api_key.clone();
-        let model = provider.model.clone();
-        let transcript = full.to_string();
-
-        tokio::task::spawn_blocking(move || {
-            call_revision_api(&base_url, &api_key, &model, &system_prompt, &transcript)
-        })
-        .await
-        .ok()
-        .and_then(|r| r.ok())
+            .map(|(_, text, _)| text.trim())
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
-    fn reset_sentence(&mut self) {
-        self.buffer.clear();
-        self.current.clear();
-        self.samples_at_last_transcribe = 0;
-        self.trailing_silence = 0;
-        self.has_voice = false;
+    fn update(&self) -> ServerMsg {
+        ServerMsg::Update {
+            finalized: self.finalized.clone(),
+            current: self.current(),
+        }
+    }
+
+    fn full(&self) -> String {
+        let mut parts = self.finalized.clone();
+        let current = self.current();
+        if !current.is_empty() {
+            parts.push(current);
+        }
+        parts.join(" ").trim().to_string()
     }
 }
 
-async fn handle_stream(socket: WebSocket, params: StreamQuery) {
-    use futures::{SinkExt, StreamExt};
-    let (mut ws_tx, mut ws_rx) = socket.split();
+/// What a provider message means for the session.
+enum Event {
+    Changed,
+    /// The provider answered the final commit (with text or with nothing to commit).
+    FlushSettled,
+    Failed(String),
+    Ignore,
+}
 
-    // Resolve provider config up front so the blocking calls are self-contained.
+fn read_elevenlabs(value: &Value, transcript: &mut Transcript, segment: &mut u64) -> Event {
+    let kind = value["message_type"].as_str().unwrap_or_default();
+    let text = value["text"].as_str().unwrap_or_default();
+    let id = segment.to_string();
+    match kind {
+        "partial_transcript" => {
+            transcript.set(&id, text, false);
+            Event::Changed
+        }
+        "committed_transcript" => {
+            transcript.set(&id, text, true);
+            *segment += 1;
+            Event::FlushSettled
+        }
+        // Nothing left to commit when the user stopped — not a failure.
+        "commit_throttled" | "insufficient_audio_activity" => Event::FlushSettled,
+        "session_started" | "warning" | "committed_transcript_with_timestamps" => Event::Ignore,
+        other if value.get("error").is_some() || other.contains("error") => Event::Failed(
+            value["error"]
+                .as_str()
+                .unwrap_or("The speech provider stopped")
+                .to_string(),
+        ),
+        _ => Event::Ignore,
+    }
+}
+
+fn read_openai(value: &Value, transcript: &mut Transcript) -> Event {
+    let kind = value["type"].as_str().unwrap_or_default();
+    let item = value["item_id"].as_str().unwrap_or_default();
+    match kind {
+        "input_audio_buffer.committed" => {
+            transcript.entry(item);
+            Event::FlushSettled
+        }
+        "conversation.item.input_audio_transcription.delta" => {
+            transcript.append(item, value["delta"].as_str().unwrap_or_default());
+            Event::Changed
+        }
+        "conversation.item.input_audio_transcription.completed" => {
+            transcript.set(item, value["transcript"].as_str().unwrap_or_default(), true);
+            Event::Changed
+        }
+        "conversation.item.input_audio_transcription.failed" => {
+            transcript.set(item, "", true);
+            Event::Changed
+        }
+        "error" => {
+            let code = value["error"]["code"].as_str().unwrap_or_default();
+            // Committing an empty buffer at the end just means nothing was left.
+            if code.contains("buffer") {
+                Event::FlushSettled
+            } else {
+                Event::Failed(
+                    value["error"]["message"]
+                        .as_str()
+                        .unwrap_or("The speech provider stopped")
+                        .to_string(),
+                )
+            }
+        }
+        _ => Event::Ignore,
+    }
+}
+
+// ─── Session ────────────────────────────────────────────────────────────────
+
+async fn handle_stream(mut socket: WebSocket, params: StreamQuery) {
     let global = ai::load_audio_global();
     let project = params.project_id.as_deref().map(ai::load_audio_project);
     let providers = ai::load_providers();
-    let provider = providers
+    let Some(provider) = providers
         .providers
         .iter()
         .find(|p| p.id == global.transcribe_provider)
@@ -420,124 +400,187 @@ async fn handle_stream(socket: WebSocket, params: StreamQuery) {
                 .providers
                 .iter()
                 .find(|p| p.name == global.transcribe_provider)
-        });
-
-    let provider = match provider {
-        Some(p) => Provider {
-            base_url: p.base_url.clone(),
-            api_key: p.api_key.clone(),
-            model: p.model.clone(),
-            language: global.preferred_languages.first().cloned(),
-        },
-        None => {
-            let err = ServerMsg::Error {
-                message: "Transcription provider not configured".to_string(),
-            };
-            if let Ok(json) = serde_json::to_string(&err) {
-                let _ = ws_tx.send(Message::Text(json.into())).await;
-            }
+        })
+        .cloned()
+    else {
+        fail(&mut socket, "Transcription provider not configured").await;
+        return;
+    };
+    let Some(live) = live_kind(&provider) else {
+        fail(&mut socket, "This provider can't transcribe while you talk").await;
+        return;
+    };
+    let language = global.preferred_languages.first().cloned();
+    let upstream = match connect(&provider, &live, language.as_deref()).await {
+        Ok(upstream) => upstream,
+        Err(message) => {
+            fail(&mut socket, message).await;
             return;
         }
     };
+    let (mut up_tx, mut up_rx) = upstream.split();
 
-    let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<String>();
-    let (result_tx, mut result_rx) = mpsc::unbounded_channel::<TranscribeResult>();
+    if socket.send(encode(&ServerMsg::Ready)).await.is_err() {
+        return;
+    }
 
-    let mut session = Session {
-        provider,
-        global,
-        project,
-        min_chunk_samples: params
-            .min_chunk_ms
-            .map(ms_to_samples)
-            .unwrap_or(MIN_CHUNK_SAMPLES),
-        silence_rms: params.silence_rms.unwrap_or(SILENCE_RMS),
-        silence_hold_samples: params
-            .silence_hold_ms
-            .map(ms_to_samples)
-            .unwrap_or(SILENCE_HOLD_SAMPLES),
-        max_buffer_samples: params
-            .max_buffer_ms
-            .map(ms_to_samples)
-            .unwrap_or(MAX_BUFFER_SAMPLES),
-        intra_refresh: params.intra_refresh.unwrap_or(true),
-        cooldown_ticks: 0,
-        buffer: Vec::new(),
-        finalized: Vec::new(),
-        current: String::new(),
-        samples_at_last_transcribe: 0,
-        trailing_silence: 0,
-        has_voice: false,
-        in_flight: false,
-        pending_finalize: false,
-        pending_flush: false,
-        done: false,
-        msg_tx,
-        result_tx,
-    };
-
-    session.send(ServerMsg::Ready);
-
-    let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut transcript = Transcript::default();
+    let mut segment = 0u64;
+    let mut outgoing: Vec<f32> = Vec::new();
+    let mut flushing = false;
+    let mut flush_settled = false;
+    let deadline = tokio::time::sleep(Duration::from_secs(60 * 60));
+    tokio::pin!(deadline);
 
     loop {
         tokio::select! {
-            // Outgoing messages (from pump / result handling).
-            Some(json) = msg_rx.recv() => {
-                if ws_tx.send(Message::Text(json.into())).await.is_err() {
-                    break;
-                }
-            }
-
-            // Incoming audio / control.
-            maybe_msg = ws_rx.next() => {
-                match maybe_msg {
-                    Some(Ok(Message::Binary(bytes))) => {
-                        let pcm = bytes_to_pcm(&bytes);
-                        session.ingest(&pcm);
-                        session.pump().await;
-                    }
-                    Some(Ok(Message::Text(text))) => {
-                        if let Ok(ClientMsg::Flush) = serde_json::from_str::<ClientMsg>(&text) {
-                            session.pending_flush = true;
-                            session.pump().await;
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Binary(bytes))) if !flushing => {
+                    outgoing.extend(bytes_to_pcm(&bytes));
+                    if outgoing.len() >= SEND_CHUNK_SAMPLES {
+                        let chunk = std::mem::take(&mut outgoing);
+                        if up_tx.send(audio_message(&live, &chunk, false)).await.is_err() {
+                            break;
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
-                    _ => {}
                 }
-            }
-
-            // A transcription round finished.
-            Some(result) = result_rx.recv() => {
-                session.apply_result(result).await;
-            }
-
-            // Periodic nudge so chunk/finalize/flush flows settle.
-            _ = tick.tick() => {
-                if session.cooldown_ticks > 0 {
-                    session.cooldown_ticks -= 1;
+                Some(Ok(Message::Text(text))) => {
+                    if let Ok(ClientMsg::Flush) = serde_json::from_str::<ClientMsg>(&text) {
+                        if flushing {
+                            continue;
+                        }
+                        flushing = true;
+                        let chunk = std::mem::take(&mut outgoing);
+                        let mut ok = true;
+                        match &live {
+                            Live::ElevenLabs => {
+                                ok = up_tx.send(audio_message(&live, &chunk, true)).await.is_ok();
+                            }
+                            Live::OpenAi { .. } => {
+                                if !chunk.is_empty() {
+                                    ok = up_tx.send(audio_message(&live, &chunk, false)).await.is_ok();
+                                }
+                                let commit = json!({ "type": "input_audio_buffer.commit" });
+                                ok = ok && up_tx.send(UpMessage::Text(commit.to_string().into())).await.is_ok();
+                            }
+                        }
+                        if !ok {
+                            flush_settled = true;
+                        }
+                        deadline.as_mut().reset(tokio::time::Instant::now() + FLUSH_GRACE);
+                    }
                 }
-                session.pump().await;
-            }
-        }
-
-        if session.done {
-            // Drain any final queued messages (Done) before closing.
-            while let Ok(json) = msg_rx.try_recv() {
-                let _ = ws_tx.send(Message::Text(json.into())).await;
-            }
-            // Send an explicit Close frame so the client sees a clean (1000)
-            // closure instead of an abnormal 1006 — otherwise the browser fires
-            // `onerror` right after `done` and the UI flashes "Connection error".
-            let _ = ws_tx.send(Message::Close(None)).await;
-            break;
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                _ => {}
+            },
+            message = up_rx.next() => {
+                let value: Value = match message {
+                    Some(Ok(UpMessage::Text(text))) => serde_json::from_str(&text).unwrap_or(Value::Null),
+                    Some(Ok(_)) => continue,
+                    Some(Err(_)) | None => {
+                        if flushing {
+                            break;
+                        }
+                        fail(&mut socket, "The speech provider closed the connection").await;
+                        return;
+                    }
+                };
+                let event = match live {
+                    Live::ElevenLabs => read_elevenlabs(&value, &mut transcript, &mut segment),
+                    Live::OpenAi { .. } => read_openai(&value, &mut transcript),
+                };
+                match event {
+                    Event::Changed => {
+                        if socket.send(encode(&transcript.update())).await.is_err() {
+                            return;
+                        }
+                    }
+                    Event::FlushSettled => {
+                        if flushing {
+                            flush_settled = true;
+                        }
+                        if socket.send(encode(&transcript.update())).await.is_err() {
+                            return;
+                        }
+                    }
+                    Event::Failed(message) => {
+                        if flushing {
+                            break;
+                        }
+                        fail(&mut socket, message).await;
+                        return;
+                    }
+                    Event::Ignore => {}
+                }
+                if flushing && flush_settled && transcript.all_settled() {
+                    break;
+                }
+            },
+            _ = &mut deadline => break,
         }
     }
+
+    let _ = up_tx.send(UpMessage::Close(None)).await;
+    let full = transcript.full();
+    let revised = revise(&global, project.as_ref(), &full).await;
+    let _ = socket
+        .send(encode(&ServerMsg::Done { full, revised }))
+        .await;
+    // An explicit Close keeps the browser from reporting an abnormal 1006.
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+/// Run the revision pass once over the full text, if enabled & configured.
+async fn revise(
+    global: &ai::AudioSettingsGlobal,
+    project: Option<&ai::AudioSettingsProject>,
+    full: &str,
+) -> Option<String> {
+    if !global.revise_enabled || full.is_empty() {
+        return None;
+    }
+    let providers = ai::load_providers();
+    let provider = providers
+        .providers
+        .iter()
+        .find(|p| p.id == global.revise_provider)
+        .or_else(|| {
+            providers
+                .providers
+                .iter()
+                .find(|p| p.name == global.revise_provider)
+        })?;
+    let system_prompt = build_revision_prompt(global, project, full);
+    let base_url = provider.base_url.clone();
+    let api_key = provider.api_key.clone();
+    let model = provider.model.clone();
+    let transcript = full.to_string();
+    tokio::task::spawn_blocking(move || {
+        call_revision_api(&base_url, &api_key, &model, &system_prompt, &transcript)
+    })
+    .await
+    .ok()
+    .and_then(|r| r.ok())
 }
 
 // ─── Audio helpers ──────────────────────────────────────────────────────────
+
+fn audio_message(live: &Live, pcm: &[f32], commit: bool) -> UpMessage {
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let text = match live {
+        Live::ElevenLabs => json!({
+            "message_type": "input_audio_chunk",
+            "audio_base_64": b64.encode(pcm16_bytes(pcm)),
+            "commit": commit,
+            "sample_rate": CLIENT_RATE,
+        }),
+        Live::OpenAi { .. } => json!({
+            "type": "input_audio_buffer.append",
+            "audio": b64.encode(pcm16_bytes(&resample(pcm, CLIENT_RATE, OPENAI_RATE))),
+        }),
+    };
+    UpMessage::Text(text.to_string().into())
+}
 
 /// Decode a binary WS frame of little-endian `f32` samples into PCM.
 fn bytes_to_pcm(bytes: &[u8]) -> Vec<f32> {
@@ -545,87 +588,151 @@ fn bytes_to_pcm(bytes: &[u8]) -> Vec<f32> {
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|c| f32::from_le_bytes(*c))
+        .map(|chunk| f32::from_le_bytes(*chunk))
         .collect()
 }
 
-/// RMS amplitude of a PCM slice (0.0 for empty).
-fn samples_rms(pcm: &[f32]) -> f32 {
-    if pcm.is_empty() {
-        return 0.0;
-    }
-    let sum_sq: f32 = pcm.iter().map(|x| x * x).sum();
-    (sum_sq / pcm.len() as f32).sqrt()
+/// `f32` samples → 16-bit little-endian PCM.
+fn pcm16_bytes(pcm: &[f32]) -> Vec<u8> {
+    pcm.iter()
+        .flat_map(|sample| {
+            let value = (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+            value.to_le_bytes()
+        })
+        .collect()
 }
 
-/// Encode 16 kHz mono f32 PCM into an in-memory 16-bit WAV file.
-fn pcm_to_wav(pcm: &[f32], sample_rate: u32) -> Vec<u8> {
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    {
-        let mut writer = match hound::WavWriter::new(&mut cursor, spec) {
-            Ok(w) => w,
-            Err(_) => return Vec::new(),
-        };
-        for &s in pcm {
-            let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
-            let _ = writer.write_sample(v);
-        }
-        let _ = writer.finalize();
+/// Linear-interpolation resampler (speech only, so this is plenty).
+fn resample(pcm: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if pcm.is_empty() || from == to {
+        return pcm.to_vec();
     }
-    cursor.into_inner()
+    let out_len = (pcm.len() as u64 * to as u64 / from as u64) as usize;
+    let step = from as f64 / to as f64;
+    (0..out_len)
+        .map(|i| {
+            let position = i as f64 * step;
+            let index = position as usize;
+            let frac = (position - index as f64) as f32;
+            let a = pcm[index.min(pcm.len() - 1)];
+            let b = pcm[(index + 1).min(pcm.len() - 1)];
+            a + (b - a) * frac
+        })
+        .collect()
 }
-
-// ─── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn rms_of_silence_is_zero() {
-        assert_eq!(samples_rms(&[]), 0.0);
-        assert_eq!(samples_rms(&[0.0, 0.0, 0.0]), 0.0);
+    fn provider(kind: &str, base_url: &str, model: &str) -> ProviderProfile {
+        ProviderProfile {
+            id: "p".into(),
+            name: "p".into(),
+            provider_type: kind.into(),
+            base_url: base_url.into(),
+            api_key: "k".into(),
+            model: model.into(),
+            status: "verified".into(),
+        }
     }
 
     #[test]
-    fn rms_of_full_scale_is_one() {
-        let s = [1.0, -1.0, 1.0, -1.0];
-        assert!((samples_rms(&s) - 1.0).abs() < 1e-6);
+    fn only_providers_with_a_realtime_api_stream() {
+        assert!(supports_live_transcription(&provider(
+            "ElevenLabs",
+            "https://api.elevenlabs.io",
+            ""
+        )));
+        assert!(supports_live_transcription(&provider(
+            "OpenAI",
+            "https://api.openai.com/v1",
+            "whisper-1"
+        )));
+        assert!(!supports_live_transcription(&provider(
+            "Groq",
+            "https://api.groq.com/openai/v1",
+            "whisper-large-v3"
+        )));
+        assert!(!supports_live_transcription(&provider(
+            "OpenAI",
+            "https://proxy.example.com/v1",
+            "whisper-1"
+        )));
     }
 
     #[test]
-    fn pcm_to_wav_has_riff_header() {
-        // 1600 samples = 100 ms @ 16 kHz
-        let pcm: Vec<f32> = (0..1600).map(|i| (i as f32 * 0.02).sin() * 0.5).collect();
-        let wav = pcm_to_wav(&pcm, SAMPLE_RATE);
-        assert!(wav.len() > 44, "wav must include header + data");
-        assert_eq!(&wav[0..4], b"RIFF");
-        assert_eq!(&wav[8..12], b"WAVE");
-        // 16-bit mono → 2 bytes per sample of data.
-        assert!(wav.len() >= 44 + pcm.len() * 2);
+    fn openai_picks_a_realtime_model() {
+        let Some(Live::OpenAi {
+            model,
+            client_commit,
+        }) = live_kind(&provider("OpenAI", "https://api.openai.com/v1", "gpt-4o"))
+        else {
+            panic!("expected OpenAI");
+        };
+        assert_eq!(model, OPENAI_DEFAULT_MODEL);
+        assert!(!client_commit);
+    }
+
+    #[test]
+    fn ws_origin_keeps_the_host_only() {
+        assert_eq!(
+            ws_origin("https://api.openai.com/v1", "x"),
+            "wss://api.openai.com"
+        );
+        assert_eq!(
+            ws_origin("https://api.eu.residency.elevenlabs.io/", "x"),
+            "wss://api.eu.residency.elevenlabs.io"
+        );
+    }
+
+    #[test]
+    fn transcript_settles_in_spoken_order() {
+        let mut t = Transcript::default();
+        t.append("a", "Hello ");
+        t.append("b", "world");
+        t.set("b", "world", true);
+        assert!(t.finalized.is_empty());
+        assert_eq!(t.current(), "Hello world");
+        t.set("a", "Hello,", true);
+        assert_eq!(t.finalized, vec!["Hello,", "world"]);
+        assert!(t.all_settled());
+        assert_eq!(t.full(), "Hello, world");
+    }
+
+    #[test]
+    fn elevenlabs_commits_close_a_segment() {
+        let mut t = Transcript::default();
+        let mut segment = 0;
+        read_elevenlabs(
+            &json!({"message_type":"partial_transcript","text":"hi the"}),
+            &mut t,
+            &mut segment,
+        );
+        assert_eq!(t.current(), "hi the");
+        read_elevenlabs(
+            &json!({"message_type":"committed_transcript","text":"Hi there."}),
+            &mut t,
+            &mut segment,
+        );
+        assert_eq!(t.finalized, vec!["Hi there."]);
+        assert_eq!(segment, 1);
+    }
+
+    #[test]
+    fn pcm16_clamps_and_is_little_endian() {
+        assert_eq!(pcm16_bytes(&[1.5, -2.0]), vec![0xff, 0x7f, 0x01, 0x80]);
+    }
+
+    #[test]
+    fn resample_scales_length() {
+        assert_eq!(resample(&vec![0.0; 1600], 16_000, 24_000).len(), 2400);
     }
 
     #[test]
     fn bytes_roundtrip_to_pcm() {
-        let samples = [0.0f32, 0.5, -0.5, 1.0];
-        let mut bytes = Vec::new();
-        for s in &samples {
-            bytes.extend_from_slice(&s.to_le_bytes());
-        }
-        let pcm = bytes_to_pcm(&bytes);
-        assert_eq!(pcm, samples);
-    }
-
-    #[test]
-    fn bytes_to_pcm_ignores_trailing_partial_sample() {
-        // 5 bytes = one full f32 + 1 stray byte → one sample, no panic.
-        let bytes = [0u8, 0, 0, 0, 7];
-        assert_eq!(bytes_to_pcm(&bytes).len(), 1);
+        let samples = [0.0f32, 0.5, -0.25];
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        assert_eq!(bytes_to_pcm(&bytes), samples);
     }
 }

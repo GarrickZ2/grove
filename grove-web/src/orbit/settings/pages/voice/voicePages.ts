@@ -1,6 +1,6 @@
-import { AudioLines, Cpu, Mic, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, Cpu, Phone, type LucideIcon } from "lucide-react";
 
-export type VoicePageId = "voice" | "vcontrol" | "avoice" | "providers";
+export type VoicePageId = "voice" | "call" | "providers";
 
 export interface VoicePageMeta {
   title: string;
@@ -16,37 +16,18 @@ export const VOICE_PAGE_META: Record<VoicePageId, VoicePageMeta> = {
     title: "Voice input",
     icon: AudioLines,
     subs: [
-      { id: "try", label: "Try it" },
       { id: "recognition", label: "Recognition" },
       { id: "revision", label: "Revision" },
       { id: "vocabulary", label: "Vocabulary" },
       { id: "shortcuts", label: "Shortcuts" },
-      { id: "guardrails", label: "Guardrails" },
     ],
-    keywords: ["audio", "transcription", "speech to text", "dictation", "microphone", "push to talk", "revise", "languages", "preferred terms", "forbidden terms", "replacements"],
+    keywords: ["audio", "transcription", "speech to text", "dictation", "microphone", "push to talk", "revise", "languages", "live", "realtime", "scribe", "preferred terms", "forbidden terms", "replacements"],
   },
-  vcontrol: {
-    title: "Voice control",
-    icon: Mic,
-    subs: [
-      { id: "pipeline", label: "Pipeline" },
-      { id: "shortcuts", label: "Shortcuts" },
-      { id: "limits", label: "Listening limits" },
-      { id: "actions", label: "Actions" },
-    ],
-    keywords: ["speech", "commands", "push to talk", "allowed actions", "language model", "listening"],
-  },
-  avoice: {
-    title: "Agent voice",
-    icon: Volume2,
-    subs: [
-      { id: "profiles", label: "Speaking profiles" },
-      { id: "voice", label: "Voice and model" },
-      // Only rendered when the provider exposes tuning controls.
-      { id: "character", label: "Voice character" },
-      { id: "limits", label: "Spoken limits" },
-    ],
-    keywords: ["speaking profiles", "tts", "text to speech", "elevenlabs", "voices", "preview", "sessions"],
+  call: {
+    title: "Call",
+    icon: Phone,
+    subs: [],
+    keywords: ["voice call", "talk", "agent voice", "speak", "elevenlabs", "voices", "realtime", "conversation"],
   },
   providers: {
     title: "AI providers",

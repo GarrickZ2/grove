@@ -208,7 +208,7 @@ Terminal · Chat · Review · Editor · Stats · Git · Notes · Comments · Art
 
 ---
 
-## 7. Grove Radio — voice control
+## 7. Grove Radio — walkie-talkie
 
 ### 7.1 Walkie-talkie dispatch
 - TaskGroup-based channel grid with frequency bands

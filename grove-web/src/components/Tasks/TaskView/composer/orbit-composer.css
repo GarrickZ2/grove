@@ -145,6 +145,7 @@
 
 /* Zone 2: input */
 .oc-body { padding: 6px 6px 0; }
+.oc-body[hidden], .oc-bar[hidden] { display: none; }
 .oc-body [contenteditable], .oc-body textarea { font-size: 14px; }
 
 /* Zone 3: tools (left), who + how (right) */

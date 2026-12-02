@@ -9,6 +9,7 @@ import { useIsMobile } from "../../hooks";
 import { useLaptopFold } from "../../hooks/useBookFold";
 import { useAgentCatalogRevision } from "../../hooks/useAgentCatalogRevision";
 import { MarketplaceModal } from "../Config/MarketplaceModal";
+import { dispatchPluginNavigation } from "../Plugins/pluginNavigation";
 import { agentOptions, type AgentOption } from "../../data/agents";
 import { configForAgent, reconcileAgentConfig } from "../../utils/agentConfig";
 import { agentIconComponent } from "../../utils/agentIcon";
@@ -31,6 +32,9 @@ import { LOCAL_TASK_ID, taskLabel } from "../../orbit/dashboard/dashboardModel";
 import { shortAgo } from "../../orbit/ui/format";
 import { useNow } from "../../orbit/ui/useNow";
 import { OrbitComposer, OrbitSendOrb } from "../Tasks/TaskView/composer/OrbitComposer";
+import { CallOrb } from "../Tasks/TaskView/call/CallBar";
+import { CallConnect } from "../Tasks/TaskView/call/CallConnect";
+import { useCallSettings } from "../../hooks/useCallSettings";
 import { OrbitSetupChip, type SetupField, type SetupToggle } from "../Tasks/TaskView/composer/OrbitSetupChip";
 import { MentionEditable, type MentionEditableHandle } from "../Tasks/TaskView/composer/MentionEditable";
 import { useMentionSources } from "../Tasks/TaskView/composer/useMentionSources";
@@ -180,6 +184,10 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
   const [agents, setAgents] = useState<InstalledAgentConfig[]>([]);
   const knownAgents = useRef<InstalledAgentConfig[]>([]);
   const [marketplaceTab, setMarketplaceTab] = useState<"installed" | "explore" | null>(null);
+  // Agents are managed in Settings › Agents; the old window stays only where there's no app shell to navigate.
+  const openAgentSettings = (tab: "installed" | "explore") => {
+    if (!dispatchPluginNavigation({ kind: "settings", section: "agents" }).ok) setMarketplaceTab(tab);
+  };
   const [selection, setSelection] = useState<AgentConfigSelection>({ source: "default" });
   const [taskId, setTaskId] = useState(initialTaskId);
   const [initialDraftHtml] = useState(readDraftHtml);
@@ -333,7 +341,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
   const setupFields: SetupField[] = [
     { id: "grove:agent", kind: "agent", label: "Agent", value: agentId, onSelect: chooseAgent,
       options: agentItems.map((item) => ({ value: item.id, label: item.label, group: item.group, icon: item.icon })),
-      action: phone ? undefined : { label: "Manage agents...", onSelect: () => setMarketplaceTab("installed") } },
+      action: phone ? undefined : { label: "Manage agents...", onSelect: () => openAgentSettings("installed") } },
     ...([quick.model, quick.mode, quick.thinking] as const).flatMap((option, index): SetupField[] => option ? [{
       id: option.id, kind: (["model", "mode", "thinking"] as const)[index], label: option.name,
       options: dropdownValues(option), value: valueOf(option), onSelect: (value: string) => setOption(option, value),
@@ -395,8 +403,20 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
   });
   const canSend = (!!text.trim() || attachments.length > 0) && !!agentId && projectReady && !sending;
 
-  const send = async () => {
-    if (!canSend || !selectedProject) return;
+  const callSettings = useCallSettings().settings;
+  /** Off until loaded, so someone who turned calls off never sees the button flash. */
+  const callEnabled = callSettings?.enabled === true;
+  const [callNeedsService, setCallNeedsService] = useState(false);
+  const canCall = !!agentId && projectReady && !sending;
+  const startCall = (connected = false) => {
+    if (!canCall) return;
+    if (!connected && !callSettings?.providerId) { setCallNeedsService(true); return; }
+    setCallNeedsService(false);
+    void send(true);
+  };
+
+  const send = async (call = false) => {
+    if (!selectedProject || !(call ? canCall : canSend)) return;
     setSending(true);
     setError(null);
     // Slide the composer to where the Session view docks it: TaskChat's composer
@@ -410,7 +430,9 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
         createChat(selectedProject.id, effectiveTaskId, buildDefaultSessionTitle(), agentId, config?.config_options),
         new Promise((resolve) => window.setTimeout(resolve, HANDOFF_MS)),
       ]);
-      setOrbitFirstMessage(chat.id, { text: text.trim(), config, chat, attachments });
+      setOrbitFirstMessage(chat.id, call
+        ? { text: "", config, chat, call: true }
+        : { text: text.trim(), config, chat, attachments });
       writeLastAgent(agentId);
       writeDraftHtml("");
       markSeen(STARTERS_DONE_KEY);
@@ -531,11 +553,16 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
               )}
               hint={!phone && text.trim() && inputFocused ? "\u23CE send \u00b7 \u21E7\u23CE newline" : null}
               setup={noAgents ? (
-                <button type="button" className="oc-setup-chip" onClick={() => setMarketplaceTab("explore")}>
+                <button type="button" className="oc-setup-chip" onClick={() => openAgentSettings("explore")}>
                   <Plus size={12} aria-hidden="true" /><span className="oc-setup-name">Add an agent</span>
                 </button>
               ) : <OrbitSetupChip agentLabel={agentLabel || (acpAvailabilityLoaded ? "Choose agent" : "Loading\u2026")} agentIcon={agentIcon} fields={setupFields} toggles={setupToggles} emptyNote={agent && !snapshot ? `${agent.name} hasn't connected yet, so it starts with its defaults.` : undefined} sheet={phone} />}
-              orb={<OrbitSendOrb action={text.trim() || attachments.length > 0 ? "send" : "idle"} disabled={!canSend} busy={sending} onSend={() => void send()} sendTitle="Send (Enter)" />}
+              orb={callEnabled && !text.trim() && attachments.length === 0
+                ? <CallOrb disabled={!canCall} onStart={() => startCall()} />
+                : <OrbitSendOrb action={text.trim() || attachments.length > 0 ? "send" : "idle"} disabled={!canSend} busy={sending} onSend={() => void send()} sendTitle="Send (Enter)" />}
+              notice={callNeedsService ? (
+                <CallConnect error={{ message: "", needsService: true }} onRetry={() => startCall(true)} onDismiss={() => setCallNeedsService(false)} />
+              ) : undefined}
             >
               {attachmentList}
               {fileInput}

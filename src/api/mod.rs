@@ -594,6 +594,7 @@ pub fn create_api_router() -> Router {
         // Projects API
         .route("/projects", get(handlers::projects::list_projects))
         .route("/projects", post(handlers::projects::add_project))
+        .route("/projects/order", put(handlers::projects::reorder_projects))
         .route(
             "/projects/new",
             post(handlers::projects::create_new_project),
@@ -1121,6 +1122,21 @@ pub fn create_api_router() -> Router {
             post(handlers::ai::verify_provider),
         )
         .route(
+            "/call/settings",
+            get(handlers::call::get_settings).put(handlers::call::save_settings),
+        )
+        .route("/call/languages", get(handlers::call::languages))
+        .route("/call/start", post(handlers::call::start))
+        .route("/call/log", post(handlers::call::save_log))
+        .route(
+            "/call/conversations/{id}",
+            get(handlers::call::conversation),
+        )
+        .route(
+            "/call/conversations/{id}/audio",
+            get(handlers::call::conversation_audio),
+        )
+        .route(
             "/ai/speaking-profiles",
             get(handlers::ai::list_speaking_profiles).post(handlers::ai::create_speaking_profile),
         )
@@ -1154,15 +1170,6 @@ pub fn create_api_router() -> Router {
         .route(
             "/ai/audio",
             get(handlers::ai::get_audio).put(handlers::ai::save_audio_global),
-        )
-        .route(
-            "/ai/voice-control",
-            get(handlers::ai::get_voice_control).put(handlers::ai::save_voice_control),
-        )
-        .route(
-            "/ai/voice-control/execute",
-            post(handlers::ai::execute_voice_control)
-                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route(
             "/projects/{id}/ai/audio",
@@ -2443,6 +2450,7 @@ pub async fn initialize_local_server_runtime(port: u16) -> std::io::Result<()> {
             })?
     };
     crate::startup::step("Looking for coding agents on this computer");
+    let download_registry = (!onboarding_completed).then(|| startup_registry.clone());
     tokio::task::spawn_blocking(move || -> crate::error::Result<usize> {
         crate::storage::installed_agents::reconcile_registry_state(&startup_registry)
     })
@@ -2457,6 +2465,12 @@ pub async fn initialize_local_server_runtime(port: u16) -> std::io::Result<()> {
     }
     std::thread::spawn(crate::storage::remove_edit_history_files);
     crate::acp::init_agent_defaults();
+    // A first start also fetches the onboarding agents that only ship as a download.
+    if let Some(registry) = download_registry {
+        tokio::spawn(async move {
+            crate::storage::installed_agents::install_onboarding_downloads(&registry).await;
+        });
+    }
 
     // Keep the registry fresh for long-running servers. Startup already has a
     // usable cache-backed snapshot, so these refreshes are non-blocking.

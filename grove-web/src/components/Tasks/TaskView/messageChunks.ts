@@ -32,7 +32,7 @@ export function reduceMessageChunk(messages: ChatMessage[], event: ServerEvent):
     for (let i = previous.length - 1; i >= 0; i -= 1) {
       const message = previous[i];
       if (message.type === type) { index = i; break; }
-      if (["user", type === "thinking" ? "assistant" : "tool", "session_notice", "compaction", "subagent", "session_exchange"].includes(message.type)) break;
+      if (["user", type === "thinking" ? "assistant" : "tool", "session_notice", "call_log", "compaction", "subagent", "session_exchange"].includes(message.type)) break;
     }
   }
   if (index >= 0) {

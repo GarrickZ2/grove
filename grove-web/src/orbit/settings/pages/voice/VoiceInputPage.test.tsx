@@ -57,13 +57,14 @@ describe("Orbit VoiceInputPage", () => {
   const pointer = (type: string, init: MouseEventInit) => new MouseEvent(type, init);
   const transcript = () => container.querySelector(".ost-v-transcript")!.textContent;
 
-  it("keeps Try it disabled until voice input has a provider", () => {
+  it("shows only the switch while off, and Try it once a provider is chosen", () => {
     render(defaultAudioSettings);
-    expect(mic().disabled).toBe(true);
-    expect(transcript()).toContain("Turn on voice input");
+    expect(container.querySelector('[aria-label="Hold to talk"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Revise transcript"]')).toBeNull();
     render({ ...defaultAudioSettings, enabled: true });
-    expect(mic().disabled).toBe(true);
-    expect(transcript()).toContain("Choose a speech provider");
+    expect(container.querySelector('[aria-label="Hold to talk"]')).toBeNull();
+    render({ ...defaultAudioSettings, enabled: true, transcribeProvider: "p1" });
+    expect(mic().disabled).toBe(false);
   });
 
   it("records while held and shows the raw and revised transcript from the real endpoint", async () => {
@@ -90,10 +91,16 @@ describe("Orbit VoiceInputPage", () => {
     expect(transcript()).toContain("Hold for at least 3 sec");
   });
 
-  it("dims dependent settings while voice input is off and saves the toggle", async () => {
+  it("saves the switch", async () => {
     render(defaultAudioSettings);
-    expect(container.querySelector('[aria-label="Revise transcript"]')?.hasAttribute("disabled")).toBe(true);
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Voice input"]')!.click());
     expect(audioState.save).toHaveBeenCalledWith(expect.objectContaining({ enabled: true }));
+  });
+
+  it("keeps advanced recording limits folded away", () => {
+    render({ ...defaultAudioSettings, enabled: true, transcribeProvider: "p1" });
+    expect(container.querySelector('[aria-label="Minimum recording length in seconds"]')).toBeNull();
+    act(() => container.querySelector<HTMLButtonElement>(".ost-v-more")!.click());
+    expect(container.querySelector('[aria-label="Minimum recording length in seconds"]')).not.toBeNull();
   });
 });

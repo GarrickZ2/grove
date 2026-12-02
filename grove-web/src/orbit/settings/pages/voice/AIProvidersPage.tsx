@@ -1,6 +1,8 @@
+import { useEffect, useState } from "react";
 import { KeyRound, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { getCallSettings } from "../../../../api/call";
 import { Combobox } from "../../../../components/ui";
-import { useProviderProfiles } from "../../../../components/AI/useAISettingsData";
+import { useAudioSettings, useProviderProfiles } from "../../../../components/AI/useAISettingsData";
 import {
   CUSTOM_BASE_URL_TYPE,
   modelBelongsToFeatureProfile,
@@ -15,11 +17,36 @@ import { LoadingGroup, Notice } from "./VoiceControls";
 import "./voice.css";
 
 function modelSummary(provider: ProviderProfile) {
-  return modelBelongsToFeatureProfile(provider.type) ? "Model per speaking profile" : provider.model || "Default model";
+  return modelBelongsToFeatureProfile(provider.type) ? null : provider.model || "Default model";
+}
+
+/** Which voice features run on each provider. */
+function useProviderUses(): Map<string, string[]> {
+  const audio = useAudioSettings(null);
+  const [callProvider, setCallProvider] = useState("");
+  useEffect(() => {
+    let live = true;
+    getCallSettings().then((settings) => { if (live) setCallProvider(settings.providerId); }).catch(() => undefined);
+    return () => { live = false; };
+  }, []);
+  const uses = new Map<string, string[]>();
+  const add = (id: string, use: string) => {
+    if (!id) return;
+    const list = uses.get(id) ?? [];
+    if (!list.includes(use)) list.push(use);
+    uses.set(id, list);
+  };
+  if (audio.settings.enabled) {
+    add(audio.settings.transcribeProvider, "Voice input");
+    if (audio.settings.reviseEnabled) add(audio.settings.reviseProvider, "Revision");
+  }
+  add(callProvider, "Call");
+  return uses;
 }
 
 export function AIProvidersPage() {
   const profiles = useProviderProfiles();
+  const uses = useProviderUses();
   const editor = useProviderEditor({
     providers: profiles.providers,
     onCreate: profiles.create,
@@ -56,7 +83,7 @@ export function AIProvidersPage() {
         >
           <Button variant="primary" onClick={editor.startCreate}>Create profile</Button>
         </Row>
-      ) : editor.rows.map((provider) => <ProviderRow key={provider.id} provider={provider} editor={editor} />)}
+      ) : editor.rows.map((provider) => <ProviderRow key={provider.id} provider={provider} uses={uses.get(provider.id) ?? []} editor={editor} />)}
     </Group>
   );
 }
@@ -85,7 +112,7 @@ function ProviderLogo({ type }: { type: string }) {
   );
 }
 
-function ProviderRow({ provider, editor }: { provider: ProviderProfile; editor: ProviderEditor }) {
+function ProviderRow({ provider, uses, editor }: { provider: ProviderProfile; uses: string[]; editor: ProviderEditor }) {
   const editing = editor.editingId === provider.id;
   const current = editing && editor.editingDraft ? editor.editingDraft : provider;
   const verifying = editor.verifyingId === provider.id;
@@ -98,10 +125,10 @@ function ProviderRow({ provider, editor }: { provider: ProviderProfile; editor: 
         title={(
           <>
             <span className="ost-truncate">{provider.name || current.type}</span>
-            {current.supportsSpeaking ? <span className="ost-v-badge is-accent">Speaking</span> : null}
+            {uses.map((use) => <span key={use} className="ost-v-badge">{use}</span>)}
           </>
         )}
-        description={<>{current.type} · {modelSummary(current)}<br /><span className="ost-v-id">{current.baseUrl}</span></>}
+        description={[current.type, modelSummary(current)].filter(Boolean).join(" · ")}
       >
         <span className={`oui-status ost-v-status is-${current.status}`}><i />{providerStatusLabel(current.status)}</span>
         {!editing && current.status !== "verified" ? (

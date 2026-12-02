@@ -8,20 +8,16 @@ import {
   getAudioSettings,
   saveAudioGlobal,
   saveAudioProject,
-  getVoiceControlSettings,
-  saveVoiceControlSettings,
   listSpeakingProfiles,
   createSpeakingProfile,
   updateSpeakingProfile,
   deleteSpeakingProfile,
 } from "../../api";
 import { formatProviderError } from "../../utils/providerErrors";
-import type { AudioSettings, ProviderProfile, SpeakingProfile, VoiceControlSettings } from "./types";
+import type { AudioSettings, ProviderProfile, SpeakingProfile } from "./types";
 
 export const defaultAudioSettings: AudioSettings = {
   enabled: false,
-  transcribeMode: "batch",
-  globalModeEnabled: false,
   transcribeProvider: "",
   preferredLanguages: [],
   toggleShortcut: "",
@@ -32,7 +28,6 @@ export const defaultAudioSettings: AudioSettings = {
   reviseEnabled: false,
   reviseProvider: "",
   revisePromptGlobal: "",
-  revisePromptProject: "",
   preferredTermsGlobal: [],
   preferredTermsProject: [],
   forbiddenTermsGlobal: [],
@@ -41,28 +36,17 @@ export const defaultAudioSettings: AudioSettings = {
   replacementsProject: [],
 };
 
-export const defaultVoiceControlSettings: VoiceControlSettings = {
-  enabled: false,
-  sttProviderId: "",
-  sttModel: "",
-  llmProviderId: "",
-  llmModel: "",
-  toggleShortcut: "",
-  pushToTalkKey: "",
-  pttActivationDelayMs: 500,
-  maxDuration: 10,
-  minDuration: 1,
-  preferredLanguages: [],
-  disabledActions: [],
-  hasInitializedActions: false,
-};
-
 const PROVIDERS_LOAD_FALLBACK = "Provider profiles could not be loaded.";
 const SPEAKING_LOAD_FALLBACK = "Speaking Profiles could not be loaded.";
 
-/** Speech-to-text and language-model features can't run on ElevenLabs profiles. */
+/** Language-model features (revision) can't run on ElevenLabs profiles. */
 export function textCapableProviders(providers: ProviderProfile[]): ProviderProfile[] {
   return providers.filter((provider) => provider.type.toLowerCase() !== "elevenlabs");
+}
+
+/** Providers that can turn speech into text: OpenAI-compatible ones and ElevenLabs (Scribe). */
+export function transcriptionProviders(providers: ProviderProfile[]): ProviderProfile[] {
+  return providers;
 }
 
 export interface ProviderProfilesState {
@@ -170,38 +154,6 @@ export function useAudioSettings(projectId: string | null): AudioSettingsState {
     // Notify GlobalAudioRecorder to reload settings
     window.dispatchEvent(new Event("grove:audio-settings-changed"));
   }, [projectId]);
-
-  return { settings, loading, save };
-}
-
-export interface VoiceControlSettingsState {
-  settings: VoiceControlSettings;
-  loading: boolean;
-  save: (next: VoiceControlSettings) => Promise<void>;
-}
-
-export function useVoiceControlSettings(): VoiceControlSettingsState {
-  const [settings, setSettings] = useState<VoiceControlSettings>(defaultVoiceControlSettings);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    getVoiceControlSettings()
-      .catch(() => defaultVoiceControlSettings)
-      .then((next) => {
-        if (cancelled) return;
-        setSettings(next);
-        setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, []);
-
-  const save = useCallback(async (next: VoiceControlSettings) => {
-    setSettings(next);
-    await saveVoiceControlSettings(next).catch(console.error);
-    // Notify GlobalVoiceControlRecorder to reload settings
-    window.dispatchEvent(new Event("grove:voice-control-settings-changed"));
-  }, []);
 
   return { settings, loading, save };
 }

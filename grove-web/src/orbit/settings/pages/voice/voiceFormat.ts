@@ -7,3 +7,8 @@ export function pttKeycaps(key: string): string[] {
   const label = pttKeyLabel(key);
   return label !== key ? [label] : keycapParts(key);
 }
+
+/** Opens Settings → AI providers. */
+export function openProviders() {
+  window.location.hash = "#settings-providers";
+}

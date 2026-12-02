@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, forwardRef, useImperativeHandle, useEffect, useMemo, useLayoutEffect, useSyncExternalStore, Fragment } from "react";
+import { OPEN_CALLS_EVENT, type OpenCallsDetail } from "../TaskView/call/callStore";
 import { createPortal } from "react-dom";
 import { userKeymapStore, commandRegistry } from "../../../keyboard";
 import {
@@ -1005,6 +1006,20 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       window.addEventListener(OPEN_DESIGN_EVENT, handler);
       return () => window.removeEventListener(OPEN_DESIGN_EVENT, handler);
     }, [isStudio, projectId, task.id, setStateTagged, phoneSingle]);
+
+    // The call bar, a call card or a chip asked for the Calls panel.
+    useEffect(() => {
+      const handler = (e: Event) => {
+        const detail = (e as CustomEvent<OpenCallsDetail>).detail;
+        if (detail?.projectId !== projectId || detail.taskId !== task.id) return;
+        setStateTagged((prev) => {
+          if (prev.infoVisible && prev.infoType === "calls") return prev;
+          return { ...prev, infoType: "calls", infoVisible: true, ...(isMobile ? { chatVisible: false, auxVisible: false } : {}) };
+        });
+      };
+      window.addEventListener(OPEN_CALLS_EVENT, handler);
+      return () => window.removeEventListener(OPEN_CALLS_EVENT, handler);
+    }, [projectId, task.id, setStateTagged, isMobile]);
 
     // An agent started using the browser: show it unless another panel is open.
     useEffect(() => {

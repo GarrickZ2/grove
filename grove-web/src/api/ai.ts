@@ -1,7 +1,7 @@
 // AI Settings API (providers + audio)
 
 import { apiClient, getApiHost } from './client';
-import type { AudioSettings, ProviderProfile, SpeakingProfile, SpeakingProviderSchema, SpeakingVoicePage, SpeakingVoiceQuery, VoiceControlSettings } from '../components/AI/types';
+import type { AudioSettings, ProviderProfile, SpeakingProfile, SpeakingProviderSchema, SpeakingVoicePage, SpeakingVoiceQuery } from '../components/AI/types';
 
 // ─── Provider Types ─────────────────────────────────────────────────────────
 
@@ -14,6 +14,7 @@ export interface ProviderResponse {
   model: string;
   status: string;
   supports_speaking?: boolean;
+  supports_live_transcription?: boolean;
 }
 
 interface ProvidersListResponse {
@@ -108,6 +109,7 @@ function serverToProvider(s: ProviderResponse): ProviderProfile {
     // Compatibility with a backend process that predates capability
     // advertisement. New provider types remain server-driven.
     supportsSpeaking: s.supports_speaking ?? s.type.toLowerCase() === 'elevenlabs',
+    supportsLiveTranscription: s.supports_live_transcription ?? false,
   };
 }
 
@@ -209,8 +211,6 @@ export async function getAudioSettings(projectId?: string): Promise<AudioSetting
 export async function saveAudioGlobal(settings: AudioSettings): Promise<void> {
   const body = {
     enabled: settings.enabled,
-    transcribeMode: settings.transcribeMode,
-    globalModeEnabled: settings.globalModeEnabled,
     transcribeProvider: settings.transcribeProvider,
     preferredLanguages: settings.preferredLanguages,
     toggleShortcut: settings.toggleShortcut,
@@ -233,7 +233,6 @@ export async function saveAudioProject(
   settings: AudioSettings,
 ): Promise<void> {
   const body = {
-    revisePromptProject: settings.revisePromptProject,
     preferredTermsProject: settings.preferredTermsProject,
     forbiddenTermsProject: settings.forbiddenTermsProject,
     replacementsProject: settings.replacementsProject,
@@ -293,81 +292,12 @@ export type StreamServerMsg =
   | StreamDoneMsg
   | StreamErrorMsg;
 
-/** Algorithm tuning sent to the streaming endpoint as query params. All
- *  optional — omitted fields fall back to the backend's defaults. */
-export interface StreamTuning {
-  /** Re-transcribe once this many ms of new audio arrives (default 1000). */
-  minChunkMs?: number;
-  /** RMS silence threshold (default 0.01). */
-  silenceRms?: number;
-  /** Trailing silence (ms) that finalizes a sentence (default 700). */
-  silenceHoldMs?: number;
-  /** Hard buffer cap (ms) that forces finalization (default 30000). */
-  maxBufferMs?: number;
-  /** Refresh the current sentence between boundaries (default true). Set false
-   *  to transcribe only per-sentence — far fewer API calls. */
-  intraSentenceRefresh?: boolean;
-}
-
-/**
- * Build a WebSocket URL for the streaming-transcribe endpoint.
- * The caller must append HMAC auth (see `appendHmacToUrl`).
- */
-export function transcribeStreamWsUrl(projectId?: string, tuning?: StreamTuning): string {
+export function transcribeStreamWsUrl(projectId?: string): string {
   const host = getApiHost();
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const qs = new URLSearchParams();
   if (projectId) qs.set('project_id', projectId);
-  if (tuning?.minChunkMs != null) qs.set('min_chunk_ms', String(tuning.minChunkMs));
-  if (tuning?.silenceRms != null) qs.set('silence_rms', String(tuning.silenceRms));
-  if (tuning?.silenceHoldMs != null) qs.set('silence_hold_ms', String(tuning.silenceHoldMs));
-  if (tuning?.maxBufferMs != null) qs.set('max_buffer_ms', String(tuning.maxBufferMs));
-  if (tuning?.intraSentenceRefresh != null) {
-    qs.set('intra_refresh', String(tuning.intraSentenceRefresh));
-  }
   const q = qs.toString();
   return `${proto}//${host}/api/v1/ai/transcribe-stream${q ? `?${q}` : ''}`;
 }
 
-// ─── Voice Control API ──────────────────────────────────────────────────────
-
-export async function getVoiceControlSettings(): Promise<VoiceControlSettings> {
-  return apiClient.get<VoiceControlSettings>('/api/v1/ai/voice-control');
-}
-
-// Note: `sttModel` and `llmModel` inside `settings` are server-managed (resolved
-// from the chosen provider profile) and are silently ignored by the backend.
-export async function saveVoiceControlSettings(settings: VoiceControlSettings): Promise<void> {
-  await apiClient.put('/api/v1/ai/voice-control', settings);
-}
-
-export interface VoiceControlToolCall {
-  id: string;
-  name: string;
-  arguments: Record<string, unknown>;
-}
-
-export interface VoiceControlExecuteResult {
-  rawTranscript: string;
-  text: string | null;
-  toolCalls: VoiceControlToolCall[];
-}
-
-export async function executeVoiceControl(
-  audioBlob: Blob,
-  tools: unknown[],
-  context?: Record<string, unknown>,
-  signal?: AbortSignal,
-): Promise<VoiceControlExecuteResult> {
-  const formData = new FormData();
-  formData.append('audio', audioBlob, 'recording.webm');
-  formData.append('tools', JSON.stringify(tools));
-  if (context) {
-    formData.append('context', JSON.stringify(context));
-  }
-  return apiClient.postFormData<VoiceControlExecuteResult>(
-    '/api/v1/ai/voice-control/execute',
-    formData,
-    signal,
-  );
-}

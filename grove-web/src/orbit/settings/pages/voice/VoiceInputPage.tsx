@@ -1,12 +1,13 @@
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Mic, Pencil, Trash2 } from "lucide-react";
+import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ChevronRight, Mic, Plus, Trash2 } from "lucide-react";
 import { useProject } from "../../../../context";
-import { textCapableProviders, useAudioSettings, useProviderProfiles } from "../../../../components/AI/useAISettingsData";
+import { textCapableProviders, transcriptionProviders, useAudioSettings, useProviderProfiles } from "../../../../components/AI/useAISettingsData";
 import { AUDIO_LIMITS, useAudioSettingsEditor, type AudioSettingsEditor } from "../../../../components/AI/useAudioSettingsEditor";
 import type { AudioSettings, ProviderProfile } from "../../../../components/AI/types";
 import { Block, Button, Group, Row, SearchField, Segmented, Toggle } from "../../../ui";
 import { LanguageChips, LoadingGroup, NumberInput, ProviderSelect, TriggerRecorder } from "./VoiceControls";
 import { useVoiceInputTest, waveformHeights } from "./useVoiceInputTest";
+import { openProviders } from "./voiceFormat";
 import "./voice.css";
 
 const WAVE_BARS = 32;
@@ -20,147 +21,174 @@ export function VoiceInputPage() {
   return (
     <VoiceInputSettings
       settings={audio.settings}
-      providers={textCapableProviders(providers)}
+      speechProviders={transcriptionProviders(providers)}
+      textProviders={textCapableProviders(providers)}
       onSave={audio.save}
       projectId={projectId}
-      projectName={selectedProject?.name ?? null}
     />
   );
 }
 
-function VoiceInputSettings({ settings, providers, onSave, projectId, projectName }: {
+function VoiceInputSettings({ settings, speechProviders, textProviders, onSave, projectId }: {
   settings: AudioSettings;
-  providers: ProviderProfile[];
+  speechProviders: ProviderProfile[];
+  textProviders: ProviderProfile[];
   onSave: (next: AudioSettings) => void;
   projectId: string | null;
-  projectName: string | null;
 }) {
   const editor = useAudioSettingsEditor(settings, onSave);
-  const { audio, patchAudio, toggleTranscription, toggleRevision, recordingTarget, toggleRecordingTarget, clearShortcut, durations } = editor;
-  const off = !audio.enabled;
-  const reviseOff = off || !audio.reviseEnabled;
+  const { audio, patchAudio, toggleTranscription, toggleRevision, prompt } = editor;
+  const on = audio.enabled;
+  const speechProvider = speechProviders.find((provider) => provider.id === audio.transcribeProvider) ?? null;
+  const live = speechProvider?.supportsLiveTranscription === true;
 
   return (
     <>
-      <Group title="Try it" anchorId="try">
-        <TryIt audio={audio} projectId={projectId} />
-      </Group>
-
       <Group title="Recognition" anchorId="recognition">
-        <Row title="Voice input" description="Transcribe speech into the focused text field.">
-          <Toggle checked={audio.enabled} onChange={toggleTranscription} label="Voice input" />
+        <Row title="Voice input" description="Speech becomes text in the focused field.">
+          <Toggle checked={on} onChange={toggleTranscription} label="Voice input" />
         </Row>
-        <Row title="Speech provider" description="Transcription runs through this provider’s account." dim={off}>
-          <ProviderSelect
-            providers={providers}
-            value={audio.transcribeProvider}
-            onChange={(value) => patchAudio("transcribeProvider", value)}
-            disabled={off}
-          />
-        </Row>
-        <Row
-          title="Show text"
-          description={audio.transcribeMode === "batch" ? "Transcribe once when recording stops." : "Continuously refresh text during recording."}
-          dim={off}
-        >
-          <Segmented
-            ariaLabel="Show text"
-            value={audio.transcribeMode}
-            options={[
-              { value: "batch", label: "After I stop" },
-              { value: "streaming", label: "While I talk" },
-            ]}
-            onChange={(mode) => patchAudio("transcribeMode", mode)}
-          />
-        </Row>
-        <LanguageChips
-          value={audio.preferredLanguages}
-          onToggle={editor.togglePreferredLanguage}
-          onAdd={editor.addCustomLanguage}
-          dim={off}
-        />
+        {on ? (
+          <>
+            <Row
+              title="Speech provider"
+              description={speechProvider ? (live ? "Text appears while you talk." : "Text appears when you stop.") : undefined}
+            >
+              {speechProviders.length ? (
+                <ProviderSelect
+                  providers={speechProviders}
+                  value={audio.transcribeProvider}
+                  onChange={(value) => patchAudio("transcribeProvider", value)}
+                />
+              ) : (
+                <Button onClick={openProviders}><Plus />Add provider</Button>
+              )}
+            </Row>
+            <LanguageChips
+              value={audio.preferredLanguages}
+              onToggle={editor.togglePreferredLanguage}
+              onAdd={editor.addCustomLanguage}
+            />
+            {speechProvider ? <TryIt audio={audio} live={live} projectId={projectId} /> : null}
+          </>
+        ) : null}
       </Group>
 
-      <Group title="Revision" anchorId="revision">
-        <Row title="Revise transcript" description="Clean up filler words and match project vocabulary." dim={off}>
-          <Toggle checked={audio.enabled && audio.reviseEnabled} onChange={toggleRevision} disabled={off} label="Revise transcript" />
-        </Row>
-        <Row title="Language model" description="Cleans and normalizes transcripts." dim={reviseOff}>
-          <ProviderSelect
-            providers={providers}
-            value={audio.reviseProvider}
-            onChange={(value) => patchAudio("reviseProvider", value)}
-            disabled={reviseOff}
-          />
-        </Row>
-        <RevisionInstruction editor={editor} dim={reviseOff} projectName={projectName} />
-      </Group>
+      {on ? (
+        <>
+          <Group title="Revision" anchorId="revision">
+            <Row title="Revise transcript" description="Clean up filler words and match your vocabulary.">
+              <Toggle checked={audio.reviseEnabled} onChange={toggleRevision} label="Revise transcript" />
+            </Row>
+            {audio.reviseEnabled ? (
+              <>
+                <Row title="Language model">
+                  <ProviderSelect
+                    providers={textProviders}
+                    value={audio.reviseProvider}
+                    onChange={(value) => patchAudio("reviseProvider", value)}
+                  />
+                </Row>
+                <Block>
+                  <span className="oui-row-title">Instruction</span>
+                  <textarea
+                    className="oui-field ost-v-textarea"
+                    aria-label="Revision instruction"
+                    value={prompt.draft}
+                    onChange={(event) => prompt.setDraft(event.target.value)}
+                    onBlur={prompt.commit}
+                    placeholder="e.g. Keep code identifiers as written. Use British spelling."
+                  />
+                </Block>
+              </>
+            ) : null}
+          </Group>
 
-      <VocabularyGroup editor={editor} dim={reviseOff} />
+          <VocabularyGroup editor={editor} dim={!audio.reviseEnabled} />
 
-      <Group title="Shortcuts" anchorId="shortcuts">
-        <Row title="Push to talk" description="Hold a key while speaking, then release." dim={off}>
-          <TriggerRecorder
-            target="ptt"
-            label="push-to-talk key"
-            value={audio.pushToTalkKey}
-            recording={recordingTarget === "ptt"}
-            onToggleRecording={() => toggleRecordingTarget("ptt")}
-            onClear={() => clearShortcut("ptt")}
-          />
-        </Row>
-        <Row title="Toggle recording" description="Press once to start and again to stop." dim={off}>
-          <TriggerRecorder
-            target="toggle"
-            label="toggle recording shortcut"
-            value={audio.toggleShortcut}
-            recording={recordingTarget === "toggle"}
-            onToggleRecording={() => toggleRecordingTarget("toggle")}
-            onClear={() => clearShortcut("toggle")}
-          />
-        </Row>
-      </Group>
-
-      <Group title="Guardrails" anchorId="guardrails">
-        <Row title="Ignore recordings shorter than" description="Avoids accidental taps." dim={off}>
-          <NumberInput
-            label="Minimum recording length in seconds"
-            unit="sec"
-            {...AUDIO_LIMITS.minDuration}
-            value={durations.minDuration.draft}
-            onChange={durations.minDuration.setDraft}
-            onCommit={durations.minDuration.commit}
-          />
-        </Row>
-        <Row title="Stop after" description="Ends runaway recordings." dim={off}>
-          <NumberInput
-            label="Maximum recording length in seconds"
-            unit="sec"
-            {...AUDIO_LIMITS.maxDuration}
-            value={durations.maxDuration.draft}
-            onChange={durations.maxDuration.setDraft}
-            onCommit={durations.maxDuration.commit}
-          />
-        </Row>
-        <Row title="Push-to-talk delay" description="How long the key must be held before recording starts." dim={off}>
-          <NumberInput
-            label="Push-to-talk delay in milliseconds"
-            unit="ms"
-            {...AUDIO_LIMITS.pttActivationDelayMs}
-            value={durations.pttActivationDelayMs.draft}
-            onChange={durations.pttActivationDelayMs.setDraft}
-            onCommit={durations.pttActivationDelayMs.commit}
-          />
-        </Row>
-      </Group>
+          <ShortcutsGroup editor={editor} />
+        </>
+      ) : null}
     </>
   );
 }
 
-function TryIt({ audio, projectId }: { audio: AudioSettings; projectId: string | null }) {
+function ShortcutsGroup({ editor }: { editor: AudioSettingsEditor }) {
+  const { audio, recordingTarget, toggleRecordingTarget, clearShortcut, durations } = editor;
+  const [advanced, setAdvanced] = useState(false);
+  return (
+    <Group title="Shortcuts" anchorId="shortcuts">
+      <Row title="Push to talk" description="Hold while speaking, release to finish.">
+        <TriggerRecorder
+          target="ptt"
+          label="push-to-talk key"
+          value={audio.pushToTalkKey}
+          recording={recordingTarget === "ptt"}
+          onToggleRecording={() => toggleRecordingTarget("ptt")}
+          onClear={() => clearShortcut("ptt")}
+        />
+      </Row>
+      <button
+        type="button"
+        className="oui-row oui-row-link ost-v-more"
+        aria-expanded={advanced}
+        onClick={() => setAdvanced((open) => !open)}
+      >
+        <span className="oui-row-copy"><span className="oui-row-title">Advanced</span></span>
+        <ChevronRight className="oui-i oui-chev" aria-hidden="true" />
+      </button>
+      {advanced ? (
+        <>
+          <Row title="Toggle recording" description="Press once to start, again to stop.">
+            <TriggerRecorder
+              target="toggle"
+              label="toggle recording shortcut"
+              value={audio.toggleShortcut}
+              recording={recordingTarget === "toggle"}
+              onToggleRecording={() => toggleRecordingTarget("toggle")}
+              onClear={() => clearShortcut("toggle")}
+            />
+          </Row>
+          <Row title="Hold before recording">
+            <NumberInput
+              label="Push-to-talk delay in milliseconds"
+              unit="ms"
+              {...AUDIO_LIMITS.pttActivationDelayMs}
+              value={durations.pttActivationDelayMs.draft}
+              onChange={durations.pttActivationDelayMs.setDraft}
+              onCommit={durations.pttActivationDelayMs.commit}
+            />
+          </Row>
+          <Row title="Ignore recordings shorter than">
+            <NumberInput
+              label="Minimum recording length in seconds"
+              unit="sec"
+              {...AUDIO_LIMITS.minDuration}
+              value={durations.minDuration.draft}
+              onChange={durations.minDuration.setDraft}
+              onCommit={durations.minDuration.commit}
+            />
+          </Row>
+          <Row title="Stop recording after">
+            <NumberInput
+              label="Maximum recording length in seconds"
+              unit="sec"
+              {...AUDIO_LIMITS.maxDuration}
+              value={durations.maxDuration.draft}
+              onChange={durations.maxDuration.setDraft}
+              onCommit={durations.maxDuration.commit}
+            />
+          </Row>
+        </>
+      ) : null}
+    </Group>
+  );
+}
+
+function TryIt({ audio, live, projectId }: { audio: AudioSettings; live: boolean; projectId: string | null }) {
   const test = useVoiceInputTest({
     projectId,
-    mode: audio.transcribeMode,
+    live,
     minDuration: audio.minDuration,
     maxDuration: audio.maxDuration,
   });
@@ -176,7 +204,7 @@ function TryIt({ audio, projectId }: { audio: AudioSettings; projectId: string |
 
   let transcript;
   if (!ready) {
-    transcript = <p className="ost-v-hint">{audio.enabled ? "Choose a speech provider below to try voice input." : "Turn on voice input below to try it."}</p>;
+    transcript = <p className="ost-v-hint">Choose a speech provider to try it.</p>;
   } else if (listening) {
     transcript = <p><span className="ost-v-raw">{test.liveText || "Listening…"}</span><span className="ost-v-caret" /></p>;
   } else if (test.phase === "processing") {
@@ -195,7 +223,7 @@ function TryIt({ audio, projectId }: { audio: AudioSettings; projectId: string |
   } else {
     transcript = (
       <p className="ost-v-hint">
-        {test.notice ?? `Hold the button and say something.${audio.reviseEnabled ? " With Revise on, you’ll see the raw text and the cleaned-up version." : ""}`}
+        {test.notice ?? "Hold the button and say something."}
       </p>
     );
   }
@@ -227,46 +255,6 @@ function TryIt({ audio, projectId }: { audio: AudioSettings; projectId: string |
           <div className="ost-v-transcript" aria-live="polite">{transcript}</div>
         </div>
       </div>
-    </Block>
-  );
-}
-
-function RevisionInstruction({ editor, dim, projectName }: { editor: AudioSettingsEditor; dim: boolean; projectName: string | null }) {
-  const { prompt, promptEditorRef } = editor;
-  return (
-    <Block dim={dim}>
-      <div className="ost-v-blockhead">
-        <span className="oui-row-copy">
-          <span className="oui-row-title">Instruction</span>
-          <span className="oui-row-desc">Set a shared default, or override it for {projectName ?? "this project"}.</span>
-        </span>
-        <Segmented
-          ariaLabel="Instruction scope"
-          value={prompt.scope}
-          options={[
-            { value: "global", label: "Global default" },
-            { value: "project", label: "This project" },
-          ]}
-          onChange={prompt.setScope}
-        />
-        {prompt.isEditing ? (
-          <>
-            <Button variant="ghost" onClick={prompt.cancelEdit}>Cancel</Button>
-            <Button variant="primary" onClick={prompt.saveEdit}>Save</Button>
-          </>
-        ) : (
-          <Button onClick={prompt.startEdit}><Pencil />Edit</Button>
-        )}
-      </div>
-      <textarea
-        ref={promptEditorRef}
-        className="oui-field ost-v-textarea"
-        aria-label={prompt.scope === "global" ? "Global revision instruction" : "Project revision instruction"}
-        value={prompt.isEditing ? prompt.draft : prompt.saved}
-        onChange={(event) => prompt.setDraft(event.target.value)}
-        placeholder={`No ${prompt.scope} instruction configured.`}
-        readOnly={!prompt.isEditing}
-      />
     </Block>
   );
 }

@@ -635,7 +635,7 @@ function exec(command: string, args: string[] = []): AsyncIterable<ExecEvent> {
 /** A Settings section `grove.navigate({ to: "settings", section })` can open. */
 export type SettingsSection =
   | "agents" | "general" | "appearance" | "notifications" | "shortcuts" | "worktrees"
-  | "voice" | "vcontrol" | "avoice" | "providers" | "system";
+  | "voice" | "avoice" | "providers" | "system";
 
 /** Where `grove.navigate` can take the user: this plugin's own page
  *  (`contributes.sidebar`) or Grove's Settings. Nothing else — no other

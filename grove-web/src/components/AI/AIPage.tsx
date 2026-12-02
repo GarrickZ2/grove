@@ -6,14 +6,12 @@ import { listSpeakingVoices, getSpeakingProviderSchema, previewSpeakingProfile }
 import { AgentVoicePanel } from "./AgentVoicePanel";
 import { AudioPanel } from "./AudioPanel";
 import { ProvidersPanel } from "./ProvidersPanel";
-import { VoiceControlPanel } from "./VoiceControlPanel";
 import { tabs } from "./mock";
 import {
   textCapableProviders,
   useAudioSettings,
   useProviderProfiles,
   useSpeakingProfiles,
-  useVoiceControlSettings,
 } from "./useAISettingsData";
 import type { TabId } from "./types";
 
@@ -26,9 +24,8 @@ export function AIPage() {
   const projectId = selectedProject?.id ?? null;
   const providerProfiles = useProviderProfiles();
   const audio = useAudioSettings(projectId);
-  const voiceControl = useVoiceControlSettings();
   const speaking = useSpeakingProfiles();
-  const loading = providerProfiles.loading || audio.loading || voiceControl.loading || speaking.loading;
+  const loading = providerProfiles.loading || audio.loading || speaking.loading;
   const { remove: removeProvider } = providerProfiles;
   const { forgetProvider } = speaking;
 
@@ -107,13 +104,6 @@ export function AIPage() {
                 settings={audio.settings}
                 providers={textCapableProviders(providerProfiles.providers)}
                 onSettingsSaved={audio.save}
-              />
-            )}
-            {activeTab === "voice_control" && (
-              <VoiceControlPanel
-                settings={voiceControl.settings}
-                providers={textCapableProviders(providerProfiles.providers)}
-                onSettingsSaved={voiceControl.save}
               />
             )}
             {activeTab === "agent_voice" && (

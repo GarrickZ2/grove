@@ -407,7 +407,7 @@ await grove.navigate({ to: "settings", section: "appearance" });
 | Target | Opens | Notes |
 |---|---|---|
 | `{ to: "plugin-page" }` | This plugin's `contributes.sidebar` page | Always your own plugin: the host takes the id from your frame, never from the call |
-| `{ to: "settings", section? }` | Settings | `section`: `agents`, `general`, `appearance`, `notifications`, `shortcuts`, `worktrees`, `voice`, `vcontrol`, `avoice`, `providers`, `system` |
+| `{ to: "settings", section? }` | Settings | `section`: `agents`, `general`, `appearance`, `notifications`, `shortcuts`, `worktrees`, `voice`, `avoice`, `providers`, `system` |
 
 Failures reject with a `GroveError`, so branch on `code`:
 

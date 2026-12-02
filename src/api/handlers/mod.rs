@@ -9,6 +9,7 @@ pub mod approvals;
 pub mod auth_terminal;
 pub mod automations;
 pub mod browser;
+pub mod call;
 pub mod common;
 pub mod computer;
 pub mod config;

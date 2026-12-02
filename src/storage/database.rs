@@ -350,24 +350,6 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
         CREATE UNIQUE INDEX IF NOT EXISTS ux_audio_terms_effective
             ON audio_terms (COALESCE(project_hash, ''), type, COALESCE(from_term, ''), target_term);
 
-        -- Voice Control Config (global, single row)
-        CREATE TABLE IF NOT EXISTS voice_control_config (
-            id                     INTEGER PRIMARY KEY CHECK (id = 1),
-            enabled                INTEGER NOT NULL DEFAULT 0,
-            stt_provider_id        TEXT NOT NULL DEFAULT '',
-            stt_model              TEXT NOT NULL DEFAULT '',
-            llm_provider_id        TEXT NOT NULL DEFAULT '',
-            llm_model              TEXT NOT NULL DEFAULT '',
-            toggle_shortcut        TEXT NOT NULL DEFAULT '',
-            push_to_talk_key       TEXT NOT NULL DEFAULT '',
-            ptt_activation_delay_ms INTEGER NOT NULL DEFAULT 500,
-            max_duration           INTEGER NOT NULL DEFAULT 10,
-            min_duration           INTEGER NOT NULL DEFAULT 1,
-            preferred_languages    TEXT NOT NULL DEFAULT '[]',
-            disabled_actions       TEXT NOT NULL DEFAULT '[]',
-            has_initialized_actions INTEGER NOT NULL DEFAULT 0
-        );
-
         -- User keymap overrides (Command System)
         -- One row per (command, binding): a command may hold multiple bindings
         -- (VSCode/Zed style), so the primary key is composite (command_id,key).
@@ -478,7 +460,10 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
             title_source    INTEGER NOT NULL DEFAULT 0,
             -- config values chosen before the session existed (New page),
             -- JSON object keyed by config option id; sent with session/new
-            initial_config  TEXT
+            initial_config  TEXT,
+            -- the Session whose Agent spawned this one (grove_agent_spawn);
+            -- NULL for a Session the user started
+            parent_session_id TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_session_task ON session(project, task_id);
 
@@ -1031,6 +1016,8 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
     add_column_if_missing(conn, "task_shares", "scope", "TEXT")?;
     // The latest Buddy message a follow-up waits on; lets startup reconcile it.
     add_column_if_missing(conn, "buddy_delegations", "round_message_id", "TEXT")?;
+    // The user's order of Projects; NULL until moved, and those come first (newest first).
+    add_column_if_missing(conn, "projects", "sort_position", "INTEGER")?;
     // ALTER TABLE ADD COLUMN is not idempotent in SQLite, so we ignore errors
     let _ = conn.execute_batch(
         "ALTER TABLE projects ADD COLUMN project_type TEXT NOT NULL DEFAULT 'repo';",
@@ -1088,6 +1075,7 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
         "INTEGER NOT NULL DEFAULT 0",
     )?;
     add_column_if_missing(conn, "session", "initial_config", "TEXT")?;
+    add_column_if_missing(conn, "session", "parent_session_id", "TEXT")?;
     add_column_if_missing(
         conn,
         "connects",
@@ -1104,6 +1092,8 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
     // short-lived durable inbox used by earlier development builds; only the
     // `connects` configuration table remains persistent.
     conn.execute_batch("DROP TABLE IF EXISTS connect_inbound_messages;")?;
+    // Voice Control was removed; its settings table goes with it.
+    conn.execute_batch("DROP TABLE IF EXISTS voice_control_config;")?;
     let usage_task_not_null = {
         let mut stmt = conn.prepare("PRAGMA table_info(chat_token_usage)")?;
         let rows = stmt.query_map([], |row| {
@@ -1199,6 +1189,8 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
     let _ = conn.execute_batch(
         "ALTER TABLE custom_agent ADD COLUMN agent_config_json TEXT NOT NULL DEFAULT '{\"source\":\"default\"}';",
     );
+    let _ = conn
+        .execute_batch("ALTER TABLE custom_agent ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;");
     migrate_automation_agent_config(conn)?;
     let _ = conn.execute_batch("ALTER TABLE automation_runs ADD COLUMN trigger_payload_json TEXT;");
     let _ = conn.execute_batch(
@@ -3594,7 +3586,7 @@ pub fn migrate_audio_to_config_toml() {
     let db_audio = conn.query_row(
         "SELECT enabled, transcribe_provider, toggle_shortcut, push_to_talk_key, \
          max_duration, min_duration, revise_enabled, revise_provider, revise_prompt, \
-         preferred_languages, transcribe_mode, global_mode_enabled, ptt_activation_delay_ms \
+         preferred_languages, ptt_activation_delay_ms \
          FROM audio_config WHERE id = 1",
         [],
         |row| {
@@ -3608,9 +3600,7 @@ pub fn migrate_audio_to_config_toml() {
             let revise_provider: String = row.get(7)?;
             let revise_prompt: String = row.get(8)?;
             let preferred_languages_json: String = row.get(9)?;
-            let transcribe_mode: String = row.get(10)?;
-            let global_mode_enabled: i32 = row.get(11)?;
-            let ptt_activation_delay_ms: u32 = row.get(12)?;
+            let ptt_activation_delay_ms: u32 = row.get(10)?;
 
             let preferred_languages: Vec<String> =
                 serde_json::from_str(&preferred_languages_json).unwrap_or_default();
@@ -3626,8 +3616,6 @@ pub fn migrate_audio_to_config_toml() {
                 revise_provider,
                 revise_prompt,
                 preferred_languages,
-                transcribe_mode,
-                global_mode_enabled != 0,
                 ptt_activation_delay_ms,
             ))
         },
@@ -3644,8 +3632,6 @@ pub fn migrate_audio_to_config_toml() {
         revise_provider,
         revise_prompt_global,
         preferred_languages,
-        transcribe_mode,
-        global_mode_enabled,
         ptt_activation_delay_ms,
     )) = db_audio
     {
@@ -3660,8 +3646,6 @@ pub fn migrate_audio_to_config_toml() {
             config.audio.revise_provider = revise_provider;
             config.audio.revise_prompt_global = revise_prompt_global;
             config.audio.preferred_languages = preferred_languages;
-            config.audio.transcribe_mode = transcribe_mode;
-            config.audio.global_mode_enabled = global_mode_enabled;
             config.audio.ptt_activation_delay_ms = ptt_activation_delay_ms;
             config.save()
         });

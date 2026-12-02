@@ -29,7 +29,7 @@ import { activateTask } from "../../../api";
 import { patchConfig } from "../../../api/config";
 import { useConfig } from "../../../context";
 import { useIsMobile } from "../../../hooks";
-import { useCommand, useKeyboardScope, useContextKey, useVoiceControlContext } from "../../../keyboard";
+import { useCommand, useKeyboardScope, useContextKey } from "../../../keyboard";
 import { usePluginPanelCommands } from "../../Plugins/pluginPanelCommands";
 import { Button, type PanelMenuItem } from "../../../orbit/ui";
 import { ShareButton } from "../../Share/SharePopover";
@@ -325,20 +325,6 @@ export const TaskView = forwardRef<TaskViewHandle, TaskViewProps>((props, ref) =
   const gitActions = useMemo<TaskGitActions>(() => ({
     onCommit, onMerge, commitDisabled: isArchived, mergeDisabled: !canOperate,
   }), [onCommit, onMerge, isArchived, canOperate]);
-
-  // Voice control context contribution for active workspace
-  useVoiceControlContext("active_workspace", () => {
-    if (!isActive) return {};
-    return {
-      taskId: task.id,
-      taskName: task.name,
-      gitStatus: {
-        isArchived: isArchived,
-        isLocal: isLocal,
-        canOperate: canOperate,
-      },
-    };
-  });
 
   // Panel + git op shortcuts — registered once per active TaskView so every
   // page that hosts one (TasksPage, BlitzPage, WorkPage) gets consistent

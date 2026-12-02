@@ -148,6 +148,8 @@ pub struct CustomAgentDto {
     pub auth_header: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp_protocol_version: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 impl From<&Config> for ConfigResponse {
@@ -199,6 +201,7 @@ impl From<&Config> for ConfigResponse {
                         url: a.url.clone(),
                         auth_header: a.auth_header.clone(),
                         acp_protocol_version: a.acp_protocol_version,
+                        hidden: a.hidden,
                     })
                     .collect(),
                 render_window_limit: config.acp.render_window_limit,
@@ -553,6 +556,7 @@ pub async fn patch_config(
                     acp_protocol_version: a
                         .acp_protocol_version
                         .filter(|version| matches!(version, 1 | 2)),
+                    hidden: a.hidden,
                 })
                 .collect();
         }

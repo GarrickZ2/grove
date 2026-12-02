@@ -1,4 +1,4 @@
-export type TabId = "audio" | "voice_control" | "providers" | "agent_voice";
+export type TabId = "audio" | "providers" | "agent_voice";
 
 export type ProviderStatus = "verified" | "draft" | "failed";
 
@@ -11,6 +11,8 @@ export type ProviderProfile = {
   model: string;
   status: ProviderStatus;
   supportsSpeaking?: boolean;
+  /** Speech arrives as text while the user talks (a realtime speech-to-text API). */
+  supportsLiveTranscription?: boolean;
 };
 
 export type SpeakingProfileConfig = Record<string, string | number | boolean>;
@@ -83,14 +85,8 @@ export type SpeakingVoiceQuery = {
 
 export type ReplacementRule = { from: string; to: string };
 
-export type TranscribeMode = "batch" | "streaming";
-
 export type AudioSettings = {
   enabled: boolean;
-  /** Transcription mode: 'batch' (record then transcribe) or 'streaming' (live) */
-  transcribeMode: TranscribeMode;
-  /** Whether OS-wide global voice mode is enabled (global shortcut + floating widget) */
-  globalModeEnabled: boolean;
   transcribeProvider: string;
   preferredLanguages: string[];
   /** Combo key shortcut for toggle mode (e.g. "Cmd+Shift+.") — empty = disabled */
@@ -106,27 +102,13 @@ export type AudioSettings = {
   reviseEnabled: boolean;
   reviseProvider: string;
   revisePromptGlobal: string;
-  revisePromptProject: string;
   preferredTermsGlobal: string[];
   preferredTermsProject: string[];
   forbiddenTermsGlobal: string[];
   forbiddenTermsProject: string[];
   replacementsGlobal: ReplacementRule[];
   replacementsProject: ReplacementRule[];
+  /** Read-only: the chosen speech provider shows text while the user talks. */
+  liveTranscription?: boolean;
 };
 
-export type VoiceControlSettings = {
-  enabled: boolean;
-  sttProviderId: string;
-  sttModel: string;
-  llmProviderId: string;
-  llmModel: string;
-  toggleShortcut: string;
-  pushToTalkKey: string;
-  pttActivationDelayMs: number;
-  maxDuration: number;
-  minDuration: number;
-  preferredLanguages: string[];
-  disabledActions: string[];
-  hasInitializedActions?: boolean;
-};

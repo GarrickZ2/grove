@@ -13,6 +13,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@elevenlabs/client": "1.38.0",
+    "@emoji-mart/data": "^1.2.1",
     "@excalidraw/excalidraw": "^0.18.0",
     "@monaco-editor/react": "^4.7.0",
     "@tauri-apps/api": "^2.10.1",
@@ -28,6 +30,7 @@
     "boring-avatars": "^2.0.4",
     "cronstrue": "^2.61.0",
     "d3-force": "^3.0.0",
+    "emoji-mart": "^5.6.0",
     "flexlayout-react": "^0.8.18",
     "framer-motion": "^12.30.1",
     "highlight.js": "^11.11.1",

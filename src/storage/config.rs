@@ -74,6 +74,9 @@ pub struct CustomAgentServer {
     pub auth_header: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp_protocol_version: Option<u8>,
+    /// Left out of agent menus and spawn lists; still listed in Settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 fn default_acp_render_window_trigger() -> u32 {
@@ -291,7 +294,7 @@ pub struct Config {
     pub audio: AudioConfig,
 
     #[serde(default)]
-    pub voice_control: VoiceControlConfig,
+    pub call: CallConfig,
 
     /// Storage layout version (None = legacy, "1.0" = task-centric layout)
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -487,10 +490,6 @@ pub struct AudioConfig {
     pub revise_provider: String,
     #[serde(default)]
     pub revise_prompt_global: String,
-    #[serde(default = "default_transcribe_mode")]
-    pub transcribe_mode: String,
-    #[serde(default)]
-    pub global_mode_enabled: bool,
 }
 
 fn default_ptt_activation_delay_ms() -> u32 {
@@ -502,10 +501,6 @@ fn default_max_duration() -> u32 {
 fn default_min_duration() -> u32 {
     2
 }
-fn default_transcribe_mode() -> String {
-    "batch".to_string()
-}
-
 impl Default for AudioConfig {
     fn default() -> Self {
         Self {
@@ -520,68 +515,37 @@ impl Default for AudioConfig {
             revise_enabled: false,
             revise_provider: String::new(),
             revise_prompt_global: String::new(),
-            transcribe_mode: default_transcribe_mode(),
-            global_mode_enabled: false,
         }
     }
 }
 
-/// Global Voice Control Config
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VoiceControlConfig {
+/// Agent Call: a realtime voice service in front of a Session's Agent.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CallConfig {
+    /// The user turned calls off (the composer shows no call button).
     #[serde(default)]
-    pub enabled: bool,
+    pub disabled: bool,
+    /// AI provider (ElevenLabs) whose key runs the call.
     #[serde(default)]
-    pub stt_provider_id: String,
+    pub provider_id: String,
     #[serde(default)]
-    pub stt_model: String,
+    pub voice_id: String,
     #[serde(default)]
-    pub llm_provider_id: String,
+    pub voice_name: String,
+    /// ISO 639-1 code, or empty for automatic.
     #[serde(default)]
-    pub llm_model: String,
+    pub language: String,
+    /// The voice Agent Grove created in that provider's account.
     #[serde(default)]
-    pub toggle_shortcut: String,
+    pub agent_id: String,
     #[serde(default)]
-    pub push_to_talk_key: String,
-    #[serde(default = "default_ptt_activation_delay_ms")]
-    pub ptt_activation_delay_ms: u32,
-    #[serde(default = "default_voice_control_max_duration")]
-    pub max_duration: u32,
-    #[serde(default = "default_voice_control_min_duration")]
-    pub min_duration: u32,
+    pub agent_provider_id: String,
+    /// Which Grove definition the Agent was last written with.
     #[serde(default)]
-    pub preferred_languages: Vec<String>,
+    pub agent_revision: String,
+    /// The client tools Grove created for that Agent.
     #[serde(default)]
-    pub disabled_actions: Vec<String>,
-    #[serde(default)]
-    pub has_initialized_actions: bool,
-}
-
-fn default_voice_control_max_duration() -> u32 {
-    10
-}
-fn default_voice_control_min_duration() -> u32 {
-    1
-}
-
-impl Default for VoiceControlConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            stt_provider_id: String::new(),
-            stt_model: String::new(),
-            llm_provider_id: String::new(),
-            llm_model: String::new(),
-            toggle_shortcut: String::new(),
-            push_to_talk_key: String::new(),
-            ptt_activation_delay_ms: default_ptt_activation_delay_ms(),
-            max_duration: default_voice_control_max_duration(),
-            min_duration: default_voice_control_min_duration(),
-            preferred_languages: Vec::new(),
-            disabled_actions: Vec::new(),
-            has_initialized_actions: false,
-        }
-    }
+    pub tool_ids: Vec<String>,
 }
 
 /// Symbol-indexing config (cmd+click navigation).

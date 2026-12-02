@@ -287,12 +287,6 @@ pub struct AudioSettingsGlobal {
     pub forbidden_terms: Vec<String>,
     #[serde(default)]
     pub replacements: Vec<ReplacementRule>,
-    /// Transcription mode: "batch" (record then transcribe) or "streaming" (live).
-    #[serde(default = "default_transcribe_mode")]
-    pub transcribe_mode: String,
-    /// OS-wide global voice mode (global shortcut + floating widget).
-    #[serde(default)]
-    pub global_mode_enabled: bool,
 }
 
 fn default_max_duration() -> u32 {
@@ -305,10 +299,6 @@ fn default_min_duration() -> u32 {
 
 fn default_ptt_activation_delay_ms() -> u32 {
     500
-}
-
-fn default_transcribe_mode() -> String {
-    "batch".to_string()
 }
 
 impl Default for AudioSettingsGlobal {
@@ -328,8 +318,6 @@ impl Default for AudioSettingsGlobal {
             preferred_terms: Vec::new(),
             forbidden_terms: Vec::new(),
             replacements: Vec::new(),
-            transcribe_mode: default_transcribe_mode(),
-            global_mode_enabled: false,
         }
     }
 }
@@ -396,8 +384,6 @@ pub fn load_audio_global() -> AudioSettingsGlobal {
         preferred_terms,
         forbidden_terms,
         replacements,
-        transcribe_mode: config.audio.transcribe_mode.clone(),
-        global_mode_enabled: config.audio.global_mode_enabled,
     }
 }
 
@@ -416,8 +402,6 @@ pub fn save_audio_global(data: &AudioSettingsGlobal) -> Result<()> {
     config.audio.revise_provider = data.revise_provider.clone();
     config.audio.revise_prompt_global = data.revise_prompt.clone();
     config.audio.preferred_languages = data.preferred_languages.clone();
-    config.audio.transcribe_mode = data.transcribe_mode.clone();
-    config.audio.global_mode_enabled = data.global_mode_enabled;
     config.audio.ptt_activation_delay_ms = data.ptt_activation_delay_ms;
     config.save()?;
 
@@ -447,128 +431,6 @@ pub fn save_audio_global(data: &AudioSettingsGlobal) -> Result<()> {
     }
 
     tx.commit()?;
-    Ok(())
-}
-
-// ─── Voice Control Config ───────────────────────────────────────────────────
-
-pub fn load_voice_control() -> crate::storage::config::VoiceControlConfig {
-    let conn = crate::storage::database::connection();
-
-    let row = conn.query_row(
-        "SELECT enabled, stt_provider_id, stt_model, llm_provider_id, llm_model,
-                toggle_shortcut, push_to_talk_key, ptt_activation_delay_ms,
-                max_duration, min_duration, preferred_languages, disabled_actions,
-                has_initialized_actions
-         FROM voice_control_config WHERE id = 1",
-        [],
-        |row| {
-            Ok((
-                row.get::<_, bool>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, u32>(7)?,
-                row.get::<_, u32>(8)?,
-                row.get::<_, u32>(9)?,
-                row.get::<_, String>(10)?,
-                row.get::<_, String>(11)?,
-                row.get::<_, bool>(12)?,
-            ))
-        },
-    );
-
-    match row {
-        Ok((
-            enabled,
-            stt_provider_id,
-            stt_model,
-            llm_provider_id,
-            llm_model,
-            toggle_shortcut,
-            push_to_talk_key,
-            ptt_activation_delay_ms,
-            max_duration,
-            min_duration,
-            preferred_languages_json,
-            disabled_actions_json,
-            has_initialized_actions,
-        )) => {
-            let preferred_languages =
-                serde_json::from_str(&preferred_languages_json).unwrap_or_default();
-            let disabled_actions = serde_json::from_str(&disabled_actions_json).unwrap_or_default();
-            crate::storage::config::VoiceControlConfig {
-                enabled,
-                stt_provider_id,
-                stt_model,
-                llm_provider_id,
-                llm_model,
-                toggle_shortcut,
-                push_to_talk_key,
-                ptt_activation_delay_ms,
-                max_duration,
-                min_duration,
-                preferred_languages,
-                disabled_actions,
-                has_initialized_actions,
-            }
-        }
-        Err(_) => {
-            // No row yet: release the connection lock BEFORE calling save_voice_control,
-            // which also needs the same mutex. std::sync::Mutex is not reentrant.
-            drop(conn);
-            let legacy = crate::storage::config::load_config().voice_control.clone();
-            let _ = save_voice_control(&legacy);
-            legacy
-        }
-    }
-}
-
-pub fn save_voice_control(data: &crate::storage::config::VoiceControlConfig) -> Result<()> {
-    let conn = crate::storage::database::connection();
-    let preferred_languages_json =
-        serde_json::to_string(&data.preferred_languages).unwrap_or_else(|_| "[]".to_string());
-    let disabled_actions_json =
-        serde_json::to_string(&data.disabled_actions).unwrap_or_else(|_| "[]".to_string());
-    conn.execute(
-        "INSERT INTO voice_control_config (id, enabled, stt_provider_id, stt_model,
-            llm_provider_id, llm_model, toggle_shortcut, push_to_talk_key,
-            ptt_activation_delay_ms, max_duration, min_duration,
-            preferred_languages, disabled_actions, has_initialized_actions)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-         ON CONFLICT(id) DO UPDATE SET
-            enabled = excluded.enabled,
-            stt_provider_id = excluded.stt_provider_id,
-            stt_model = excluded.stt_model,
-            llm_provider_id = excluded.llm_provider_id,
-            llm_model = excluded.llm_model,
-            toggle_shortcut = excluded.toggle_shortcut,
-            push_to_talk_key = excluded.push_to_talk_key,
-            ptt_activation_delay_ms = excluded.ptt_activation_delay_ms,
-            max_duration = excluded.max_duration,
-            min_duration = excluded.min_duration,
-            preferred_languages = excluded.preferred_languages,
-            disabled_actions = excluded.disabled_actions,
-            has_initialized_actions = excluded.has_initialized_actions",
-        params![
-            data.enabled,
-            data.stt_provider_id,
-            data.stt_model,
-            data.llm_provider_id,
-            data.llm_model,
-            data.toggle_shortcut,
-            data.push_to_talk_key,
-            data.ptt_activation_delay_ms,
-            data.max_duration,
-            data.min_duration,
-            preferred_languages_json,
-            disabled_actions_json,
-            data.has_initialized_actions,
-        ],
-    )?;
     Ok(())
 }
 

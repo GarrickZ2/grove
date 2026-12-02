@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { transcribeAudio } from "../../../../api";
 import { formatTranscribeError } from "../../../../components/AI/utils";
-import type { TranscribeMode } from "../../../../components/AI/types";
 import { useAudioRecorder } from "../../../../hooks/useAudioRecorder";
 import { useStreamingTranscription } from "../../../../hooks/useStreamingTranscription";
 
@@ -15,7 +14,8 @@ export interface VoiceTestResult {
 
 interface VoiceInputTestOptions {
   projectId: string | null;
-  mode: TranscribeMode;
+  /** The provider shows text while the user talks. */
+  live: boolean;
   minDuration: number;
   maxDuration: number;
 }
@@ -39,13 +39,13 @@ export function toTestResult(raw: string, revised: string | null | undefined): V
  * recorder hooks as GlobalAudioRecorder and transcribes with the saved
  * provider settings, but shows the result here instead of inserting it.
  */
-export function useVoiceInputTest({ projectId, mode, minDuration, maxDuration }: VoiceInputTestOptions) {
+export function useVoiceInputTest({ projectId, live, minDuration, maxDuration }: VoiceInputTestOptions) {
   const [phase, setPhase] = useState<VoiceTestPhase>("idle");
   const [result, setResult] = useState<VoiceTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const streamingMode = mode === "streaming";
+  const streamingMode = live;
 
   const transcribe = useCallback(async (blob: Blob) => {
     abortRef.current?.abort();

@@ -36,7 +36,6 @@ function replacementKey(scope: SettingsScope) {
  */
 export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?: (settings: AudioSettings) => void) {
   const [audio, setAudio] = useState(settings);
-  const [promptScope, setPromptScope] = useState<SettingsScope>("project");
   const [vocabularyTab, setVocabularyTab] = useState<VocabularyTab>("preferred");
   const [vocabularyQuery, setVocabularyQuery] = useState("");
   const [recordingTarget, setRecordingTarget] = useState<RecordingTarget | null>(null);
@@ -44,15 +43,12 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
   const [draftTerm, setDraftTerm] = useState("");
   const [draftReplacementFrom, setDraftReplacementFrom] = useState("");
   const [draftReplacementTo, setDraftReplacementTo] = useState("");
-  const [isEditingPrompt, setIsEditingPrompt] = useState(false);
-  const [draftPromptGlobal, setDraftPromptGlobal] = useState(settings.revisePromptGlobal);
-  const [draftPromptProject, setDraftPromptProject] = useState(settings.revisePromptProject);
+  const [draftPrompt, setDraftPrompt] = useState(settings.revisePromptGlobal);
   const [draftMinDuration, setDraftMinDuration] = useState(String(settings.minDuration));
   const [draftMaxDuration, setDraftMaxDuration] = useState(String(settings.maxDuration));
   const [draftPttActivationDelayMs, setDraftPttActivationDelayMs] = useState(
     String(settings.pttActivationDelayMs),
   );
-  const promptEditorRef = useRef<HTMLTextAreaElement>(null);
 
   // Re-sync local edit drafts whenever the upstream `settings` prop changes
   // (e.g. saved by another panel). Uses the documented "Adjusting state on
@@ -62,8 +58,8 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
   if (lastSyncedSettings !== settings) {
     setLastSyncedSettings(settings);
     setAudio(settings);
-    setDraftPromptGlobal(settings.revisePromptGlobal);
-    setDraftPromptProject(settings.revisePromptProject);
+    // Only a prompt saved elsewhere replaces what is being typed here.
+    if (settings.revisePromptGlobal !== lastSyncedSettings.revisePromptGlobal) setDraftPrompt(settings.revisePromptGlobal);
     setDraftMinDuration(String(settings.minDuration));
     setDraftMaxDuration(String(settings.maxDuration));
     setDraftPttActivationDelayMs(String(settings.pttActivationDelayMs));
@@ -249,39 +245,20 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
     patchAudioState((prev) => ({ ...prev, [key]: prev[key].filter((_, index) => index !== row.index) }));
   };
 
-  const currentPrompt = promptScope === "global" ? audio.revisePromptGlobal : audio.revisePromptProject;
-  const currentDraftPrompt = promptScope === "global" ? draftPromptGlobal : draftPromptProject;
-  const setCurrentDraftPrompt = (value: string) => {
-    if (promptScope === "global") setDraftPromptGlobal(value);
-    else setDraftPromptProject(value);
-  };
+  // The revision instruction saves itself: shortly after typing pauses, and on blur.
+  const commitPrompt = useCallback(() => {
+    if (draftPrompt !== audio.revisePromptGlobal) patchAudio("revisePromptGlobal", draftPrompt);
+  }, [audio.revisePromptGlobal, draftPrompt, patchAudio]);
 
-  const startPromptEdit = () => {
-    setDraftPromptGlobal(audio.revisePromptGlobal);
-    setDraftPromptProject(audio.revisePromptProject);
-    setIsEditingPrompt(true);
-    requestAnimationFrame(() => promptEditorRef.current?.focus());
-  };
-
-  const cancelPromptEdit = () => {
-    setDraftPromptGlobal(audio.revisePromptGlobal);
-    setDraftPromptProject(audio.revisePromptProject);
-    setIsEditingPrompt(false);
-  };
-
-  const savePromptEdit = () => {
-    patchAudioState((prev) => ({
-      ...prev,
-      revisePromptGlobal: draftPromptGlobal,
-      revisePromptProject: draftPromptProject,
-    }));
-    setIsEditingPrompt(false);
-  };
+  useEffect(() => {
+    if (draftPrompt === audio.revisePromptGlobal) return;
+    const timer = window.setTimeout(commitPrompt, 800);
+    return () => window.clearTimeout(timer);
+  }, [audio.revisePromptGlobal, commitPrompt, draftPrompt]);
 
   return {
     audio,
     patchAudio,
-    promptEditorRef,
     toggleTranscription,
     toggleRevision,
     togglePreferredLanguage,
@@ -313,15 +290,9 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
       remove: deleteVocabulary,
     },
     prompt: {
-      scope: promptScope,
-      setScope: setPromptScope,
-      isEditing: isEditingPrompt,
-      saved: currentPrompt,
-      draft: currentDraftPrompt,
-      setDraft: setCurrentDraftPrompt,
-      startEdit: startPromptEdit,
-      cancelEdit: cancelPromptEdit,
-      saveEdit: savePromptEdit,
+      draft: draftPrompt,
+      setDraft: setDraftPrompt,
+      commit: commitPrompt,
     },
   };
 }

@@ -7,9 +7,9 @@ export type LayoutMode = "flex" | "ide";
 
 // ── Panel Categories ──
 export type AuxPanelType = "terminal" | "editor" | "review" | "graph" | "artifacts" | "sketch" | "design" | "browser";
-export type InfoTabType = "stats" | "git" | "notes" | "comments";
+export type InfoTabType = "stats" | "git" | "notes" | "comments" | "calls";
 export const AUX_PANEL_TYPES: AuxPanelType[] = ["terminal", "editor", "review", "graph", "artifacts", "sketch", "design", "browser"];
-export const INFO_PANEL_TYPES: InfoTabType[] = ["stats", "git", "notes", "comments"];
+export const INFO_PANEL_TYPES: InfoTabType[] = ["stats", "git", "notes", "comments", "calls"];
 
 export interface ArtifactPreviewRequest {
   file: string;

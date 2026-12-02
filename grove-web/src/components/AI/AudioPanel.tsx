@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AudioLines, ChevronDown, Globe2, Keyboard, Mic, Pencil, Plus, Search, Trash2, Wand2 } from "lucide-react";
+import { AudioLines, ChevronDown, Globe2, Keyboard, Mic, Plus, Search, Trash2, Wand2 } from "lucide-react";
 import { SettingsModeSwitch, SettingsToggle } from "./components/PipelineLayout";
 import type { AudioSettings, ProviderProfile } from "./types";
 import { pttKeyLabel, voiceLanguageOptions } from "./utils";
@@ -60,7 +60,6 @@ export function AudioPanel({
   const {
     audio,
     patchAudio,
-    promptEditorRef,
     toggleTranscription,
     toggleRevision,
     togglePreferredLanguage,
@@ -133,24 +132,6 @@ export function AudioPanel({
               </div>
             </section>
 
-            <section className="grid min-h-28 flex-1 content-center gap-5 border-b border-[var(--color-border)] py-4 md:grid-cols-[170px_minmax(0,1fr)] [@media(max-height:760px)]:min-h-0 [@media(max-height:760px)]:py-2.5">
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--color-text)]">Result timing</h2>
-                <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">Decide when recognized text enters the editor.</p>
-              </div>
-              <div className="grid overflow-hidden rounded-xl border border-[var(--color-border)] sm:grid-cols-2">
-                {([
-                  ["batch", "After recording", "Transcribe once when recording stops."],
-                  ["streaming", "While speaking", "Continuously refresh text during recording."],
-                ] as const).map(([mode, title, description]) => {
-                  const active = audio.transcribeMode === mode;
-                  return <button key={mode} type="button" disabled={!audio.enabled} onClick={() => patchAudio("transcribeMode", mode)} className={`relative flex min-h-16 items-center gap-3 px-4 text-left transition-colors first:border-b first:border-[var(--color-border)] sm:first:border-b-0 sm:first:border-r ${active ? "bg-[var(--color-highlight)]/8" : "hover:bg-[var(--color-bg-secondary)]/45"}`}>
-                    <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${active ? "border-[var(--color-highlight)]" : "border-[var(--color-text-muted)]/50"}`}>{active && <span className="h-2 w-2 rounded-full bg-[var(--color-highlight)]" />}</span>
-                    <span><span className="block text-sm font-medium text-[var(--color-text)]">{title}</span><span className="mt-0.5 block text-xs text-[var(--color-text-muted)]">{description}</span></span>
-                  </button>;
-                })}
-              </div>
-            </section>
 
             <section className="grid min-h-40 flex-[1.35] content-center gap-5 border-b border-[var(--color-border)] py-4 md:grid-cols-[170px_minmax(0,1fr)] [@media(max-height:760px)]:min-h-0 [@media(max-height:760px)]:py-2.5">
               <div>
@@ -206,16 +187,10 @@ export function AudioPanel({
             <section className="grid shrink-0 gap-5 border-b border-[var(--color-border)] py-4 md:grid-cols-[170px_minmax(0,1fr)] md:items-center [@media(max-height:760px)]:py-2.5">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--color-text)]">Revision instruction</h2>
-                <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">Set a shared default or override it for this project.</p>
+                <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">Saved as you type.</p>
               </div>
               <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]">
-                <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[var(--color-bg-secondary)]/30 px-3 py-2">
-                  <div className="inline-flex rounded-lg bg-[var(--color-bg-secondary)] p-0.5">
-                    {(["global", "project"] as const).map((scope) => <button key={scope} type="button" onClick={() => prompt.setScope(scope)} className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${prompt.scope === scope ? "bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm" : "text-[var(--color-text-muted)]"}`}>{scope === "global" ? "Global default" : "This project"}</button>)}
-                  </div>
-                  {prompt.isEditing ? <div className="flex items-center gap-2"><button type="button" onClick={prompt.cancelEdit} className="px-2.5 py-1.5 text-xs font-medium text-[var(--color-text-muted)]">Cancel</button><button type="button" onClick={prompt.saveEdit} className="rounded-lg bg-[var(--color-highlight)] px-3 py-1.5 text-xs font-medium text-white">Save</button></div> : <button type="button" onClick={prompt.startEdit} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)]"><Pencil className="h-3.5 w-3.5" />Edit</button>}
-                </div>
-                <textarea ref={promptEditorRef} value={prompt.isEditing ? prompt.draft : prompt.saved} onChange={(event) => prompt.setDraft(event.target.value)} placeholder={`No ${prompt.scope} instruction configured.`} readOnly={!prompt.isEditing} disabled={!audio.reviseEnabled} className="block h-24 w-full resize-none bg-transparent px-3 py-2.5 text-sm leading-5 text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-muted)] [@media(max-height:760px)]:h-16" />
+                <textarea value={prompt.draft} onChange={(event) => prompt.setDraft(event.target.value)} onBlur={prompt.commit} placeholder="No instruction configured." disabled={!audio.reviseEnabled} className="block h-24 w-full resize-none bg-transparent px-3 py-2.5 text-sm leading-5 text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-muted)] [@media(max-height:760px)]:h-16" />
               </div>
             </section>
 

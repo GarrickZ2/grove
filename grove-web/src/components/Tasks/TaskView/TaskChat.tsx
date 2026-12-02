@@ -25,6 +25,9 @@ import { CompactionDivider } from "./CompactionDivider";
 import { applyCompactionEvent, compactionSearchText, interruptCompactions, reconcileCompactionActivity, type CompactionMessage } from "./compactionReducer";
 import { SessionNotice } from "./SessionNotice";
 import { appendSessionNotice, sessionNoticeFromEvent, type SessionNoticeMessage } from "./sessionNotices";
+import { appendCallLog, callLogFromEvent, callMarks, type CallLogMessage, type CallMark, type CallRecord } from "./call/callLogs";
+import { CallLogCard, CallMarkChip, CallStartDivider } from "./call/CallLogCard";
+import { callsKey, openCalls, readCalls, SHOW_CALL_TURN_EVENT, updateCalls, useCalls, type ShowCallTurnDetail } from "./call/callStore";
 import { toolDisplayName, toolVerb, classifyActionKind, type ActionKind } from "./toolCallIdentity";
 import { AuthRequiredPanel, type AuthMethodOption } from "./AuthRequiredPanel";
 import { publishIosChatEvent } from "../../../ios/chatActivity";
@@ -118,7 +121,7 @@ import {
 import { agentOptions } from "../../../data/agents";
 import { invalidateAgentCatalog } from "../../../api/agentCatalogChanges";
 import { createClientMessageId } from "../../../utils/clientMessageId";
-import { takeOrbitFirstMessage } from "../../Orbit/orbitFirstMessage";
+import { setOrbitFirstMessage, takeOrbitFirstMessage } from "../../Orbit/orbitFirstMessage";
 import { attachmentErrorMessage, attachmentLabel, prepareFileAttachment, readFileAsBase64, type Attachment } from "./chatAttachments";
 import { DropdownSelect, SessionSettingsMenu, type ChatDropdownOption } from "./ChatConfigMenus";
 import {
@@ -311,7 +314,7 @@ import { nextMentionIndex } from "../../../utils/fileMention";
 import { openExternalUrl } from "../../../utils/openExternal";
 import { ansiToHtml, stripAnsi } from "../../../utils/ansi";
 import { fuzzyFindByName } from "../../../utils/fuzzySearch";
-import { useCommand, useContextKey, useVoiceControlContext } from "../../../keyboard";
+import { useCommand, useContextKey } from "../../../keyboard";
 import { ORBIT_PHONE_TITLE_SLOT } from "../../Layout/OrbitPhoneHeader";
 import "./task-chat.css";
 import "./conversation/orbit-conversation.css";
@@ -328,6 +331,12 @@ import { SentPopContext, sentPops, useSentPop } from "./conversation/sentPop";
 import { playComposerSendOut } from "./composer/sendOut";
 import { MOD_KEY_PREFIX } from "../../../keyboard";
 import { filePathFromUrl } from "../../../utils/filesystemPath";
+import { CallBar, CallOrb } from "./call/CallBar";
+import { CallConnect } from "./call/CallConnect";
+import { useAgentCall } from "./call/useAgentCall";
+import { saveCallLog } from "../../../api/call";
+import { useCallSettings } from "../../../hooks/useCallSettings";
+import type { CallSnapshot } from "./call/callSignals";
 
 // ─── Queue send mode persistence (localStorage) ───────────────────────────
 // Flat, global key (not per-project/per-chat) — the user picks one mode and
@@ -588,6 +597,7 @@ export type ChatMessage =
   | ElicitationMessage
   | { type: "system"; content: string }
   | SessionNoticeMessage
+  | CallLogMessage
   | CompactionMessage
   | PermissionMessage
   | { type: "terminal_output"; chunks: string[]; exitCode?: number | null }
@@ -1268,6 +1278,7 @@ function reduceChatEventForCache(
     case "compaction_update":
     case "compaction_summary_chunk":
     case "session_notice":
+    case "call_log":
     case "permission_request":
     case "permission_response":
     case "ask_form":
@@ -1674,6 +1685,8 @@ function extractRenderItemText(item: RenderItem, expandedSections: Set<string>):
         return compactionSearchText(m);
       case "session_notice":
         return [m.severity, m.title, m.description].filter(Boolean).join("\n");
+      case "call_log":
+        return m.lines.map((line) => line.text).join("\n");
       case "tool":
         return [m.title, m.content ?? ""].filter(Boolean).join("\n");
       case "ask_form":
@@ -1742,6 +1755,8 @@ function getAutoScrollTailSignature(messages: ChatMessage[]): string {
           return `compaction:${message.id}:${message.status}:${compactionSearchText(message)}`;
         case "session_notice":
           return `session_notice:${message.severity}:${message.title}:${message.description ?? ""}`;
+        case "call_log":
+          return `call_log:${message.startedAt}:${message.lines.length}`;
         case "system":
           return `system:${message.content.length}`;
         case "permission":
@@ -2213,6 +2228,10 @@ function reduceHistoryMessages(
     case "compaction_update":
     case "compaction_summary_chunk":
       return applyCompactionEvent(messages, msg);
+    case "call_log": {
+      const log = callLogFromEvent(msg);
+      return log ? appendCallLog(messages, log) : messages;
+    }
     case "session_notice": {
       const notice = sessionNoticeFromEvent(msg);
       return notice ? appendSessionNotice(messages, notice) : messages;
@@ -2558,20 +2577,6 @@ export function TaskChat({
     setOrbitPhoneTitleTarget(orbitPhone && pageActive ? document.getElementById(ORBIT_PHONE_TITLE_SLOT) : null);
   }, [orbitPhone, pageActive]);
 
-  // Voice control context contribution for active chat sessions
-  useVoiceControlContext("active_chat", () => {
-    return {
-      selectedSessionId: activeChatId,
-      sessions: chats.map((c, idx) => ({
-        index: idx + 1,
-        id: c.id,
-        title: c.title,
-        agent: c.agent,
-        createdAt: c.created_at,
-        isSelected: activeChatId === c.id,
-      })),
-    };
-  });
   const [showChatMenu, setShowChatMenu] = useState(false);
   const [editingTitle, setEditingTitle] = useState<{
     chatId: string;
@@ -6845,6 +6850,7 @@ export function TaskChat({
         case "compaction_update":
         case "compaction_summary_chunk":
         case "session_notice":
+        case "call_log":
         case "terminal_output_update":
           setMessages((prev) => reduceHistoryMessages(prev, msg));
           break;
@@ -8045,9 +8051,12 @@ export function TaskChat({
   // Orbit first message: shown as a "sending" bubble as soon as its Session is
   // open (so it doesn't look lost while the Agent starts), dispatched on session_ready.
   const orbitAwaitingInputRef = useRef<Map<string, string>>(new Map());
+  /** A Session the New page opened with the call button: the call starts once it is shown. */
+  const callOnOpenRef = useRef<string | null>(null);
   const seedOrbitFirstMessage = useCallback((chatId: string) => {
     const first = takeOrbitFirstMessage(chatId);
     if (!first) return;
+    if (first.call) callOnOpenRef.current = chatId;
     // A freshly mounted TaskChat can be switched to the new chat before its
     // list includes it; without the row the header falls back to the default
     // Agent (e.g. Claude Code instead of Codex) until ChatListChanged arrives.
@@ -8057,6 +8066,7 @@ export function TaskChat({
       setChats(next);
     }
     const firstAttachments = first.attachments ?? [];
+    if (!first.text && firstAttachments.length === 0) return;
     const input: PendingInput = {
       id: createClientMessageId(),
       text: first.text,
@@ -8266,6 +8276,44 @@ export function TaskChat({
     promoteChatForLocalActivity(activeChatId);
     void dispatchPendingInput(activeChatId, input.id);
   }, [isTerminalMode, isBusy, attachments, activeChatId, isConnected, requestBottom, buildPromptConfig, promoteChatForLocalActivity, agentVoiceState.enabled, finishComposerAfterSend, updatePendingInputs, updateLocalInputPlacements, messageTimeline.endPosition, getActiveChatId, onUserMessageSent, dispatchPendingInput, pendingInputMode, openInputQueue, orbitComposer]);
+
+  /** A call puts what the user said into the Session as their own message. */
+  const sendCallText = useCallback((text: string): boolean => {
+    if (!activeChatId || isTerminalMode) return false;
+    // A Session opened straight into a call may still be starting its Agent:
+    // the words wait as its first message and go out on session_ready.
+    if (!isConnected) {
+      if (wsSessionEverReadyRef.current.get(activeChatId) || orbitAwaitingInputRef.current.has(activeChatId)) return false;
+      setOrbitFirstMessage(activeChatId, { text, config: buildPromptConfig() });
+      seedOrbitFirstMessage(activeChatId);
+      return true;
+    }
+    const input: PendingInput = {
+      id: createClientMessageId(),
+      text,
+      draftHtml: "",
+      attachments: [],
+      config: buildPromptConfig(),
+      mode: pendingInputMode(activeChatId),
+      status: "sending",
+      serverAccepted: false,
+      sentAt: Date.now(),
+      submittedAt: Date.now(),
+    };
+    pendingAttachmentsRef.current.set(input.id, []);
+    sentPops.record(input.id, { queued: input.mode === "queue_message" });
+    if (inputLocation(input) === "timeline") {
+      updateLocalInputPlacements(activeChatId, (items) => [...items, { id: input.id, position: messageTimeline.endPosition }]);
+    } else if (!interruptOnSendRef.current && !steersRef.current) {
+      openInputQueue();
+    }
+    updatePendingInputs(activeChatId, (items) => [...items, input]);
+    onUserMessageSent?.();
+    requestBottom("auto");
+    promoteChatForLocalActivity(activeChatId);
+    void dispatchPendingInput(activeChatId, input.id);
+    return true;
+  }, [activeChatId, isConnected, isTerminalMode, seedOrbitFirstMessage, buildPromptConfig, pendingInputMode, updateLocalInputPlacements, messageTimeline.endPosition, openInputQueue, updatePendingInputs, onUserMessageSent, requestBottom, promoteChatForLocalActivity, dispatchPendingInput]);
 
   const handleSend = useCallback(async () => {
     if (!activeChatId || sendingAttemptRef.current.has(activeChatId)) return;
@@ -8832,6 +8880,66 @@ export function TaskChat({
     },
     [getActiveChatId],
   );
+
+  // ─── Agent Call ───────────────────────────────────────────────────────────
+  const callSnapshot = useMemo<CallSnapshot>(() => {
+    let activity: string | null = null;
+    let reply = "";
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (message.type === "user") break;
+      if (activity === null && message.type === "tool" && message.title) activity = message.title;
+      if (!reply && message.type === "assistant" && message.content.trim()) reply = message.content;
+      if (activity !== null && reply) break;
+    }
+    const permission = activePermissionMessage
+      ? { id: activePermissionMessage.id, description: activePermissionMessage.title || activePermissionMessage.description, options: activePermissionMessage.options }
+      : null;
+    return { busy: isBusy, activity: isBusy ? activity : null, permission, reply };
+  }, [messages, isBusy, activePermissionMessage]);
+  /** Off until loaded, so someone who turned calls off never sees the button flash. */
+  const callEnabled = useCallSettings().settings?.enabled === true;
+  const agentCall = useAgentCall({
+    projectId,
+    taskId,
+    chatId: activeChatId ?? null,
+    snapshot: callSnapshot,
+    send: sendCallText,
+    stop: handleStopAgent,
+    answer: handlePermissionResponse,
+    // The transcript comes back as a call_log event and lands in the timeline.
+    onLog: (log) => {
+      void saveCallLog(log).catch((cause) => console.error("Failed to keep the call transcript", cause));
+    },
+  });
+  const startAgentCall = agentCall.start;
+  useEffect(() => {
+    if (!activeChatId || callOnOpenRef.current !== activeChatId) return;
+    callOnOpenRef.current = null;
+    void startAgentCall();
+  }, [activeChatId, startAgentCall]);
+
+  // The Calls panel shows this Session's calls and the one on now.
+  const callsStoreKey = callsKey(projectId, taskId);
+  const callRecords = useMemo(
+    () => messages.filter((message): message is CallLogMessage => message.type === "call_log"),
+    [messages],
+  );
+  const liveCall = agentCall.call;
+  const liveActivity = callSnapshot.activity;
+  const liveCallView = useMemo(() => (liveCall ? { ...liveCall, activity: liveActivity } : null), [liveCall, liveActivity]);
+  useEffect(() => {
+    updateCalls(callsStoreKey, { chatId: activeChatId ?? null, agentLabel: agentLabel || "Agent", calls: callRecords, live: liveCallView });
+  }, [callsStoreKey, activeChatId, agentLabel, callRecords, liveCallView]);
+  useEffect(() => () => updateCalls(callsStoreKey, { live: null, calls: [] }), [callsStoreKey]);
+  const liveTranscriptShown = useCalls(callsStoreKey).liveShown;
+  // Which messages a call sent, the one on now included.
+  const messageCallMarks = useMemo(() => {
+    const calls: CallRecord[] = liveCall
+      ? [...callRecords, { id: String(liveCall.startedAt), startedAt: liveCall.startedAt, endedAt: liveCall.startedAt, lines: liveCall.lines, requests: liveCall.requests, conversationId: "" }]
+      : callRecords;
+    return callMarks(messages, calls);
+  }, [messages, callRecords, liveCall]);
 
   /** AuthRequired banner login click. 乐观把对应消息切到 in_progress,
    *  authenticate 由后端处理:成功 → AuthSucceeded(切 succeeded)+ 重发原 prompt;
@@ -10166,6 +10274,21 @@ export function TaskChat({
     disengageAutoStick,
     scrollToConversationTurn,
   ]);
+  // A request in the Calls panel leads to the turn it started.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<ShowCallTurnDetail>).detail;
+      if (detail?.projectId !== projectId || detail.taskId !== taskId) return;
+      let index = -1;
+      for (const [messageIndex, mark] of messageCallMarks) {
+        if (mark.callId === detail.callId && mark.number === detail.number) index = messageIndex;
+      }
+      const turn = conversationTurns.find((t) => t.messageIndex === index);
+      if (turn) navigateToConversationTurn(turn);
+    };
+    window.addEventListener(SHOW_CALL_TURN_EVENT, handler);
+    return () => window.removeEventListener(SHOW_CALL_TURN_EVENT, handler);
+  }, [projectId, taskId, messageCallMarks, conversationTurns, navigateToConversationTurn]);
   const visibleConversationRangeRafRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
@@ -10555,6 +10678,7 @@ export function TaskChat({
           <MessageItem
             message={item.message}
             index={item.sourceIndex ?? item.index}
+            callMark={messageCallMarks.get(item.sourceIndex ?? item.index)}
             showActions={showMessageActions(messageTimeline.messages, item.index, isBusy)}
             onFork={canForkAtMessage ? handleForkAt : undefined}
             forkCursor={canForkAtMessage ? forkTarget(messages, item.sourceIndex ?? item.index) : undefined}
@@ -11523,7 +11647,6 @@ export function TaskChat({
           <Paperclip />
         </button>
       )}
-      {!isViewingArchived && agentVoiceControl}
       {!isPhoneLayout && <button
         type="button"
         className="oc-tool"
@@ -11666,7 +11789,7 @@ export function TaskChat({
                     </div>
                   ) : (
                     <button
-                      onClick={() => { if (!orbitHeader) setShowChatMenu((prev) => !prev); }}
+                      onClick={() => setShowChatMenu((prev) => !prev)}
                       onDoubleClick={() => {
                         if (isViewingArchived) return;
                         setEditTitleValue(activeChat.title);
@@ -11691,13 +11814,13 @@ export function TaskChat({
                         text={activeChat.title}
                         className="text-[13px] font-medium text-[var(--color-text)]"
                       />
-                      {!orbitHeader && <ChevronDown className="h-3 w-3 shrink-0 text-[var(--color-text-muted)]" />}
+                      <ChevronDown className="h-3 w-3 shrink-0 text-[var(--color-text-muted)]" />
                     </button>
                   )}
 
-                  {!orbitHeader && showChatMenu && (
+                  {showChatMenu && (
                     <div className="absolute top-full left-0 z-[80] mt-1 min-w-56 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] shadow-lg">
-                      <div className="border-b border-[color-mix(in_srgb,var(--color-border)_72%,transparent)] bg-[var(--color-bg)] px-2 py-1">
+                      {!orbitHeader && <div className="border-b border-[color-mix(in_srgb,var(--color-border)_72%,transparent)] bg-[var(--color-bg)] px-2 py-1">
                         <button
                           onClick={() => {
                             setShowChatMenu(false);
@@ -11708,7 +11831,7 @@ export function TaskChat({
                           <span>Open Sessions</span>
                           <ChevronRight className="h-3 w-3" />
                         </button>
-                      </div>
+                      </div>}
                       <div className="max-h-64 overflow-y-auto py-1">
                         {orderedChats.map((chat) => {
                           const ChatIcon = getChatIcon(chat.agent);
@@ -12671,7 +12794,15 @@ export function TaskChat({
                   hint={orbitPhoneShell ? null : orbitComposerHint}
                   setup={<OrbitSetupChip agentLabel={agentLabel} agentIconType={AgentIcon} fields={orbitSetup.fields} toggles={orbitSetup.toggles} disabled={!isConnected} sheet={orbitPhoneShell} />}
                   usage={<OrbitUsageRing contextUsage={contextUsage} quota={agentQuota} quotaRefreshing={quotaRefreshing} onRefreshQuota={refreshAgentQuota} hasCompactCommand={hasCompactCommand} onCompact={handleCompact} sheet={orbitPhoneShell} />}
-                  orb={<OrbitSendOrb action={orbitOrbAction} steer={steers} disabled={orbitOrbDisabled} busy={orbitOrbBusy} onSend={handleSendButtonClick} onStop={handleStopAgent} onSendNow={handleSendNow} onPointerDown={handleSendButtonPointerDown} />}
+                  orb={callEnabled && orbitOrbAction === "idle" && !isReadOnlyHistory && !activePermissionMessage
+                    ? <CallOrb disabled={!isConnected || !activeChatId} onStart={() => void agentCall.start()} />
+                    : <OrbitSendOrb action={orbitOrbAction} steer={steers} disabled={orbitOrbDisabled} busy={orbitOrbBusy} onSend={handleSendButtonClick} onStop={handleStopAgent} onSendNow={handleSendNow} onPointerDown={handleSendButtonPointerDown} />}
+                  call={agentCall.call ? (
+                    <CallBar call={agentCall.call} busy={isBusy} activity={callSnapshot.activity} permissionPending={!!activePermissionMessage} transcriptOpen={liveTranscriptShown} onTranscript={() => openCalls(projectId, taskId, { kind: "live" })} onStopAgent={handleStopAgent} onToggleMute={agentCall.toggleMute} onSay={agentCall.say} onHangUp={agentCall.end} />
+                  ) : undefined}
+                  notice={agentCall.error ? (
+                    <CallConnect error={agentCall.error} onRetry={() => void agentCall.start()} onDismiss={agentCall.clearError} />
+                  ) : undefined}
                 >
                   {composerDropOverlay}
                   {composerAttachments}
@@ -13804,8 +13935,11 @@ const MessageItem = memo(function MessageItem({
   showActions = true,
   onFork,
   forkCursor,
+  callMark,
 }: {
   message: ChatMessage;
+  /** The call that sent this message, and which of its requests it was. */
+  callMark?: CallMark;
   onFork?: (cursorId: string | null) => void;
   /** Where to fork at the end of this reply; `undefined` when it can't be. */
   forkCursor?: string | null;
@@ -13913,7 +14047,7 @@ const MessageItem = memo(function MessageItem({
   }, [activeChatId, chatCommentFilePath, index, isCommentableAssistant, messageCommentDrafts, onAddPreviewComment, onRemovePreviewComment, onUpdatePreviewComment, previewCommentDrafts, projectId, taskId]);
 
   switch (message.type) {
-    case "user":
+    case "user": {
       if (message.terminal) {
         // Simple highlight: first token = command (accent), rest = args (normal)
         const parts = message.content.match(/^(\S+)([\s\S]*)$/);
@@ -13938,9 +14072,18 @@ const MessageItem = memo(function MessageItem({
           </div>
         );
       }
-      return (
+      const userRow = (
         <div className={`group/message flex items-end justify-end gap-1${orbitConversation ? " ocv-user-row" : ""}`} onMouseEnter={() => setHoverTime(Date.now())} onFocus={() => setHoverTime(Date.now())}>
           <div className="max-w-[80%] min-w-0">
+            {callMark && (
+              <div className="ocall-mark-row">
+                <CallMarkChip
+                  number={callMark.number}
+                  offset={callMark.offset}
+                  onClick={() => openCalls(projectId, taskId, readCalls(callsKey(projectId, taskId)).calls.some((c) => c.id === callMark.callId) ? { kind: "call", id: callMark.callId } : { kind: "live" })}
+                />
+              </div>
+            )}
             {message.sender && (() => {
               const buddy = message.sender.startsWith("buddy:") ? buddyMessageSender(message.content) : null;
               if (buddy) {
@@ -13966,7 +14109,7 @@ const MessageItem = memo(function MessageItem({
                 </div>
               );
             })()}
-            <div ref={userBubbleRef} className={orbitConversation ? "ocv-user-bubble" : "relative rounded-2xl px-3.5 py-2.5 bg-[color-mix(in_srgb,var(--color-bg-tertiary)_78%,transparent)] border border-[color-mix(in_srgb,var(--color-border)_72%,transparent)] text-sm text-[var(--color-text)] shadow-[0_10px_30px_rgba(0,0,0,0.08)]"}>
+            <div ref={userBubbleRef} className={orbitConversation ? "ocv-user-bubble" : "relative ml-auto w-fit max-w-full rounded-2xl px-3.5 py-2.5 bg-[color-mix(in_srgb,var(--color-bg-tertiary)_78%,transparent)] border border-[color-mix(in_srgb,var(--color-border)_72%,transparent)] text-sm text-[var(--color-text)] shadow-[0_10px_30px_rgba(0,0,0,0.08)]"}>
               {delivery && (
                 <div className="absolute right-full top-1/2 mr-1 -translate-y-1/2">
                   {delivery}
@@ -14065,6 +14208,14 @@ const MessageItem = memo(function MessageItem({
           </div>
         </div>
       );
+      if (!callMark?.first) return userRow;
+      return (
+        <>
+          <CallStartDivider at={callMark.startedAt} />
+          {userRow}
+        </>
+      );
+    }
     case "assistant": {
       // Use the typewriter-revealed text while streaming; once complete
       // the hook returns the full content immediately.
@@ -14167,6 +14318,8 @@ const MessageItem = memo(function MessageItem({
       );
     case "session_notice":
       return <SessionNotice message={message} />;
+    case "call_log":
+      return <CallLogCard message={message} projectId={projectId} taskId={taskId} />;
     case "system": {
       const displayContent =
         message.content === "$$CONNECTED$$"

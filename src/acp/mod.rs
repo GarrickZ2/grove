@@ -218,6 +218,12 @@ pub struct AcpSessionHandle {
     /// what notifications and the Tray show. Text before a tool call is the
     /// Agent working, not its answer.
     last_turn_reply: Mutex<String>,
+    /// What a Buddy sent with `say` this turn. When there is any, it is the
+    /// turn's reply in place of the text after the last tool call.
+    turn_said: Mutex<Vec<String>>,
+    /// Things the Agent should hear with the next prompt, such as a reaction
+    /// the user left without writing anything.
+    prompt_notes: Mutex<Vec<String>>,
     /// Latest user prompt text for this chat. Set when an `AcpCommand::Prompt`
     /// is dispatched; surfaced on the wire via `RadioEvent::ChatStatus.prompt`
     /// when the chat transitions to `busy` so passive listeners (menubar tray)
@@ -502,7 +508,36 @@ impl From<ElicitationValueData> for acp::ElicitationContentValue {
     }
 }
 
+/// A card a Buddy drew for one `say` message: one self-contained HTML page,
+/// kept with the message and shown in a sandboxed frame.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct BuddyCard {
+    pub html: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
 /// 从 agent 接收的流式更新
+/// One thing said on a call: `role` is "user" or "agent".
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CallLogLine {
+    pub role: String,
+    pub text: String,
+    /// When it was said, in ms since the epoch.
+    #[serde(default)]
+    pub at: i64,
+}
+
+/// Work the user asked for on a call: what was sent to the Session, when, and
+/// how it ended — "done", "declined", "stopped" or "working" (cut off by the
+/// call ending first).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CallLogRequest {
+    pub text: String,
+    pub at: i64,
+    pub status: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AcpUpdate {
@@ -598,6 +633,31 @@ pub enum AcpUpdate {
     /// A Buddy decided the current turn isn't worth the user's attention.
     QuietTurn {
         reason: String,
+    },
+    /// One message a Buddy sent the user with `say`: a chat bubble, maybe
+    /// with options to answer by and a reaction on the user's last message.
+    BuddySay {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        choices: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        react: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<BuddyCard>,
+    },
+    /// A Buddy changed how it looks; `before` is the avatar it had, for undo.
+    BuddyLook {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        after: String,
+    },
+    /// The user reacted to a message a Buddy sent with `say`; `None` takes it back.
+    BuddyReaction {
+        message_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        emoji: Option<String>,
     },
     TurnInterrupted {
         start_ts: i64,
@@ -862,6 +922,18 @@ pub enum AcpUpdate {
         title: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
+    },
+    /// A voice call held in front of this Session, line by line. Kept for the
+    /// user to read back; never model conversation content.
+    CallLog {
+        started_at: i64,
+        ended_at: i64,
+        lines: Vec<CallLogLine>,
+        #[serde(default)]
+        requests: Vec<CallLogRequest>,
+        /// The voice service's id for the call: its recording and summary.
+        #[serde(default)]
+        conversation_id: String,
     },
     /// agent 通过 -32000 AuthRequired 通知 client 需要登录。`methods` 来自
     /// initialize 响应里的 auth_methods 全集 — 前端把每个渲染成一个按钮,
@@ -5505,6 +5577,8 @@ pub async fn get_or_start_session(
                     quiet_turn: std::sync::atomic::AtomicBool::new(false),
                     recent_completed_turn_message_ids: Mutex::new(VecDeque::new()),
                     last_turn_reply: Mutex::new(String::new()),
+                    turn_said: Mutex::new(Vec::new()),
+                    prompt_notes: Mutex::new(Vec::new()),
                     last_user_prompt: Mutex::new(None),
                     last_plan: Mutex::new(None),
                     turn_record: Mutex::new(Default::default()),
@@ -5817,8 +5891,12 @@ fn v1_rejected_with_v2(error: &acp::Error) -> bool {
 
 fn missing_saved_session(error: &acp::Error) -> bool {
     // Resource-not-found is an ACP error code. Codex currently wraps its
-    // missing on-disk rollout in an internal error instead.
-    i32::from(error.code) == -32002 || error.to_string().contains("no rollout found for thread id")
+    // missing on-disk rollout, or a thread it doesn't know, in an internal
+    // error instead.
+    let text = error.to_string();
+    i32::from(error.code) == -32002
+        || text.contains("no rollout found for thread id")
+        || text.contains("thread not loaded")
 }
 
 /// The Agent no longer has this conversation and never will again. Grove's
@@ -5828,6 +5906,14 @@ fn retire_missing_session(config: &AcpStartConfig, error: &acp::Error) {
     let Some(chat) = config.chat_id.as_deref().filter(|_| !config.import_session) else {
         return;
     };
+    // A Buddy is never left read-only: it carries on in a fresh Segment.
+    if config.mcp_server_policy == McpServerPolicy::Buddy {
+        match crate::buddy::renew_lost_segment(chat) {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(error) => eprintln!("[acp] failed to renew Buddy Segment {chat}: {error}"),
+        }
+    }
     match crate::storage::tasks::mark_chat_readonly(
         &config.project_key,
         &config.task_id,
@@ -7943,11 +8029,12 @@ async fn drive_session(
                 // decides how to render it, but history.jsonl remains a
                 // faithful protocol transcript.
                 let pending_dynamic_instruction = handle.pending_session_instruction_snapshot();
+                let notes = std::mem::take(&mut *handle.prompt_notes.lock().unwrap());
                 let wire_text = match (
                     pending_session_bootstrap.as_ref(),
                     pending_dynamic_instruction.as_ref(),
                 ) {
-                    (None, None) => text.clone(),
+                    (None, None) if notes.is_empty() => text.clone(),
                     (bootstrap, dynamic) => {
                         let kind = dynamic
                             .map(|(_, kind, _)| kind.as_str())
@@ -7960,6 +8047,7 @@ async fn drive_session(
                         if let Some((_, _, instruction)) = dynamic {
                             sections.push(instruction.as_str());
                         }
+                        sections.extend(notes.iter().map(String::as_str));
                         crate::agent_graph::inject::build_session_instruction_prompt(
                             kind,
                             &sections.join("\n\n"),
@@ -9073,6 +9161,7 @@ impl AcpSessionHandle {
                 self.quiet_turn
                     .store(false, std::sync::atomic::Ordering::Relaxed);
                 self.last_turn_reply.lock().unwrap().clear();
+                self.turn_said.lock().unwrap().clear();
                 (message_ids.clone(), TurnEvent::Started, false)
             }
             AcpUpdate::MessageChunk {
@@ -9284,7 +9373,7 @@ impl AcpSessionHandle {
                     message_ids.clone(),
                     TurnEvent::Completed {
                         stop_reason: stop_reason.clone(),
-                        message: self.last_turn_reply.lock().unwrap().trim().to_owned(),
+                        message: self.turn_reply(),
                         quiet: self.quiet_turn.load(std::sync::atomic::Ordering::Relaxed),
                         action: crate::radio::is_stop_reason(stop_reason)
                             .then(|| self.take_action())
@@ -9335,6 +9424,7 @@ impl AcpSessionHandle {
         if ends_active_turn {
             self.active_turn_message_ids.lock().unwrap().clear();
             self.last_turn_reply.lock().unwrap().clear();
+            self.turn_said.lock().unwrap().clear();
             if matches!(update, AcpUpdate::SessionEnded) {
                 self.recent_completed_turn_message_ids
                     .lock()
@@ -9729,6 +9819,7 @@ impl AcpSessionHandle {
                     | AcpUpdate::AuthSucceeded
                     | AcpUpdate::AuthFailed { .. }
                     | AcpUpdate::AuthLoggedOut
+                    | AcpUpdate::CallLog { .. }
             )
         {
             return;
@@ -11052,9 +11143,62 @@ impl AcpSessionHandle {
 
     /// What the Agent said after its last tool call this turn.
     fn final_reply(&self) -> Option<String> {
-        let reply = self.last_turn_reply.lock().ok()?;
-        let reply = reply.trim();
-        (!reply.is_empty()).then(|| reply.to_owned())
+        let reply = self.turn_reply();
+        (!reply.is_empty()).then_some(reply)
+    }
+
+    /// The turn's reply: what a Buddy sent with `say`, else the text after
+    /// its last tool call.
+    fn turn_reply(&self) -> String {
+        let said = self.turn_said.lock().unwrap();
+        if !said.is_empty() {
+            return said.join("\n\n");
+        }
+        self.last_turn_reply.lock().unwrap().trim().to_owned()
+    }
+
+    /// The user reacted to a `say` message. The Agent hears of it with the
+    /// user's next prompt, not by being woken for it.
+    pub(crate) fn react(&self, message_id: String, emoji: Option<String>) {
+        let emoji = emoji
+            .map(|e| e.trim().to_owned())
+            .filter(|e| !e.is_empty() && e.chars().count() <= 16);
+        if let (Some(emoji), Some(chat)) = (emoji.as_deref(), self.chat_id.as_deref()) {
+            let history =
+                crate::storage::chat_history::load_history(&self.project_key, &self.task_id, chat);
+            let said = history.iter().rev().find_map(|update| match update {
+                AcpUpdate::BuddySay { id, text, .. } if *id == message_id => Some(text.clone()),
+                _ => None,
+            });
+            if let Some(text) = said {
+                let excerpt: String = text.chars().take(80).collect();
+                let more = if text.chars().count() > 80 { "…" } else { "" };
+                self.prompt_notes.lock().unwrap().push(format!(
+                    "The user reacted {emoji} to your message \"{excerpt}{more}\"."
+                ));
+            }
+        }
+        self.emit(AcpUpdate::BuddyReaction { message_id, emoji });
+    }
+
+    /// Show one `say` message and count its words as this turn's reply.
+    pub(crate) fn say(&self, update: AcpUpdate) {
+        if let AcpUpdate::BuddySay {
+            text, card, react, ..
+        } = &update
+        {
+            let text = text.trim();
+            if !text.is_empty() {
+                let mut said = self.turn_said.lock().unwrap();
+                // An Agent unsure the message went out may send it again; once is enough.
+                if card.is_none() && react.is_none() && said.last().is_some_and(|last| last == text)
+                {
+                    return;
+                }
+                said.push(text.to_owned());
+            }
+        }
+        self.emit(update);
     }
 
     /// Attribute the stop or queue edit about to be issued. It never outlives
@@ -11791,6 +11935,8 @@ pub fn new_handle_for_test(
         quiet_turn: std::sync::atomic::AtomicBool::new(false),
         recent_completed_turn_message_ids: Mutex::new(VecDeque::new()),
         last_turn_reply: Mutex::new(String::new()),
+        turn_said: Mutex::new(Vec::new()),
+        prompt_notes: Mutex::new(Vec::new()),
         last_user_prompt: Mutex::new(None),
         last_plan: Mutex::new(None),
         turn_record: Mutex::new(Default::default()),
@@ -13016,6 +13162,33 @@ mod tests {
         handle.emit(chunk("All "));
         handle.emit(chunk("cleaned."));
         assert_eq!(handle.final_reply().as_deref(), Some("All cleaned."));
+    }
+
+    #[tokio::test]
+    async fn what_a_buddy_says_is_the_reply_and_repeats_count_once() {
+        let key = format!("said-reply-{}", uuid::Uuid::new_v4());
+        let (handle, _updates, _guard) = new_handle_for_test(&key, "project", "task", "chat");
+        let said = |id: &str, text: &str| AcpUpdate::BuddySay {
+            id: id.into(),
+            text: text.into(),
+            choices: Vec::new(),
+            react: None,
+            card: None,
+        };
+        handle.emit(AcpUpdate::PromptStarted {
+            message_ids: vec!["turn".into()],
+        });
+        handle.say(said("a", "Two runs failed."));
+        handle.say(said("b", "Two runs failed."));
+        handle.say(said("c", "Want me to fix it?"));
+        handle.emit(AcpUpdate::MessageChunk {
+            message_id: None,
+            text: "notes to self".into(),
+        });
+        assert_eq!(
+            handle.final_reply().as_deref(),
+            Some("Two runs failed.\n\nWant me to fix it?")
+        );
     }
 
     async fn next_turn_event(
