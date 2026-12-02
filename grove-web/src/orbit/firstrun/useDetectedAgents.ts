@@ -50,7 +50,7 @@ export function useDetectedAgents(): { detection: AgentDetection; checking: bool
   if (!result) detection = { status: "loading" };
   else if (!result.marketplace) detection = { status: "error" };
   else {
-    const custom = (config?.acp?.custom_agents ?? []).map((server) => ({ id: server.id, name: server.name, icon: server.id }));
+    const custom = (config?.acp?.custom_agents ?? []).filter((server) => !server.hidden).map((server) => ({ id: server.id, name: server.name, icon: server.id }));
     detection = {
       status: "ready",
       agents: [...result.marketplace.filter(isLaunchable).map((agent) => ({ id: agent.id, name: agent.name, icon: agent.id })), ...custom],

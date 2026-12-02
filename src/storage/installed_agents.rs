@@ -1286,6 +1286,54 @@ pub fn reconcile_onboarding_agents(
     Ok(seeded)
 }
 
+/// First start only: download the onboarding agents that ship as a binary
+/// (`ONBOARDING_DOWNLOAD_IDS`). Runs after startup, in the background; an agent
+/// the user already has, or one with no build for this platform, is skipped, and
+/// a failed download only leaves it out (it can still be added by hand).
+pub async fn install_onboarding_downloads(
+    registry: &crate::storage::agent_registry::RegistryDocument,
+) {
+    let platform = crate::storage::agent_install::current_platform_key();
+    for id in crate::storage::curated_agents::ONBOARDING_DOWNLOAD_IDS {
+        let Some(reg) = registry.agents.iter().find(|agent| agent.id == *id) else {
+            continue;
+        };
+        let Some(target) = reg.distribution.binary.get(platform) else {
+            continue;
+        };
+        if target.archive.is_empty() {
+            continue;
+        }
+        match get(id) {
+            Ok(Some(agent)) if agent.has_installed_channel() => continue,
+            Err(_) => continue,
+            _ => {}
+        }
+        let path =
+            match crate::storage::agent_install::download_and_extract(id, &reg.version, target)
+                .await
+            {
+                Ok(path) => path,
+                Err(e) => {
+                    eprintln!("[warning] could not download {id}: {e}");
+                    continue;
+                }
+            };
+        let install = Installation {
+            method: InstallMethod::Binary,
+            version: reg.version.clone(),
+            install_path: Some(path.to_string_lossy().into_owned()),
+            status: InstallStatus::Installed,
+            failure_reason: None,
+            installed_at: Utc::now(),
+        };
+        match add_installation(id, install) {
+            Ok(_) => crate::radio::publish(crate::radio::RadioEvent::AgentsChanged),
+            Err(e) => eprintln!("[warning] could not record {id}: {e}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

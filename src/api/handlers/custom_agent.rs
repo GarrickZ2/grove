@@ -26,6 +26,9 @@ pub struct CustomAgentDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duty: Option<String>,
     pub system_prompt: String,
+    /// Turned off in Settings: kept, but left out of agent menus.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -42,6 +45,7 @@ impl From<CustomAgent> for CustomAgentDto {
             effort: a.effort,
             duty: a.duty,
             system_prompt: a.system_prompt,
+            hidden: a.hidden,
             created_at: a.created_at.to_rfc3339(),
             updated_at: a.updated_at.to_rfc3339(),
         }
@@ -286,6 +290,35 @@ mod tests {
         };
         crate::storage::tasks::add_chat_session("p", "t", chat.clone()).unwrap();
         chat.id
+    }
+
+    #[tokio::test]
+    async fn a_preset_can_be_turned_off_and_back_on() {
+        let _lock = acquire_lock().await;
+        let _dir = sandbox_grove_dir();
+
+        let persona = create_persona("reviewer", "claude-acp");
+        assert!(!persona.hidden);
+        let hide = custom_agent::CustomAgentPatch {
+            hidden: Some(true),
+            ..Default::default()
+        };
+        let hidden = custom_agent::update(&persona.id, hide).unwrap().unwrap();
+        assert!(hidden.hidden);
+        assert!(custom_agent::get(&persona.id).unwrap().unwrap().hidden);
+        // Other fields stay as they were.
+        assert_eq!(hidden.name, "reviewer");
+
+        let show = custom_agent::CustomAgentPatch {
+            hidden: Some(false),
+            ..Default::default()
+        };
+        assert!(
+            !custom_agent::update(&persona.id, show)
+                .unwrap()
+                .unwrap()
+                .hidden
+        );
     }
 
     #[tokio::test]

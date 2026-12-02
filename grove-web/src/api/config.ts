@@ -80,6 +80,8 @@ export interface CustomAgentServer {
   url?: string;
   auth_header?: string;
   acp_protocol_version?: 1 | 2;
+  /** Turned off in Settings: kept, but left out of agent menus. */
+  hidden?: boolean;
 }
 
 export interface AcpConfig {

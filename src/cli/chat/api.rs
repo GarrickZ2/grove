@@ -137,6 +137,9 @@ struct ChatList {
 pub struct Agent {
     pub id: String,
     pub name: String,
+    /// Turned off in Settings: left out of the agent list.
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 #[derive(Deserialize)]
@@ -246,7 +249,7 @@ pub async fn agents(conn: &Conn) -> Result<Vec<Agent>> {
         .chain(installed.agents)
         .chain(personas.agents)
     {
-        if !agents.iter().any(|known| known.id == agent.id) {
+        if !agent.hidden && !agents.iter().any(|known| known.id == agent.id) {
             agents.push(agent);
         }
     }

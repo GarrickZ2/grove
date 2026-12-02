@@ -12,6 +12,8 @@ export interface CustomAgent {
   effort?: string;
   duty?: string;
   system_prompt: string;
+  /** Turned off in Settings: kept, but left out of agent menus. */
+  hidden?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -28,6 +30,7 @@ export interface CustomAgentInput {
 }
 
 export interface CustomAgentPatch {
+  hidden?: boolean;
   name?: string;
   base_agent?: string;
   agent_config?: AgentConfigSelection;

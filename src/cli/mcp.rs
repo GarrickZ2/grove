@@ -3344,7 +3344,7 @@ fn list_agents_json() -> serde_json::Value {
         })
         .collect();
 
-    for custom in &cfg.acp.custom_agents {
+    for custom in cfg.acp.custom_agents.iter().filter(|custom| !custom.hidden) {
         agents.push(json!({
             "id": custom.id,
             "name": custom.name,

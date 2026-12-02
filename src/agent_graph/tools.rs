@@ -448,7 +448,7 @@ pub async fn grove_agent_contacts(
     }
     let config = crate::storage::config::load_config();
     for server in config.acp.custom_agents {
-        if acp::resolve_agent(&server.id).is_some() {
+        if !server.hidden && acp::resolve_agent(&server.id).is_some() {
             can_spawn.push(ContactsCanSpawn {
                 id: server.id.clone(),
                 kind: CanSpawnKind::CustomServer,
@@ -460,7 +460,7 @@ pub async fn grove_agent_contacts(
         }
     }
     for persona in custom_agent::list().unwrap_or_default() {
-        if acp::resolve_agent(&persona.base_agent).is_some() {
+        if !persona.hidden && acp::resolve_agent(&persona.base_agent).is_some() {
             can_spawn.push(ContactsCanSpawn {
                 id: persona.id,
                 kind: CanSpawnKind::Persona,
@@ -622,6 +622,11 @@ pub async fn grove_agent_spawn(
     };
     tasks::add_chat_session(&project_key, &task_id, new_chat.clone())
         .map_err(AgentGraphError::from)?;
+    // The caller spawned it: it lives under the caller in session lists.
+    if let Err(e) = tasks::set_chat_parent(&project_key, &task_id, &new_chat_id, &caller_chat.id) {
+        let _ = tasks::delete_chat_session(&project_key, &task_id, &new_chat_id);
+        return Err(AgentGraphError::from(e));
+    }
 
     // 自动建 caller→new edge（带 purpose）
     let caller_to_child_edge_id = {

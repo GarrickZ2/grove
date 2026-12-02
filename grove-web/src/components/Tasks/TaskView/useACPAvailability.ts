@@ -99,8 +99,9 @@ export function useACPAvailability(): Result {
         );
         setBaseAgents(marketplace.agents.filter(isLaunchable).map(toBaseAgent));
         const customServers = cfg.acp?.custom_agents ?? [];
-        setCustomAgents(customServers);
-        setCustomAgentPersonas(personas);
+        // Agents turned off in Settings stay out of every picker.
+        setCustomAgents(customServers.filter((server) => !server.hidden));
+        setCustomAgentPersonas(personas.filter((persona) => !persona.hidden));
       } else {
         // No fallback list — a stale one would show agents the backend
         // can't actually launch. Better to render empty until retry.

@@ -33,6 +33,9 @@ pub struct CustomAgent {
     pub duty: Option<String>,
     #[serde(default)]
     pub system_prompt: String,
+    /// Left out of agent menus and spawn lists; still listed in Settings.
+    #[serde(default)]
+    pub hidden: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -73,6 +76,8 @@ pub struct CustomAgentPatch {
     pub duty: Option<Option<String>>,
     #[serde(default)]
     pub system_prompt: Option<String>,
+    #[serde(default)]
+    pub hidden: Option<bool>,
 }
 
 fn parse_dt(s: &str) -> DateTime<Utc> {
@@ -95,13 +100,14 @@ fn row_to_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<CustomAgent> {
         effort: row.get(6)?,
         duty: row.get(7)?,
         system_prompt: row.get(8)?,
+        hidden: row.get::<_, i64>(11)? != 0,
         created_at: parse_dt(&created_at_s),
         updated_at: parse_dt(&updated_at_s),
     })
 }
 
 const SELECT_COLS: &str =
-    "id, name, base_agent, agent_config_json, model, mode, effort, duty, system_prompt, created_at, updated_at";
+    "id, name, base_agent, agent_config_json, model, mode, effort, duty, system_prompt, created_at, updated_at, hidden";
 
 /// 列出所有 custom agent（按 created_at 升序）。Buddy persona 属于 Buddy 本身，
 /// 不作为可选的 custom agent 出现（Agent 选择器、Agent Graph 可派生列表等）。
@@ -245,6 +251,7 @@ pub(crate) fn create_on(
         effort: input.effort,
         duty: input.duty,
         system_prompt: input.system_prompt,
+        hidden: false,
         created_at: now,
         updated_at: now,
     })
@@ -315,6 +322,9 @@ pub(crate) fn update_on(
     if let Some(prompt) = patch.system_prompt {
         existing.system_prompt = prompt;
     }
+    if let Some(hidden) = patch.hidden {
+        existing.hidden = hidden;
+    }
     existing.updated_at = Utc::now();
     let updated_s = existing.updated_at.to_rfc3339();
     let agent_config_json = serde_json::to_string(&existing.agent_config)?;
@@ -322,7 +332,8 @@ pub(crate) fn update_on(
     let n = conn.execute(
         "UPDATE custom_agent SET
             name = ?2, base_agent = ?3, agent_config_json = ?4, model = ?5,
-            mode = ?6, effort = ?7, duty = ?8, system_prompt = ?9, updated_at = ?10
+            mode = ?6, effort = ?7, duty = ?8, system_prompt = ?9, updated_at = ?10,
+            hidden = ?11
          WHERE id = ?1",
         params![
             existing.id,
@@ -335,6 +346,7 @@ pub(crate) fn update_on(
             existing.duty,
             existing.system_prompt,
             updated_s,
+            existing.hidden,
         ],
     )?;
     Ok((n != 0).then_some(existing))

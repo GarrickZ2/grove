@@ -25,3 +25,4 @@ export const Junie = { Color: svgIcon("/agent-icon/junie-color.svg") };
 export const OpenClaw = { Color: svgIcon("/agent-icon/openclaw-color.svg") };
 export const Hermes = svgIcon("/agent-icon/hermes.svg");
 export const Kiro = svgIcon("/agent-icon/kiro.svg");
+export const Antigravity = { Color: svgIcon("/agent-icon/antigravity-color.svg") };

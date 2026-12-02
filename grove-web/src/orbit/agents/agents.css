@@ -1,0 +1,16 @@
+/* Adding agents from the catalog, in place (first-run setup). */
+.oag-list{display:flex;flex-direction:column}
+.oag-row{gap:12px}
+.oag-row.is-loading{pointer-events:none}
+.oag-skel{width:40%}
+.oag-spin{width:12px;height:12px;animation:oag-spin 900ms linear infinite}
+@keyframes oag-spin{to{transform:rotate(360deg)}}
+.oag-empty{color:var(--o-muted);font-size:12.5px;min-height:48px}
+.oag-muted{font-size:12px;color:var(--o-muted)}
+.oag-clamp{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.oag-add{display:flex;flex-direction:column;gap:10px;min-height:0}
+.oag-add-bar{display:flex;align-items:center;gap:8px}
+.oag-add-bar .oui-search{flex:1}
+.oag-add-bar .oui-btn svg{width:13px;height:13px}
+.oag-add-list{max-height:360px;overflow-y:auto;overscroll-behavior:contain}
+.oag-add-list .oui-btn svg{width:12px;height:12px}

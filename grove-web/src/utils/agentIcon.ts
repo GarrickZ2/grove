@@ -37,6 +37,7 @@ import {
   Hermes,
   Kiro,
   Windsurf,
+  Antigravity,
 } from "../components/ui/AgentIcons";
 
 export interface AgentIconInfo {
@@ -131,6 +132,13 @@ const AGENT_TABLE: AgentRow[] = [
     aliases: ["kiro-cli", "kiro-cli acp"],
   },
   {
+    key: "antigravity",
+    label: "Google Antigravity",
+    staticFile: "antigravity-color.svg",
+    Component: Antigravity.Color,
+    aliases: ["antigravity-acp", "antigravity-color", "google antigravity"],
+  },
+  {
     key: "openclaw",
     label: "OpenClaw",
     staticFile: "openclaw-color.svg",
@@ -195,6 +203,7 @@ const TABLE_BY_KEY: Record<string, AgentRow> = (() => {
 // brand must be a word of the name: comments go through here with people's names too,
 // and "Kimiko" is not Kimi.
 const BRAND_MATCHERS: Array<{ needle: string; key: string }> = [
+  { needle: "antigravity", key: "antigravity" },
   { needle: "opencode", key: "opencode" },
   { needle: "openclaw", key: "openclaw" },
   { needle: "copilot", key: "copilot" },

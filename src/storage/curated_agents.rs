@@ -33,6 +33,10 @@ pub const ONBOARDING_AGENT_IDS: &[&str] = &[
     "grok-build",
 ];
 
+/// Onboarding agents that ship only as a download (no npx build). A first start
+/// fetches them in the background, so startup never waits on a download.
+pub const ONBOARDING_DOWNLOAD_IDS: &[&str] = &["antigravity-acp"];
+
 pub fn onboarding_agent_ids() -> &'static [&'static str] {
     ONBOARDING_AGENT_IDS
 }
@@ -147,7 +151,11 @@ mod tests {
     fn embedded_parses() {
         let list = CuratedList::embedded();
         assert!(list.version >= 1);
-        assert_eq!(list.agents, onboarding_agent_ids_owned());
+        // The recommended list is every agent a first start sets up: the npx
+        // ones written at startup, then the ones downloaded after it.
+        let mut expected = onboarding_agent_ids_owned();
+        expected.extend(ONBOARDING_DOWNLOAD_IDS.iter().map(|id| (*id).to_string()));
+        assert_eq!(list.agents, expected);
     }
 
     #[test]
