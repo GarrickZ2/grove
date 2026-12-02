@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { isDefaultProject } from "../../utils/defaultProject";
 import { motion } from "framer-motion";
 import { Plus, FolderGit2, Sparkles, Code2, Archive } from "lucide-react";
 import { Button } from "../ui";
@@ -77,9 +78,9 @@ export function ProjectsPage({ onNavigate, initialTab }: ProjectsPageProps) {
               if (!project.archived) handleSelectProject(project);
             }}
             onDoubleClick={project.archived ? undefined : () => handleDoubleClick(project)}
-            onDelete={() => setProjectToDelete(project)}
+            onDelete={isDefaultProject(project) ? undefined : () => setProjectToDelete(project)}
             onRename={(newName) => handleRenameProject(project, newName)}
-            onArchive={project.archived || projectActionId === project.id ? undefined : () => void handleArchiveProject(project)}
+            onArchive={project.archived || isDefaultProject(project) || projectActionId === project.id ? undefined : () => void handleArchiveProject(project)}
             onRestore={!project.archived || projectActionId === project.id ? undefined : () => void handleRestoreProject(project)}
             compact={isMobile}
           />

@@ -317,15 +317,7 @@ pub async fn archive_task(
             if has_files {
                 return Err((
                     StatusCode::CONFLICT,
-                    Json(ArchiveConfirmResponse::confirm_required(
-                        task.name,
-                        String::new(),
-                        String::new(),
-                        true,
-                        true,
-                        false,
-                        false,
-                    )),
+                    Json(ArchiveConfirmResponse::studio_confirm_required(task.name)),
                 ));
             }
         }

@@ -42,7 +42,11 @@ export function useTaskReorder<T extends { id: string }>(
   tasks: T[],
   refreshProject: () => Promise<void>,
   onError?: (message: string) => void,
+  /** Projects reuse this: their own save and wording. Defaults to the project's task order. */
+  options?: { save?: (ids: string[]) => Promise<void>; errorMessage?: string },
 ) {
+  const save = options?.save;
+  const errorMessage = options?.errorMessage ?? "Could not save the task order.";
   const [pending, setPending] = useState<{ projectId: string; ids: string[] } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<TaskDropTarget | null>(null);
@@ -62,17 +66,17 @@ export function useTaskReorder<T extends { id: string }>(
     setPending({ projectId, ids });
     queue.current = queue.current.then(async () => {
       try {
-        await reorderTasks(projectId, ids);
+        await (save ? save(ids) : reorderTasks(projectId, ids));
         if (token === generation.current) await refreshProject();
       } catch (err) {
-        console.error("Failed to reorder tasks", err);
-        onError?.("Could not save the task order.");
+        console.error("Failed to save the order", err);
+        onError?.(errorMessage);
         if (token === generation.current) await refreshProject().catch(() => undefined);
       } finally {
         if (token === generation.current) setPending(null);
       }
     });
-  }, [projectId, orderedTasks, refreshProject, onError]);
+  }, [projectId, orderedTasks, refreshProject, onError, save, errorMessage]);
 
   const moveTask = useCallback((movedId: string, anchorId: string, placement: DropPlacement) => {
     commit(moveTaskId(orderedTasks.map((task) => task.id), movedId, anchorId, placement));
@@ -114,5 +118,5 @@ export function useTaskReorder<T extends { id: string }>(
     },
   }), [draggingId, moveTask, endDrag]);
 
-  return { orderedTasks, moveBy, draggingId, dropTarget, dragSourceProps, dropTargetProps };
+  return { orderedTasks, moveBy, moveTask, draggingId, dropTarget, dragSourceProps, dropTargetProps };
 }

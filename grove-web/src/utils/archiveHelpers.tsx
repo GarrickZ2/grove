@@ -72,6 +72,23 @@ export function buildArchiveConfirmMessage(
   fallbackTaskName: string
 ): React.ReactNode {
   const taskName = data.task_name || fallbackTaskName;
+
+  if (data.studio) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="bg-[var(--color-bg-tertiary)] rounded-lg p-3">
+          <div className="flex justify-between text-sm">
+            <span className="text-[var(--color-text-muted)]">Task</span>
+            <span className="text-[var(--color-text)] font-medium">{taskName}</span>
+          </div>
+        </div>
+        <p className="text-sm text-[var(--color-text-muted)]">
+          Its files are kept and come back when the task is recovered.
+        </p>
+      </div>
+    );
+  }
+
   const branch = data.branch || "";
   const target = data.target || "";
 

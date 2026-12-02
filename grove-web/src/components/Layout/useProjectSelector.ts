@@ -50,7 +50,8 @@ export function useProjectSelector(onProjectSwitch?: (projectId?: string) => voi
     if (activeProjectId && filteredProjects.some((p) => p.id === activeProjectId)) {
       return activeProjectId;
     }
-    return filteredProjects[0].id;
+    // Nothing is highlighted until the pointer or the arrow keys pick a row; Enter still takes the first.
+    return null;
   }, [filteredProjects, isOpen, activeProjectId]);
 
   useEffect(() => {
@@ -107,8 +108,9 @@ export function useProjectSelector(onProjectSwitch?: (projectId?: string) => voi
     if (filteredProjects.length === 0) return;
 
     const currentIndex = filteredProjects.findIndex((project) => project.id === derivedActiveProjectId);
-    const startIndex = currentIndex >= 0 ? currentIndex : 0;
-    const nextIndex = (startIndex + direction + filteredProjects.length) % filteredProjects.length;
+    const nextIndex = currentIndex < 0
+      ? (direction === 1 ? 0 : filteredProjects.length - 1)
+      : (currentIndex + direction + filteredProjects.length) % filteredProjects.length;
     setActiveProjectId(filteredProjects[nextIndex].id);
   };
 
@@ -130,9 +132,7 @@ export function useProjectSelector(onProjectSwitch?: (projectId?: string) => voi
     }
 
     if (e.key === "Enter") {
-      if (!derivedActiveProjectId) return;
-
-      const activeProject = filteredProjects.find((project) => project.id === derivedActiveProjectId);
+      const activeProject = filteredProjects.find((project) => project.id === derivedActiveProjectId) ?? filteredProjects[0];
       if (!activeProject) return;
 
       e.preventDefault();

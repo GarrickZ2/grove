@@ -13,7 +13,8 @@ interface ProjectCardProps {
   isSelected: boolean;
   onSelect: () => void;
   onDoubleClick?: () => void;
-  onDelete: () => void;
+  /** Absent for a project that cannot be deleted (the default Studio). */
+  onDelete?: () => void;
   onRename: (newName: string) => Promise<void>;
   onArchive?: () => void;
   onRestore?: () => void;
@@ -180,6 +181,7 @@ function ProjectCardInner({ project, isSelected, onSelect, onDoubleClick, onDele
             <Archive className="w-4 h-4" />
           </button>
         ) : null}
+        {onDelete && (
         <button
           onPointerDown={() => {
             // Mark before the input loses focus so handleBlur skips
@@ -206,13 +208,14 @@ function ProjectCardInner({ project, isSelected, onSelect, onDoubleClick, onDele
           }}
           onClick={(e) => {
             e.stopPropagation();
-            onDelete();
+            onDelete?.();
           }}
           className="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-error)] hover:bg-[var(--color-error)]/10 transition-colors"
           title="Delete project"
         >
           <Trash2 className="w-4 h-4" />
         </button>
+        )}
       </div>
     </motion.div>
   );

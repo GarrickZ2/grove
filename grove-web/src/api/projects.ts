@@ -156,6 +156,11 @@ export async function archiveProject(id: string): Promise<void> {
   return apiClient.post<undefined, void>(`/api/v1/projects/${id}/archive`);
 }
 
+/** Save the order of active projects, top to bottom. Home always stays first. */
+export async function reorderProjects(projectIds: string[]): Promise<void> {
+  await apiClient.put<{ project_ids: string[] }, void>(`/api/v1/projects/order`, { project_ids: projectIds });
+}
+
 /** Return an archived project to normal project discovery. */
 export async function restoreProject(id: string): Promise<void> {
   return apiClient.post<undefined, void>(`/api/v1/projects/${id}/restore`);

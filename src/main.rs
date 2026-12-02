@@ -358,6 +358,10 @@ fn main() -> io::Result<()> {
         // 一次性地把当前工作目录(若为 git 仓库)登记成 project。
         // 旧逻辑放在 GET /projects handler 里,每次请求要 80ms+,纯属浪费。
         storage::workspace::auto_register_cwd_if_git_repo();
+        // Every Grove opens with a Studio to chat in, before any project is added.
+        if let Err(e) = storage::workspace::ensure_default_studio_project() {
+            eprintln!("[warning] Failed to create the Home Studio: {}", e);
+        }
     }
 
     // 统一调度

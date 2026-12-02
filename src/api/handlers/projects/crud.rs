@@ -711,6 +711,9 @@ pub async fn rename_project(
 
 pub async fn delete_project(Path(id): Path<String>) -> Result<StatusCode, StatusCode> {
     let (project, _) = common::find_project_by_id(&id)?;
+    if workspace::is_default_project(&project.path) {
+        return Err(StatusCode::FORBIDDEN);
+    }
 
     workspace::remove_project(&project.path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
@@ -720,11 +723,33 @@ pub async fn delete_project(Path(id): Path<String>) -> Result<StatusCode, Status
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct ReorderProjectsRequest {
+    pub project_ids: Vec<String>,
+}
+
+/// PUT /api/v1/projects/order: active Projects top to bottom. Home stays first.
+pub async fn reorder_projects(
+    Json(req): Json<ReorderProjectsRequest>,
+) -> Result<StatusCode, StatusCode> {
+    tokio::task::spawn_blocking(move || workspace::reorder_projects(&req.project_ids))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| {
+            eprintln!("Failed to reorder projects: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// POST /api/v1/projects/{id}/archive
 pub async fn archive_project(Path(id): Path<String>) -> Result<StatusCode, StatusCode> {
     let project = workspace::load_project_by_hash(&id)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
+    if workspace::is_default_project(&project.path) {
+        return Err(StatusCode::FORBIDDEN);
+    }
     if !project.archived {
         workspace::set_project_archived(&id, true)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;

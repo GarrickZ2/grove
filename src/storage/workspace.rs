@@ -172,32 +172,36 @@ fn query_projects(archived: Option<bool>, buddy: bool) -> Result<Vec<(String, Re
     let mut stmt = conn.prepare(
         "SELECT hash, name, path, is_git_repo, added_at, project_type, archived
          FROM projects WHERE (?1 IS NULL OR archived = ?1)
-         AND (project_type = 'buddy') = ?2 ORDER BY added_at DESC",
+         AND (project_type = 'buddy') = ?2
+         ORDER BY path = ?3 DESC, sort_position IS NOT NULL, sort_position, added_at DESC",
     )?;
     let projects = stmt
-        .query_map(rusqlite::params![archived, buddy], |row| {
-            let hash: String = row.get(0)?;
-            let name: String = row.get(1)?;
-            let path: String = row.get(2)?;
-            let is_git: bool = row.get(3)?;
-            let added_at_str: String = row.get(4)?;
-            let project_type_str: String = row.get(5)?;
-            let archived: bool = row.get(6)?;
-            let added_at = DateTime::parse_from_rfc3339(&added_at_str)
-                .map(|dt| dt.with_timezone(&Utc))
-                .unwrap_or_else(|_| Utc::now());
-            Ok((
-                hash,
-                RegisteredProject {
-                    name,
-                    path,
-                    added_at,
-                    is_git_repo: is_git,
-                    project_type: project_type_str.parse().unwrap_or_default(),
-                    archived,
-                },
-            ))
-        })?
+        .query_map(
+            rusqlite::params![archived, buddy, DEFAULT_STUDIO_PATH],
+            |row| {
+                let hash: String = row.get(0)?;
+                let name: String = row.get(1)?;
+                let path: String = row.get(2)?;
+                let is_git: bool = row.get(3)?;
+                let added_at_str: String = row.get(4)?;
+                let project_type_str: String = row.get(5)?;
+                let archived: bool = row.get(6)?;
+                let added_at = DateTime::parse_from_rfc3339(&added_at_str)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now());
+                Ok((
+                    hash,
+                    RegisteredProject {
+                        name,
+                        path,
+                        added_at,
+                        is_git_repo: is_git,
+                        project_type: project_type_str.parse().unwrap_or_default(),
+                        archived,
+                    },
+                ))
+            },
+        )?
         .filter_map(|r| r.ok())
         .collect();
     Ok(projects)
@@ -408,6 +412,11 @@ pub fn upsert_project(name: &str, path: &str) -> Result<()> {
 
 /// 删除项目（删除数据库记录和相关数据）
 pub fn remove_project(path: &str) -> Result<()> {
+    if is_default_project(path) {
+        return Err(crate::error::GroveError::storage(
+            "The Home Studio can't be removed",
+        ));
+    }
     // Studio projects use virtual paths (studio://name) that cannot be resolved
     // via git. Use them as-is; the hash matches what was stored at registration.
     let resolved = if path.starts_with("studio://") {
@@ -526,6 +535,41 @@ pub fn is_project_registered(path: &str) -> Result<bool> {
     Ok(exists)
 }
 
+/// The Studio every Grove has from the start, so a first chat needs no setup.
+/// Its path is fixed rather than taken from its name: renaming it, or a user
+/// Studio with the same name, never touches it. It cannot be deleted or archived.
+pub const DEFAULT_STUDIO_PATH: &str = "studio://~default";
+const DEFAULT_STUDIO_NAME: &str = "Home";
+
+pub fn is_default_project(path: &str) -> bool {
+    path == DEFAULT_STUDIO_PATH
+}
+
+/// Create the default Studio if it is missing. Idempotent; run at startup.
+pub fn ensure_default_studio_project() -> Result<()> {
+    let hash = project_hash(DEFAULT_STUDIO_PATH);
+    if load_project_by_hash(&hash)?.is_some() {
+        // A Studio is only usable with its folder (`exists`); put it back if it went missing.
+        return create_studio_files(&hash);
+    }
+    create_studio_files(&hash)?;
+    add_project_with_type(
+        DEFAULT_STUDIO_NAME,
+        DEFAULT_STUDIO_PATH,
+        ProjectType::Studio,
+    )
+}
+
+fn create_studio_files(hash: &str) -> Result<()> {
+    let project_dir = grove_dir().join("studios").join(hash);
+    std::fs::create_dir_all(project_dir.join("resource"))?;
+    let instructions_path = project_dir.join("instructions.md");
+    if !instructions_path.exists() {
+        std::fs::write(&instructions_path, "")?;
+    }
+    Ok(())
+}
+
 /// 创建 Studio 项目目录结构
 /// 返回创建的项目路径
 pub fn create_studio_project(name: &str) -> Result<String> {
@@ -554,14 +598,7 @@ pub fn create_studio_project(name: &str) -> Result<String> {
         }
     } // DbGuard dropped here — Mutex released before add_project_with_type
 
-    let project_dir = grove_dir().join("studios").join(&hash);
-    std::fs::create_dir_all(project_dir.join("resource"))?;
-
-    // 创建空的 instructions.md
-    let instructions_path = project_dir.join("instructions.md");
-    if !instructions_path.exists() {
-        std::fs::write(&instructions_path, "")?;
-    }
+    create_studio_files(&hash)?;
 
     // 注册到数据库
     add_project_with_type(name, &virtual_path, ProjectType::Studio)?;
@@ -602,14 +639,36 @@ pub fn rename_project(hash: &str, new_name: &str) -> Result<()> {
 /// This updates only the project row. Tasks and every other project-scoped
 /// resource keep their existing state.
 pub fn set_project_archived(hash: &str, archived: bool) -> Result<()> {
+    if archived && hash == project_hash(DEFAULT_STUDIO_PATH) {
+        return Err(crate::error::GroveError::storage(
+            "The Home Studio can't be archived",
+        ));
+    }
     let conn = crate::storage::database::try_connection()?;
     let changed = conn.execute(
-        "UPDATE projects SET archived = ?1 WHERE hash = ?2",
+        // Archived Projects leave the order; a restored one comes back on top like a new one.
+        "UPDATE projects SET archived = ?1, sort_position = NULL WHERE hash = ?2",
         rusqlite::params![archived, hash],
     )?;
     if changed == 0 {
         return Err(crate::error::GroveError::storage("Project not found"));
     }
+    Ok(())
+}
+
+/// Save the user's order of Projects. `ids` lists active Projects top to bottom;
+/// Home always stays first and archived Projects take no place, so both are skipped.
+pub fn reorder_projects(ids: &[String]) -> Result<()> {
+    let conn = crate::storage::database::try_connection()?;
+    let tx = conn.unchecked_transaction()?;
+    for (index, hash) in ids.iter().enumerate() {
+        tx.execute(
+            "UPDATE projects SET sort_position = ?1
+             WHERE hash = ?2 AND archived = 0 AND path != ?3",
+            rusqlite::params![(index as i64 + 1) * 1_000, hash, DEFAULT_STUDIO_PATH],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -648,6 +707,60 @@ mod tests {
             ProjectType::Buddy
         );
         assert_eq!("unknown".parse::<ProjectType>().unwrap(), ProjectType::Repo);
+    }
+
+    #[test]
+    fn the_default_studio_is_created_once_and_cannot_be_removed_or_archived() {
+        let _lock = database::test_lock().blocking_lock();
+        let _store = test_support::Store::new();
+        ensure_default_studio_project().unwrap();
+        ensure_default_studio_project().unwrap();
+        let projects = load_projects().unwrap();
+        let home: Vec<_> = projects
+            .iter()
+            .filter(|p| is_default_project(&p.path))
+            .collect();
+        assert_eq!(home.len(), 1);
+        assert_eq!(home[0].project_type, ProjectType::Studio);
+        let hash = project_hash(DEFAULT_STUDIO_PATH);
+        assert!(studio_project_dir(DEFAULT_STUDIO_PATH)
+            .join("instructions.md")
+            .exists());
+
+        assert!(remove_project(DEFAULT_STUDIO_PATH).is_err());
+        assert!(set_project_archived(&hash, true).is_err());
+        rename_project(&hash, "Scratch").unwrap();
+        ensure_default_studio_project().unwrap();
+        let home = load_project_by_hash(&hash).unwrap().unwrap();
+        assert_eq!(home.name, "Scratch");
+        assert!(!home.archived);
+    }
+
+    #[test]
+    fn projects_keep_the_users_order_with_home_first_and_restored_ones_on_top() {
+        let _lock = database::test_lock().blocking_lock();
+        let _store = test_support::Store::new();
+        ensure_default_studio_project().unwrap();
+        for name in ["a", "b", "c"] {
+            create_studio_files(&project_hash(&format!("studio://{name}"))).unwrap();
+            add_project_with_type(name, &format!("studio://{name}"), ProjectType::Studio).unwrap();
+        }
+        let hash = |name: &str| project_hash(&format!("studio://{name}"));
+        let names = || -> Vec<String> {
+            load_active_projects()
+                .unwrap()
+                .into_iter()
+                .map(|p| p.name)
+                .collect()
+        };
+
+        let home = project_hash(DEFAULT_STUDIO_PATH);
+        reorder_projects(&[hash("a"), home, hash("c"), hash("b")]).unwrap();
+        assert_eq!(names(), ["Home", "a", "c", "b"]);
+
+        set_project_archived(&hash("b"), true).unwrap();
+        set_project_archived(&hash("b"), false).unwrap();
+        assert_eq!(names(), ["Home", "b", "a", "c"]);
     }
 
     #[test]

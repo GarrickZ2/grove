@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, HTMLAttributes } from "react";
 import { FolderX } from "lucide-react";
 import type { Project } from "../../data/types";
 import { useTheme } from "../../context";
@@ -12,10 +12,15 @@ interface ProjectRowProps {
   index: number;
   onSelect: () => void;
   onOpen: () => void;
+  /** Drag to reorder: what the row needs to be picked up and dropped on, and where a drop would land. */
+  dragProps?: HTMLAttributes<HTMLElement>;
+  dropProps?: HTMLAttributes<HTMLElement>;
+  dropAt?: "before" | "after" | null;
+  dragging?: boolean;
 }
 
 /** Compact list row: avatar, name, Current badge, kind and task count. */
-export function ProjectRow({ project, isCurrent, isSelected, index, onSelect, onOpen }: ProjectRowProps) {
+export function ProjectRow({ project, isCurrent, isSelected, index, onSelect, onOpen, dragProps, dropProps, dropAt, dragging }: ProjectRowProps) {
   const { theme } = useTheme();
   const { color, Icon } = getProjectStyle(project.id, theme.accentPalette);
   const health = projectHealth(project);
@@ -27,8 +32,10 @@ export function ProjectRow({ project, isCurrent, isSelected, index, onSelect, on
       aria-selected={isSelected}
       data-project-id={project.id}
       tabIndex={isSelected ? 0 : -1}
-      className={`opj-row${isSelected ? " is-sel" : ""}${health === "missing" ? " is-missing" : ""}${project.archived ? " is-archived" : ""}`}
+      className={`opj-row${isSelected ? " is-sel" : ""}${health === "missing" ? " is-missing" : ""}${project.archived ? " is-archived" : ""}${dragging ? " is-dragging" : ""}${dropAt ? ` is-drop-${dropAt}` : ""}`}
       style={style}
+      {...dragProps}
+      {...dropProps}
       title={project.archived ? undefined : "Double-click to open"}
       onClick={onSelect}
       onDoubleClick={() => {

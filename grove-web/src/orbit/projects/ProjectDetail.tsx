@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
-import { AlertCircle, Archive, ArrowLeftRight, ArrowRight, FolderX, GitBranch, ListTodo, MoreHorizontal, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { isDefaultProject } from "../../utils/defaultProject";
+import { AlertCircle, Archive, ArrowDown, ArrowLeftRight, ArrowUp, ArrowRight, FolderX, GitBranch, ListTodo, MoreHorizontal, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import type { Project } from "../../data/types";
 import { useTheme } from "../../context";
 import { getProjectStyle } from "../../utils/projectStyle";
@@ -25,9 +26,12 @@ interface ProjectDetailProps {
   onArchive: () => void;
   onRestore: () => void;
   onDelete: () => void;
+  /** Touch screens can't drag; they move a Project from this menu. Absent where it can't move that way. */
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
 }
 
-export function ProjectDetail({ project, isCurrent, busy, now, onOpen, onSwitch, onOpenTask, onRename, onArchive, onRestore, onDelete }: ProjectDetailProps) {
+export function ProjectDetail({ project, isCurrent, busy, now, onOpen, onSwitch, onOpenTask, onRename, onArchive, onRestore, onDelete, onMoveUp, onMoveDown }: ProjectDetailProps) {
   const { theme } = useTheme();
   usePersonaRegistry();
   const { color, Icon } = getProjectStyle(project.id, theme.accentPalette);
@@ -45,8 +49,12 @@ export function ProjectDetail({ project, isCurrent, busy, now, onOpen, onSwitch,
   const canOpen = !archived && health !== "missing";
   const style = { "--opj-c": color.fg } as CSSProperties;
 
-  const items: ActionItem[] = [
+  const items: ActionItem[] = isDefaultProject(project) ? [
     { id: "rename", icon: Pencil, label: "Rename", onSelect: beginEditing },
+  ] : [
+    { id: "rename", icon: Pencil, label: "Rename", onSelect: beginEditing },
+    ...(onMoveUp ? [{ id: "move-up", icon: ArrowUp, label: "Move up", onSelect: onMoveUp }] : []),
+    ...(onMoveDown ? [{ id: "move-down", icon: ArrowDown, label: "Move down", onSelect: onMoveDown }] : []),
     ...(busy ? [] : archived
       ? [{ id: "restore", icon: RotateCcw, label: "Restore", onSelect: onRestore }]
       : [{ id: "archive", icon: Archive, label: "Archive", onSelect: onArchive }]),

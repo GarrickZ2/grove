@@ -14,6 +14,7 @@ export interface ArchiveConfirmData {
   branch_merged?: boolean;
   dirty_check_failed?: boolean;
   merge_check_failed?: boolean;
+  studio?: boolean;
 }
 
 /**

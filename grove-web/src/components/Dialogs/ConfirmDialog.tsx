@@ -86,7 +86,7 @@ export function ConfirmDialog({
     // Two ways forward sit together, with Cancel set apart from both.
     const secondary = Boolean(secondaryActionLabel && onSecondaryAction);
     return (
-      <DialogShell isOpen={isOpen} onClose={onCancel} maxWidth="max-w-[420px]">
+      <DialogShell isOpen={isOpen} onClose={onCancel} maxWidth={secondary ? "max-w-[500px]" : "max-w-[420px]"}>
         {isOpen && (
           <ConfirmDialogBindings onConfirm={onConfirm} onCancel={onCancel} />
         )}
