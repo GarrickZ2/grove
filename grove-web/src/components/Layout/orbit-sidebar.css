@@ -569,3 +569,25 @@ html.grove-duo-top .orbit-phone-stage { --orbit-top-inset: env(safe-area-inset-t
 .orbit-phone-switch.is-layout > button { width: 36px; padding: 0; }
 html.grove-duo-top .orbit-phone-header .orbit-phone-actions .orbit-phone-switch { height: 36px; padding: 2px; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 html.grove-duo-top .orbit-phone-header .orbit-phone-actions .orbit-phone-switch > button { height: 32px; }
+/* The brand is chrome, not content: no text selection or image drag. */
+.orbit-brand{-webkit-user-select:none;user-select:none}
+.orbit-brand img,.orbit-brand svg{-webkit-user-drag:none}
+
+/* Sessions an Agent spawned, under the Session that spawned them. */
+.orbit-session-kids { position: relative; margin-left: 21px; padding-left: 0; }
+.orbit-session-kids::before { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 1px; background: color-mix(in oklab, var(--color-text) 16%, transparent); }
+.orbit-session-kids > .orbit-session-row, .orbit-session-kids > .orbit-session-branch { margin-top: var(--orbit-list-row-gap); }
+.orbit-session-kids .orbit-session-nested { padding-left: 27px; }
+.orbit-session-kids .orbit-session-toggle { left: 7px; }
+.orbit-session-kids .orbit-session-kids { margin-left: 16px; }
+.orbit-session-branch:has(> .is-local) > .orbit-session-kids { margin-left: 17px; }
+.orbit-session-branch + .orbit-session-row, .orbit-session-row + .orbit-session-branch, .orbit-session-branch + .orbit-session-branch { margin-top: var(--orbit-list-row-gap); }
+.orbit-session-toggle { position: absolute; z-index: 1; top: 50%; left: 12px; display: flex; width: 18px; height: 18px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--color-text-muted); cursor: pointer; transform: translateY(-50%); }
+.orbit-session-toggle:hover { color: var(--color-text); background: color-mix(in oklab, var(--color-text) 9%, transparent); }
+.orbit-session-toggle svg { transition: transform .15s ease; }
+.orbit-session-toggle svg.is-open { transform: rotate(90deg); }
+.orbit-session-row.is-parent.is-local .orbit-session { padding-left: 30px; }
+.orbit-session-row.is-parent.is-local .orbit-session-toggle { left: 8px; }
+.orbit-session-count { flex: none; margin-left: auto; padding: 0 6px; border-radius: 999px; background: color-mix(in oklab, var(--color-text) 8%, transparent); color: var(--color-text-muted); font-size: 11.5px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.orbit-session-count + .orbit-status { margin-left: -4px; }
+@media (prefers-reduced-motion: reduce) { .orbit-session-toggle svg { transition: none; } }

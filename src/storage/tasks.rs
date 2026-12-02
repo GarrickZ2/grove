@@ -950,6 +950,61 @@ pub fn archive_chat_session(project: &str, task_id: &str, chat_id: &str) -> Resu
     Ok(changed > 0)
 }
 
+/// Record that `parent_id`'s Agent spawned `chat_id`.
+pub fn set_chat_parent(project: &str, task_id: &str, chat_id: &str, parent_id: &str) -> Result<()> {
+    let conn = crate::storage::database::connection();
+    conn.execute(
+        "UPDATE session SET parent_session_id = ?1
+         WHERE project = ?2 AND task_id = ?3 AND session_id = ?4",
+        params![parent_id, project, task_id, chat_id],
+    )?;
+    Ok(())
+}
+
+/// session_id → the Session that spawned it, for every Session of a Task that
+/// has one (archived ones included).
+pub fn load_chat_parents(
+    project: &str,
+    task_id: &str,
+) -> Result<std::collections::HashMap<String, String>> {
+    let conn = crate::storage::database::connection();
+    let mut stmt = conn.prepare(
+        "SELECT session_id, parent_session_id FROM session
+         WHERE project = ?1 AND task_id = ?2 AND parent_session_id IS NOT NULL",
+    )?;
+    let rows = stmt
+        .query_map(params![project, task_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(rows)
+}
+
+/// Every Session spawned below `chat_id`, at any depth, archived or not.
+/// Archiving, restoring or deleting a Session does the same to these.
+pub fn chat_descendants(project: &str, task_id: &str, chat_id: &str) -> Result<Vec<String>> {
+    let parents = load_chat_parents(project, task_id)?;
+    let mut children: std::collections::HashMap<&str, Vec<&str>> = std::collections::HashMap::new();
+    for (child, parent) in &parents {
+        children
+            .entry(parent.as_str())
+            .or_default()
+            .push(child.as_str());
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![chat_id];
+    while let Some(id) = stack.pop() {
+        for &child in children.get(id).map(Vec::as_slice).unwrap_or(&[]) {
+            if child != chat_id && seen.insert(child) {
+                out.push(child.to_string());
+                stack.push(child);
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn restore_chat_session(project: &str, task_id: &str, chat_id: &str) -> Result<bool> {
     let conn = crate::storage::database::connection();
     let changed = conn.execute(
@@ -1937,6 +1992,40 @@ created_at = "2025-01-01T00:00:00Z"
         session.duty = None;
         let toml_str2 = toml::to_string(&session).unwrap();
         assert!(!toml_str2.contains("duty"));
+    }
+
+    #[test]
+    fn spawned_sessions_are_found_below_their_parent() {
+        let _lock = crate::storage::database::test_lock().blocking_lock();
+        let temp = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(temp.path().to_path_buf()));
+
+        let project = format!("project-{}", uuid::Uuid::new_v4().simple());
+        let chat = |id: &str| ChatSession {
+            id: id.to_string(),
+            title: id.to_string(),
+            agent: "claude".to_string(),
+            acp_session_id: None,
+            created_at: Utc::now(),
+            duty: None,
+        };
+        for id in ["root", "child", "grandchild", "other"] {
+            add_chat_session(&project, "task", chat(id)).unwrap();
+        }
+        set_chat_parent(&project, "task", "child", "root").unwrap();
+        set_chat_parent(&project, "task", "grandchild", "child").unwrap();
+
+        let parents = load_chat_parents(&project, "task").unwrap();
+        assert_eq!(parents.get("child").map(String::as_str), Some("root"));
+        assert!(!parents.contains_key("other"));
+        let mut below = chat_descendants(&project, "task", "root").unwrap();
+        below.sort();
+        assert_eq!(below, ["child", "grandchild"]);
+        assert!(chat_descendants(&project, "task", "other")
+            .unwrap()
+            .is_empty());
+
+        crate::storage::set_grove_dir_override(None);
     }
 
     #[test]

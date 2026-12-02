@@ -31,6 +31,8 @@ pub struct ArchiveConfirmResponse {
     pub branch_merged: bool,
     pub dirty_check_failed: bool,
     pub merge_check_failed: bool,
+    /// A Studio task: no branch or working tree, and archiving keeps its files.
+    pub studio: bool,
 }
 
 impl ArchiveConfirmResponse {
@@ -48,6 +50,7 @@ impl ArchiveConfirmResponse {
             // Mark checks as failed to indicate we couldn't verify
             dirty_check_failed: true,
             merge_check_failed: true,
+            studio: false,
         }
     }
 
@@ -71,6 +74,23 @@ impl ArchiveConfirmResponse {
             branch_merged,
             dirty_check_failed,
             merge_check_failed,
+            studio: false,
+        }
+    }
+
+    /// Confirmation for a Studio task that has files. Archiving keeps them.
+    pub fn studio_confirm_required(task_name: String) -> Self {
+        Self {
+            studio: true,
+            ..Self::confirm_required(
+                task_name,
+                String::new(),
+                String::new(),
+                false,
+                true,
+                false,
+                false,
+            )
         }
     }
 }
@@ -456,6 +476,12 @@ pub struct GraphNode {
     /// Pending messages involving this node, with sender/receiver names resolved.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pending_messages: Vec<PendingMessageInfo>,
+    /// The Session whose Agent spawned this one; absent for one the user started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    /// Last activity (RFC 3339), for ordering Sessions that are not connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
 }
 
 /// A pending message summary for hover cards.

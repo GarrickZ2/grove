@@ -87,6 +87,9 @@ fn build_graph_response(project_key: &str, task_id: &str) -> Option<GraphRespons
             .push(info);
     }
 
+    let parents = tasks::load_chat_parents(project_key, task_id).ok()?;
+    let activity = tasks::load_chat_activity(project_key, task_id).ok()?;
+
     let mut nodes = Vec::with_capacity(chats.len());
     let mut node_status_map = std::collections::HashMap::new();
 
@@ -120,6 +123,8 @@ fn build_graph_response(project_key: &str, task_id: &str) -> Option<GraphRespons
             pending_in,
             pending_out: *pending_out_map.get(&chat.id).unwrap_or(&0),
             pending_messages: pending_msgs_map.remove(&chat.id).unwrap_or_default(),
+            parent_id: parents.get(&chat.id).cloned(),
+            updated_at: activity.get(&chat.id).cloned(),
         });
     }
 

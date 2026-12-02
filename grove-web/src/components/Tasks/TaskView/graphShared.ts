@@ -21,6 +21,10 @@ export interface GraphNode {
   pending_in: number;
   pending_out: number;
   pending_messages: PendingMessageInfo[];
+  /** The Session whose Agent spawned this one; absent for one the user started. */
+  parent_id?: string;
+  /** Last activity (RFC 3339). */
+  updated_at?: string;
 }
 
 export interface GraphEdge {

@@ -510,6 +510,8 @@ export interface ChatSessionResponse {
   updated_at?: string;
   /** Set when the Agent can no longer be resumed; the history stays readable. */
   readonly?: ChatReadOnly;
+  /** The Session whose Agent spawned this one; absent for one the user started. */
+  parent_id?: string;
 }
 
 export interface ChatReadOnly {

@@ -1,5 +1,5 @@
 import { BuddyEntryIcon, BuddyWaitingCount } from "../Buddy/BuddyEntryIcon";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import {
   Bell, Blocks, Brain, BarChart2, ChevronDown, ChevronRight, Folder, FolderOpen, History,
   LayoutDashboard, Layers, MonitorSmartphone, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
@@ -32,6 +32,7 @@ import { PluginIcon } from "../Plugins/PluginIcon";
 import { pluginPageEntries } from "../Plugins/pluginPages";
 import { SidebarResizer } from "./SidebarResizer";
 import { useShownNewSession } from "../Orbit/newSessionDrafts";
+import { buildSessionTree, descendantsOf, strongestIndicator, type SessionIndicator } from "./orbitSessionTree";
 import "./orbit-sidebar.css";
 
 interface OrbitSidebarProps {
@@ -93,6 +94,8 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
   const [pendingArchive, setPendingArchive] = useState<PendingArchiveConfirm | null>(null);
   const [actionPending, setActionPending] = useState(false);
   const [archivedScope, setArchivedScope] = useState<ArchivedScope | null>(null);
+  // Parent Sessions the user opened or closed; the rest open only around the Session in view.
+  const [parentOpen, setParentOpen] = useState<Record<string, boolean>>({});
   const projectId = selectedProject?.id;
   // Selection can outlive the visible chat panel (e.g. while reviewing code).
   // Only the visible chat on the current page counts as having been read.
@@ -338,25 +341,34 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
       </div>
     );
   };
-  const renderSessionRows = (taskId: string) => (sessions[`${projectId}:${taskId}`] ?? []).map((chat) => {
+  const indicatorFor = (taskId: string, chat: ChatSessionResponse): SessionIndicator => {
     const sessionActivity = activity[`${projectId}:${taskId}:${chat.id}`];
     const status = sessionActivity?.status;
     const waiting = status === "permission_required" || sessionActivity?.waitingForInput;
     const isViewed = viewedChatId === chat.id;
-    const indicator = waiting ? (isViewed ? null : "waiting")
+    return waiting ? (isViewed ? null : "waiting")
       : status === "busy" || status === "connecting" ? status
       : sessionActivity?.unreadCompletion && !isViewed ? "completed" : null;
-    const indicatorLabel = indicator === "waiting" ? "Waiting for your input" : indicator === "completed" ? "Completed — unread" : indicator;
+  };
+  const indicatorLabel = (indicator: SessionIndicator) => indicator === "waiting" ? "Waiting for your input" : indicator === "completed" ? "Completed — unread" : indicator;
+  const isChatSelected = (taskId: string, chatId: string) => (activeItem === "tasks" || activeItem === "work") && (activeChatId ? activeChatId === chatId : selection?.projectId === projectId && selection?.taskId === taskId && selection?.chatId === chatId);
+  type RowExtras = { depth: number; toggle?: { open: boolean; onToggle: () => void }; summary?: { count: number; indicator: SessionIndicator } };
+  const renderSessionRow = (taskId: string, chat: ChatSessionResponse, { depth, toggle, summary }: RowExtras) => {
+    const sessionActivity = activity[`${projectId}:${taskId}:${chat.id}`];
+    const status = sessionActivity?.status;
+    const indicator = summary?.indicator ?? indicatorFor(taskId, chat);
     const isRunning = status === "busy" || status === "permission_required" || status === "connecting";
     const onlySession = (sessions[`${projectId}:${taskId}`] ?? []).length <= 1;
-    const selected = (activeItem === "tasks" || activeItem === "work") && (activeChatId ? activeChatId === chat.id : selection?.projectId === projectId && selection?.taskId === taskId && selection?.chatId === chat.id);
+    const selected = isChatSelected(taskId, chat.id);
     const target: Target = { kind: "session", projectId: projectId ?? "", taskId, chatId: chat.id, name: chat.title || "Untitled session" };
     return (
-      <div key={chat.id} className={`orbit-session-row${selected ? " is-selected" : ""}${chat.pinned ? " is-pinned" : ""}`}>
-        <button type="button" title={chat.title} onClick={() => openChat(taskId, chat.id)} className={`orbit-row orbit-session${taskId === "_local" ? "" : " orbit-session-nested"}`}>
+      <div key={chat.id} className={`orbit-session-row${selected ? " is-selected" : ""}${chat.pinned ? " is-pinned" : ""}${toggle ? " is-parent" : ""}${taskId === "_local" && depth === 0 ? " is-local" : ""}`}>
+        {toggle && <button type="button" className="orbit-session-toggle" aria-expanded={toggle.open} aria-label={toggle.open ? `Collapse ${target.name}` : `Expand ${target.name}`} onClick={toggle.onToggle}><ChevronRight size={13} strokeWidth={1.8} className={toggle.open ? "is-open" : undefined} /></button>}
+        <button type="button" title={chat.title} onClick={() => openChat(taskId, chat.id)} className={`orbit-row orbit-session${taskId === "_local" && depth === 0 ? "" : " orbit-session-nested"}`}>
           <span className="orbit-truncate">{chat.title || "New Chat"}</span>
           {chat.readonly && <History size={13} strokeWidth={1.7} className="orbit-session-readonly" aria-label="Read-only history"><title>Read-only history</title></History>}
-          {indicator && <span className={`orbit-status${indicator === "waiting" ? " is-waiting" : indicator === "completed" ? " is-completed" : ""}`} title={indicatorLabel ?? undefined} aria-label={indicatorLabel ?? undefined} />}
+          {summary && <span className="orbit-session-count" aria-label={`${summary.count} spawned sessions`}>{summary.count}</span>}
+          {indicator && <span className={`orbit-status${indicator === "waiting" ? " is-waiting" : indicator === "completed" ? " is-completed" : ""}`} title={indicatorLabel(indicator) ?? undefined} aria-label={indicatorLabel(indicator) ?? undefined} />}
         </button>
         <button type="button" className="orbit-session-pin" title={chat.pinned ? "Unpin" : "Pin to top"} aria-label={chat.pinned ? `Unpin ${target.name}` : `Pin ${target.name} to top`} aria-pressed={!!chat.pinned} onClick={() => void togglePinned(taskId, chat)}>
           <Pin size={14} strokeWidth={1.7} className="orbit-pin-icon" /><PinOff size={14} strokeWidth={1.7} className="orbit-unpin-icon" />
@@ -371,7 +383,37 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
         </div>
       </div>
     );
-  });
+  };
+  // Sessions an Agent spawned sit under the Session that spawned them. A
+  // collapsed parent shows how many there are and the most urgent state among
+  // them; ones waiting on the user still show beneath it.
+  const renderSessionRows = (taskId: string) => {
+    const tree = buildSessionTree(sessions[`${projectId}:${taskId}`] ?? []);
+    const renderNode = (chat: ChatSessionResponse, depth: number): ReactNode => {
+      const kids = tree.children.get(chat.id) ?? [];
+      if (!kids.length) return renderSessionRow(taskId, chat, { depth });
+      const below = descendantsOf(tree, chat.id);
+      const holdsView = below.some((c) => isChatSelected(taskId, c.id));
+      const open = parentOpen[chat.id] ?? holdsView;
+      const toggle = { open, onToggle: () => setParentOpen((prev) => ({ ...prev, [chat.id]: !open })) };
+      if (!open) {
+        const waiting = below.filter((c) => indicatorFor(taskId, c) === "waiting" || isChatSelected(taskId, c.id));
+        return (
+          <div key={chat.id} className="orbit-session-branch">
+            {renderSessionRow(taskId, chat, { depth, toggle, summary: { count: below.length, indicator: strongestIndicator([indicatorFor(taskId, chat), ...below.map((c) => indicatorFor(taskId, c))]) } })}
+            {waiting.length > 0 && <div className="orbit-session-kids">{waiting.map((c) => renderSessionRow(taskId, c, { depth: depth + 1 }))}</div>}
+          </div>
+        );
+      }
+      return (
+        <div key={chat.id} className="orbit-session-branch">
+          {renderSessionRow(taskId, chat, { depth, toggle })}
+          <div className="orbit-session-kids">{kids.map((c) => renderNode(c, depth + 1))}</div>
+        </div>
+      );
+    };
+    return tree.roots.map((chat) => renderNode(chat, 0));
+  };
 
   return (
     <aside className={`orbit-sidebar${collapsed ? " is-collapsed" : ""}${hasMacControls ? " has-mac-controls" : ""}${variant ? ` is-${variant}` : ""}`} aria-label="Orbit sidebar">
