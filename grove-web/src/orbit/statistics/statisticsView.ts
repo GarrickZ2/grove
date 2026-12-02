@@ -2,13 +2,14 @@
  * View model for Orbit's Statistics page. Pure: turns a StatisticsResponse
  * into zero-filled chart columns, a Monday-first heatmap and KPI deltas.
  *
- * The backend groups `chat_token_usage` with SQLite strftime on UTC
- * (`%Y-%m-%d %H`, `%Y-%m-%d`, `%Y-%W`, `%Y-%m`), skips empty buckets and
+ * The backend groups `chat_token_usage` with SQLite strftime in the
+ * server's local time (`%Y-%m-%d %H`, `%Y-%m-%d`, `%Y-%W`, `%Y-%m`), which
+ * is this computer's time when the page runs beside it. It skips empty buckets and
  * stamps each one with its earliest turn. Keys are rebuilt here the same
  * way so every slot of the range gets a column, active or not.
  */
 
-import type { Bucket, HeatmapCell, TimeseriesBucket } from "../../api/statistics";
+import type { Bucket, HeatmapCell, HeatmapDayCell, TimeseriesBucket } from "../../api/statistics";
 import { agentColor } from "../../components/Stats/agentColors";
 import { LOCALE } from "../ui/format";
 import type { AverageRates } from "../../components/Stats/components/pricing";
@@ -29,19 +30,19 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 /** strftime's `%W`: week of the year, Monday first; days before the first Monday are week 00. */
 function mondayWeek(d: Date): number {
-  const yday = Math.floor((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 1)) / (DAY * 1000));
-  const mondayBased = (d.getUTCDay() + 6) % 7;
+  const yday = Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 1)) / (DAY * 1000));
+  const mondayBased = (d.getDay() + 6) % 7;
   return Math.floor((yday + 7 - mondayBased) / 7);
 }
 
 /** The backend's bucket key for a unix-seconds timestamp. */
 export function bucketKey(ts: number, bucket: Bucket): string {
   const d = new Date(ts * 1000);
-  const ymd = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  const ymd = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   switch (bucket) {
-    case "hourly": return `${ymd} ${pad(d.getUTCHours())}`;
+    case "hourly": return `${ymd} ${pad(d.getHours())}`;
     case "daily": return ymd;
-    case "weekly": return `${d.getUTCFullYear()}-${pad(mondayWeek(d))}`;
+    case "weekly": return `${d.getFullYear()}-${pad(mondayWeek(d))}`;
     case "monthly": return ymd.slice(0, 7);
   }
 }
@@ -59,14 +60,16 @@ export function buildSlots(from: number, to: number, bucket: Bucket, rows: Times
   const byKey = new Map(rows.map((row) => [bucketKey(row.bucket_start, bucket), row]));
   const step = bucket === "hourly" ? HOUR : DAY;
   const slots: Slot[] = [];
-  // Walk floor-aligned steps so each hour / day is visited once.
-  const first = Math.floor(from / step) * step;
-  for (let t = first; t <= to; t += step) {
-    const at = Math.max(t, from);
+  // Step from `from` in local time: a step never jumps a whole local hour or
+  // day (DST included), and repeats of the same key collapse. `to` itself
+  // closes the walk so its partial bucket always gets a column.
+  const visit = (at: number) => {
     const key = bucketKey(at, bucket);
-    if (slots.length && slots[slots.length - 1].key === key) continue;
+    if (slots.length && slots[slots.length - 1].key === key) return;
     slots.push({ key, start: at, data: byKey.get(key) });
-  }
+  };
+  for (let t = from; t < to; t += step) visit(t);
+  visit(to);
   return slots;
 }
 
@@ -161,6 +164,11 @@ export function buildChart(
 }
 
 /** Clean y-axis ticks: 0 … top in `count` equal steps of 1, 2, 2.5 or 5 × 10ⁿ. */
+/** A value label shortened for an axis tick: trailing zeros go ("200.00M" → "200M", "$1.50" → "$1.5"). */
+export function axisLabel(label: string): string {
+  return label.replace(/(\.\d*?)0+(?=\D*$)/, "$1").replace(/\.(?=\D*$)/, "");
+}
+
 export function niceTicks(max: number, count = 4): number[] {
   if (!(max > 0)) return [0, 1];
   const raw = max / count;
@@ -185,26 +193,24 @@ export function xLabelIndices(n: number, max: number): number[] {
   return out;
 }
 
-const UTC = "UTC";
-
-/** Axis (short) or tooltip (full) label for a slot; all in UTC like the buckets. */
+/** Axis (short) or tooltip (full) label for a slot, in local time like the buckets. */
 export function slotLabel(start: number, bucket: Bucket, full: boolean, multiDay = false): string {
   const d = new Date(start * 1000);
   switch (bucket) {
     case "hourly":
-      if (full) return `${d.toLocaleDateString(LOCALE, { weekday: "short", month: "short", day: "numeric", timeZone: UTC })} · ${pad(d.getUTCHours())}:00 UTC`;
+      if (full) return `${d.toLocaleDateString(LOCALE, { weekday: "short", month: "short", day: "numeric" })} · ${pad(d.getHours())}:00`;
       // Over several days the date says more than the hour on an axis tick.
-      return multiDay ? d.toLocaleDateString(LOCALE, { month: "short", day: "numeric", timeZone: UTC }) : `${pad(d.getUTCHours())}:00`;
+      return multiDay ? d.toLocaleDateString(LOCALE, { month: "short", day: "numeric" }) : `${pad(d.getHours())}:00`;
     case "daily":
       return full
-        ? d.toLocaleDateString(LOCALE, { weekday: "long", month: "short", day: "numeric", timeZone: UTC })
-        : d.toLocaleDateString(LOCALE, { month: "short", day: "numeric", timeZone: UTC });
+        ? d.toLocaleDateString(LOCALE, { weekday: "long", month: "short", day: "numeric" })
+        : d.toLocaleDateString(LOCALE, { month: "short", day: "numeric" });
     case "weekly":
       return full
-        ? `Week of ${d.toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric", timeZone: UTC })}`
-        : d.toLocaleDateString(LOCALE, { month: "short", day: "numeric", timeZone: UTC });
+        ? `Week of ${d.toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" })}`
+        : d.toLocaleDateString(LOCALE, { month: "short", day: "numeric" });
     case "monthly":
-      return d.toLocaleDateString(LOCALE, full ? { month: "long", year: "numeric", timeZone: UTC } : { month: "short", timeZone: UTC });
+      return d.toLocaleDateString(LOCALE, full ? { month: "long", year: "numeric" } : { month: "short" });
   }
 }
 
@@ -213,39 +219,126 @@ export function slotLabel(start: number, bucket: Bucket, full: boolean, multiDay
 /** Rows Monday-first; the API's weekday is 0 = Sunday. */
 export const HEAT_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-/**
- * Absolute intensity scale, kept from the Workbench heatmap: a busy hour
- * sees 10–30 turns, and relative scaling made 4 turns look like a peak.
- */
-export function heatLevel(turns: number): 0 | 1 | 2 | 3 | 4 {
-  if (turns <= 0) return 0;
-  if (turns < 5) return 1;
-  if (turns < 15) return 2;
-  if (turns < 30) return 3;
-  return 4;
-}
+/** Ranges up to a week get one row per date; longer ones fold into weekdays. */
+const DATE_ROWS_MAX = 7 * DAY + HOUR;
 
-export interface HeatGrid {
-  /** 7 × 24 turn counts, Monday-first rows. */
-  rows: number[][];
+export interface HeatRow {
+  /** `12-01` for a date, `Mon` for a weekday. */
+  name: string;
+  /** The weekday beside a date; empty for weekday rows. */
+  sub: string;
+  /** 24 turn counts; null for an hour outside the range. */
+  cells: (number | null)[];
   total: number;
-  peak: { day: string; hour: number; turns: number } | null;
 }
 
-export function buildHeatGrid(cells: HeatmapCell[]): HeatGrid {
-  const rows = HEAT_DAYS.map(() => Array.from({ length: 24 }, () => 0));
-  let total = 0;
-  let peak: HeatGrid["peak"] = null;
-  for (const cell of cells) {
-    if (cell.hour < 0 || cell.hour > 23 || cell.weekday < 0 || cell.weekday > 6) continue;
-    const row = (cell.weekday + 6) % 7;
-    rows[row][cell.hour] += cell.turns;
-    total += cell.turns;
+export interface HeatModel {
+  rows: HeatRow[];
+  total: number;
+  /** Turns that reach the deepest color. */
+  scale: number;
+  peak: { row: number; hour: number; turns: number } | null;
+}
+
+/**
+ * The deepest color needs at least this many turns in an hour, so a quiet
+ * range (a peak of 4) does not paint itself as busy.
+ */
+const SCALE_FLOOR = 30;
+
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/** Rows for the heatmap: dates in the window for a week or less, else weekdays. */
+export function buildHeat(cells: HeatmapCell[], days: HeatmapDayCell[], window?: { from: number; to: number }): HeatModel {
+  let rows: HeatRow[];
+  if (window && window.to - window.from <= DATE_ROWS_MAX) {
+    const byKey = new Map<string, number>();
+    for (const cell of days) byKey.set(`${cell.date} ${cell.hour}`, (byKey.get(`${cell.date} ${cell.hour}`) ?? 0) + cell.turns);
+    rows = [];
+    const first = new Date(window.from * 1000);
+    for (let day = new Date(first.getFullYear(), first.getMonth(), first.getDate()); day.getTime() / 1000 <= window.to; day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) {
+      const date = ymd(day);
+      const hours = Array.from({ length: 24 }, (_, hour) => {
+        const start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour).getTime() / 1000;
+        return start + HOUR > window.from && start <= window.to ? byKey.get(`${date} ${hour}`) ?? 0 : null;
+      });
+      rows.push({ name: date.slice(5), sub: HEAT_DAYS[(day.getDay() + 6) % 7], cells: hours, total: 0 });
+    }
+  } else {
+    rows = HEAT_DAYS.map((name) => ({ name, sub: "", cells: Array.from({ length: 24 }, () => 0), total: 0 }));
+    for (const cell of cells) {
+      if (cell.hour < 0 || cell.hour > 23 || cell.weekday < 0 || cell.weekday > 6) continue;
+      const row = rows[(cell.weekday + 6) % 7];
+      row.cells[cell.hour] = (row.cells[cell.hour] ?? 0) + cell.turns;
+    }
   }
-  rows.forEach((hours, row) => hours.forEach((turns, hour) => {
-    if (turns > 0 && (!peak || turns > peak.turns)) peak = { day: HEAT_DAYS[row], hour, turns };
-  }));
-  return { rows, total, peak };
+  let total = 0;
+  let peak: HeatModel["peak"] = null;
+  rows.forEach((row, index) => {
+    row.total = row.cells.reduce<number>((sum, turns) => sum + (turns ?? 0), 0);
+    total += row.total;
+    row.cells.forEach((turns, hour) => {
+      if (turns && (!peak || turns > peak.turns)) peak = { row: index, hour, turns };
+    });
+  });
+  const top = (peak as HeatModel["peak"])?.turns ?? 0;
+  return { rows, total, peak, scale: Math.max(top, SCALE_FLOOR) };
+}
+
+/** "12-01 Tue" or "Mon". */
+export function heatRowName(row: HeatRow): string {
+  return row.sub ? `${row.name} ${row.sub}` : row.name;
+}
+
+/** "16:00–17:00". */
+export function hourSpan(hour: number): string {
+  return `${pad(hour)}:00–${pad((hour + 1) % 24)}:00`;
+}
+
+/** Less → More: light to deep blue, per mode. */
+export const HEAT_STOPS = {
+  light: ["#cde2fb", "#104281"],
+  dark: ["#c2dbfa", "#1d4fc4"],
+} as const;
+
+const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const toSrgb = (c: number) => Math.max(0, Math.min(255, Math.round((c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055) * 255)));
+
+function oklab(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => toLinear(c / 255));
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
+function fromOklab([L, A, B]: number[]): string {
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+  const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
+  return `#${[
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034357094 * m + 1.707695618 * s,
+  ].map((c) => toSrgb(c).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** The color for `t` (0 = less, 1 = more), mixed evenly to the eye. */
+export function heatColor(t: number, dark: boolean): string {
+  const [a, b] = (dark ? HEAT_STOPS.dark : HEAT_STOPS.light).map(oklab);
+  const k = Math.max(0, Math.min(1, t));
+  return fromOklab(a.map((v, i) => v + (b[i] - v) * k));
+}
+
+/** Multiplies a hex color's channels, for the shaded sides of a 3D bar. */
+export function shadeHex(hex: string, factor: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `#${[(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => Math.max(0, Math.min(255, Math.round(c * factor))).toString(16).padStart(2, "0")).join("")}`;
 }
 
 // ── KPIs ────────────────────────────────────────────────────────────────

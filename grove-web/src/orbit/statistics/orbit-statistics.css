@@ -1,10 +1,7 @@
 /* Orbit Statistics: one viewport. Lists and the table scroll inside their cards. */
 .ostat{
   --ostat-grid:color-mix(in oklab,var(--o-text) 7%,transparent);
-  /* Sequential blue, light → dark on light surfaces and dark → light on dark ones. */
-  --ostat-h1:#b7d3f6;--ostat-h2:#6da7ec;--ostat-h3:#2a78d6;--ostat-h4:#184f95;
   container-type:inline-size}
-.ostat.is-dark{--ostat-h1:#184f95;--ostat-h2:#256abf;--ostat-h3:#3987e5;--ostat-h4:#86b6ef}
 .ostat-num,.ostat-turns,.ostat-pct,.ostat-rank,.ostat-yaxis,.ostat-table{font-variant-numeric:tabular-nums}
 @keyframes ostat-tipin{from{opacity:0;translate:0 4px}}
 @keyframes ostat-settle{from{opacity:.35;transform:translateY(3px)}}
@@ -55,9 +52,10 @@
 .ostat-legend{display:flex;flex-wrap:wrap;gap:2px 14px;max-height:18px;overflow:hidden;padding:0 16px;flex-shrink:0;font-size:11.5px;color:var(--o-muted)}
 .ostat-legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .ostat-legend i{width:8px;height:8px;border-radius:2px}
-.ostat-plot{position:relative;flex:1;min-height:0;display:grid;grid-template-columns:46px minmax(0,1fr);padding:10px 16px 8px 6px}
+.ostat-plot{position:relative;flex:1;min-height:0;display:grid;grid-template-columns:auto minmax(0,1fr);padding:10px 16px 8px 6px}
 .ostat-yaxis{position:relative;margin-bottom:22px;font-size:11px;color:var(--o-muted)}
 .ostat-yaxis span{position:absolute;right:9px;transform:translateY(50%);white-space:nowrap}
+.ostat-yaxis .ostat-ysizer{position:static;display:block;visibility:hidden;height:0;padding:0 9px 0 10px;transform:none}
 .ostat-area{position:relative;display:flex;flex-direction:column;min-height:0;min-width:0}
 .ostat-bars{position:relative;flex:1;min-height:0;display:grid;column-gap:2px;align-items:end;border-bottom:1px solid var(--o-track);border-radius:2px;cursor:default}
 .ostat-bars.is-tight{column-gap:1px}
@@ -126,32 +124,58 @@
 .ostat-top-main{min-width:0;display:flex;flex-direction:column}
 
 /* Heatmap */
-.ostat-heat{flex:1;min-height:0;display:grid;grid-template-columns:30px minmax(0,1fr);grid-template-rows:minmax(0,1fr) 18px;column-gap:8px;padding:4px 16px 0 12px}
-.ostat-heat-days{display:grid;grid-template-rows:repeat(7,minmax(0,1fr));gap:3px;align-items:center;text-align:right;font-size:11px;color:var(--o-muted)}
-.ostat-heat-grid{position:relative;display:grid;grid-template-columns:repeat(24,minmax(0,1fr));grid-template-rows:repeat(7,minmax(0,1fr));gap:3px;min-height:0}
-.ostat-cell{position:relative;border-radius:3px;background:var(--o-track);opacity:.75;animation:ostat-cellin 480ms var(--o-ease-pop) both;transition:transform 140ms var(--o-ease-out),box-shadow 140ms}
-.ostat-cell.is-l0{opacity:.55}
-.ostat-cell.is-l1{background:var(--ostat-h1);opacity:1}
-.ostat-cell.is-l2{background:var(--ostat-h2);opacity:1}
-.ostat-cell.is-l3{background:var(--ostat-h3);opacity:1}
-.ostat-cell.is-l4{background:var(--ostat-h4);opacity:1}
-.ostat-heat-grid .ostat-cell.is-hover{transform:scale(1.22);z-index:2;box-shadow:0 0 0 2px var(--o-group)}
+.ostat-heat{--heat-label:58px;flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);align-content:center;grid-auto-rows:minmax(0,28px);row-gap:3px;padding:4px 16px 0 12px}
+.ostat-heat.is-dates{--heat-label:94px}
+.ostat-heat-row{display:grid;grid-template-columns:var(--heat-label) repeat(24,minmax(0,1fr));gap:3px;min-height:0}
+.ostat-heat-label{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-width:0;padding-right:5px;overflow:hidden;white-space:nowrap;font-size:11px;color:var(--o-muted);font-variant-numeric:tabular-nums}
+.ostat-heat-label b{font-weight:500;color:var(--o-text);transition:color var(--o-dur-fast)}
+.ostat-heat-label em{font-style:normal;opacity:.65;margin-left:2px}
+.ostat-heat-label.is-on b{color:var(--o-accent)}
+.ostat-cell{position:relative;border-radius:3px;background:var(--o-track);animation:ostat-cellin 480ms var(--o-ease-pop) backwards;transition:transform 140ms var(--o-ease-out),box-shadow 140ms,opacity 180ms}
+.ostat-cell.is-empty{opacity:.55}
+.ostat-cell.is-out{visibility:hidden;animation:none}
+.ostat-cell.is-dim{opacity:.35}
+.ostat-heat .ostat-cell.is-hover{transform:scale(1.22);z-index:2;box-shadow:0 0 0 2px var(--o-group);opacity:1}
 @keyframes ostat-cellin{from{opacity:0;transform:scale(.4)}}
-.ostat-ctip{position:absolute;z-index:6;transform:translate(-50%,calc(-100% - 6px));padding:4px 8px;border-radius:7px;background:var(--o-text);color:var(--o-bg);font-size:11.5px;white-space:nowrap;pointer-events:none;box-shadow:var(--o-shadow-2);animation:ostat-tipin 140ms ease both}
-.ostat-ctip.is-below{transform:translate(-50%,6px)}
-.ostat-ctip.is-start{transform:translate(-12px,calc(-100% - 6px))}
-.ostat-ctip.is-start.is-below{transform:translate(-12px,6px)}
-.ostat-ctip.is-end{transform:translate(calc(-100% + 12px),calc(-100% - 6px))}
-.ostat-ctip.is-end.is-below{transform:translate(calc(-100% + 12px),6px)}
-.ostat-heat-hours{position:relative;font-size:10.5px;color:var(--o-muted)}
-.ostat-heat-hours span{position:absolute;top:3px}
-.ostat-heat-foot{display:flex;align-items:center;gap:12px;flex-shrink:0;padding:6px 16px 11px 50px;font-size:11.5px;color:var(--o-muted)}
+.ostat-ctip{position:absolute;left:50%;top:0;z-index:6;transform:translate(-50%,calc(-100% - 6px));padding:4px 8px;border-radius:7px;background:var(--o-text);color:var(--o-bg);font-size:11.5px;white-space:nowrap;pointer-events:none;box-shadow:var(--o-shadow-2);animation:ostat-tipin 140ms ease both}
+.ostat-ctip b{font-weight:600}
+.ostat-cell.is-hover>.ostat-ctip{scale:.82}
+.ostat-ctip.is-below{top:100%;transform:translate(-50%,6px)}
+.ostat-ctip.is-start{left:0;transform:translate(-4px,calc(-100% - 6px))}
+.ostat-ctip.is-start.is-below{transform:translate(-4px,6px)}
+.ostat-ctip.is-end{left:100%;transform:translate(calc(-100% + 4px),calc(-100% - 6px))}
+.ostat-ctip.is-end.is-below{transform:translate(calc(-100% + 4px),6px)}
+.ostat-heat-hours{grid-template-columns:var(--heat-label) repeat(8,minmax(0,1fr));font-size:10.5px;color:var(--o-muted);padding-top:3px}
+.ostat-heat-hours .is-on{color:var(--o-text)}
+.ostat-heat-foot{display:flex;align-items:center;gap:12px;flex-shrink:0;padding:6px 16px 11px;font-size:11.5px;color:var(--o-muted)}
 .ostat-heat-peak{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ostat-heat-peak b{font-weight:500;color:var(--o-text)}
-.ostat-ramp{display:inline-flex;align-items:center;gap:3px;flex-shrink:0}
-.ostat-ramp .ostat-cell{display:inline-block;width:10px;height:10px;margin:0 1px;animation:none}
-.ostat-ramp .ostat-cell:first-child{margin-left:5px}
-.ostat-ramp .ostat-cell:last-child{margin-right:5px}
+.ostat-ramp{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
+.ostat-ramp-bar{display:inline-block;width:72px;height:8px;border-radius:3px}
+
+/* Heatmap in 3D: bars on a floor the user turns by dragging. */
+.ostat-heat3d{flex:1;min-height:0;width:100%;display:block;overflow:visible;cursor:grab;touch-action:none;user-select:none;outline:none}
+.ostat-heat3d.is-dragging{cursor:grabbing}
+.ostat .ostat-heat3d:focus-visible{outline:2px solid var(--o-accent);outline-offset:-2px;border-radius:8px}
+.ostat-3d-band{fill:color-mix(in oklab,var(--o-text) 4%,transparent);transition:fill 180ms}
+.ostat-3d-band.is-odd{fill:color-mix(in oklab,var(--o-text) 7%,transparent)}
+.ostat-3d-band.is-on{fill:color-mix(in oklab,var(--o-accent) 18%,transparent)}
+.ostat-3d-bar{transform-box:fill-box;transform-origin:50% 100%;animation:ostat-grow 550ms var(--o-ease-out) backwards;transition:opacity 180ms}
+.ostat-3d-bar.is-dim{opacity:.28}
+.ostat-3d-bar.is-empty .ostat-3d-top{fill:var(--o-track)}
+.ostat-3d-bar.is-empty .ostat-3d-side{fill:color-mix(in oklab,var(--o-track) 75%,#000)}
+.ostat-3d-bar.is-hover polygon{stroke:var(--o-text);stroke-width:var(--u,1);stroke-linejoin:round}
+@keyframes ostat-grow{from{opacity:0;transform:scaleY(0)}}
+.ostat-heat3d text{font-size:calc(11px * var(--u,1));fill:var(--o-muted);font-variant-numeric:tabular-nums;pointer-events:none}
+.ostat-heat3d .ostat-3d-name{fill:var(--o-text);font-weight:600}
+.ostat-heat3d .ostat-3d-total{opacity:.65}
+.ostat-heat3d .ostat-3d-row.is-on .ostat-3d-name,.ostat-heat3d .ostat-3d-hour.is-on{fill:var(--o-accent);font-weight:600}
+.ostat-heat3d .ostat-3d-peak{fill:var(--o-text);font-size:calc(11.5px * var(--u,1));font-weight:600}
+.ostat-3d-tip{pointer-events:none;animation:ostat-tipin 140ms ease both}
+.ostat-3d-tip rect{fill:var(--o-text)}
+.ostat-3d-tip line{stroke:var(--o-text);opacity:.45}
+.ostat-heat3d .ostat-3d-tip text{fill:var(--o-bg);font-size:calc(11.5px * var(--u,1));opacity:.8}
+.ostat-heat3d .ostat-3d-tip text.is-title{font-weight:600;opacity:1}
 
 /* Short windows: tighten before anything scrolls. */
 @media (max-height:760px){
@@ -199,8 +223,8 @@
   .ostat-usage .oui-card-head .oui-seg{flex:1 1 auto}
   .ostat-agent{height:44px}
   .ostat-top-row{min-height:44px}
-  .ostat-heat{padding:4px 12px 0 8px;column-gap:6px}
-  .ostat-heat-foot{padding:6px 12px 11px 44px;flex-wrap:wrap}
+  .ostat-heat{padding:4px 12px 0 8px}
+  .ostat-heat-foot{padding:6px 12px 11px;flex-wrap:wrap}
   .ostat-table-wrap{overflow-x:auto}
 }
 

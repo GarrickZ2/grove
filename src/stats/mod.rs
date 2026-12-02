@@ -30,6 +30,8 @@ pub struct PeriodData {
     pub models: Vec<ModelItem>,
     pub top: Vec<TopItem>,
     pub heatmap: Vec<HeatmapCell>,
+    /// The same turns by local date and hour; the page draws these for short ranges.
+    pub heatmap_days: Vec<HeatmapDayCell>,
 }
 
 /// Previous-period only carries KPI for delta computation; the frontend
@@ -118,6 +120,13 @@ pub struct HeatmapCell {
     pub turns: u64,
 }
 
+#[derive(Debug, Serialize, Clone)]
+pub struct HeatmapDayCell {
+    pub date: String, // YYYY-MM-DD, server local time
+    pub hour: u8,     // 0..23
+    pub turns: u64,
+}
+
 // ── Bucket granularity ──────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy)]
@@ -138,7 +147,8 @@ impl Bucket {
         }
     }
 
-    /// SQLite strftime format that floors a timestamp into a bucket key.
+    /// SQLite strftime format that floors a timestamp into a bucket key
+    /// (applied in the server's local time).
     fn strftime_key(self) -> &'static str {
         match self {
             Bucket::Hourly => "%Y-%m-%d %H",
@@ -186,6 +196,7 @@ fn build_period(scope: &Scope, from_ts: i64, to_ts: i64, bucket: Bucket) -> Peri
         models: query_models(scope, from_ts, to_ts),
         top: query_top(scope, from_ts, to_ts),
         heatmap: query_heatmap(scope, from_ts, to_ts),
+        heatmap_days: query_heatmap_days(scope, from_ts, to_ts),
     }
 }
 
@@ -358,7 +369,7 @@ fn query_timeseries(
         let fmt = bucket.strftime_key();
         let sql = format!(
             "SELECT
-                strftime('{fmt}', end_ts, 'unixepoch') AS bk,
+                strftime('{fmt}', end_ts, 'unixepoch', 'localtime') AS bk,
                 MIN(end_ts),
                 COUNT(*),
                 COALESCE(SUM(input_tokens), 0),
@@ -410,8 +421,10 @@ fn map_timeseries_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimeseriesBucke
 }
 
 fn bucket_key(ts: i64, bucket: Bucket) -> String {
-    let dt =
-        chrono::DateTime::<chrono::Utc>::from_timestamp(ts, 0).unwrap_or_else(chrono::Utc::now);
+    // Buckets follow the server's local time, as the SQL's 'localtime' does.
+    let dt = chrono::DateTime::<chrono::Utc>::from_timestamp(ts, 0)
+        .unwrap_or_else(chrono::Utc::now)
+        .with_timezone(&chrono::Local);
     match bucket {
         Bucket::Hourly => dt.format("%Y-%m-%d %H").to_string(),
         Bucket::Daily => dt.format("%Y-%m-%d").to_string(),
@@ -430,7 +443,7 @@ fn query_timeseries_per_agent(
     let fmt = bucket.strftime_key();
     let sql = format!(
         "SELECT
-            strftime('{fmt}', end_ts, 'unixepoch') AS bk,
+            strftime('{fmt}', end_ts, 'unixepoch', 'localtime') AS bk,
             agent,
             COUNT(*),
             COALESCE(SUM(total_tokens), 0),
@@ -858,8 +871,8 @@ fn query_heatmap(scope: &Scope, from_ts: i64, to_ts: i64) -> Vec<HeatmapCell> {
     let conn = database::connection();
     let sql = format!(
         "SELECT
-            CAST(strftime('%w', end_ts, 'unixepoch') AS INTEGER) AS wd,
-            CAST(strftime('%H', end_ts, 'unixepoch') AS INTEGER) AS hr,
+            CAST(strftime('%w', end_ts, 'unixepoch', 'localtime') AS INTEGER) AS wd,
+            CAST(strftime('%H', end_ts, 'unixepoch', 'localtime') AS INTEGER) AS hr,
             COUNT(*)
          FROM chat_token_usage
          WHERE end_ts BETWEEN ?1 AND ?2 AND {}
@@ -877,6 +890,36 @@ fn query_heatmap(scope: &Scope, from_ts: i64, to_ts: i64) -> Vec<HeatmapCell> {
         Ok(it) => it.flatten().collect(),
         Err(_) => Vec::new(),
     };
+    rows
+}
+
+fn query_heatmap_days(scope: &Scope, from_ts: i64, to_ts: i64) -> Vec<HeatmapDayCell> {
+    let conn = database::connection();
+    let sql = format!(
+        "SELECT
+            strftime('%Y-%m-%d', end_ts, 'unixepoch', 'localtime') AS dt,
+            CAST(strftime('%H', end_ts, 'unixepoch', 'localtime') AS INTEGER) AS hr,
+            COUNT(*)
+         FROM chat_token_usage
+         WHERE end_ts BETWEEN ?1 AND ?2 AND {}
+         GROUP BY dt, hr",
+        scope_clause(scope),
+    );
+    let mut stmt = match conn.prepare(&sql) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    let rows: Vec<HeatmapDayCell> =
+        match stmt.query_map(params_from_iter(scope_args(scope, from_ts, to_ts)), |r| {
+            Ok(HeatmapDayCell {
+                date: r.get(0)?,
+                hour: r.get::<_, i64>(1)? as u8,
+                turns: r.get::<_, i64>(2)? as u64,
+            })
+        }) {
+            Ok(it) => it.flatten().collect(),
+            Err(_) => Vec::new(),
+        };
     rows
 }
 

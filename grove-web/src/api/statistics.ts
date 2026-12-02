@@ -71,6 +71,13 @@ export interface HeatmapCell {
   turns: number;
 }
 
+/** Turns by local date and hour, for ranges short enough to show day by day. */
+export interface HeatmapDayCell {
+  date: string; // YYYY-MM-DD, server local time
+  hour: number; // 0..23
+  turns: number;
+}
+
 export interface PeriodData {
   kpi: KpiData;
   timeseries: TimeseriesBucket[];
@@ -78,6 +85,7 @@ export interface PeriodData {
   models: ModelItem[];
   top: TopItem[];
   heatmap: HeatmapCell[];
+  heatmap_days: HeatmapDayCell[];
 }
 
 export interface StatisticsResponse {

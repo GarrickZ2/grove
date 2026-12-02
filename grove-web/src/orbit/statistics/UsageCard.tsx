@@ -4,7 +4,7 @@ import type { Bucket } from "../../api/statistics";
 import { formatCost, formatNumber, formatTokens } from "../../components/Stats/formatters";
 import { BUCKET_OPTIONS, type MetricType, type Unit } from "../../components/Stats/statsModel";
 import { Button, Card, Segmented } from "../ui";
-import { METRIC_LABEL, niceTicks, slotLabel, xLabelIndices, type ChartModel } from "./statisticsView";
+import { METRIC_LABEL, axisLabel, niceTicks, slotLabel, xLabelIndices, type ChartModel } from "./statisticsView";
 
 const BUCKET_NOUN: Record<Bucket, string> = { hourly: "hour", daily: "day", weekly: "week", monthly: "month" };
 /** Past this many columns bars touch; past DENSE they lose their gap entirely. */
@@ -87,6 +87,7 @@ function Columns({ model, bucket, fmt, noun }: { model: ChartModel; bucket: Buck
   const n = columns.length;
   const ticks = niceTicks(model.max);
   const top = ticks[ticks.length - 1];
+  const tickLabels = ticks.map((tick) => (tick === 0 ? "0" : axisLabel(fmt(tick))));
   const labels = xLabelIndices(n, MAX_X_LABELS);
   const density = n > GAPPED ? " is-dense" : n > 40 ? " is-tight" : "";
   const active = hover != null && hover < n ? hover : null;
@@ -117,8 +118,10 @@ function Columns({ model, bucket, fmt, noun }: { model: ChartModel; bucket: Buck
   return (
     <div className="ostat-plot">
       <div className="ostat-yaxis" aria-hidden="true">
-        {ticks.map((tick) => (
-          <span key={tick} style={{ bottom: `${(tick / top) * 100}%` }}>{tick === 0 ? "0" : fmt(tick)}</span>
+        {/* In-flow copy of the widest label sizes the column; the ticks are absolute. */}
+        <span className="ostat-ysizer">{tickLabels.reduce((a, b) => (b.length > a.length ? b : a), "")}</span>
+        {ticks.map((tick, i) => (
+          <span key={tick} style={{ bottom: `${(tick / top) * 100}%` }}>{tickLabels[i]}</span>
         ))}
       </div>
       <div className="ostat-area">

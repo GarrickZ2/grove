@@ -120,7 +120,7 @@ export function OrbitStatisticsPage({ onNavigate }: OrbitStatisticsPageProps) {
               averageRates={averageRates}
               dark={dark}
             />
-            <HeatmapCard cells={data?.current.heatmap ?? []} />
+            <HeatmapCard cells={data?.current.heatmap ?? []} days={data?.current.heatmap_days ?? []} window={dataWindow ?? undefined} dark={dark} />
             <TopCard
               scope={effectiveScope}
               items={data?.current.top ?? []}

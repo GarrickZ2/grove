@@ -10,7 +10,7 @@ vi.mock("../../api/statistics", () => ({ getGlobalStatistics: vi.fn(), getProjec
 
 const kpi = { turns: 2, tokens_total: 300, tokens_in: 200, tokens_out: 60, tokens_cached: 40, agent_compute_secs: 10, avg_tokens_per_turn: 150, avg_duration_secs: 5, p50_duration_secs: 5, cost_total: 0 };
 const response = (turns: number): StatisticsResponse => ({
-  current: { kpi: { ...kpi, turns }, timeseries: [], agent_share: [], models: [], top: [], heatmap: [] },
+  current: { kpi: { ...kpi, turns }, timeseries: [], agent_share: [], models: [], top: [], heatmap: [], heatmap_days: [] },
   previous: { kpi },
 });
 
