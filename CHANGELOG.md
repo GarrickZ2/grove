@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-02
+
+### Added
+
+- **Agent Call** — Talk to a session's agent on a realtime voice call (ElevenLabs). It can send your words, stop the turn, answer permission requests and read the latest reply. Each call is kept in the chat and in a new Calls panel.
+- **Buddies speak with `say`** — Every Buddy message is a chat bubble, with cards for numbers and timelines, choices you tap to answer, and emoji reactions both ways. A Buddy can also change its look.
+- **Agent library** — Browse, add and configure agents in Settings → Agents. A preset you turn off stays out of every agent menu.
+- **Home Studio** — Every Grove starts with a Studio to chat in, before any project is added.
+- **Project order** — Drag projects into the order you want, or move them from the menu on touch.
+- **Chat and Permissions settings** — How chats behave while an agent works, and what agents may reach on this computer.
+
+### Improved
+
+- **Spawned sessions** — Sessions an agent starts sit under the session that started it in the sidebar, and are archived, restored or deleted along with it.
+- **Agent Graph** — Child sessions fold by count, so large graphs stay readable.
+- **Statistics** — Short ranges show activity by day and hour, in local time.
+- **Voice input** — Live transcription where the speech provider supports it.
+- **First-run setup** — Shown until it is finished or skipped, in either interface. Antigravity is downloaded in the background on first start.
+- **Studio tasks** — Archiving keeps their files and says so.
+
+### Removed
+
+- **Voice Control** — Replaced by Agent Call.
+
 ## [0.15.4] - 2026-11-25
 
 ### Added
