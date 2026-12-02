@@ -88,9 +88,9 @@ it("renders an assistant reply as one bubble per paragraph, with receipts", () =
   expect(bubbles[0].classList.contains("buddy-receipt")).toBe(true);
 });
 
-it("renders a long reply as plain prose without bubbles", () => {
+it("keeps a long reply in one bubble, as a person's long message", () => {
   render(fromEvents([{ type: "message_chunk", text: "one\n\ntwo\n\nthree\n\nfour\n\nfive" }]));
-  expect(host.querySelector(".buddy-bubble")).toBeNull();
+  expect(host.querySelectorAll(".buddy-bubble")).toHaveLength(1);
   expect(host.querySelector(".buddy-assistant-message")?.textContent).toContain("five");
 });
 

@@ -1,0 +1,81 @@
+/* Messages a Buddy sends with `say`: bubbles, cards it drew, replies to tap. */
+.buddy-say .buddy-bubbles{gap:6px}
+.buddy-say-card{margin:0;width:min(100%,560px);border:1px solid var(--buddy-border,var(--color-border));border-radius:16px;overflow:hidden;background:var(--color-bg)}
+.buddy-say-card-title{padding:9px 14px;font-size:12px;font-weight:600;color:var(--color-text-muted);border-bottom:1px solid var(--buddy-border,var(--color-border))}
+.buddy-say-card iframe{display:block;width:100%;border:0;background:transparent;transition:height 180ms ease}
+.buddy-choices{display:flex;flex-direction:column;gap:6px;width:min(100%,360px)}
+.buddy-say-bubble.has-choices{width:min(100%,360px)}.buddy-say-bubble.has-choices>.buddy-bubble{display:flex;flex-direction:column;gap:10px}.buddy-say-bubble.has-choices .buddy-choices{width:100%}
+.buddy-receipt-choices{display:block!important;padding-top:6px}.buddy-receipt-choices svg{display:none}
+.buddy-choice{display:block;width:100%;text-align:left;min-height:40px;padding:8px 14px;border-radius:12px;border:1px dashed color-mix(in oklab,var(--color-text) 22%,transparent);background:var(--color-bg);color:var(--color-text);font-size:13.5px;transition:background 120ms,border-color 120ms,transform 120ms}
+.buddy-choice:not(:disabled):hover{background:color-mix(in oklab,var(--color-text) 5%,var(--color-bg));border-style:solid}
+.buddy-choice:not(:disabled):active{transform:scale(.98)}
+.buddy-choice:disabled{cursor:default;opacity:.55}
+.buddy-choice.is-picked{opacity:1;border-style:solid;border-color:var(--color-text);font-weight:500}
+
+/* A reaction on a message, pinned to its bottom corner. */
+.buddy-user-bubble{position:relative;max-width:100%;min-width:0;display:flex;flex-direction:column;align-items:flex-end}.buddy-user-bubble>.buddy-user-message{max-width:100%;align-self:auto}.buddy-user-bubble.is-reacted{margin-bottom:12px}
+.buddy-reaction{position:absolute;bottom:-14px;display:inline-flex;align-items:center;gap:3px;height:24px;padding:0 7px;border-radius:12px;background:var(--color-bg);border:1px solid var(--buddy-border,var(--color-border));box-shadow:0 2px 6px -2px color-mix(in oklab,var(--color-text) 18%,transparent);font-size:13px;line-height:1;animation:buddy-reaction-pop 420ms cubic-bezier(.2,1.6,.4,1) both}
+.buddy-user-turn .buddy-reaction{left:-8px}
+.buddy-assistant-message .buddy-reaction{right:-6px}
+@keyframes buddy-reaction-pop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+@media (prefers-reduced-motion:reduce){.buddy-reaction{animation:none}.buddy-say-card iframe{transition:none}}
+
+
+/* Hovering a Buddy's message: react or reply, beside the bubble. */
+.buddy-say-line{position:relative;display:flex;align-items:center;gap:6px;max-width:85%;min-width:0}
+.buddy-say-bubble{position:relative;min-width:0;max-width:100%}.buddy-say-bubble>.buddy-bubble{max-width:100%}
+.buddy-say-line.is-reacted{margin-bottom:12px}
+.buddy-say-bubble>.buddy-reaction{right:-6px;left:auto}
+.buddy-reaction.is-mine{cursor:pointer}
+.buddy-message-tools{position:relative;display:flex;gap:2px;flex-shrink:0;align-self:flex-end;opacity:0;transition:opacity 120ms}
+.buddy-say:hover .buddy-message-tools,.buddy-message-tools.is-open,.buddy-message-tools:focus-within{opacity:1}
+.buddy-message-tools>button{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:14px;color:var(--color-text-muted)}
+.buddy-message-tools>button:hover,.buddy-message-tools>button[aria-expanded=true]{background:color-mix(in oklab,var(--color-text) 7%,transparent);color:var(--color-text)}
+.buddy-message-tools svg{width:16px;height:16px}
+@media (hover:none){.buddy-message-tools{opacity:1}}
+.buddy-reaction-picker{position:absolute;bottom:calc(100% + 6px);right:0;max-width:276px;z-index:30;display:flex;flex-wrap:wrap;gap:2px;width:max-content;padding:5px;border-radius:22px;background:var(--color-bg);border:1px solid var(--buddy-border,var(--color-border));box-shadow:0 12px 30px -12px color-mix(in oklab,var(--color-text) 35%,transparent);animation:buddy-picker-in 160ms cubic-bezier(.2,.7,.3,1) both}
+.buddy-reaction-picker button{width:36px;height:36px;border-radius:18px;font-size:20px;line-height:1;display:inline-flex;align-items:center;justify-content:center;transition:transform 120ms,background 120ms}
+.buddy-reaction-picker button:hover{background:color-mix(in oklab,var(--color-text) 6%,transparent);transform:scale(1.15)}
+.buddy-reaction-picker button.is-picked{background:color-mix(in oklab,var(--color-text) 10%,transparent)}
+.buddy-reaction-picker button.is-more{color:var(--color-text-muted)}
+.buddy-reaction-picker button.is-more svg{width:15px;height:15px}
+@keyframes buddy-picker-in{from{opacity:0;transform:translateY(4px) scale(.96)}to{opacity:1;transform:none}}
+
+/* A reply carries what it answers: above the user's bubble, and above the box while writing. */
+.buddy-replied-to{display:inline-flex;align-items:center;gap:5px;padding-right:6px;font-size:12px;color:var(--color-text-muted)}
+.buddy-replied-quote{max-width:100%;box-sizing:border-box;margin:2px 0 4px;padding:7px 13px;border-radius:16px;background:color-mix(in oklab,var(--color-text) 3%,var(--color-bg));border:1px solid var(--buddy-border,var(--color-border));color:var(--color-text-muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.buddy-composer-quote{display:flex;align-items:center;gap:8px;margin:0 0 6px;padding:7px 8px 7px 12px;border-radius:14px;background:color-mix(in oklab,var(--color-text) 5%,var(--color-bg));color:var(--color-text-muted);font-size:12.5px}
+.buddy-composer-quote span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.buddy-composer-quote button{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:11px}
+.buddy-composer-quote button:hover{background:color-mix(in oklab,var(--color-text) 8%,transparent);color:var(--color-text)}
+@media (prefers-reduced-motion:reduce){.buddy-reaction-picker{animation:none}.buddy-reaction-picker button{transition:none}}
+
+/* Every emoji, floating over the page so no scroller clips it. */
+.buddy-emoji-picker{position:fixed;z-index:1000;width:352px;height:435px;border-radius:12px;box-shadow:0 12px 40px -8px rgb(0 0 0 / 28%);animation:buddy-picker-in 140ms ease-out}
+.buddy-emoji-picker em-emoji-picker{width:100%;height:100%;--border-radius:12px;--font-family:inherit;--rgb-accent:var(--buddy-emoji-accent,59,130,246)}
+@media (prefers-reduced-motion:reduce){.buddy-emoji-picker{animation:none}}
+
+/* A change of look: before → after, then undo or another. */
+.buddy-look-change{align-self:flex-start;display:flex;flex-direction:column;gap:10px;padding:14px 16px;border-radius:18px;border:1px solid var(--buddy-border,var(--color-border));background:var(--color-bg);min-width:220px}
+.buddy-look-change-faces{display:flex;align-items:center;gap:14px;color:var(--color-text-muted);padding:6px 4px 2px}
+.buddy-look-change-actions{display:flex;gap:6px}
+.buddy-look-change-actions button{flex:1;height:30px;padding:0 12px;white-space:nowrap;border-radius:999px;border:1px solid var(--buddy-border,var(--color-border));background:var(--color-bg);font:inherit;font-size:12.5px;color:var(--color-text);cursor:pointer}
+.buddy-look-change-actions button:hover:not(:disabled){background:color-mix(in oklab,var(--color-text) 5%,var(--color-bg))}
+.buddy-look-change-actions button:disabled{opacity:.55;cursor:default}
+.buddy-look-change-note{font-size:12px;color:var(--color-text-muted)}
+
+/* A finished delegation's changes: files, then review or merge. */
+.buddy-delegation-done{display:flex;flex-direction:column;padding:0;overflow:hidden}
+.buddy-delegation-done>.buddy-delegation-card{width:100%}
+.buddy-delegation-changes{display:flex;flex-direction:column;gap:8px;padding:0 14px 12px}
+.buddy-delegation-changes ul{list-style:none;margin:0;padding:8px 0 0;border-top:1px solid var(--buddy-border,var(--color-border));display:flex;flex-direction:column;gap:4px}
+.buddy-delegation-changes li{display:flex;align-items:center;gap:8px;font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.buddy-delegation-changes li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.buddy-delegation-changes li b{font-weight:500;font-variant-numeric:tabular-nums}
+.buddy-delegation-changes .is-add{color:var(--color-success)}
+.buddy-delegation-changes .is-del{color:var(--color-error)}
+.buddy-delegation-changes-more{margin:0;font-size:12px;color:var(--color-text-muted)}
+.buddy-delegation-changes-actions{display:flex;gap:6px}
+.buddy-delegation-changes-actions button{flex:1;height:30px;border-radius:999px;border:1px solid var(--buddy-border,var(--color-border));background:var(--color-bg);font:inherit;font-size:12.5px;color:var(--color-text);cursor:pointer}
+.buddy-delegation-changes-actions button.is-primary{border-color:transparent;background:var(--color-text);color:var(--color-bg)}
+.buddy-delegation-changes-actions button:disabled{opacity:.6;cursor:default}

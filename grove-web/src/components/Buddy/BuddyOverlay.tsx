@@ -44,7 +44,7 @@ export function BuddyOverlay({ open, onOpen, onExit, children }: { open: boolean
     // The shell's project list has no Tasks loaded yet, so say here whether the
     // Task exists; otherwise Orbit treats it as unknown and lands on the New page.
     const taskKnown = target.taskId === "_local" || project.local_task?.id === target.taskId || project.tasks.some(task => task.id === target.taskId);
-    window.dispatchEvent(new CustomEvent(BUDDY_NAVIGATE_EVENT, { detail: { page: "tasks", data: { ...target, taskKnown, viewMode: "terminal" } } }));
+    window.dispatchEvent(new CustomEvent(BUDDY_NAVIGATE_EVENT, { detail: { page: "tasks", data: { projectId: target.projectId, taskId: target.taskId, chatId: target.chatId, taskKnown, viewMode: target.review ? "review" : "terminal" } } }));
     onExit();
   };
   const [request, setRequest] = useState<{ id?: string; create?: boolean; revision: number }>({ revision: 0 });

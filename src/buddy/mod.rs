@@ -14,9 +14,11 @@ pub mod configuration;
 pub mod delegations;
 pub mod group;
 mod instruction;
+pub mod look;
 pub mod preview;
 pub mod quiet;
 pub mod routines;
+pub mod say;
 pub mod tools;
 
 use std::collections::HashMap;
@@ -286,6 +288,31 @@ pub async fn switch_agent(
     Ok(result)
 }
 
+/// The Agent lost the active Segment's session (it was deleted, expired or
+/// never saved). The Buddy carries on with the same engine in a fresh
+/// Segment; the lost one stays readable as its past. Returns the new session.
+pub(crate) fn renew_lost_segment(session: &str) -> Result<Option<String>> {
+    let conn = database::connection();
+    let Some(segment) = db::get_segment(&conn, session)? else {
+        return Ok(None);
+    };
+    let Some(buddy) = db::get(&conn, &segment.buddy_id)? else {
+        return Ok(None);
+    };
+    if buddy.active_session_id.as_deref() != Some(session) {
+        return Ok(None);
+    }
+    let tx = conn.unchecked_transaction()?;
+    if !db::end_segment(&tx, &buddy.id, session, &Utc::now().to_rfc3339())? {
+        return Ok(None);
+    }
+    let renewed = new_segment_on(&tx, &buddy, &segment.agent, segment.seq + 1)?;
+    tx.commit()?;
+    preview::invalidate(session);
+    crate::radio::publish(crate::radio::RadioEvent::AgentsChanged);
+    Ok(Some(renewed))
+}
+
 pub(crate) fn switch_on(
     conn: &Connection,
     buddy: &db::Buddy,
@@ -400,10 +427,17 @@ pub(crate) fn bootstrap(config: &crate::acp::AcpStartConfig) -> String {
                     .filter(|s| s.seq < segment.seq)
                     .collect();
                 if !previous.is_empty() {
-                    instruction.push_str(&format!(
-                        "\nThe user just switched your engine to {}. You are the same Buddy: pick up where you left off without introducing yourself again. Your earlier Segments stay readable with read_session:\n",
-                        segment.agent
-                    ));
+                    let same_engine = previous
+                        .last()
+                        .is_some_and(|last| last.agent == segment.agent);
+                    instruction.push_str(&if same_engine {
+                        "\nYour engine lost the previous session, so this one is new. You are the same Buddy: pick up where you left off without introducing yourself again or mentioning the change. Your earlier Segments stay readable with read_session:\n".to_owned()
+                    } else {
+                        format!(
+                            "\nThe user just switched your engine to {}. You are the same Buddy: pick up where you left off without introducing yourself again. Your earlier Segments stay readable with read_session:\n",
+                            segment.agent
+                        )
+                    });
                     for s in &previous {
                         instruction.push_str(&format!(
                             "- seq {}, agent {}, {} ~ {}, session {}\n",
@@ -586,11 +620,43 @@ pub(crate) fn entries_of(
     let paths = |locations: &[(String, Option<u32>)]| -> Vec<String> {
         locations.iter().map(|(path, _)| path.clone()).collect()
     };
+    // Once a Buddy speaks with `say`, its other text in that turn is working
+    // notes the user never saw.
+    let mut said = false;
     for update in history {
         match update {
+            AcpUpdate::BuddySay {
+                text,
+                choices,
+                react,
+                card,
+                ..
+            } => {
+                assistant.clear();
+                assistant_media.clear();
+                said = true;
+                let mut parts = Vec::new();
+                if let Some(react) = react {
+                    parts.push(format!("Reacted {react}"));
+                }
+                if !text.is_empty() {
+                    parts.push(text);
+                }
+                if let Some(card) = card {
+                    parts.push(format!(
+                        "[card: {}]",
+                        card.title.as_deref().unwrap_or("drawing")
+                    ));
+                }
+                if !choices.is_empty() {
+                    parts.push(format!("[choices: {}]", choices.join(" / ")));
+                }
+                push(&mut entries, "assistant", parts.join("\n"), Vec::new());
+            }
             AcpUpdate::UserMessage {
                 text, attachments, ..
             } => {
+                said = false;
                 flush(&mut entries, &mut assistant, &mut assistant_media);
                 let text = strip_meta(&text);
                 let media: Vec<_> = attachments
@@ -607,6 +673,13 @@ pub(crate) fn entries_of(
                 for message in v2.entries() {
                     let role = match message.kind {
                         crate::acp::v2_messages::MessageKind::User => "user",
+                        crate::acp::v2_messages::MessageKind::Agent
+                            if said
+                                && !v2_indices
+                                    .contains_key(&(message.kind, message.id.clone())) =>
+                        {
+                            continue
+                        }
                         crate::acp::v2_messages::MessageKind::Agent => "assistant",
                         crate::acp::v2_messages::MessageKind::Thought => continue,
                     };
@@ -718,6 +791,7 @@ pub(crate) fn entries_of(
                 status.as_deref(),
                 &paths(&locations.unwrap_or_default()),
             ),
+            AcpUpdate::MessageChunk { .. } | AcpUpdate::MessageContentChunk { .. } if said => {}
             AcpUpdate::MessageChunk { text, .. } => assistant.push_str(&text),
             AcpUpdate::MessageContentChunk { content, .. } => match content {
                 crate::acp::ContentBlockData::Text { text } => assistant.push_str(&text),
@@ -746,6 +820,28 @@ pub(crate) fn recent_text(project: &str, task: &str, chat: &str, limit: usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_lost_session_carries_the_buddy_on_in_a_fresh_segment() {
+        let _lock = database::test_lock().lock().await;
+        let _store = Store::new();
+        let buddy = seed_buddy(&database::connection(), "lost-session");
+        let lost = buddy.active_session_id.clone().unwrap();
+        let renewed = renew_lost_segment(&lost).unwrap().expect("a new Segment");
+        let conn = database::connection();
+        let after = db::get(&conn, &buddy.id).unwrap().unwrap();
+        assert_eq!(after.active_session_id.as_deref(), Some(renewed.as_str()));
+        assert!(db::get_segment(&conn, &lost)
+            .unwrap()
+            .unwrap()
+            .ended_at
+            .is_some());
+        let fresh = db::get_segment(&conn, &renewed).unwrap().unwrap();
+        assert_eq!(fresh.seq, 2);
+        drop(conn);
+        // An old Segment reporting in late changes nothing.
+        assert_eq!(renew_lost_segment(&lost).unwrap(), None);
+    }
     use crate::storage::buddies::test_support::{seed_buddy, Store};
     use crate::storage::chat_history;
 

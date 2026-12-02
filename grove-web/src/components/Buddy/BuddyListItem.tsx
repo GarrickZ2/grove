@@ -23,7 +23,9 @@ export function BuddyListItem({ buddy, selected, unread = false, onSelect, onMen
     onKeyDown={(event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); onMenu({ x: rect.left + 24, y: rect.bottom }); } }}>
     <span className="buddy-list-avatar">{buddy.group ? <BuddyGroupAvatar members={buddy.group.members} size={avatarSize} /> : <BuddyAvatar id={buddy.id} avatar={buddy.avatar} size={avatarSize} state={buddy.status} />}{buddy.status !== "idle" && <span className={`buddy-status-dot is-${buddy.status}`} aria-label={buddy.status} />}</span>
     <span className="buddy-list-copy"><span className="buddy-list-title"><span>{buddy.name}</span><time dateTime={buddy.last_activity_at ?? undefined}>{activityLabel(buddy.last_activity_at)}</time>{unread && <span className="buddy-unread-dot" aria-label="Unread" />}</span>
-      <span className="buddy-list-preview">{buddy.status === "waiting" ? "Needs your approval" : buddy.waiting_delegations > 0 ? "A subagent needs you" : buddy.last_message_preview || buddy.description}</span>
+      {buddy.status === "working" && !buddy.waiting_delegations
+        ? <span className="buddy-list-preview buddy-shimmer">Working…</span>
+        : <span className="buddy-list-preview">{buddy.status === "waiting" ? "Needs your approval" : buddy.waiting_delegations > 0 ? "A subagent needs you" : buddy.last_message_preview || buddy.description}</span>}
     </span>
   </button>;
 }

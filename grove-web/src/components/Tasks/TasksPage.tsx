@@ -21,7 +21,7 @@ import {
   useChatDeepLink,
   useTaskReorder,
 } from "../../hooks";
-import { useCommand, useDefineCommand, useKeyboardScope, useHelpKeyDisplay, contextKeyService, useVoiceControlContext } from "../../keyboard";
+import { useCommand, useDefineCommand, useKeyboardScope, useHelpKeyDisplay, contextKeyService } from "../../keyboard";
 import {
   createTask as apiCreateTask,
   recoverTask as apiRecoverTask,
@@ -219,13 +219,15 @@ export function TasksPage({ initialTaskId, initialChatId, initialViewMode, initi
       if (task) {
         handleSelectTask(task);
         if (orbit && (initialChatId || hasNewSession(selectedProject.id, task.id))) pageHandlers.setPendingPanel("chat");
+        // Sent here to review the Task's changes (a Buddy's finished delegation).
+        if (initialViewMode === "review") pageHandlers.setPendingPanel("review");
         if (initialShowDetail !== undefined) setMobileShowDetail(initialShowDetail);
       } else {
         setMobileShowDetail(false);
         pageHandlers.setInWorkspace(false);
       }
 
-      if (task && (isMobile || task.status !== "archived") && (initialViewMode === "terminal" || (isMobile && initialShowDetail !== false))) {
+      if (task && (isMobile || task.status !== "archived") && (initialViewMode === "terminal" || initialViewMode === "review" || (isMobile && initialShowDetail !== false))) {
         pageHandlers.setInWorkspace(true);
       } else if (restoringNavigation || (isMobile && initialShowDetail === false)) {
         pageHandlers.setInWorkspace(false);
@@ -354,20 +356,6 @@ export function TasksPage({ initialTaskId, initialChatId, initialViewMode, initi
       pageHandlers.setSelectedTask(filteredTasks[0]);
     }
   }, [pageState.selectedTask, initialTaskId, filteredTasks, pageHandlers]);
-
-  // Voice control context contribution for tasks list
-  useVoiceControlContext("tasks_list", () => {
-    return {
-      selectedTaskId: pageState.selectedTask?.id ?? null,
-      visible_items: filteredTasks.map((task, idx) => ({
-        index: idx + 1,
-        id: task.id,
-        name: task.name,
-        status: task.status,
-        isSelected: pageState.selectedTask?.id === task.id,
-      })),
-    };
-  });
 
   const handleDoubleClickTask = useCallback((task: Task) => {
     pageHandlers.handleDoubleClickTask(task);

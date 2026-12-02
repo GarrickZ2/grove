@@ -228,11 +228,12 @@
 .buddy-delegation-pill{flex-shrink:0;margin-top:1px;border-radius:6px;padding:1px 7px;font-size:11.5px;font-weight:600;background:var(--buddy-selected);color:var(--color-text-muted)}.buddy-delegation-pill.is-waiting{background:color-mix(in oklab,var(--color-warning) 20%,transparent);color:var(--buddy-waiting-text)}.buddy-delegation-pill.is-running{background:color-mix(in oklab,var(--color-success) 14%,transparent);color:color-mix(in oklab,var(--color-success) 70%,var(--color-text))}.buddy-delegation-pill.is-failed{background:color-mix(in oklab,var(--color-error) 12%,transparent);color:var(--color-error)}
 .buddy-delegation-copy{display:flex;flex-direction:column;gap:1px;flex:1;min-width:0}.buddy-delegation-copy .buddy-muted{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .buddy-delegation-detail{display:flex;flex-direction:column;gap:10px;padding:0 10px 10px;font-size:13px;min-width:0}.buddy-delegation-detail h4{font-size:12px;font-weight:600;color:var(--color-text-muted);margin-bottom:4px}.buddy-delegation-detail p{overflow-wrap:anywhere}
-.buddy-delegation-brief{font-size:12.5px;color:var(--color-text-muted);overflow-wrap:anywhere}.buddy-delegation-brief>div>:first-child{margin-top:0}.buddy-delegation-brief>div>:last-child{margin-bottom:0}
-.buddy-delegation-brief.is-clamped{max-height:6.5em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)}
+.buddy-delegation-md{font-size:13px;line-height:1.55;overflow-wrap:anywhere;min-width:0}.buddy-delegation-md.is-muted{color:var(--color-text-muted)}.buddy-delegation-md>div>:first-child{margin-top:0}.buddy-delegation-md>div>:last-child{margin-bottom:0}
+.buddy-delegation-md :is(h1,h2,h3,h4,h5,h6){font-size:13px;font-weight:600;line-height:1.45;margin:10px 0 2px;color:inherit}.buddy-delegation-md :is(p,ul,ol,pre,blockquote,table){margin:4px 0}.buddy-delegation-md :is(ul,ol){padding-left:18px}.buddy-delegation-md pre{font-size:12px}
+.buddy-delegation-progress{display:flex;flex-direction:column;gap:8px;max-height:320px;overflow-y:auto;overscroll-behavior:contain}.buddy-delegation-step{font-size:12px;color:var(--color-text-muted)}
+.buddy-delegation-fold.is-section{font-size:12px;font-weight:600;color:var(--color-text-muted);margin-left:-3px}.buddy-delegation-fold-body{margin-top:6px}
 .buddy-delegation-more{margin-top:4px;font-size:12px;font-weight:500;color:var(--color-text-muted)}.buddy-delegation-more:hover{color:var(--color-text)}
 .buddy-side-panel-shell .buddy-panel-resizer{left:0;width:6px}
-.buddy-delegation-result{max-height:240px;overflow:auto;overflow-wrap:anywhere;border-radius:8px;background:var(--color-bg-secondary);padding:8px 10px;font-size:12.5px}
 .buddy-delegation-actions{display:flex;justify-content:space-between;align-items:center;gap:8px}.buddy-delegation-link{font-size:12.5px;font-weight:500;color:color-mix(in oklab,var(--color-success) 70%,var(--color-text));text-decoration:underline;text-underline-offset:2px}.buddy-delegation-link.is-danger{margin-left:auto;color:var(--color-error);text-decoration:none}.buddy-delegation-link:hover{opacity:.8}
 /* Settings tab: avatar first, then Profile / Agent / IM / Archive as separated groups. */
 .buddy-settings{gap:0;padding:12px 20px 24px}
@@ -349,7 +350,7 @@
 .orbit-ui .buddy-assistant-message :is(table,ul:has(input[type=checkbox])){border-color:var(--o-border);background:var(--o-group)}
 .orbit-ui .buddy-template-routine-icon{background:var(--o-accent-soft);color:var(--o-accent)}
 /* Insets that used the cold secondary background. */
-.orbit-ui :is(.buddy-agent-confirm,.buddy-system-routine,.buddy-delegation-result){background:var(--o-code)}
+.orbit-ui :is(.buddy-agent-confirm,.buddy-system-routine){background:var(--o-code)}
 .orbit-ui .buddy-memory-tabs{background:var(--o-selected);box-shadow:inset 0 0 0 .5px var(--o-border);border-radius:9px;padding:2px}
 .orbit-ui .buddy-memory-tabs button{border-radius:var(--o-radius-sm);color:var(--o-muted);font-weight:500}
 .orbit-ui .buddy-memory-tabs [aria-selected=true]{background:var(--o-bg);color:var(--o-text);box-shadow:var(--o-shadow-1)}
@@ -383,12 +384,13 @@
 /* Glow hues follow the theme (highlight, accent, and a hue turned from the accent). */
 @supports (color:oklch(from red l c h)){.buddy-composer.is-orbit{--boc-violet:color-mix(in oklab,oklch(from var(--color-accent,var(--color-info)) l c calc(h + 55)) 84%,var(--color-text))}}
 .buddy-composer.is-orbit:focus-within{border-color:transparent;background:linear-gradient(var(--boc-panel),var(--boc-panel)) padding-box,linear-gradient(140deg,color-mix(in oklab,var(--boc-green) 78%,transparent),color-mix(in oklab,var(--boc-cyan) 40%,transparent) 45%,color-mix(in oklab,var(--boc-violet) 60%,transparent)) border-box;box-shadow:0 0 0 4px color-mix(in oklab,var(--boc-green) 9%,transparent),0 24px 60px -30px rgb(0 0 0 / 45%),0 0 60px -22px color-mix(in oklab,var(--boc-green) 40%,transparent)}
-.buddy-composer.is-orbit.is-running{box-shadow:0 0 0 4px color-mix(in oklab,var(--boc-glow-2) 8%,transparent),0 24px 60px -30px rgb(0 0 0 / 45%),0 0 70px -20px color-mix(in oklab,var(--boc-glow-2) 50%,transparent)}
+/* While the Buddy works: no halo, only a short, quiet light walking the hairline edge. */
 /* Running light: theme hues unmixed, a sharp arc plus a blurred bloom that travels with it (same as the task composer). */
 .buddy-composer.is-orbit{--boc-glow-1:var(--color-highlight);--boc-glow-2:var(--color-accent,var(--color-info));--boc-glow-3:color-mix(in oklab,var(--boc-glow-2) 50%,#8b5cf6)}
 @supports (color:oklch(from red l c h)){.buddy-composer.is-orbit{--boc-glow-3:oklch(from var(--boc-glow-2) l c calc(h + 55))}}
 .buddy-composer.is-orbit>.buddy-oc-orbit{position:absolute;inset:-1px;z-index:0;border-radius:18px;pointer-events:none}
-.buddy-oc-orbit i{position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:conic-gradient(from var(--buddy-oc-ang),transparent 0 56%,color-mix(in oklab,var(--boc-glow-1) 85%,transparent) 70%,var(--boc-glow-2) 82%,var(--boc-glow-3) 91%,transparent 98%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:buddy-oc-orbit 3.2s linear infinite}
+.buddy-oc-orbit i{position:absolute;inset:0;border-radius:inherit;padding:1px;background:conic-gradient(from var(--buddy-oc-ang),transparent 0 72%,color-mix(in oklab,var(--boc-glow-2) 55%,transparent) 88%,color-mix(in oklab,var(--boc-glow-2) 85%,var(--color-text)) 94%,transparent 100%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:buddy-oc-orbit 4s linear infinite}
+@media (prefers-reduced-motion:reduce){.buddy-oc-orbit i{animation:none;opacity:.5}}
 @keyframes buddy-oc-orbit{to{--buddy-oc-ang:360deg}}
 .buddy-composer.is-orbit>*{position:relative;z-index:1}
 .buddy-composer.is-orbit textarea{font-size:14px;padding:14px 22px 8px;box-sizing:border-box}
@@ -473,3 +475,8 @@ textarea.oc-send-out-source+.buddy-composer-mirror{visibility:hidden}
 .buddy-machine-toggle svg{flex:none;transition:transform .15s ease}
 .buddy-machine-toggle svg.is-folded{transform:rotate(-90deg)}
 .buddy-machine .buddy-muted{margin:0;padding:6px 10px;font-size:12px}
+/* A finished task's result shows its opening lines; "Show all" opens the rest. */
+.buddy-delegation-md.is-clamped{max-height:calc(13px * 1.55 * 6);overflow:hidden}
+.buddy-delegation-md.is-cut{-webkit-mask-image:linear-gradient(to bottom,#000 60%,transparent);mask-image:linear-gradient(to bottom,#000 60%,transparent)}
+.buddy-delegation-more{margin-top:4px;padding:0;border:0;background:none;font:inherit;font-size:12px;font-weight:500;color:var(--color-text-muted);cursor:pointer}
+.buddy-delegation-more:hover{color:var(--color-text)}

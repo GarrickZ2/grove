@@ -26,3 +26,16 @@ it("reconnects a connection lost out of sight when it is reopened", () => {
   expect(session.reconnect).toHaveBeenCalledOnce();
   act(() => root.unmount());
 });
+
+it("looks the Buddy up again when its session fails, so a renewed Segment takes over", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  const onChanged = vi.fn();
+  session.error = null;
+  session.state = { rows: [{ kind: "event", id: "event-0", text: "The Agent no longer has this session", failed: true }] };
+  act(() => root.render(<BuddyConversation buddy={{ status: "idle" } as Buddy} onChanged={onChanged} />));
+  expect(onChanged).toHaveBeenCalledOnce();
+  act(() => root.render(<BuddyConversation buddy={{ status: "idle" } as Buddy} onChanged={onChanged} />));
+  expect(onChanged).toHaveBeenCalledOnce();
+  act(() => root.unmount());
+});

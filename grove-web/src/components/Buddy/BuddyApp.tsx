@@ -30,6 +30,8 @@ import { readBuddyPreference, writeBuddyPreference } from "./buddyStorage";
 import { takeBuddyArrival, useMachineBuddies, type MachineBuddies } from "./useMachineBuddies";
 import { BuddySidePanel, type BuddyPanelTab } from "./BuddySidePanel/BuddySidePanel";
 import "./buddy.css";
+import "./buddy-status.css";
+import "./buddy-redesign.css";
 
 function BuddyEvents({ data }: { data: ReturnType<typeof useBuddies> }) {
   useRadioEvents({

@@ -121,6 +121,12 @@ pub(crate) enum ClientMessage {
     SetQueueMode {
         mode: QueueMode,
     },
+    /// React to a message a Buddy sent with `say`; no emoji takes the reaction back.
+    React {
+        message_id: String,
+        #[serde(default)]
+        emoji: Option<String>,
+    },
     /// Execute a terminal command directly (Shell mode, bypasses AI)
     TerminalExecute {
         command: String,
@@ -235,6 +241,27 @@ enum ServerMessage {
     },
     QuietTurn {
         reason: String,
+    },
+    BuddyReaction {
+        message_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        emoji: Option<String>,
+    },
+    BuddyLook {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        after: String,
+    },
+    BuddySay {
+        id: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        text: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        choices: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        react: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        card: Option<crate::acp::BuddyCard>,
     },
     TurnInterrupted {
         start_ts: i64,
@@ -396,6 +423,13 @@ enum ServerMessage {
         title: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         description: Option<String>,
+    },
+    CallLog {
+        started_at: i64,
+        ended_at: i64,
+        lines: Vec<acp::CallLogLine>,
+        requests: Vec<acp::CallLogRequest>,
+        conversation_id: String,
     },
     UserMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -701,6 +735,23 @@ impl From<AcpUpdate> for ServerMessage {
                 client_message_id,
             },
             AcpUpdate::QuietTurn { reason } => ServerMessage::QuietTurn { reason },
+            AcpUpdate::BuddyReaction { message_id, emoji } => {
+                ServerMessage::BuddyReaction { message_id, emoji }
+            }
+            AcpUpdate::BuddyLook { before, after } => ServerMessage::BuddyLook { before, after },
+            AcpUpdate::BuddySay {
+                id,
+                text,
+                choices,
+                react,
+                card,
+            } => ServerMessage::BuddySay {
+                id,
+                text,
+                choices,
+                react,
+                card,
+            },
             AcpUpdate::TurnInterrupted {
                 start_ts,
                 end_ts,
@@ -962,6 +1013,19 @@ impl From<AcpUpdate> for ServerMessage {
                 severity,
                 title,
                 description,
+            },
+            AcpUpdate::CallLog {
+                started_at,
+                ended_at,
+                lines,
+                requests,
+                conversation_id,
+            } => ServerMessage::CallLog {
+                started_at,
+                ended_at,
+                lines,
+                requests,
+                conversation_id,
             },
             AcpUpdate::UserMessage {
                 text,
@@ -1827,6 +1891,9 @@ async fn handle_acp_ws(
                             ClientMessage::SetQueueMode { mode } => {
                                 handle_for_input.set_queue_mode(mode);
                             }
+                            ClientMessage::React { message_id, emoji } => {
+                                handle_for_input.react(message_id, emoji);
+                            }
                             ClientMessage::TerminalExecute { command } => {
                                 handle_for_input.execute_terminal(command);
                             }
@@ -1995,6 +2062,9 @@ pub struct ChatSessionResponse {
     /// Set when the Agent cannot be resumed. Only `list_chats` fills it in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readonly: Option<tasks::ChatReadOnly>,
+    /// The Session whose Agent spawned this one. Only `list_chats` fills it in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -2069,6 +2139,7 @@ impl ChatSessionResponse {
             pinned: false,
             updated_at: None,
             readonly: None,
+            parent_id: None,
         }
     }
 }
@@ -2168,6 +2239,8 @@ pub async fn list_chats(
         .map_err(|e| AcpError::Internal(e.to_string()))?;
     let readonly = tasks::load_readonly_chats(&project_key, &task_id)
         .map_err(|e| AcpError::Internal(e.to_string()))?;
+    let parents = tasks::load_chat_parents(&project_key, &task_id)
+        .map_err(|e| AcpError::Internal(e.to_string()))?;
 
     // Pinned sessions first; the stable sort keeps recency order within each group.
     let mut chats: Vec<ChatSessionResponse> = chats
@@ -2176,6 +2249,7 @@ pub async fn list_chats(
             pinned: pinned.contains(&c.id),
             updated_at: activity.get(&c.id).cloned(),
             readonly: readonly.get(&c.id).cloned(),
+            parent_id: parents.get(&c.id).cloned(),
             ..ChatSessionResponse::build(&project_key, &task_id, c)
         })
         .collect();
@@ -2266,6 +2340,17 @@ pub async fn archive_chat(
     {
         return Err(AcpError::NotFound("Active session not found".to_string()));
     }
+    // The Sessions it spawned go with it.
+    for child in tasks::chat_descendants(&project_key, &task_id, &chat_id)
+        .map_err(|e| AcpError::Internal(e.to_string()))?
+    {
+        let child_key = format!("{}:{}:{}", project_key, task_id, child);
+        if let Some(handle) = acp::get_session_handle(&child_key) {
+            handle.attribute_action(TurnAction::user(TurnActionKind::EndSession));
+            let _ = handle.archive_and_kill().await;
+        }
+        let _ = tasks::archive_chat_session(&project_key, &task_id, &child);
+    }
     crate::radio::publish(crate::radio::RadioEvent::ChatListChanged {
         project_id: project_id.clone(),
         task_id: task_id.clone(),
@@ -2291,6 +2376,11 @@ pub async fn restore_chat(
         .map_err(|e| AcpError::Internal(e.to_string()))?
     {
         return Err(AcpError::NotFound("Archived session not found".to_string()));
+    }
+    for child in tasks::chat_descendants(&project_key, &task_id, &chat_id)
+        .map_err(|e| AcpError::Internal(e.to_string()))?
+    {
+        let _ = tasks::restore_chat_session(&project_key, &task_id, &child);
     }
     crate::radio::publish(crate::radio::RadioEvent::ChatListChanged {
         project_id: project_id.clone(),
@@ -2524,6 +2614,9 @@ pub async fn delete_chat(
     let (project_key, _, _) = resolve_project_key(&project_id)?;
 
     let session_key = format!("{}:{}:{}", project_key, task_id, chat_id);
+    // The Sessions it spawned are deleted with it.
+    let descendants = tasks::chat_descendants(&project_key, &task_id, &chat_id)
+        .map_err(|e| AcpError::Internal(e.to_string()))?;
 
     let scope = query.scope.as_deref().unwrap_or("grove");
     if !matches!(scope, "grove" | "agent") {
@@ -2572,26 +2665,16 @@ pub async fn delete_chat(
     // Remove chat entry from chats.toml
     tasks::delete_chat_session(&project_key, &task_id, &chat_id)
         .map_err(|e| AcpError::Internal(e.to_string()))?;
-
-    // Clean up per-chat data directory (history.jsonl, session.json, etc.)
-    let chat_dir = crate::storage::grove_dir()
-        .join("projects")
-        .join(&project_key)
-        .join("tasks")
-        .join(&task_id)
-        .join("chats")
-        .join(&chat_id);
-    let _ = std::fs::remove_dir_all(&chat_dir);
-
-    // Remove the mcp-config dir older Grove versions wrote for terminal-mode
-    // chats, if one was left behind.
-    let mcp_tmp = crate::storage::grove_dir()
-        .join("agents-tmp")
-        .join(&chat_id);
-    let _ = std::fs::remove_dir_all(&mcp_tmp);
-
-    // Clean up socket file
-    let _ = std::fs::remove_file(acp::sock_path(&project_key, &task_id, &chat_id));
+    remove_chat_files(&project_key, &task_id, &chat_id);
+    for child in &descendants {
+        let child_key = format!("{}:{}:{}", project_key, task_id, child);
+        if let Some(handle) = acp::get_session_handle(&child_key) {
+            handle.attribute_action(TurnAction::user(TurnActionKind::EndSession));
+            let _ = handle.kill().await;
+        }
+        let _ = tasks::delete_chat_session(&project_key, &task_id, child);
+        remove_chat_files(&project_key, &task_id, child);
+    }
 
     crate::radio::publish(crate::radio::RadioEvent::ChatListChanged {
         project_id: project_id.clone(),
@@ -2599,6 +2682,23 @@ pub async fn delete_chat(
     });
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Remove what a deleted Session kept on disk: its data directory
+/// (history.jsonl, session.json, …), the mcp-config dir older Grove versions
+/// wrote for terminal-mode chats, and its socket.
+fn remove_chat_files(project_key: &str, task_id: &str, chat_id: &str) {
+    let chat_dir = crate::storage::grove_dir()
+        .join("projects")
+        .join(project_key)
+        .join("tasks")
+        .join(task_id)
+        .join("chats")
+        .join(chat_id);
+    let _ = std::fs::remove_dir_all(&chat_dir);
+    let mcp_tmp = crate::storage::grove_dir().join("agents-tmp").join(chat_id);
+    let _ = std::fs::remove_dir_all(&mcp_tmp);
+    let _ = std::fs::remove_file(acp::sock_path(project_key, task_id, chat_id));
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -3878,6 +3978,41 @@ mod tests {
             serde_json::json!({"type":"terminal_output_update", "output":"large detail"});
         trim_history_payload(&mut tool_terminal, true, false);
         assert_eq!(tool_terminal["output"], "");
+    }
+
+    #[test]
+    fn call_logs_keep_their_lines_on_the_websocket_and_history_wire() {
+        let event = AcpUpdate::CallLog {
+            started_at: 1,
+            ended_at: 2,
+            lines: vec![crate::acp::CallLogLine {
+                role: "user".into(),
+                text: "hi".into(),
+                at: 1,
+            }],
+            requests: vec![crate::acp::CallLogRequest {
+                text: "Fix it".into(),
+                at: 1,
+                status: "done".into(),
+            }],
+            conversation_id: "conv_1".into(),
+        };
+        let stored = serde_json::to_value(&event).unwrap();
+        assert_eq!(stored["type"], "call_log");
+        let back: AcpUpdate = serde_json::from_value(stored).unwrap();
+        let wire = serde_json::to_value(ServerMessage::from(back)).unwrap();
+        assert_eq!(wire["type"], "call_log");
+        assert_eq!(wire["started_at"], 1);
+        assert_eq!(wire["lines"][0]["text"], "hi");
+        assert_eq!(wire["requests"][0]["status"], "done");
+        assert_eq!(wire["conversation_id"], "conv_1");
+        // Logs written before requests and ids were kept still read.
+        let old: AcpUpdate = serde_json::from_value(serde_json::json!({
+            "type": "call_log", "started_at": 1, "ended_at": 2,
+            "lines": [{"role": "user", "text": "hi"}],
+        }))
+        .unwrap();
+        assert!(matches!(old, AcpUpdate::CallLog { ref requests, .. } if requests.is_empty()));
     }
 
     #[test]

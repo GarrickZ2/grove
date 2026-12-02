@@ -86,6 +86,12 @@ pub fn get(buddy: &Buddy) -> Preview {
                 };
                 text.replace_range(start..start + end + "</grove-meta>".len(), "");
             }
+            // What a Buddy's history notes about cards and choices is for it, not a preview.
+            let text = text
+                .lines()
+                .filter(|line| !line.starts_with("[choices: ") && !line.starts_with("[card: "))
+                .collect::<Vec<_>>()
+                .join("\n");
             APPROVAL_NOTE
                 .replace_all(&text, "")
                 .trim()

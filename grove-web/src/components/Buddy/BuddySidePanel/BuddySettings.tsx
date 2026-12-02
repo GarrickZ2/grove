@@ -1,3 +1,4 @@
+import { askBuddy } from "../buddySend";
 import { useState } from "react";
 import { switchBuddyAgent, updateBuddy, type Buddy, type UpdateBuddyInput } from "../../../api/buddies";
 import { useBuddyAgents } from "../../../hooks/useBuddyAgents";
@@ -32,7 +33,7 @@ export function BuddySettings({ buddy, onChanged, onArchive }: { buddy: Buddy; o
   const pendingName = agents.find((agent) => agent.id === pendingAgent)?.name ?? pendingAgent;
   const dirty = name.trim() !== buddy.name || role !== buddy.role || prompt !== buddy.system_prompt;
   return <section className="buddy-panel-section buddy-settings" aria-label="Buddy settings">
-    <fieldset disabled={busy} className="buddy-settings-avatar"><BuddyAvatarPicker value={resolveBuddyAvatar(buddy.id, buddy.avatar)} onChange={(value) => void save({ avatar: JSON.stringify(value) })} /></fieldset>
+    <fieldset disabled={busy} className="buddy-settings-avatar"><BuddyAvatarPicker preview={false} name={buddy.name} onRedesign={() => askBuddy(buddy.id, "Design a new look for yourself. Draw your own body if the presets can't give you what you have in mind.")} value={resolveBuddyAvatar(buddy.id, buddy.avatar)} onChange={(value) => void save({ avatar: JSON.stringify(value) })} /></fieldset>
     <form className="buddy-form buddy-settings-group" aria-labelledby="buddy-settings-profile" onSubmit={(event) => { event.preventDefault(); void save({ name: name.trim(), role, description: role, system_prompt: prompt }); }}>
       <h3 id="buddy-settings-profile" className="buddy-field-label">Profile</h3>
       <label>Name<input required value={name} onChange={(event) => setName(event.target.value)} /></label>

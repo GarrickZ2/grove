@@ -1,0 +1,75 @@
+/* Buddy redesign: who you talk to in the middle, round actions on the right, calmer sidebar. */
+.buddy-app,.buddy-app.has-mac-controls{--buddy-header-height:58px}
+
+/* Header */
+.buddy-conversation-header.is-centered{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 14px 0 20px;border-bottom:0}
+.buddy-app.is-sidebar-collapsed .buddy-conversation-header.is-centered,.buddy-app.is-single .buddy-conversation-header.is-centered{padding-left:var(--buddy-header-inset)}
+.buddy-header-leading{display:flex;align-items:center;gap:4px;min-width:0}
+.buddy-header-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:calc(100% - 360px);display:flex;justify-content:center}
+.buddy-header-pill{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;height:36px;padding:0 14px 0 6px;border-radius:18px;border:1px solid var(--buddy-border);background:var(--color-bg);box-shadow:0 1px 2px color-mix(in oklab,var(--color-text) 4%,transparent),0 4px 14px -6px color-mix(in oklab,var(--color-text) 12%,transparent);transition:box-shadow 150ms,transform 150ms}
+.buddy-header-pill:hover{box-shadow:0 1px 2px color-mix(in oklab,var(--color-text) 6%,transparent),0 6px 18px -6px color-mix(in oklab,var(--color-text) 18%,transparent)}
+.buddy-header-pill:active{transform:scale(.98)}
+.buddy-header-pill-name{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.buddy-header-pill-divider{width:1px;height:14px;background:var(--buddy-border);flex-shrink:0}
+.buddy-header-pill-status{font-size:12.5px;color:var(--color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.buddy-header-pill-status.is-waiting{color:var(--buddy-waiting-text)}
+.buddy-header-pill-status.is-working{background:linear-gradient(90deg,var(--color-text-muted) 0%,var(--color-text-muted) 35%,var(--color-text) 50%,var(--color-text-muted) 65%,var(--color-text-muted) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:buddy-shimmer 1.8s linear infinite}
+.buddy-header-actions{display:flex;align-items:center;gap:6px;margin-left:auto;flex-shrink:0}
+.buddy-round-button,.buddy-header-actions .buddy-connect-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;width:36px;height:36px;padding:0;border-radius:18px;border:1px solid var(--buddy-border);background:var(--color-bg);color:var(--color-text);transition:background 120ms,border-color 120ms,transform 120ms}
+.buddy-round-button svg,.buddy-header-actions .buddy-connect-button svg{width:16px;height:16px}
+.buddy-round-button.has-label{width:auto;padding:0 14px;font-size:13.5px;font-weight:500}
+.buddy-round-button:hover,.buddy-header-actions .buddy-connect-button:hover{background:color-mix(in oklab,var(--color-text) 5%,var(--color-bg))}
+.buddy-round-button:active{transform:scale(.96)}
+.buddy-round-button.is-on{background:var(--color-text);border-color:var(--color-text);color:var(--color-bg)}
+.buddy-round-button.is-on:hover{background:color-mix(in oklab,var(--color-text) 88%,var(--color-bg))}
+.orbit-ui .buddy-header-actions .buddy-connect-button:hover{background:color-mix(in oklab,var(--color-text) 5%,var(--color-bg))}
+
+/* Sidebar */
+.buddy-sidebar-heading .buddy-icon-button{width:30px;height:30px;border-radius:15px;border:1px solid var(--buddy-border);background:var(--color-bg)}
+.buddy-sidebar-heading .buddy-icon-button svg{width:15px;height:15px}
+.buddy-pins{border-bottom:0;margin-bottom:2px}
+.buddy-pin{border-radius:14px;padding:10px 2px 8px}
+.buddy-list .buddy-list-item{border-radius:12px}
+.buddy-shimmer{background:linear-gradient(90deg,var(--color-text-muted) 0%,var(--color-text-muted) 35%,var(--color-text) 50%,var(--color-text-muted) 65%,var(--color-text-muted) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:buddy-shimmer 1.8s linear infinite}
+
+@keyframes buddy-shimmer{from{background-position:120% 0}to{background-position:-100% 0}}
+@media (prefers-reduced-motion:reduce){.buddy-shimmer,.buddy-header-pill-status.is-working{animation:none;color:var(--color-text-muted);background:none}.buddy-header-pill,.buddy-round-button{transition:none}}
+
+/* Side panel: the Buddy's profile on top, its parts as one row of icons. */
+.buddy-profile{display:flex;flex-direction:column;align-items:center;gap:4px;padding:46px 20px 16px;text-align:center}
+.buddy-profile-avatar{display:grid;place-items:center;margin-bottom:8px;filter:drop-shadow(0 12px 18px color-mix(in oklab,var(--color-text) 14%,transparent))}
+.buddy-profile h2{font-size:19px;font-weight:600;line-height:1.3}
+.buddy-profile p{font-size:12.5px;color:var(--color-text-muted);max-width:260px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.buddy-panel-close{position:absolute;top:10px;right:10px;z-index:2}
+.buddy-panel-tabs.is-segmented{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;height:auto;min-height:0;margin:0 16px 8px;padding:3px;border-radius:12px;background:color-mix(in oklab,var(--color-text) 5%,transparent);border-bottom:0;overflow:visible}
+.buddy-panel-tabs.is-segmented [role=tab]{position:relative;display:flex;align-items:center;justify-content:center;height:32px;padding:0;border-radius:9px;color:var(--color-text-muted);border-bottom:0;transition:background 150ms,color 150ms,box-shadow 150ms}
+.buddy-panel-tabs.is-segmented [role=tab] svg{width:16px;height:16px}
+.buddy-panel-tabs.is-segmented [role=tab]:hover{color:var(--color-text)}
+.buddy-panel-tabs.is-segmented [aria-selected=true]{background:var(--color-bg);color:var(--color-text);box-shadow:0 1px 2px color-mix(in oklab,var(--color-text) 12%,transparent)}
+.buddy-panel-tabs.is-segmented .buddy-tab-badge{position:absolute;top:3px;right:calc(50% - 18px);min-width:15px;height:15px;padding:0 4px;font-size:10px}
+.orbit-ui .buddy-panel-tabs.is-segmented [role=tab]{color:var(--color-text-muted)}
+.orbit-ui .buddy-panel-tabs.is-segmented [aria-selected=true]{color:var(--color-text)}
+
+/* Avatar picker: a row of parts, then that part's options drawn on the Buddy. */
+.buddy-avatar-parts{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 12px}
+.buddy-avatar-parts [role=tab]{padding:4px 0;font-size:13px;color:var(--color-text-muted);border-bottom:2px solid transparent}
+.buddy-avatar-parts [role=tab]:hover{color:var(--color-text)}
+.buddy-avatar-parts [aria-selected=true]{color:var(--color-text);font-weight:600;border-bottom-color:var(--color-text)}
+.buddy-avatar-grid{display:grid;grid-template-columns:repeat(6,minmax(0,48px));gap:6px;justify-content:center;width:100%}
+.buddy-avatar-grid button{display:flex;align-items:center;justify-content:center;aspect-ratio:1;border-radius:12px;border:1.5px solid transparent;background:color-mix(in oklab,var(--color-text) 3%,transparent);transition:border-color 120ms,background 120ms,transform 120ms}
+.buddy-avatar-grid button:hover{background:color-mix(in oklab,var(--color-text) 7%,transparent)}
+.buddy-avatar-grid button:active{transform:scale(.95)}
+.buddy-avatar-grid button[aria-pressed=true]{border-color:var(--color-text);background:var(--color-bg)}
+.buddy-avatar-grid .buddy-av{transform:scale(.86)}
+.buddy-avatar-swatch{display:block;width:26px;height:26px}
+.buddy-avatar-preview{padding-top:14px}
+/* Avatar picker: a surprise, or the Buddy's own redesign. */
+.buddy-avatar-actions{display:flex;justify-content:center;gap:6px;margin:4px 0 10px}
+.buddy-avatar-actions button{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--buddy-border,var(--color-border));background:var(--color-bg);font-size:12.5px;color:var(--color-text);cursor:pointer}
+.buddy-avatar-actions button:hover{background:color-mix(in oklab,var(--color-text) 5%,var(--color-bg))}
+.buddy-avatar-actions button.is-primary{border-color:transparent;background:var(--color-text);color:var(--color-bg)}
+.buddy-avatar-actions button.is-primary:hover{background:color-mix(in oklab,var(--color-text) 85%,var(--color-bg))}
+.buddy-avatar-drawing{width:30px;height:30px;object-fit:contain}
+/* Sidebar footer: the machine these Buddies live on. */
+.buddy-sidebar-footer{display:flex;align-items:center;gap:8px;margin-top:auto;padding:12px 16px;border-top:1px solid var(--buddy-border,var(--color-border));font-size:12.5px;color:var(--color-text-muted);min-width:0}
+.buddy-sidebar-footer span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

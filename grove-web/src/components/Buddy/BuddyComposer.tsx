@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
-import { ArrowUp, File as FileIcon, Loader2, Paperclip, Plus, Square, X } from "lucide-react";
+import { ArrowUp, File as FileIcon, Loader2, Paperclip, Plus, Reply, Square, X } from "lucide-react";
+import { withReply, type QuotedMessage } from "./buddyReplies";
 import type { BuddySummary } from "../../api/buddies";
 import { BuddyAvatar } from "./BuddyAvatar";
 import { EVERYONE_ID, mentionAtCaret, mentionCandidates, mentionRuns, withMentions } from "./buddyMentions";
@@ -39,7 +40,9 @@ function alignMirror(source: HTMLTextAreaElement, mirror: HTMLElement | null) {
   mirror.scrollTop = source.scrollTop;
 }
 
-export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, mentionable = [], transport }: { buddy: ComposerTarget; onSent: () => void; initialText?: string; promptCaps?: PromptCapabilities | null;
+export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, mentionable = [], transport, quote = null, onClearQuote }: { buddy: ComposerTarget; onSent: () => void; initialText?: string; promptCaps?: PromptCapabilities | null;
+  /** The Buddy message being replied to; it goes ahead of the text. */
+  quote?: QuotedMessage | null; onClearQuote?: () => void;
   /** Other Buddies the user can @-mention; the message then tells this Buddy who they are. */
   mentionable?: BuddySummary[];
   /** Sends somewhere other than the Buddy's Session; the text goes as typed. */
@@ -122,7 +125,7 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
     setError(null);
     // Orbit: the typed text leaves the box while the send goes out (visual only).
     const restore = orbit ? playTextareaSendOut(input.current) : () => {};
-    try { await send(transport ? text.trim() : withMentions(text.trim(), mentionable), files); changeText(""); setFiles([]); setMention(null); }
+    try { await send(transport ? text.trim() : withReply(withMentions(text.trim(), mentionable), quote), files); changeText(""); setFiles([]); setMention(null); onClearQuote?.(); }
     catch (reason) { setError(errorMessage(reason)); }
     finally { restore(); }
   };
@@ -132,6 +135,7 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
     catch (reason) { setError(errorMessage(reason)); }
   };
   return <div className="buddy-composer-wrap">
+    {quote && <div className="buddy-composer-quote"><Reply size={13} aria-hidden="true" /><span>{quote.text}</span><button type="button" aria-label="Cancel reply" onClick={onClearQuote}><X size={13} /></button></div>}
     {files.length > 0 && <ul className="buddy-attachments">{files.map((file, index) => <li key={`${file.name}-${index}`} className={file.type.startsWith("image/") ? "is-image" : undefined}>{file.type.startsWith("image/") ? <ImageThumb file={file} /> : <FileIcon size={14} aria-hidden="true" />}<span className="buddy-attachment-name">{file.name}</span><button type="button" aria-label={`Remove ${file.name}`} disabled={sending} onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}><X size={14} /></button></li>)}</ul>}
     {error && <p role="alert">{error}</p>}
     {picking && <ul className="buddy-mention-menu" role="listbox" aria-label="Mention a Buddy">{candidates.map((candidate, index) => {

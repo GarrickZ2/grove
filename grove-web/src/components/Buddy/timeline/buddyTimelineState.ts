@@ -10,17 +10,35 @@ export interface Question { kind: "question"; id: string; definition?: AskFormDe
 export interface Activity { kind: "activity"; id: string; started: number; ended?: number; steps: { id: string; title: string }[] }
 /** A `send` that starts a new Session (formerly `delegate`). The delegation record (status, result) comes from the delegation list, not the stream. */
 export interface DelegationRow { kind: "delegation"; id: string; title: string; delegationId?: string; failed?: boolean }
-export type BuddyRow = { kind: "message"; id: string; index: number } | { kind: "quiet"; id: string; reason: string } | Approval | Question | Activity | DelegationRow | { kind: "event"; id: string; text: string; notice?: { lead: string; name?: string; detail?: string; tone?: "neutral" | "error";
+/** One message the Buddy sent with `say`: a bubble, maybe a card and choices, maybe a reaction on the user's last message. */
+export interface SayRow { kind: "say"; id: string; text: string; choices: string[]; react?: string; card?: { html: string; title?: string } }
+/** The Buddy changed how it looks; `before` is what it looked like, for undo. */
+export interface LookRow { kind: "look"; id: string; before: string | null; after: string }
+export type BuddyRow = { kind: "message"; id: string; index: number } | SayRow | LookRow | { kind: "quiet"; id: string; reason: string } | Approval | Question | Activity | DelegationRow | { kind: "event"; id: string; text: string; failed?: boolean; notice?: { lead: string; name?: string; detail?: string; tone?: "neutral" | "error";
   /** For a message to another Buddy: who it went to (the name may be all the agent gave). */
   buddyId?: string } };
 export interface BuddyTimelineState { auth?: AuthRequiredState | null; messages: ChatMessage[]; rows: BuddyRow[]; busy: boolean; activity: string | null; started: number; hidden: string[]; pending: Record<string, { text: string; attachments: unknown[] }>; dispatched: string[]; routineCalls?: Record<string, { verb: string; name: string }>;
+  /** `memory_append_log` calls by id, with the title each saved. */
+  memoryCalls?: Record<string, string>;
   /** Work happened since the last assistant text, so the next text starts a new message (the answer may follow). */
-  workSinceText?: boolean }
+  workSinceText?: boolean;
+  /** Tool calls that are `say`; their later updates carry no name. */
+  sayCalls?: string[];
+  /** The user's reactions to `say` messages, by message id. */
+  reactions?: Record<string, string>;
+  /** `change_look` calls that finished: the Buddy changed how it looks. */
+  looksChanged?: string[];
+  /** Tool calls that are `change_look`; their later updates carry no name. */
+  lookCalls?: string[] }
+/** `say` as the Agent names it: bare, or prefixed by its MCP server. */
+const isSayCall = (name: string) => /(?:^|__|[\s:.])say$/i.test(name.trim());
 export const emptyBuddyTimeline = (): BuddyTimelineState => ({ messages: [], rows: [], busy: false, activity: null, started: 0, hidden: [], pending: {}, dispatched: [] });
 const string = (value: unknown) => typeof value === "string" ? value : "";
 /** Tool input arrives as `{label,value}` pairs (v1) or a raw object (v2). */
 function toolInput(update: Record<string, unknown>, key: string): string {
-  if (Array.isArray(update.input)) for (const item of update.input) if (item && typeof item === "object" && (item as Record<string, unknown>).label === key) return string((item as Record<string, unknown>).value);
+  // Some engines label inputs "Parameters · Title"; the last part is the key.
+  const matches = (label: unknown) => typeof label === "string" && (label === key || label.split("·").pop()!.trim().toLowerCase() === key.toLowerCase());
+  if (Array.isArray(update.input)) for (const item of update.input) if (item && typeof item === "object" && matches((item as Record<string, unknown>).label)) return string((item as Record<string, unknown>).value);
   const raw = (update.rawInput ?? update.raw_input) as Record<string, unknown> | undefined;
   return raw && typeof raw === "object" ? string(raw[key]) : "";
 }
@@ -124,6 +142,24 @@ export function reduceBuddyEvent(state: BuddyTimelineState, event: BuddyEvent, n
       return withMessages(state, reduceV2Message(state.messages, event as ServerEvent));
     }
     case "thought_chunk": return activity(state, "thinking", "Thinking…", now);
+    case "buddy_say": {
+      const card = event.card && typeof event.card === "object" ? event.card as Record<string, unknown> : undefined;
+      const row: SayRow = { kind: "say", id: `say-${id || state.rows.length}`, text: string(event.text), choices: Array.isArray(event.choices) ? event.choices.filter((c): c is string => typeof c === "string") : [], react: string(event.react) || undefined, card: card && string(card.html) ? { html: string(card.html), title: string(card.title) || undefined } : undefined };
+      return state.rows.some(item => item.id === row.id) ? state : { ...state, rows: [...state.rows, row] };
+    }
+    case "buddy_look": {
+      const after = string(event.after);
+      if (!after) return state;
+      const row: LookRow = { kind: "look", id: `look-${state.rows.length}`, before: string(event.before) || null, after };
+      return { ...state, rows: [...state.rows, row], looksChanged: [...state.looksChanged ?? [], row.id] };
+    }
+    case "buddy_reaction": {
+      const target = string(event.message_id), emoji = string(event.emoji);
+      if (!target) return state;
+      const reactions = { ...state.reactions };
+      if (emoji) reactions[target] = emoji; else delete reactions[target];
+      return { ...state, reactions };
+    }
     case "quiet_turn": return { ...state, rows: [...state.rows, { kind: "quiet", id: `quiet-${state.rows.length}`, reason: string(event.reason) }] };
     case "plan": case "plan_update": case "plan_document_update": return activity(state, "plan", "Planning next steps", now);
     case "tool_call": case "tool_call_update": case "v2_tool_update": {
@@ -132,6 +168,17 @@ export function reduceBuddyEvent(state: BuddyTimelineState, event: BuddyEvent, n
       const toolId = string(update.toolCallId) || id;
       const title = string(update.title);
       if (!toolId || !title && !state.activity) return state;
+      // `say` is the Buddy talking, not working: its message arrives as `buddy_say`.
+      const callName = string(update.tool_name) || string(update.name) || title;
+      if (state.sayCalls?.includes(toolId)) return state;
+      if (isSayCall(callName)) return { ...state, sayCalls: [...state.sayCalls ?? [], toolId] };
+      const looked = /(?:^|__|[\s:.])change_look$/i.test(callName.trim()) || state.lookCalls?.includes(toolId);
+      if (looked) {
+        const finished = update.status === "completed" || update.status === "complete";
+        const next = { ...state, lookCalls: state.lookCalls?.includes(toolId) ? state.lookCalls : [...state.lookCalls ?? [], toolId] };
+        if (finished && !state.looksChanged?.includes(toolId)) next.looksChanged = [...state.looksChanged ?? [], toolId];
+        state = next;
+      }
       const current = state.rows.find(row => row.kind === "activity" && row.id === state.activity);
       const previousTitle = current?.kind === "activity" ? current.steps.find(step => step.id === toolId)?.title : undefined;
       let next = activity(state, toolId, title || previousTitle || "Working…", now);
@@ -139,14 +186,14 @@ export function reduceBuddyEvent(state: BuddyTimelineState, event: BuddyEvent, n
       const name = string(update.tool_name) || string(update.name) || title || previousTitle || "";
       // Later updates often omit the tool name, so an existing row also identifies the call.
       const rowId = `delegation-${toolId}`, existing = next.rows.find((row): row is DelegationRow => row.kind === "delegation" && row.id === rowId);
-      const started = /(?:^|__)send$/.test(name) ? newSessionTitle(update) : undefined;
+      const started = /(?:^|__|[\s:.])send$/.test(name) ? newSessionTitle(update) : undefined;
       if (existing || started || /(?:^|__|buddy_)delegate$/.test(name)) {
         const row: DelegationRow = { kind: "delegation", id: rowId, title: toolInput(update, "title") || (started !== "Delegated work" ? started : undefined) || existing?.title || "Delegated work", delegationId: delegationIdFromOutput(update) ?? existing?.delegationId, failed: update.status === "failed" || !!existing?.failed };
         next = { ...next, rows: existing ? next.rows.map(item => item === existing ? row : item) : [...next.rows, row] };
       }
       // A message to another Buddy shows as its own line: who it went to, the text on hover.
       const chatId = `buddy-chat-${toolId}`, chatRow = next.rows.find(row => row.id === chatId);
-      if (chatRow || /(?:^|__)message_buddy$/.test(name)) {
+      if (chatRow || /(?:^|__|[\s:.])message_buddy$/.test(name)) {
         const previous = chatRow?.kind === "event" ? chatRow.notice : undefined;
         const failed = update.status === "failed";
         const reply = !!toolInput(update, "reply_to") || previous?.lead.startsWith("Replied") || previous?.lead === "Couldn't reply to";
@@ -159,7 +206,7 @@ export function reduceBuddyEvent(state: BuddyTimelineState, event: BuddyEvent, n
         next = { ...next, rows: chatRow ? next.rows.map(item => item === chatRow ? row : item) : [...next.rows, row] };
       }
       // Current names are verb_routine; buddy_routine_verb is kept for older histories.
-      const match = /(?:^|__)(create|update|delete)_routine$|buddy_routine_(create|update|delete)$/.exec(name);
+      const match = /(?:^|__|[\s:.])(create|update|delete)_routine$|buddy_routine_(create|update|delete)$/.exec(name);
       const known = next.routineCalls?.[toolId];
       const routine = match ? { verb: match[1] ?? match[2], name: toolInput(update, "name") || known?.name || "" } : known;
       if (routine && match) next = { ...next, routineCalls: { ...next.routineCalls, [toolId]: routine } };
@@ -168,6 +215,16 @@ export function reduceBuddyEvent(state: BuddyTimelineState, event: BuddyEvent, n
         if (!next.rows.some(row => row.id === eventId)) {
           const lead = `${routine.verb === "delete" ? "Deleted" : routine.verb === "update" ? "Updated" : "Created"} routine`;
           next = { ...next, rows: [...next.rows, { kind: "event", id: eventId, text: `${lead}${routine.name ? ` · ${routine.name}` : ""}`, notice: { lead, name: routine.name || undefined } }] };
+        }
+      }
+      // Something the Buddy chose to remember shows as one quiet line.
+      const knownMemory = next.memoryCalls?.[toolId];
+      if (knownMemory !== undefined || /(?:^|__|[\s:.])memory_append_log$/.test(name)) {
+        const saved = toolInput(update, "title") || knownMemory || "";
+        if (knownMemory === undefined || saved !== knownMemory) next = { ...next, memoryCalls: { ...next.memoryCalls, [toolId]: saved } };
+        const eventId = `memory-${toolId}`;
+        if ((update.status === "completed" || update.status === "complete") && !next.rows.some(row => row.id === eventId)) {
+          next = { ...next, rows: [...next.rows, { kind: "event", id: eventId, text: `Remembered${saved ? ` · ${saved}` : ""}`, notice: { lead: "Remembered", name: saved || undefined } }] };
         }
       }
       return next;
@@ -221,7 +278,7 @@ export function reduceBuddyEvent(state: BuddyTimelineState, event: BuddyEvent, n
       if (target < 0) for (let i = state.messages.length - 1; i >= 0; i--) if (state.messages[i].type === "user") { target = i; break; }
       return target < 0 ? state : { ...state, messages: state.messages.map((m, i) => i === target && m.type === "user" ? { ...m, sentAt } : m) };
     }
-    case "error": case "session_notice": return { ...state, rows: [...state.rows, { kind: "event", id: `event-${state.rows.length}`, text: string(event.message) || string(event.text) }] };
+    case "error": case "session_notice": return { ...state, rows: [...state.rows, { kind: "event", id: `event-${state.rows.length}`, text: string(event.message) || string(event.text), ...(event.type === "error" ? { failed: true } : {}) }] };
     default: return state;
   }
 }

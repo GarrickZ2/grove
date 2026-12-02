@@ -28,9 +28,10 @@ describe("BuddyAvatar", () => {
     const avatar = host.querySelector<HTMLElement>(".buddy-av")!;
     expect(avatar.dataset.shape).toBe(shape);
     expect(avatar.dataset.color).toBe(color);
-    // Rounded shapes use border-radius; the rest are SVG masks.
-    if (BUDDY_AVATAR_RADIUS[shape]) expect(avatar.style.borderRadius).toBe(BUDDY_AVATAR_RADIUS[shape]);
-    else expect(avatar.getAttribute("style")).toContain("mask");
+    // Rounded shapes use border-radius; the rest are SVG masks. Either way only the body is shaped.
+    const body = avatar.querySelector<HTMLElement>(".buddy-av__body")!;
+    if (BUDDY_AVATAR_RADIUS[shape]) expect(body.style.borderRadius).toBe(BUDDY_AVATAR_RADIUS[shape]);
+    else expect(body.getAttribute("style")).toContain("mask");
     expect(avatar.querySelectorAll(".buddy-av__eyes > .buddy-av__eye")).toHaveLength(2);
     expect(avatar.getAttribute("aria-hidden")).toBe("true");
   });
@@ -99,5 +100,25 @@ describe("stored avatar validation", () => {
     const values = Array.from({ length: 200 }, (_, index) => resolveBuddyAvatar(`buddy-${index}`));
     expect(new Set(values.map((value) => value.shape)).size).toBe(4);
     expect(new Set(values.map((value) => value.color)).size).toBe(7);
+  });
+});
+
+describe("what a Buddy wears", () => {
+  it("keeps parts it knows and drops the rest", () => {
+    const value = resolveBuddyAvatar("id", JSON.stringify({ shape: "blob", color: "#10b981", eyes: "googly", glasses: "lasers", head: "crown", texture: "stripes", accent: "#ffffff" }));
+    expect(value).toEqual({ shape: "blob", color: "#10b981", eyes: "googly", head: "crown", texture: "stripes", accent: "#ffffff" });
+  });
+
+  it("draws accessories outside the shaped body, so a mask never cuts them off", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    act(() => root.render(<BuddyAvatar id="dressed" avatar={JSON.stringify({ shape: "star", color: "#3b82f6", head: "headphones", glasses: "round", eyes: "happy" })} />));
+    const avatar = host.querySelector<HTMLElement>(".buddy-av")!;
+    expect(avatar.dataset.eyes).toBe("happy");
+    expect(avatar.getAttribute("style")).not.toContain("mask");
+    expect(avatar.querySelector(".buddy-av__parts")?.parentElement).toBe(avatar);
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
   });
 });

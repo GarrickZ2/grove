@@ -547,6 +547,58 @@ impl BuddyMcpService {
         )
     }
     #[tool(
+        name = "say",
+        description = "Send the user one chat message: a short bubble of a sentence or two, the way a person presses send once they know what to say. This is the only way the user hears you: plain reply text is not a message to them. Call it again for each further bubble, in order. Add a card to show numbers, trends, timelines or how things relate instead of describing them, choices whenever your question asks the user to pick, so they can tap an answer, and react to answer with an emoji alone."
+    )]
+    async fn say(
+        &self,
+        Parameters(input): Parameters<crate::buddy::say::SayInput>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, McpError> {
+        let (buddy, session) = caller(&parts)?;
+        crate::buddy::say::say(&buddy, &session, input).map_err(invalid)?;
+        Ok(CallToolResult::success(vec![ContentBlock::text(
+            "Sent. The user can see it now; don't send it again.",
+        )]))
+    }
+    #[tool(
+        annotations(read_only_hint = true),
+        name = "card_read_me",
+        description = "How to draw a card for say: size, colors, what a card may and may not contain. Read it before your first card."
+    )]
+    async fn card_read_me(&self) -> Result<CallToolResult, McpError> {
+        Ok(CallToolResult::success(vec![ContentBlock::text(
+            crate::buddy::say::CARD_GUIDE,
+        )]))
+    }
+    #[tool(
+        name = "change_look",
+        description = "Change how you look in Grove: your shape and color, or a body you drew yourself as an SVG (image); where your eyes sit on it and their color; eye style, glasses, headwear, something on your face or neck, texture, and the one color your accessories share. Pass only what changes. Do it when the user asks you to change your look or to design one for yourself. When the presets can't give what they asked for (ears, a color not listed, a creature), draw it: read look_read_me first. Then tell them what you picked or drew."
+    )]
+    async fn change_look(
+        &self,
+        Parameters(input): Parameters<crate::buddy::look::LookInput>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, McpError> {
+        let (buddy, session) = caller(&parts)?;
+        let avatar = crate::buddy::look::change(&buddy, &session, input)
+            .await
+            .map_err(invalid)?;
+        success(
+            serde_json::json!({"avatar": serde_json::from_str::<serde_json::Value>(&avatar).unwrap_or_default()}),
+        )
+    }
+    #[tool(
+        annotations(read_only_hint = true),
+        name = "look_read_me",
+        description = "How to draw your own body for change_look: canvas, where the eyes go, what to leave out. Read it before you draw yourself."
+    )]
+    async fn look_read_me(&self) -> Result<CallToolResult, McpError> {
+        Ok(CallToolResult::success(vec![ContentBlock::text(
+            crate::buddy::look::LOOK_GUIDE,
+        )]))
+    }
+    #[tool(
         name = "stay_quiet",
         description = "Don't bother the user with this turn: nothing you say in it is shown to them, and they get no notification. Use it when a Routine, another Buddy or a finished Session woke you and the user has nothing to learn or decide. In a group, use it when a message wasn't really for you: nothing goes to the group. You keep working normally, so save anything worth remembering. Refused when the user sent the message or named you in a group, or when a Session failed or is waiting."
     )]

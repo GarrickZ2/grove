@@ -1,0 +1,77 @@
+/* Delegations: one line per job outside, the job's whole story one click in. */
+.buddy-dlg{gap:12px}
+.buddy-dlg ul,.buddy-dlg ol{list-style:none;margin:0;padding:0}
+
+.buddy-dlg-section{display:flex;flex-direction:column;gap:1px}
+.buddy-dlg-section h3{margin:0}
+.buddy-dlg-section h3 button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:0;background:none;font:inherit;font-size:12px;font-weight:500;color:var(--color-text-muted);cursor:pointer}
+.buddy-dlg-section h3 button:hover{color:var(--color-text)}
+.buddy-dlg-section h3 button svg{transition:transform 150ms}
+.buddy-dlg-section h3 button[aria-expanded=false] svg{transform:rotate(-90deg)}
+.buddy-dlg-section h3 span{font-weight:400;opacity:.7}
+
+.buddy-dlg-row{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 8px;border:0;border-radius:8px;background:none;font:inherit;color:var(--color-text);text-align:left;cursor:pointer}
+.buddy-dlg-row:hover{background:var(--buddy-selected)}
+.buddy-dlg-row:focus-visible{outline:2px solid var(--color-highlight);outline-offset:-2px}
+.buddy-dlg-title{flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.buddy-dlg-row.is-cancelled .buddy-dlg-title{color:var(--color-text-muted)}
+.buddy-dlg-time{flex:none;font-size:12px;color:var(--color-text-muted);font-variant-numeric:tabular-nums}
+.buddy-dlg-more{align-self:flex-start;margin:2px 0 0 32px;padding:0;border:0;background:none;font:inherit;font-size:12px;color:var(--color-text-muted);cursor:pointer}
+.buddy-dlg-more:hover{color:var(--color-text)}
+
+/* Status marks */
+.buddy-dlg-mark{flex:none;width:14px;height:14px;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.buddy-dlg-mark.is-running{stroke:var(--color-warning);stroke-width:1.8;animation:buddy-dlg-spin 1.1s linear infinite}
+.buddy-dlg-mark.is-running .is-track{stroke:color-mix(in oklab,var(--color-text) 12%,transparent)}
+.buddy-dlg-mark.is-done{stroke:var(--color-success)}
+.buddy-dlg-mark.is-failed{stroke:var(--color-error)}
+.buddy-dlg-mark.is-cancelled{stroke:var(--color-text-muted)}
+span.buddy-dlg-mark.is-waiting{display:inline-flex;align-items:center;justify-content:center}
+span.buddy-dlg-mark.is-waiting span{width:8px;height:8px;border-radius:50%;background:var(--color-warning);box-shadow:0 0 0 3px color-mix(in oklab,var(--color-warning) 20%,transparent)}
+@keyframes buddy-dlg-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.buddy-dlg-mark.is-running{animation:none}}
+
+/* The tab's "needs you" dot */
+.buddy-tab-dot{position:absolute;top:6px;right:calc(50% - 14px);width:6px;height:6px;border-radius:50%;background:var(--color-warning)}
+
+/* Detail */
+.buddy-dlg-detail{display:flex;flex-direction:column;gap:14px;min-width:0}
+.buddy-dlg-back{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;margin:0 0 -4px -4px;padding:4px 6px 4px 4px;border:0;border-radius:7px;background:none;font:inherit;font-size:12.5px;color:var(--color-text-muted);cursor:pointer}
+.buddy-dlg-back:hover{color:var(--color-text);background:var(--buddy-selected)}
+.buddy-dlg-head{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding-bottom:14px;border-bottom:1px solid var(--buddy-border)}
+.buddy-dlg-head h3{margin:0;font-size:16px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.buddy-dlg-status{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0;font-size:12px;color:var(--color-text-muted)}
+.buddy-dlg-status>span:first-child{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--color-text)}
+.buddy-dlg-status .is-waiting{color:var(--buddy-waiting-text)!important}
+.buddy-dlg-status .is-done{color:color-mix(in oklab,var(--color-success) 80%,var(--color-text))!important}
+.buddy-dlg-status .is-failed{color:var(--color-error)!important}
+.buddy-dlg-chip{display:inline-flex;align-items:center;max-width:100%;height:24px;padding:0 8px;border-radius:7px;border:1px solid var(--buddy-border);font-size:12px;color:var(--color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.buddy-dlg-facts{display:grid;grid-template-columns:64px minmax(0,1fr);gap:8px 10px;margin:0;font-size:12.5px;line-height:1.5}
+.buddy-dlg-facts dt{color:var(--color-text-muted)}
+.buddy-dlg-facts dd{margin:0;min-width:0}
+.buddy-dlg-facts .buddy-delegation-md{font-size:12.5px;line-height:1.5}
+.buddy-dlg-clamp{max-height:calc(1.55em * var(--lines));overflow:hidden}
+.buddy-dlg-link{display:inline-flex;align-items:center;gap:3px;padding:0;border:0;background:none;font:inherit;font-size:12.5px;color:var(--color-text);cursor:pointer}
+.buddy-dlg-link:hover{text-decoration:underline;text-underline-offset:2px}
+.buddy-dlg-link.is-danger{color:var(--color-error)}
+
+/* Activity: one rail through the hand-off, the work, and how it ended */
+.buddy-dlg-activity{display:flex;flex-direction:column;gap:10px;min-width:0}
+.buddy-dlg-activity h4{margin:0;font-size:12px;font-weight:500;color:var(--color-text-muted)}
+.buddy-dlg-step,.buddy-dlg-progress .buddy-delegation-step,.buddy-dlg-progress .buddy-delegation-md,.buddy-dlg-progress>.buddy-muted{position:relative;padding:0 0 10px 22px;margin:0}
+.buddy-dlg-step{display:flex;gap:8px;font-size:12.5px;color:var(--color-text)}
+.buddy-dlg-step-body{flex:1;min-width:0}
+.buddy-dlg-step time{flex:none;font-size:11.5px;color:var(--color-text-muted);font-variant-numeric:tabular-nums}
+.buddy-dlg-rail{position:absolute;left:0;top:0;bottom:0;width:14px;display:flex;justify-content:center}
+.buddy-dlg-rail span,.buddy-dlg-progress .buddy-delegation-step::before,.buddy-dlg-progress .buddy-delegation-md::before,.buddy-dlg-progress>.buddy-muted::before{position:absolute;top:5px;left:4px;width:7px;height:7px;border-radius:50%;background:color-mix(in oklab,var(--color-text) 22%,transparent);content:""}
+.buddy-dlg-step::after,.buddy-dlg-progress .buddy-delegation-step::after,.buddy-dlg-progress .buddy-delegation-md::after,.buddy-dlg-progress>.buddy-muted::after{position:absolute;left:7px;top:15px;bottom:0;width:1px;background:var(--buddy-border);content:""}
+.buddy-dlg-step.is-last::after{display:none}
+.buddy-dlg-step.is-done .buddy-dlg-rail span{background:var(--color-success)}
+.buddy-dlg-step.is-failed .buddy-dlg-rail span{background:var(--color-error)}
+.buddy-dlg-progress .buddy-delegation-progress{max-height:none;overflow:visible;gap:0}
+.buddy-dlg-progress .buddy-delegation-step{font-size:12.5px}
+.buddy-dlg-progress .buddy-delegation-step.buddy-working::before{background:var(--color-warning);box-shadow:0 0 0 3px color-mix(in oklab,var(--color-warning) 20%,transparent)}
+.buddy-dlg-activity .buddy-delegation-requests{margin-left:22px}
+.buddy-dlg-result{margin-left:22px;padding:12px;border-radius:12px;border:1px solid var(--buddy-border);background:color-mix(in oklab,var(--color-text) 3%,transparent)}
+.buddy-dlg-footer{display:flex;justify-content:flex-end;padding-top:12px;border-top:1px solid var(--buddy-border)}

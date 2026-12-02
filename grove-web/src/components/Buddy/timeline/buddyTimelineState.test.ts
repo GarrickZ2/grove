@@ -144,3 +144,18 @@ describe("sign-in", () => {
     expect(run([required, { type: "auth_failed", message: "Denied" }]).auth).toMatchObject({ status: "failed", errorMessage: "Denied" });
   });
 });
+
+describe("tool names with dots", () => {
+  it("shows what a Codex-style Buddy remembered", () => {
+    let state = emptyBuddyTimeline();
+    state = reduceBuddyEvent(state, { type: "tool_call", toolCallId: "m1", title: "mcp.grove_buddy.memory_append_log", status: "in_progress", rawInput: { title: "Prefers short replies" } } as never);
+    state = reduceBuddyEvent(state, { type: "tool_call_update", toolCallId: "m1", status: "completed" } as never);
+    expect(state.rows.find(row => row.id === "memory-m1")).toMatchObject({ kind: "event", text: "Remembered · Prefers short replies" });
+  });
+  it("reads inputs labelled the way Codex labels them", () => {
+    let state = emptyBuddyTimeline();
+    state = reduceBuddyEvent(state, { type: "tool_call", toolCallId: "m2", title: "mcp.grove_buddy.memory_append_log", status: "in_progress", input: [{ label: "Tool", value: "memory_append_log" }, { label: "Parameters · Title", value: "Short replies" }] } as never);
+    state = reduceBuddyEvent(state, { type: "tool_call_update", toolCallId: "m2", status: "completed" } as never);
+    expect(state.rows.find(row => row.id === "memory-m2")).toMatchObject({ text: "Remembered · Short replies" });
+  });
+});

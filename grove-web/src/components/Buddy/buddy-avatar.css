@@ -1,4 +1,14 @@
-.buddy-av{position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;vertical-align:middle;box-sizing:border-box;line-height:0;box-shadow:inset 0 -.08em .14em rgba(0,0,0,.14),inset 0 .06em .1em rgba(255,255,255,.4)}
+.buddy-av{position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;vertical-align:middle;box-sizing:border-box;line-height:0}
+.buddy-av__body{position:absolute;inset:0;box-shadow:inset 0 -.08em .14em rgba(0,0,0,.14),inset 0 .06em .1em rgba(255,255,255,.4)}
+.buddy-av__eyes{position:relative}
+.buddy-av__parts{position:absolute;left:-25%;top:-40%;width:150%;height:150%;overflow:visible;pointer-events:none}
+/* Eye styles: shapes of the same two eyes, so blinking, looking and waiting still apply. */
+.buddy-av[data-eyes=dot] .buddy-av__eye{width:.08em;height:.08em;border-radius:50%}
+.buddy-av[data-eyes=round] .buddy-av__eye{width:.13em;height:.13em;border-radius:50%}
+.buddy-av[data-eyes=pill] .buddy-av__eye{width:.1em;height:.26em;border-radius:.05em}
+.buddy-av[data-eyes=googly] .buddy-av__eye{width:.15em;height:.15em;border-radius:50%;background:radial-gradient(circle at 60% 62%,#18181b 0 32%,#fff 36%)}
+.buddy-av[data-eyes=happy] .buddy-av__eye,.buddy-av[data-eyes=wink] .buddy-av__eye:last-child{width:.12em;height:.07em;background:none;border:.03em solid #fff;border-bottom:0;border-radius:.07em .07em 0 0}
+.buddy-av[data-eyes=sleepy] .buddy-av__eye{width:.12em;height:.07em;background:none;border:.03em solid #fff;border-top:0;border-radius:0 0 .07em .07em}
 /* Eyes are sized in em off the avatar's own font-size; keep caller rules such as `.card span span{font-size}` from reaching them. */
 .buddy-av .buddy-av__eyes,.buddy-av .buddy-av__eye{font-size:inherit;line-height:0}
 .buddy-av__eyes{display:flex;gap:.1em;transform:translate(.07em,-.07em)}
@@ -17,3 +27,11 @@
 @keyframes buddy-av-look{0%,100%{transform:translate(.07em,-.07em)}35%{transform:translate(.15em,-.07em)}65%{transform:translate(-.02em,-.05em)}}
 @keyframes buddy-av-hop{0%,64%,100%{transform:translateY(0) scale(1,1)}72%{transform:translateY(0) scale(1.08,.9)}82%{transform:translateY(-.12em) scale(.95,1.06)}92%{transform:translateY(0) scale(1.03,.97)}}
 @media (prefers-reduced-motion: reduce){.buddy-av,.buddy-av *{animation:none !important}}
+/* A body the Buddy drew: shown as an image, eyes where it said, in the color it chose. */
+.buddy-av__body.is-drawn{box-shadow:none;width:100%;height:100%;object-fit:contain;pointer-events:none;user-select:none}
+.buddy-av[data-drawn] .buddy-av__eyes{position:absolute;transform:none;translate:-50% -50%}
+.buddy-av .buddy-av__eye{background-color:var(--buddy-eye,#fff)}
+.buddy-av[data-eyes=happy] .buddy-av__eye,.buddy-av[data-eyes=wink] .buddy-av__eye:last-child,.buddy-av[data-eyes=sleepy] .buddy-av__eye{border-color:var(--buddy-eye,#fff);background-color:transparent}
+/* Watching the pointer: an offset added on top of whatever the eyes are doing. */
+.buddy-av__eyes{margin:var(--buddy-gaze-y,0) 0 0 var(--buddy-gaze-x,0);transition:margin 120ms ease-out}
+.buddy-av[data-drawn] .buddy-av__eyes{margin:0;transform:translate(var(--buddy-gaze-x,0),var(--buddy-gaze-y,0))}

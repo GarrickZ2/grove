@@ -1,3 +1,4 @@
+import { BuddySidebarFooter } from "./BuddySidebarFooter";
 import { useLayoutEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { ChevronDown, Mail, MailOpen, Pin, PinOff, Plus, Search, SlidersHorizontal, Smile, Trash2, Users } from "lucide-react";
@@ -113,7 +114,7 @@ export function BuddySidebar({ machines, onOpenMachine, onCreateOnMachine, items
   return <aside className="buddy-sidebar" aria-label="Buddies">
     {toggle && <SidebarResizer />}
     <div className="buddy-sidebar-top" data-tauri-drag-region="deep" data-window-drag-strip>{exit}{toggle}</div>
-    <div className="buddy-sidebar-heading"><h1>Buddies</h1>{items.length > 8 && <button type="button" className="orbit-icon-button" aria-label="Search Buddies" aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setQuery(""); }}><Search size={16} /></button>}{!machines && newButton}</div>
+    <div className="buddy-sidebar-heading"><h1>Buddies</h1>{items.length > 1 && <button type="button" className="orbit-icon-button" aria-label="Search Buddies" aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setQuery(""); }}><Search size={16} /></button>}{!machines && newButton}</div>
     {searchOpen && <label className="buddy-search"><Search size={15} /><input aria-label="Search Buddies" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
     {error && <p role="alert">{error}<button type="button" className="buddy-button" onClick={onRetry}>Retry</button></p>}
     <div ref={listRef} className="buddy-list" onScroll={(event) => { listScroll = event.currentTarget.scrollTop; }}>
@@ -134,6 +135,7 @@ export function BuddySidebar({ machines, onOpenMachine, onCreateOnMachine, items
             : section.buddies.map((buddy) => <div key={buddy.id}><BuddyListItem buddy={buddy} selected={section.current && buddy.id === selectedId} avatarSize={36} onSelect={() => onOpenMachine?.(section, buddy.group ? { groupId: buddy.id } : { buddyId: buddy.id })} onMenu={() => {}} /></div>)}
       </section>) : currentList}
     </div>
+    {!phone && <BuddySidebarFooter />}
     <ContextMenu items={machineMenu ? [
       { id: "buddy", label: "New Buddy", icon: Smile, onClick: () => onCreateOnMachine?.(machineMenu.section, "buddy") },
       { id: "group", label: "New Group", icon: Users, onClick: () => onCreateOnMachine?.(machineMenu.section, "group") },
