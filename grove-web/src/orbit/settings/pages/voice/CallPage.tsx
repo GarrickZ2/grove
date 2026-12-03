@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { listSpeakingVoices } from "../../../../api";
 import { getCallLanguages, type CallLanguage } from "../../../../api/call";
 import { useCallSettings } from "../../../../hooks/useCallSettings";
-import { RichVoicePicker } from "../../../../components/AI/components/SpeakingPickers";
+import { Pause, Play } from "lucide-react";
 import { Combobox } from "../../../../components/ui";
 import { useProviderProfiles } from "../../../../components/AI/useAISettingsData";
-import type { VoiceTypeFilter } from "../../../../components/AI/useSpeakingProfileEditor";
+import { voiceMeta } from "../../../../components/AI/useSpeakingProfileEditor";
 import type { ProviderProfile, SpeakingVoice } from "../../../../components/AI/types";
 import { Button, Group, Row, Toggle } from "../../../ui";
 import { LoadingGroup, Notice, ProviderSelect } from "./VoiceControls";
@@ -33,10 +33,10 @@ export function CallPage() {
   const services = providers.filter(isElevenLabs);
 
   return (
-    <Group title="Call" anchorId="call">
+    <Group anchorId="call">
       {error && <Notice tone="error">{error}</Notice>}
-      <Row title="Call">
-        <Toggle checked={settings.enabled} label="Call" onChange={(enabled) => void save({ ...settings, enabled })} />
+      <Row title="Calls">
+        <Toggle checked={settings.enabled} label="Calls" onChange={(enabled) => void save({ ...settings, enabled })} />
       </Row>
       {settings.enabled && (services.length === 0 ? (
         <Row title="Voice service">
@@ -48,10 +48,11 @@ export function CallPage() {
             <ProviderSelect
               providers={services}
               value={settings.providerId}
+              clearable={false}
               onChange={(providerId) => { if (providerId) void save({ ...settings, providerId, voiceId: "", voiceName: "" }); }}
             />
           </Row>
-          <Row title="Voice" description={settings.voiceId ? undefined : "The service's default voice."}>
+          <Row title="Voice">
             <CallVoicePicker
               key={settings.providerId}
               providerId={settings.providerId}
@@ -102,55 +103,56 @@ function CallLanguagePicker({ value, onChange }: { value: string; onChange: (cod
         onSearchChange={setSearch}
         searchPlaceholder="Search languages"
         loading={languages === null}
-        emptyText={failed ? "Couldn't load languages from ElevenLabs" : "No language matches"}
+        notice={failed ? "Couldn't load languages from ElevenLabs" : undefined}
+        emptyText="No language matches"
       />
     </div>
   );
 }
 
-/** The provider's voices, searched and paged as the picker asks. */
+/** The provider's voices in the same dropdown as the page's other settings,
+ *  searched and paged as it scrolls; the round button plays a voice's sample. */
 function CallVoicePicker({ providerId, value, valueName, onChange }: {
   providerId: string;
   value: string;
   valueName: string;
-  onChange: (voice: SpeakingVoice) => void;
+  onChange: (voice: { voiceId: string; name: string }) => void;
 }) {
   const [voices, setVoices] = useState<SpeakingVoice[]>([]);
-  const [opened, setOpened] = useState(false);
   const [search, setSearch] = useState("");
-  const [voiceType, setVoiceType] = useState<VoiceTypeFilter>("all");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [pageToken, setPageToken] = useState<string | undefined>();
-  const [totalCount, setTotalCount] = useState<number | undefined>();
   const [playing, setPlaying] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    if (!opened || !providerId) return;
+    if (!providerId) return;
     let live = true;
     const timer = window.setTimeout(() => {
       setLoading(true);
-      listSpeakingVoices(providerId, { search: search.trim() || undefined, voiceType: voiceType === "all" ? undefined : voiceType, pageSize: 50 })
+      listSpeakingVoices(providerId, { search: search.trim() || undefined, pageSize: 50 })
         .then((page) => {
           if (!live) return;
           setVoices(page.voices);
           setPageToken(page.nextPageToken);
-          setTotalCount(page.totalCount);
+          setFailed(false);
         })
-        .catch(() => { if (live) setVoices([]); })
+        .catch(() => { if (live) { setVoices([]); setFailed(true); } })
         .finally(() => { if (live) setLoading(false); });
     }, 200);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [opened, providerId, search, voiceType]);
+  }, [providerId, search]);
 
   const loadMore = () => {
     if (!pageToken || loading) return;
     setLoading(true);
-    listSpeakingVoices(providerId, { search: search.trim() || undefined, voiceType: voiceType === "all" ? undefined : voiceType, nextPageToken: pageToken, pageSize: 50 })
+    listSpeakingVoices(providerId, { search: search.trim() || undefined, nextPageToken: pageToken, pageSize: 50 })
       .then((page) => {
         setVoices((current) => [...current, ...page.voices.filter((voice) => !current.some((item) => item.voiceId === voice.voiceId))]);
         setPageToken(page.nextPageToken);
       })
+      .catch(() => setPageToken(undefined))
       .finally(() => setLoading(false));
   };
 
@@ -167,28 +169,49 @@ function CallVoicePicker({ providerId, value, valueName, onChange }: {
   };
   useEffect(() => () => audioRef.current?.pause(), []);
 
-  const shown = value && !voices.some((voice) => voice.voiceId === value)
-    ? [{ voiceId: value, name: valueName || "Selected voice" } as SpeakingVoice, ...voices]
-    : voices;
+  const options = [
+    ...(search.trim() ? [] : [{ id: "default", value: "", label: "Default" }]),
+    ...voices.map((voice) => ({
+      id: voice.voiceId,
+      value: voice.voiceId,
+      label: voice.name,
+      description: voiceMeta(voice).join(" · ") || undefined,
+      icon: voice.previewUrl ? (
+        <span
+          role="button"
+          tabIndex={-1}
+          className="ost-voice-play"
+          aria-label={playing === voice.voiceId ? `Stop ${voice.name}` : `Play ${voice.name}`}
+          onClick={(event) => { event.stopPropagation(); preview(voice); }}
+        >
+          {playing === voice.voiceId ? <Pause /> : <Play />}
+        </span>
+      ) : <span className="ost-voice-play is-empty" aria-hidden="true" />,
+    })),
+  ];
+  if (value && !voices.some((voice) => voice.voiceId === value)) {
+    options.push({ id: value, value, label: valueName || "Selected voice", description: undefined, icon: undefined });
+  }
 
   return (
     <div className="ost-picker">
-      <RichVoicePicker
-        voices={shown}
+      <Combobox
+        options={options}
         value={value}
-        disabled={!providerId}
-        loading={loading}
-        search={search}
-        onOpen={() => setOpened(true)}
+        onChange={(voiceId) => onChange({ voiceId, name: voices.find((voice) => voice.voiceId === voiceId)?.name ?? (voiceId === value ? valueName : "") })}
+        placeholder="Default"
+        allowCustom={false}
+        size="compact"
+        searchable
+        searchValue={search}
         onSearchChange={setSearch}
-        voiceType={voiceType}
-        onVoiceTypeChange={setVoiceType}
+        searchPlaceholder="Search voices"
+        loading={loading}
         hasMore={!!pageToken}
-        totalCount={totalCount}
-        playingVoiceId={playing}
-        onPreview={preview}
         onLoadMore={loadMore}
-        onChange={onChange}
+        disabled={!providerId}
+        notice={failed ? "Couldn't load voices from ElevenLabs" : undefined}
+        emptyText="No voice matches"
       />
     </div>
   );

@@ -23,4 +23,11 @@ describe("formatProviderError", () => {
       fallback: "Connection failed",
     })).toBe("Provider returned HTTP 403");
   });
+
+  it("says plainly when the key is refused or the network's certificate isn't trusted", () => {
+    expect(formatProviderError({ message: "Connection failed: https://api.openai.com/v1/models: status code 401" }, { fallback: "x" }))
+      .toBe("The provider didn't accept this API key.");
+    expect(formatProviderError({ message: "ElevenLabs request failed: tls connection init failed: invalid peer certificate: UnknownIssuer" }, { fallback: "x" }))
+      .toBe("Couldn't connect: this network's certificate isn't trusted by Grove.");
+  });
 });

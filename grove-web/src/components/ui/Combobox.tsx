@@ -34,6 +34,8 @@ interface ComboboxProps {
   dropdownMinWidth?: number;
   dropdownMaxHeight?: number;
   triggerClassName?: string;
+  /** A muted line under the options, e.g. why some couldn't be loaded. */
+  notice?: string;
 }
 
 interface DropdownPosition {
@@ -67,6 +69,7 @@ export function Combobox({
   dropdownMinWidth,
   dropdownMaxHeight = 240,
   triggerClassName = "",
+  notice,
 }: ComboboxProps) {
   const [isOpen, setIsOpen] = useState(false);
   // Initialize custom mode from initial props (lazy state initializer)
@@ -220,8 +223,8 @@ export function Combobox({
           className="flex flex-col bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-lg shadow-lg overflow-hidden"
         >
           {searchable && (
-            <div className="shrink-0 border-b border-[var(--color-border)] p-2">
-              <div className="flex h-9 items-center gap-2 rounded-lg bg-[var(--color-bg)] px-2.5">
+            <div className="shrink-0 border-b border-[var(--color-border)]">
+              <div className={`flex items-center gap-2 ${size === "compact" ? "h-8 px-2.5" : "h-9 px-3"}`}>
                 <Search className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />
                 <input
                   autoFocus
@@ -265,7 +268,8 @@ export function Combobox({
                 {option.value === value && option.id !== "custom" && <Check className="h-4 w-4 shrink-0" />}
               </button>
             ))}
-            {!loading && visibleOptions.length === 0 && <p className="px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">{emptyText}</p>}
+            {notice && !loading && <p className="px-3 py-2 text-[11px] text-[var(--color-text-muted)]">{notice}</p>}
+            {!loading && visibleOptions.length === 0 && !notice && <p className="px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">{emptyText}</p>}
             {loading && <div className="flex items-center justify-center gap-2 px-3 py-3 text-xs text-[var(--color-text-muted)]"><LoaderCircle className="h-3.5 w-3.5 animate-spin" />Loading...</div>}
             {hasMore && !loading && <button type="button" onClick={onLoadMore} className="w-full px-3 py-2 text-xs font-medium text-[var(--color-highlight)] hover:bg-[var(--color-bg-tertiary)]">Load more</button>}
           </div>

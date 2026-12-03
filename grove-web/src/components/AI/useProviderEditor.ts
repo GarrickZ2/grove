@@ -138,8 +138,14 @@ export function useProviderEditor({ providers, onCreate, onUpdate, onDelete, onV
     setOperationError(null);
   };
 
-  const remove = async (id: string) => {
-    if (!window.confirm("Delete this provider profile?")) return;
+  // Deleting asks first in the page's own dialog: window.confirm never shows in the desktop app.
+  const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
+  const remove = (id: string) => setPendingRemoveId(id);
+  const cancelRemove = () => setPendingRemoveId(null);
+  const confirmRemove = async () => {
+    const id = pendingRemoveId;
+    setPendingRemoveId(null);
+    if (!id) return;
     setOperationError(null);
     try {
       await onDelete(id);
@@ -209,6 +215,9 @@ export function useProviderEditor({ providers, onCreate, onUpdate, onDelete, onV
     save,
     cancel,
     remove,
+    pendingRemoveId,
+    confirmRemove,
+    cancelRemove,
     verify,
   };
 }

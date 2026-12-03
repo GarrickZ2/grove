@@ -2,6 +2,7 @@ import { BadgePlus, Edit3, KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-re
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Combobox } from "../ui/Combobox";
+import { ConfirmDialog } from "../Dialogs/ConfirmDialog";
 import { CUSTOM_BASE_URL_TYPE, modelBelongsToFeatureProfile, providerStatusLabel, providerTypeOptions, useProviderEditor } from "./useProviderEditor";
 import type { ProviderProfile, ProviderStatus } from "./types";
 
@@ -37,11 +38,15 @@ export function ProvidersPanel({ providers, loadError, onRetryLoad, onCreate, on
     save: handleSave,
     cancel: handleCancel,
     remove: handleDelete,
+    pendingRemoveId,
+    confirmRemove,
+    cancelRemove,
     verify: handleVerify,
   } = useProviderEditor({ providers, onCreate, onUpdate, onDelete, onVerify });
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      <ConfirmDialog isOpen={Boolean(pendingRemoveId)} title={`Delete ${providers.find((provider) => provider.id === pendingRemoveId)?.name || "provider"}?`} message="Its API key is removed from Grove." confirmLabel="Delete" variant="danger" onConfirm={() => void confirmRemove()} onCancel={cancelRemove} />
       <div className="mb-3 flex items-center justify-between gap-3">
         <div className="min-w-0"><h2 className="text-sm font-semibold text-[var(--color-text)]">Provider Profiles</h2><p className="mt-0.5 truncate text-xs text-[var(--color-text-muted)]">Shared credentials and model defaults used by AI features.</p></div>
         <Button variant="primary" size="sm" className="shrink-0 gap-2" onClick={handleCreateProfile} disabled={Boolean(editingId)}><BadgePlus className="h-4 w-4" /><span className="hidden sm:inline">New Provider</span></Button>

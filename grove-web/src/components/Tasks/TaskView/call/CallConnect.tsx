@@ -3,13 +3,19 @@ import { Loader2, X } from "lucide-react";
 import { createProvider, deleteProvider, verifyProvider } from "../../../../api/ai";
 import { refreshCallSettings, useCallSettings } from "../../../../hooks/useCallSettings";
 import type { CallError } from "./useAgentCall";
-import { keyProblem } from "./keyProblem";
+import { isKeyRefused, keyProblem } from "./keyProblem";
 import "./call.css";
 
 interface CallConnectProps {
   error: CallError;
   onRetry: () => void;
   onDismiss: () => void;
+}
+
+/** Settings › AI providers, from wherever the call was started. */
+function openProviders() {
+  window.sessionStorage.setItem("grove:ai-settings-tab", "providers");
+  window.dispatchEvent(new Event("grove:open-ai-settings"));
 }
 
 /** Above the composer: why a call didn't start, or the one step to make it work. */
@@ -23,7 +29,11 @@ export const CallConnect = memo(function CallConnect({ error, onRetry, onDismiss
     return (
       <div className="ocall-error" role="alert">
         <span>{keyProblem(error.message)}</span>
-        <button type="button" onClick={onRetry}>Try again</button>
+        {isKeyRefused(error.message) ? (
+          <button type="button" onClick={openProviders}>Change key</button>
+        ) : (
+          <button type="button" onClick={onRetry}>Try again</button>
+        )}
         <button type="button" onClick={onDismiss} aria-label="Close"><X size={12} /></button>
       </div>
     );

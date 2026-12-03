@@ -323,8 +323,13 @@ export function useSpeakingProfileEditor({ profiles, providers, loadError, onCre
     } finally { setSaving(false); }
   };
 
-  const deleteProfile = async () => {
-    if (!draft.id || !window.confirm(`Delete Speaking Profile “${draft.name}”?`)) return false;
+  // Deleting asks first in the page's own dialog: window.confirm never shows in the desktop app.
+  const [deleteAsked, setDeleteAsked] = useState(false);
+  const deleteProfile = () => { if (draft.id) setDeleteAsked(true); };
+  const cancelDeleteProfile = () => setDeleteAsked(false);
+  const confirmDeleteProfile = async () => {
+    setDeleteAsked(false);
+    if (!draft.id) return false;
     try {
       await onDelete(draft.id);
       const next = profiles.find((profile) => profile.id !== draft.id);
@@ -418,6 +423,9 @@ export function useSpeakingProfileEditor({ profiles, providers, loadError, onCre
     saveDisabled,
     saveProfile,
     deleteProfile,
+    deleteAsked,
+    confirmDeleteProfile,
+    cancelDeleteProfile,
   };
 }
 

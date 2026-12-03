@@ -10,6 +10,7 @@ import type { ProviderProfile, SpeakingProfile, SpeakingProfileConfig, SpeakingP
 import { Block, Button, Group, Lead, Row, Toggle } from "../../../ui";
 import { LoadingGroup, Notice } from "./VoiceControls";
 import { openProviders } from "./voiceFormat";
+import { ConfirmDialog } from "../../../../components/Dialogs/ConfirmDialog";
 import "./voice.css";
 
 export function AgentVoicePage() {
@@ -131,8 +132,8 @@ function ProfileForm({ editor, onClose }: { editor: SpeakingProfileEditor; onClo
   const save = async () => {
     if (await editor.saveProfile()) onClose();
   };
-  const remove = async () => {
-    if (await editor.deleteProfile()) onClose();
+  const confirmRemove = async () => {
+    if (await editor.confirmDeleteProfile()) onClose();
   };
 
   return (
@@ -221,7 +222,7 @@ function ProfileForm({ editor, onClose }: { editor: SpeakingProfileEditor; onClo
       </div>
       <div className="ost-v-form-actions">
         {draft.id ? (
-          <Button variant="ghost" className="ost-danger" onClick={() => void remove()}>
+          <Button variant="ghost" className="ost-danger" onClick={editor.deleteProfile}>
             <Trash2 />Delete
           </Button>
         ) : null}
@@ -231,6 +232,15 @@ function ProfileForm({ editor, onClose }: { editor: SpeakingProfileEditor; onClo
           {editor.saving ? "Saving…" : "Save profile"}
         </Button>
       </div>
+      <ConfirmDialog
+        isOpen={editor.deleteAsked}
+        title={`Delete ${draft.name || "this profile"}?`}
+        message="Agents using it stop speaking with it."
+        confirmLabel="Delete"
+        variant="danger"
+        onConfirm={() => void confirmRemove()}
+        onCancel={editor.cancelDeleteProfile}
+      />
     </Block>
   );
 }

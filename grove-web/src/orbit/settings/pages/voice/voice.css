@@ -88,6 +88,7 @@
 .ost-v-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
 .ost-v-form :is(label,.ost-v-form-label){display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px;font-weight:500;color:var(--o-muted)}
 .ost-v-form .oui-field{width:100%;box-sizing:border-box}
+.ost-v-form .is-wide{grid-column:1/-1}
 .ost-v-form-actions{display:flex;align-items:center;gap:8px;margin-top:14px}
 .ost-v-status{--oui-status:var(--o-warn)}
 .ost-v-status.is-verified{--oui-status:var(--o-success)}
@@ -112,3 +113,11 @@
 .ost-v-fields{margin-top:14px;border-top:1px solid var(--o-border)}
 .ost-v-fields .oui-row{padding-left:0;padding-right:0}
 .oui-block > .ost-v-banner{margin:0 0 14px}
+
+/* Call: the round button in a voice's row that plays its sample. */
+.ost-voice-play{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:999px;color:var(--color-text-muted);background:var(--color-bg-tertiary);cursor:pointer}
+.ost-voice-play:hover{color:var(--color-text)}
+.ost-voice-play svg{width:10px;height:10px;fill:currentColor}
+.ost-voice-play.is-empty{background:none;cursor:default}
+.ost-v-optlogo{display:inline-flex;width:14px;height:14px}
+.ost-v-optlogo .ost-v-logo,.ost-v-optlogo svg{width:14px;height:14px}

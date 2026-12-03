@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { KeyRound, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { getCallSettings } from "../../../../api/call";
 import { Combobox } from "../../../../components/ui";
+import { ConfirmDialog } from "../../../../components/Dialogs/ConfirmDialog";
+
 import { useAudioSettings, useProviderProfiles } from "../../../../components/AI/useAISettingsData";
 import {
   CUSTOM_BASE_URL_TYPE,
@@ -13,7 +15,7 @@ import {
 } from "../../../../components/AI/useProviderEditor";
 import type { ProviderProfile } from "../../../../components/AI/types";
 import { Block, Button, Group, Lead, Row } from "../../../ui";
-import { LoadingGroup, Notice } from "./VoiceControls";
+import { LoadingGroup, Notice, ProviderLogo } from "./VoiceControls";
 import "./voice.css";
 
 function modelSummary(provider: ProviderProfile) {
@@ -84,31 +86,16 @@ export function AIProvidersPage() {
           <Button variant="primary" onClick={editor.startCreate}>Create profile</Button>
         </Row>
       ) : editor.rows.map((provider) => <ProviderRow key={provider.id} provider={provider} uses={uses.get(provider.id) ?? []} editor={editor} />)}
+      <ConfirmDialog
+        isOpen={Boolean(editor.pendingRemoveId)}
+        title={`Delete ${profiles.providers.find((provider) => provider.id === editor.pendingRemoveId)?.name || "provider"}?`}
+        message={(uses.get(editor.pendingRemoveId ?? "") ?? []).length ? `Used by ${(uses.get(editor.pendingRemoveId ?? "") ?? []).join(", ")}.` : "Its API key is removed from Grove."}
+        confirmLabel="Delete"
+        variant="danger"
+        onConfirm={() => void editor.confirmRemove()}
+        onCancel={editor.cancelRemove}
+      />
     </Group>
-  );
-}
-
-/** Brand marks bundled under /agent-icon/; mono ones follow the theme like agent icons. */
-const PROVIDER_LOGOS: Record<string, { file: string; mono: boolean }> = {
-  openai: { file: "openai.svg", mono: true },
-  openrouter: { file: "openrouter.svg", mono: true },
-  groq: { file: "groq.svg", mono: true },
-  together: { file: "together-color.svg", mono: false },
-  fireworks: { file: "fireworks-color.svg", mono: false },
-  elevenlabs: { file: "elevenlabs.svg", mono: true },
-};
-
-function ProviderLogo({ type }: { type: string }) {
-  // Stored types are display names ("OpenAI", "ElevenLabs").
-  const logo = PROVIDER_LOGOS[type.toLowerCase().replace(/[^a-z]/g, "")];
-  if (!logo) return <KeyRound />;
-  return (
-    <img
-      className="ost-v-logo"
-      src={`/agent-icon/${logo.file}`}
-      alt=""
-      style={logo.mono ? { filter: "var(--agent-monochrome-icon-filter)" } : undefined}
-    />
   );
 }
 
@@ -179,14 +166,14 @@ function ProviderForm({ provider, editor }: { provider: ProviderProfile; editor:
         <div className="ost-v-form-label">
           Provider type
           <Combobox
-            options={providerTypeOptions}
+            options={providerTypeOptions.map((option) => ({ ...option, icon: <span className="ost-v-optlogo"><ProviderLogo type={option.value} /></span> }))}
             value={provider.type}
             onChange={(value) => changeField("type", value)}
             allowCustom={false}
             size="compact"
           />
         </div>
-        <label>
+        <label className={!modelBelongsToFeatureProfile(provider.type) || provider.type === CUSTOM_BASE_URL_TYPE ? undefined : "is-wide"}>
           API key
           <input
             className="oui-field"

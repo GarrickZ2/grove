@@ -3,6 +3,7 @@ import { Check, Headphones, Loader2, Pause, Play, Plus, Save, Trash2, Volume2 } 
 import { Button } from "../ui/Button";
 import { Combobox, type ComboboxOption } from "../ui/Combobox";
 import { Switch } from "../ui/Switch";
+import { ConfirmDialog } from "../Dialogs/ConfirmDialog";
 import { VoiceIdentityIcon } from "./components/VoiceIdentityIcon";
 import { MetaPill, RichModelPicker, RichVoicePicker, VoiceAvatar } from "./components/SpeakingPickers";
 import { useSpeakingProfileEditor, voiceMeta } from "./useSpeakingProfileEditor";
@@ -65,6 +66,9 @@ export function AgentVoicePanel({ profiles, providers, loadError, onRetryLoad, o
     saveDisabled,
     saveProfile,
     deleteProfile,
+    deleteAsked,
+    confirmDeleteProfile,
+    cancelDeleteProfile,
   } = useSpeakingProfileEditor({ profiles, providers, loadError, onCreate, onUpdate, onDelete, onListVoices, onGetProviderSchema, onPreview });
   const profileOptions: ComboboxOption[] = profiles.map((profile) => ({
     id: profile.id,
@@ -76,6 +80,7 @@ export function AgentVoicePanel({ profiles, providers, loadError, onRetryLoad, o
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-sm">
+      <ConfirmDialog isOpen={deleteAsked} title={`Delete ${draft.name || "this profile"}?`} message="Agents using it stop speaking with it." confirmLabel="Delete" variant="danger" onConfirm={() => void confirmDeleteProfile()} onCancel={cancelDeleteProfile} />
       <header className="relative shrink-0 overflow-hidden border-b border-[var(--color-border)] px-5 py-4 [@media(max-height:760px)]:py-3">
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_82%_10%,color-mix(in_srgb,var(--color-highlight)_14%,transparent),transparent_34%)]" />
         <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5">

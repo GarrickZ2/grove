@@ -31,6 +31,15 @@ export function formatProviderError(reason: unknown, options: ProviderErrorOptio
     return options.backendRestartMessage;
   }
   if (!message) return options.fallback;
+  if (/\b(status code|http) 401\b|invalid[_ ]api[_ ]key|unauthorized/.test(normalized)) {
+    return "The provider didn't accept this API key.";
+  }
+  if (normalized.includes("unknownissuer") || normalized.includes("invalid peer certificate")) {
+    return "Couldn't connect: this network's certificate isn't trusted by Grove.";
+  }
+  if (normalized.includes("dns") || normalized.includes("timed out") || normalized.includes("connection refused")) {
+    return "Couldn't reach the provider. Check the network and try again.";
+  }
 
   // Provider responses can contain a full JSON error body. Keep the useful
   // prefix without rendering request ids and vendor payloads across the page.

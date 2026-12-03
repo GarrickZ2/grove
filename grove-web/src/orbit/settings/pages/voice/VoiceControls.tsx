@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Check, Plus, X } from "lucide-react";
+import { Check, KeyRound, Plus, X } from "lucide-react";
 import { Combobox } from "../../../../components/ui";
 import { voiceLanguageOptions } from "../../../../components/AI/utils";
 import type { ProviderProfile } from "../../../../components/AI/types";
@@ -7,28 +7,57 @@ import type { RecordingTarget } from "../../../../components/AI/useAudioSettings
 import { Block, Button, keycapParts } from "../../../ui";
 import { pttKeycaps } from "./voiceFormat";
 
-/** Provider picker. Once one is chosen, "None" clears it again (the legacy select's placeholder option). */
-export function ProviderSelect({ providers, value, onChange, disabled = false, placeholder = "Choose provider" }: {
+/** Brand marks bundled under /agent-icon/; mono ones follow the theme like agent icons. */
+const PROVIDER_LOGOS: Record<string, { file: string; mono: boolean }> = {
+  openai: { file: "openai.svg", mono: true },
+  openrouter: { file: "openrouter.svg", mono: true },
+  groq: { file: "groq.svg", mono: true },
+  together: { file: "together-color.svg", mono: false },
+  fireworks: { file: "fireworks-color.svg", mono: false },
+  elevenlabs: { file: "elevenlabs.svg", mono: true },
+};
+
+export function ProviderLogo({ type }: { type: string }) {
+  // Stored types are display names ("OpenAI", "ElevenLabs").
+  const logo = PROVIDER_LOGOS[type.toLowerCase().replace(/[^a-z]/g, "")];
+  if (!logo) return <KeyRound />;
+  return (
+    <img
+      className="ost-v-logo"
+      src={`/agent-icon/${logo.file}`}
+      alt=""
+      style={logo.mono ? { filter: "var(--agent-monochrome-icon-filter)" } : undefined}
+    />
+  );
+}
+
+/** Provider picker. Once one is chosen, "None" clears it again (the legacy select's placeholder option),
+ *  unless `clearable` is off for a setting that always needs one. */
+export function ProviderSelect({ providers, value, onChange, disabled = false, clearable = true, placeholder = "Choose provider" }: {
   providers: ProviderProfile[];
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  clearable?: boolean;
   placeholder?: string;
 }) {
+  // A provider deleted since it was chosen reads as none chosen, not as its id.
+  const chosen = providers.some((provider) => provider.id === value) ? value : "";
   const options = [
-    ...(value ? [{ id: "none", value: "", label: "None" }] : []),
+    ...(chosen && clearable ? [{ id: "none", value: "", label: "None" }] : []),
     ...providers.map((provider) => ({
       id: provider.id,
       value: provider.id,
       label: provider.name,
       description: provider.model || undefined,
+      icon: <span className="ost-v-optlogo"><ProviderLogo type={provider.type} /></span>,
     })),
   ];
   return (
     <div className="ost-picker">
       <Combobox
         options={options}
-        value={value}
+        value={chosen}
         onChange={onChange}
         placeholder={placeholder}
         allowCustom={false}
