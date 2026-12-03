@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.2] - 2026-12-03
+
+### Added
+
+- **Grove MCP** — Claude Code, Codex, Cursor and other apps can manage your Projects, Tasks, Sessions, Buddies and Routines. Connect on this computer with `grove mcp serve`, or over HTTP at `/mcp` with OAuth sign-in. Approved apps are listed in Settings → Grove MCP.
+- **Calls with a Buddy** — Call your Buddy from its header or the mini window. It answers as itself, and its calls are kept in the chat and in a Calls tab beside it.
+- **Choose the agent for a Buddy's new Session** — A Buddy can pick the agent, model, mode and thought level when it starts a Session.
+
+### Changed
+
+- **`grove mcp` outside a Task** — The old orchestrator tools are replaced by Grove MCP (`grove mcp serve`).
+
+### Fixed
+
+- **Call bar in narrow windows** — The status gives way to the transcript and hang-up buttons, and the hang-up button stays red.
+
 ## [0.16.1] - 2026-12-02
 
 ### Fixed
