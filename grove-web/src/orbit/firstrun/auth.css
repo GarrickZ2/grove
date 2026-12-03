@@ -60,3 +60,17 @@
   .oas-mark.is-loading::after{display:none}
   .oas-bar i{animation:none!important;width:100%;opacity:.5}
 }
+
+/* Grove MCP: an app asks to connect (/oauth/authorize). */
+.oas-center{text-align:center}
+.oas-caps{margin:22px 0 0;padding:0;list-style:none;text-align:left;border:1px solid var(--o-border);border-radius:var(--o-radius-lg);background:var(--o-group);box-shadow:var(--o-shadow-1);overflow:hidden}
+.oas-caps li{display:flex;align-items:center;gap:12px;min-height:48px;padding:9px 14px;box-sizing:border-box}
+.oas-caps li+li{border-top:1px solid var(--o-border)}
+.oas-caps li>span{width:28px;height:28px;flex-shrink:0;border-radius:8px;display:grid;place-items:center;background:var(--o-selected);color:var(--o-text)}
+.oas-caps b{font-weight:500;font-size:13px;line-height:1.4}
+.oas-caps small{display:block;font-weight:400;font-size:12px;color:var(--o-muted)}
+.oas-acts{display:flex;gap:10px;margin-top:20px}
+.oas-acts .oas-go{flex:1}
+.oas-go.is-secondary{background:var(--o-bg);color:var(--o-text);border:1px solid var(--o-border);box-shadow:var(--o-shadow-1)}
+.oas-result{width:64px;height:64px;margin:0 auto;border-radius:50%;display:grid;place-items:center;background:var(--o-success);color:var(--o-on-accent);box-shadow:0 0 0 8px color-mix(in oklab,var(--o-success) 16%,transparent)}
+.oas-result.is-no{background:var(--o-selected);color:var(--o-muted);box-shadow:none}

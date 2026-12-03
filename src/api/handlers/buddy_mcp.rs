@@ -292,6 +292,10 @@ struct SendInput {
     /// instead of when that turn ends. The Session keeps its context.
     #[serde(default)]
     interrupt: bool,
+    /// Model / mode / thought level to switch the Session to with this
+    /// message. Valid values for an existing Session are in list_sessions.
+    #[serde(default)]
+    config: Option<crate::agent_graph::tools::SendConfig>,
     #[serde(flatten)]
     files: FilesInput,
 }
@@ -312,6 +316,10 @@ struct StayQuietInput {
 struct NewSessionInput {
     title: String,
     target: crate::buddy::delegations::Target,
+    /// Agent to run, an id from list_agents. Leave it out to run your own
+    /// Agent with your settings.
+    #[serde(default)]
+    agent: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -415,7 +423,7 @@ impl BuddyMcpService {
     }
     #[tool(
         name = "send",
-        description = "Send work or a message to a Session and, by default, get its outcome back. Pass session to message an existing Session (any Task or Project), or new to start one: target self for light research in your Local Task, task for an existing Task, new_task to create one; code changes belong in a Task of the target Project. Results, failures and requests waiting for approval or input come back to you as messages, but only after you end your turn: they cannot reach you while it is running, so end your turn once you have sent. Never sleep, poll or re-read the Session to wait. A message to a busy Session waits until its current turn ends; set interrupt to stop that turn. Files the user sent you are not passed on by themselves: set forward_user_attachments to hand on their latest attachments, or list paths in attachments."
+        description = "Send work or a message to a Session and, by default, get its outcome back. Pass session to message an existing Session (any Task or Project), or new to start one: target self for light research in your Local Task, task for an existing Task, new_task to create one; code changes belong in a Task of the target Project. A new Session runs your own Agent unless you pick one with new.agent (list_agents); config sets its model, mode or thought level. Results, failures and requests waiting for approval or input come back to you as messages, but only after you end your turn: they cannot reach you while it is running, so end your turn once you have sent. Never sleep, poll or re-read the Session to wait. A message to a busy Session waits until its current turn ends; set interrupt to stop that turn. Files the user sent you are not passed on by themselves: set forward_user_attachments to hand on their latest attachments, or list paths in attachments."
     )]
     async fn send(
         &self,
@@ -436,15 +444,22 @@ impl BuddyMcpService {
                     &target,
                     &input.text,
                     &files,
+                    input.config.as_ref(),
                 )
                 .await
                 .map_err(internal)?;
                 serde_json::json!({"message_id":message_id,"followup":followup,"next":FOLLOWUP_NEXT})
             }
             (Some(target), None) => {
-                let message_id = crate::buddy::tools::send(&buddy, &target, &input.text, &files)
-                    .await
-                    .map_err(internal)?;
+                let message_id = crate::buddy::tools::send(
+                    &buddy,
+                    &target,
+                    &input.text,
+                    &files,
+                    input.config.as_ref(),
+                )
+                .await
+                .map_err(internal)?;
                 serde_json::json!({"message_id":message_id})
             }
             (None, Some(new)) => {
@@ -455,6 +470,8 @@ impl BuddyMcpService {
                         title: new.title,
                         brief: input.text,
                         target: new.target,
+                        agent: new.agent,
+                        config: input.config,
                         files,
                     },
                 )
@@ -662,6 +679,14 @@ impl BuddyMcpService {
                 .await
                 .map_err(internal)?,
         )
+    }
+    #[tool(
+        annotations(read_only_hint = true),
+        name = "list_agents",
+        description = "List the Agents a new Session can run, for send's new.agent: installed agents, custom servers and the user's presets (a preset is an Agent with its own instructions and settings)."
+    )]
+    async fn list_agents(&self) -> Result<CallToolResult, McpError> {
+        success(crate::agent_graph::tools::spawnable_agents())
     }
     #[tool(
         annotations(read_only_hint = true),

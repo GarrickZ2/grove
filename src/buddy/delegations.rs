@@ -4,6 +4,7 @@
 //! handle, so it survives the target Agent reconnecting. Rows still open when
 //! Grove starts are marked interrupted; Grove never replays a brief.
 use crate::acp::{self, QueuedConfig};
+use crate::agent_graph::tools::SendConfig;
 use crate::error::{GroveError, Result};
 use crate::radio::{RadioEvent, TurnAction, TurnActionKind, TurnActor, TurnEvent};
 use crate::storage::{
@@ -54,10 +55,49 @@ pub struct DelegateInput {
     pub title: String,
     pub brief: String,
     pub target: Target,
+    /// Agent for the new Session (an id from list_agents). None runs your own
+    /// base Agent with your settings.
+    pub agent: Option<String>,
+    /// Model / mode / thought level for the new Session.
+    pub config: Option<SendConfig>,
     /// Files sent along with the brief.
     #[serde(skip)]
     #[schemars(skip)]
     pub files: Vec<super::attachments::Outgoing>,
+}
+
+/// Settings sent with a round's prompt.
+#[derive(Clone, Copy)]
+pub enum RoundConfig<'a> {
+    /// Leave the Session's settings as they are.
+    Keep,
+    /// The Buddy's own model / mode / effort, for a Session on its base Agent.
+    Inherit(&'a custom_agent::CustomAgent),
+    /// What the caller asked for, checked against what the Agent offers.
+    Set(&'a SendConfig),
+}
+
+/// An Agent a new Session may run: one listed by list_agents.
+pub fn resolve_agent(reference: &str) -> Result<String> {
+    let agents = crate::agent_graph::tools::spawnable_agents();
+    if agents.iter().any(|agent| agent.id == reference) {
+        return Ok(reference.to_owned());
+    }
+    let named: Vec<_> = agents
+        .iter()
+        .filter(|agent| agent.display_name.eq_ignore_ascii_case(reference))
+        .collect();
+    match named.as_slice() {
+        [agent] => Ok(agent.id.clone()),
+        _ => Err(GroveError::not_found(format!(
+            "No Agent \"{reference}\". Pass an id from list_agents: {}",
+            agents
+                .iter()
+                .map(|agent| agent.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
 }
 
 pub async fn delegate(
@@ -71,6 +111,7 @@ pub async fn delegate(
     db::ensure_session_writable(from_session)?;
     let persona = custom_agent::get(&buddy.custom_agent_id)?
         .ok_or_else(|| GroveError::storage("Missing Buddy persona"))?;
+    let agent = input.agent.as_deref().map(resolve_agent).transpose()?;
     let (project, task) = match input.target {
         Target::ThisBuddy => (buddy.project_hash.clone(), tasks::LOCAL_TASK_ID.into()),
         Target::Task { project, task } => {
@@ -108,8 +149,8 @@ pub async fn delegate(
     {
         let conn = database::connection();
         let tx = conn.unchecked_transaction()?;
-        // Store the base Agent, never the live Buddy persona. Runtime settings
-        // are applied with the first prompt and persisted by ordinary ACP.
+        // Store the chosen or base Agent, never the live Buddy persona. Runtime
+        // settings are applied with the first prompt and persisted by ordinary ACP.
         tasks::add_chat_session_on(
             &tx,
             &project,
@@ -117,7 +158,7 @@ pub async fn delegate(
             tasks::ChatSession {
                 id: delegation.target_session.clone(),
                 title: delegation.title.clone(),
-                agent: persona.base_agent.clone(),
+                agent: agent.clone().unwrap_or_else(|| persona.base_agent.clone()),
                 acp_session_id: None,
                 created_at: now,
                 duty: None,
@@ -126,14 +167,15 @@ pub async fn delegate(
         db::insert_delegation(&tx, &delegation)?;
         tx.commit()?;
     }
-    if let Err(error) = send_round(
-        buddy,
-        &delegation,
-        &delegation.brief,
-        &input.files,
-        Some(&persona),
-    )
-    .await
+    // A chosen Agent starts with its own defaults; the Buddy's settings only
+    // fit its own base Agent.
+    let config = match (&input.config, &agent) {
+        (Some(config), _) => RoundConfig::Set(config),
+        (None, Some(_)) => RoundConfig::Keep,
+        (None, None) => RoundConfig::Inherit(&persona),
+    };
+    if let Err(error) =
+        send_round(buddy, &delegation, &delegation.brief, &input.files, config).await
     {
         change(
             &delegation,
@@ -189,6 +231,7 @@ pub async fn follow(
     session: &str,
     text: &str,
     files: &[super::attachments::Outgoing],
+    config: Option<&SendConfig>,
 ) -> Result<(Delegation, String)> {
     if text.trim().is_empty() {
         return Err(GroveError::invalid_data("text is required"));
@@ -230,7 +273,8 @@ pub async fn follow(
             delegation
         }
     };
-    let message_id = send_round(buddy, &delegation, text, files, None).await?;
+    let config = config.map_or(RoundConfig::Keep, RoundConfig::Set);
+    let message_id = send_round(buddy, &delegation, text, files, config).await?;
     Ok((get(&buddy.id, &delegation.id)?, message_id))
 }
 
@@ -255,7 +299,7 @@ pub async fn send_round(
     delegation: &Delegation,
     text: &str,
     files: &[super::attachments::Outgoing],
-    persona: Option<&custom_agent::CustomAgent>,
+    config: RoundConfig<'_>,
 ) -> Result<String> {
     let _gate = super::lock(&format!("delegation:{}", delegation.id)).await;
     let previous = get(&buddy.id, &delegation.id)?;
@@ -280,9 +324,19 @@ pub async fn send_round(
         &previous.target_session,
         files,
     )?;
-    if let Some(persona) = persona {
-        message.config = Some(inherited_config(persona, &handle));
-    }
+    message.config = match config {
+        RoundConfig::Keep => None,
+        RoundConfig::Inherit(persona) => Some(inherited_config(persona, &handle)),
+        RoundConfig::Set(config) => Some(
+            crate::agent_graph::tools::session_config(
+                &previous.target_project,
+                &previous.target_task,
+                &previous.target_session,
+                config,
+            )
+            .map_err(|e| GroveError::invalid_data(e.to_string()))?,
+        ),
+    };
     let message_id = message.id.clone();
     // Track before delivery so even the fastest Turn event finds its round.
     db::start_delegation_round(
@@ -914,7 +968,9 @@ mod tests {
         let (target, _target_guard) = target(&d);
         let (owner, _owner_guard) = owner(&buddy);
         let mut sub = crate::radio::subscribe();
-        let id = send_round(&buddy, &d, "do work", &[], None).await.unwrap();
+        let id = send_round(&buddy, &d, "do work", &[], RoundConfig::Keep)
+            .await
+            .unwrap();
         target.emit(started(&id));
         target.emit(chunk("finished"));
         target.emit(completed(&id, "end_turn"));
@@ -942,7 +998,9 @@ mod tests {
         let (buddy, d) = seeded("permission");
         let (target, _target_guard) = target(&d);
         let mut sub = crate::radio::subscribe();
-        let id = send_round(&buddy, &d, "push", &[], None).await.unwrap();
+        let id = send_round(&buddy, &d, "push", &[], RoundConfig::Keep)
+            .await
+            .unwrap();
         target.emit(started(&id));
         target.emit_with_origin(
             AcpUpdate::PermissionRequest {
@@ -987,7 +1045,9 @@ mod tests {
         let (buddy, d) = seeded("form");
         let (target, _target_guard) = target(&d);
         let mut sub = crate::radio::subscribe();
-        let id = send_round(&buddy, &d, "plan", &[], None).await.unwrap();
+        let id = send_round(&buddy, &d, "plan", &[], RoundConfig::Keep)
+            .await
+            .unwrap();
         target.emit(started(&id));
         target.emit_with_origin(
             AcpUpdate::AskForm {
@@ -1028,8 +1088,12 @@ mod tests {
             .is_busy
             .store(true, std::sync::atomic::Ordering::Release);
         let mut sub = crate::radio::subscribe();
-        let first = send_round(&buddy, &d, "first", &[], None).await.unwrap();
-        let second = send_round(&buddy, &d, "second", &[], None).await.unwrap();
+        let first = send_round(&buddy, &d, "first", &[], RoundConfig::Keep)
+            .await
+            .unwrap();
+        let second = send_round(&buddy, &d, "second", &[], RoundConfig::Keep)
+            .await
+            .unwrap();
         target.emit(started(&first));
         target.emit(chunk("first result"));
         target.emit(completed(&first, "end_turn"));
@@ -1054,7 +1118,9 @@ mod tests {
         let mut sub = crate::radio::subscribe();
         let id = {
             let (_first, _guard) = target(&d);
-            send_round(&buddy, &d, "work", &[], None).await.unwrap()
+            send_round(&buddy, &d, "work", &[], RoundConfig::Keep)
+                .await
+                .unwrap()
         };
         // A fresh handle for the same Session still reports through Radio.
         let (target, _target_guard) = target(&d);
@@ -1093,7 +1159,9 @@ mod tests {
         let (target, _target_guard) = target(&d);
         let (owner, _owner_guard) = owner(&buddy);
         let mut sub = crate::radio::subscribe();
-        let id = send_round(&buddy, &d, "work", &[], None).await.unwrap();
+        let id = send_round(&buddy, &d, "work", &[], RoundConfig::Keep)
+            .await
+            .unwrap();
         target.emit(started(&id));
         target.emit_with_origin(
             AcpUpdate::AskForm {
@@ -1126,17 +1194,19 @@ mod tests {
         let (_target, _, _guard) =
             acp::new_handle_for_test(key, "other-project", "task", "plain-chat");
         let from = buddy.active_session_id.clone().unwrap();
-        let (first, _) = follow(&buddy, &from, "plain-chat", "status?", &[])
+        let (first, _) = follow(&buddy, &from, "plain-chat", "status?", &[], None)
             .await
             .unwrap();
-        let (again, _) = follow(&buddy, &from, "plain-chat", "and now?", &[])
+        let (again, _) = follow(&buddy, &from, "plain-chat", "and now?", &[], None)
             .await
             .unwrap();
         assert_eq!(first.id, again.id);
-        assert!(follow(&buddy, &from, &from, "hi me", &[]).await.is_err());
+        assert!(follow(&buddy, &from, &from, "hi me", &[], None)
+            .await
+            .is_err());
         // Cancelling closes that follow-up, not the Session.
         cancel(&buddy.id, &first.id).await.unwrap();
-        let (fresh, _) = follow(&buddy, &from, "plain-chat", "try again", &[])
+        let (fresh, _) = follow(&buddy, &from, "plain-chat", "try again", &[], None)
             .await
             .unwrap();
         assert_ne!(fresh.id, first.id);

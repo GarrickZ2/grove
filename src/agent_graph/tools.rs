@@ -424,7 +424,26 @@ pub async fn grove_agent_contacts(
         })
         .collect();
 
-    // can_spawn: installed agents → custom servers → personas (user-scoped, cross-task by design)
+    let can_spawn = spawnable_agents();
+
+    Ok(ContactsOutput {
+        self_: ContactsSelf {
+            session_id: caller_chat.id.clone(),
+            name: caller_chat.title.clone(),
+            duty: caller_chat.duty.clone(),
+            task_id: caller_task,
+        },
+        can_contact,
+        awaiting_note: (!awaiting_reply.is_empty()).then_some(CONTACTS_AWAITING_NOTE),
+        awaiting_reply,
+        can_spawn,
+    })
+}
+
+/// Every Agent a new Session can run, in picker order: installed agents,
+/// custom ACP servers, then personas (user-scoped, cross-task by design).
+/// Hidden ones are left out, as in every picker.
+pub(crate) fn spawnable_agents() -> Vec<ContactsCanSpawn> {
     let mut can_spawn: Vec<ContactsCanSpawn> = Vec::new();
     let registry = crate::storage::agent_registry::get();
     for agent in crate::storage::installed_agents::list().unwrap_or_default() {
@@ -472,18 +491,7 @@ pub async fn grove_agent_contacts(
         }
     }
 
-    Ok(ContactsOutput {
-        self_: ContactsSelf {
-            session_id: caller_chat.id.clone(),
-            name: caller_chat.title.clone(),
-            duty: caller_chat.duty.clone(),
-            task_id: caller_task,
-        },
-        can_contact,
-        awaiting_note: (!awaiting_reply.is_empty()).then_some(CONTACTS_AWAITING_NOTE),
-        awaiting_reply,
-        can_spawn,
-    })
+    can_spawn
 }
 
 const CONTACTS_AWAITING_NOTE: &str = "Replies arrive as your next message after you end your \
@@ -795,6 +803,66 @@ pub async fn grove_agent_spawn(
     })
 }
 
+/// The config snapshot to send with a prompt to `target_chat_id`, checked
+/// against the models / modes / thought levels its agent advertises.
+///
+/// Without this check the AI could pass a wrong model id (e.g. mixing a Claude
+/// session with a GLM model id) and silently corrupt the session's model state
+/// — Grove would optimistically update its local `current_model_id` while the
+/// ACP agent rejects the SetSessionModel request, and every subsequent prompt
+/// would fail with `invalid_request` until the bad state is overwritten by
+/// chance. Hard-fail with the allowed list so the calling AI can self-correct.
+///
+/// When session.json is missing (target not yet spawned, or mid-spawn race)
+/// the config is applied optimistically: once the session comes online, the
+/// cmd_loop surfaces a real `set_*_rejected_by_agent` error if a value is bad.
+pub(crate) fn session_config(
+    project_key: &str,
+    task_id: &str,
+    target_chat_id: &str,
+    cfg: &SendConfig,
+) -> AgentGraphResult<QueuedConfig> {
+    let session_meta = acp::read_session_metadata(project_key, task_id, target_chat_id);
+    if let Some(meta) = session_meta.as_ref() {
+        let checks = [
+            ("model", &cfg.model, &meta.available_models),
+            ("mode", &cfg.mode, &meta.available_modes),
+            (
+                "thought_level",
+                &cfg.thought_level,
+                &meta.available_thought_levels,
+            ),
+        ];
+        for (field, value, available) in checks {
+            let Some(value) = value else { continue };
+            if !available.iter().any(|(id, _)| id == value) {
+                return Err(AgentGraphError::InvalidConfig {
+                    field,
+                    value: value.clone(),
+                    allowed: available.iter().map(|(id, _)| id.clone()).collect(),
+                });
+            }
+        }
+    }
+    // The ACP cmd_loop applies SetSessionMode/Model/ThoughtLevel requests
+    // before the prompt itself, so no separate set_* calls are fired here.
+    let thought_level_config_id = session_meta.and_then(|m| m.thought_level_config_id);
+    if cfg.thought_level.is_some() && thought_level_config_id.is_none() {
+        eprintln!(
+            "[ACP] session_config: thought_level requested but thought_level_config_id \
+             not yet in session.json for chat {target_chat_id} — thought_level will be \
+             skipped at apply time (config_id snapshot is None)"
+        );
+    }
+    Ok(QueuedConfig {
+        model: cfg.model.clone(),
+        mode: cfg.mode.clone(),
+        thought_level: cfg.thought_level.clone(),
+        thought_level_config_id,
+        config_options: std::collections::BTreeMap::new(),
+    })
+}
+
 // ─── 共用：注入到目标 session（busy → queue, idle → send_prompt） ─────────────
 
 #[allow(clippy::too_many_arguments)]
@@ -815,94 +883,10 @@ async fn deliver_to_session(
     let (target_handle, _activity) =
         ensure_target_handle(project_key, task_id, target_chat_id).await?;
 
-    // Validate the config against the target session's advertised available_*
-    // lists BEFORE applying anything. Without this check the AI could pass a
-    // wrong model id (e.g. mixing a Claude session with a GLM model id) and
-    // silently corrupt the session's model state — Grove would optimistically
-    // update its local `current_model_id` while the ACP agent rejects the
-    // SetSessionModel request, and every subsequent prompt would fail with
-    // `invalid_request` until the bad state is overwritten by chance.
-    //
-    // Hard-fail with the structured allowed list so the calling AI can self-
-    // correct on retry (see `tool_error` in agent_graph_mcp.rs).
-    let session_meta = if config.is_some() {
-        acp::read_session_metadata(project_key, task_id, target_chat_id)
-    } else {
-        None
-    };
-    // B1 fix: when session.json is missing (target session not yet spawned, or
-    // mid-spawn race), fall back to optimistic apply — don't reject the prompt
-    // with an empty `allowed` list. Once the session comes online, the cmd_loop
-    // will surface a real `set_*_rejected_by_agent` error if the value is bad.
-    if let (Some(cfg), Some(meta)) = (&config, session_meta.as_ref()) {
-        if let Some(ref model) = cfg.model {
-            let allowed: Vec<String> = meta
-                .available_models
-                .iter()
-                .map(|(id, _)| id.clone())
-                .collect();
-            if !allowed.iter().any(|id| id == model) {
-                return Err(AgentGraphError::InvalidConfig {
-                    field: "model",
-                    value: model.clone(),
-                    allowed,
-                });
-            }
-        }
-        if let Some(ref mode) = cfg.mode {
-            let allowed: Vec<String> = meta
-                .available_modes
-                .iter()
-                .map(|(id, _)| id.clone())
-                .collect();
-            if !allowed.iter().any(|id| id == mode) {
-                return Err(AgentGraphError::InvalidConfig {
-                    field: "mode",
-                    value: mode.clone(),
-                    allowed,
-                });
-            }
-        }
-        if let Some(ref thought_level) = cfg.thought_level {
-            let allowed: Vec<String> = meta
-                .available_thought_levels
-                .iter()
-                .map(|(id, _)| id.clone())
-                .collect();
-            if !allowed.iter().any(|id| id == thought_level) {
-                return Err(AgentGraphError::InvalidConfig {
-                    field: "thought_level",
-                    value: thought_level.clone(),
-                    allowed,
-                });
-            }
-        }
-    }
-
-    // Build a QueuedConfig snapshot to bundle with the prompt. The ACP cmd_loop
-    // applies SetSessionMode/Model/ThoughtLevel requests before the prompt itself,
-    // so we no longer fire separate set_* calls here.
-    let queued_config = if let Some(cfg) = &config {
-        let thought_level_config_id = session_meta
-            .as_ref()
-            .and_then(|m| m.thought_level_config_id.clone());
-        if cfg.thought_level.is_some() && thought_level_config_id.is_none() {
-            eprintln!(
-                "[ACP] deliver_to_session: thought_level requested but thought_level_config_id \
-                 not yet in session.json for chat {target_chat_id} — thought_level will be \
-                 skipped at apply time (config_id snapshot is None)"
-            );
-        }
-        Some(QueuedConfig {
-            model: cfg.model.clone(),
-            mode: cfg.mode.clone(),
-            thought_level: cfg.thought_level.clone(),
-            thought_level_config_id,
-            config_options: std::collections::BTreeMap::new(),
-        })
-    } else {
-        None
-    };
+    let queued_config = config
+        .as_ref()
+        .map(|cfg| session_config(project_key, task_id, target_chat_id, cfg))
+        .transpose()?;
 
     let injected = build_injected_prompt(
         &caller_chat.id,

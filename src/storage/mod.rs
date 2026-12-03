@@ -18,6 +18,7 @@ pub mod database;
 pub mod design_transfer;
 pub mod designs;
 pub mod extensions;
+pub mod grove_mcp;
 pub mod installed_agents;
 pub mod keymap;
 pub mod libraries;

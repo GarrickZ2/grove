@@ -21,6 +21,8 @@ pub mod extensions;
 pub mod files;
 pub mod folder;
 pub mod git;
+pub mod grove_mcp;
+pub mod grove_mcp_auth;
 pub mod hooks;
 pub mod keymap;
 pub mod libraries;

@@ -166,6 +166,23 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
             scope          TEXT NOT NULL
         );
 
+        -- Grove MCP: apps that registered over OAuth, and the ones the user
+        -- approved (one access token each, stored as its SHA-256).
+        CREATE TABLE IF NOT EXISTS grove_mcp_clients (
+            client_id     TEXT PRIMARY KEY,
+            name          TEXT NOT NULL,
+            redirect_uris TEXT NOT NULL,
+            created_at    INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS grove_mcp_connections (
+            id           TEXT PRIMARY KEY,
+            client_id    TEXT NOT NULL,
+            name         TEXT NOT NULL,
+            token_hash   TEXT NOT NULL UNIQUE,
+            created_at   INTEGER NOT NULL,
+            last_used_at INTEGER NOT NULL
+        );
+
         -- expires_at is retained for compatibility with the development schema;
         -- new authorizations use 0 and have no time-based expiration.
         CREATE TABLE IF NOT EXISTS auth_devices (

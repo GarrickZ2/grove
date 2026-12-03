@@ -258,6 +258,8 @@ pub enum TurnActor {
     Buddy,
     /// A Working Agent directing a Session it has an edge to.
     Agent,
+    /// An app outside Grove, connected through Grove MCP for the user.
+    App,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -294,6 +296,7 @@ impl TurnAction {
             TurnActor::User => "The user",
             TurnActor::Buddy => "The user's Buddy",
             TurnActor::Agent => "Another Agent in this Task",
+            TurnActor::App => "An app the user connected to Grove",
         };
         let what = match self.kind {
             TurnActionKind::Cancel => "stopped this Session",

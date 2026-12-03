@@ -9593,6 +9593,13 @@ impl AcpSessionHandle {
             .map(|(id, _)| id.clone())
     }
 
+    /// The live permission request and what it offers, if one is pending.
+    pub(crate) fn pending_permission(&self) -> Option<(String, crate::radio::PermissionInfo)> {
+        let id = self.pending_permission_id()?;
+        let info = self.last_permission_info.lock().ok()?.clone()?;
+        Some((id, info))
+    }
+
     /// Whether an option belongs to the currently pending permission request.
     /// External surfaces use this before resolving the one-shot request.
     /// The option behind `option_id` on the live request `expected_id`.

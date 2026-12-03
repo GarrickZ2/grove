@@ -109,10 +109,34 @@ pub fn list_sessions(project: &str, task: &str) -> Result<Value> {
     let sessions = tasks::load_chat_sessions(project, task)?;
     Ok(json!(sessions
         .into_iter()
-        .map(
-            |session| json!({"status":session_status(project, task, &session.id),"session":session})
-        )
+        .map(|session| {
+            let mut entry = json!({
+                "status": session_status(project, task, &session.id),
+                "session": session,
+            });
+            if let Some(settings) = session_settings(project, task, &session.id) {
+                entry["settings"] = settings;
+            }
+            entry
+        })
         .collect::<Vec<_>>()))
+}
+
+/// What a Session runs with and what its Agent offers: the values send's
+/// config takes. Known once the Session has started at least once.
+fn session_settings(project: &str, task: &str, chat: &str) -> Option<Value> {
+    let meta = crate::acp::read_session_metadata(project, task, chat)?;
+    let ids = |options: &[(String, String)]| -> Vec<String> {
+        options.iter().map(|(id, _)| id.clone()).collect()
+    };
+    Some(json!({
+        "model": meta.current_model_id,
+        "mode": meta.current_mode_id,
+        "thought_level": meta.current_thought_level_id,
+        "models": ids(&meta.available_models),
+        "modes": ids(&meta.available_modes),
+        "thought_levels": ids(&meta.available_thought_levels),
+    }))
 }
 
 #[derive(Debug, Default, serde::Deserialize, rmcp::schemars::JsonSchema)]
@@ -351,11 +375,27 @@ pub fn create_task(
     notes: Option<String>,
     files: &[super::attachments::Outgoing],
 ) -> Result<tasks::Task> {
+    create_task_as(
+        &format!("buddy:{}", buddy.id),
+        project_id,
+        name,
+        notes,
+        files,
+    )
+}
+
+/// Create a Task on behalf of `owner` (`buddy:<id>`, `mcp:<connection>`, …).
+pub fn create_task_as(
+    owner: &str,
+    project_id: &str,
+    name: String,
+    notes: Option<String>,
+    files: &[super::attachments::Outgoing],
+) -> Result<tasks::Task> {
     let project_id = &resolve_project(project_id)?;
     let project = workspace::load_project_by_hash(project_id)?
         .ok_or_else(|| GroveError::not_found("Project not found"))?;
     let cfg = crate::storage::config::load_config();
-    let owner = format!("buddy:{}", buddy.id);
     let result = match project.project_type {
         workspace::ProjectType::Repo => crate::operations::tasks::create_task(
             &project.path,
@@ -364,14 +404,14 @@ pub fn create_task(
             crate::git::current_branch(&project.path)?,
             &cfg.default_session_type(),
             &cfg.auto_link.patterns,
-            &owner,
+            owner,
         )?,
         workspace::ProjectType::Studio => crate::operations::tasks::create_studio_task(
             &project.path,
             project_id,
             name,
             &cfg.default_session_type(),
-            &owner,
+            owner,
         )?,
         workspace::ProjectType::Buddy => {
             return Err(GroveError::invalid_data(
@@ -674,6 +714,7 @@ pub async fn send(
     session: &str,
     text: &str,
     files: &[super::attachments::Outgoing],
+    config: Option<&crate::agent_graph::tools::SendConfig>,
 ) -> Result<String> {
     if text.trim().is_empty() {
         return Err(GroveError::invalid_data("text is required"));
@@ -685,8 +726,8 @@ pub async fn send(
         crate::agent_graph::tools::ensure_target_handle(&project, &task, session)
             .await
             .map_err(|e| GroveError::storage(e.to_string()))?;
-    if !files.is_empty() {
-        // Its capabilities decide how images go.
+    if !files.is_empty() || config.is_some() {
+        // Its capabilities decide how images go and which settings are valid.
         handle
             .wait_until_ready(crate::agent_graph::tools::ACP_SESSION_READY_TIMEOUT)
             .await
@@ -694,6 +735,10 @@ pub async fn send(
     }
     let mut message = prompt(buddy, text, json!({}));
     message.attachments = session_attachments(&project, &task, session, files)?;
+    message.config = config
+        .map(|config| crate::agent_graph::tools::session_config(&project, &task, session, config))
+        .transpose()
+        .map_err(|e| GroveError::invalid_data(e.to_string()))?;
     let id = message.id.clone();
     crate::agent_graph::tools::deliver_prompt(&handle, message)
         .await
@@ -759,7 +804,9 @@ mod tests {
             "other-task",
             "target-chat",
         );
-        let id = send(&buddy, "target-chat", "hello", &[]).await.unwrap();
+        let id = send(&buddy, "target-chat", "hello", &[], None)
+            .await
+            .unwrap();
         let update = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
                 if let crate::acp::AcpUpdate::UserMessage {
@@ -784,7 +831,9 @@ mod tests {
             .is_busy
             .store(true, std::sync::atomic::Ordering::Release);
         assert!(running_session("target-chat").unwrap().is_some());
-        let queued = send(&buddy, "target-chat", "next", &[]).await.unwrap();
+        let queued = send(&buddy, "target-chat", "next", &[], None)
+            .await
+            .unwrap();
         let queue = handle.get_queue();
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].id, queued);

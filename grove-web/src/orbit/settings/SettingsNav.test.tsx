@@ -58,6 +58,7 @@ describe("SettingsNav", () => {
       "General", "Appearance", "Notifications", "Keyboard Shortcuts",
       "Workspace",
       "AI providers", "Voice input", "Call",
+      "Grove MCP",
       "System",
     ]);
     const separatorsAfter = [...container.querySelectorAll(".ost-sep")].map((sep) =>

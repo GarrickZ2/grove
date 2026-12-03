@@ -16,6 +16,7 @@ mod error;
 mod fs_link;
 mod git;
 mod grove;
+mod grove_mcp;
 mod hooks;
 mod machines;
 mod mcp_client;
@@ -388,7 +389,15 @@ fn main() -> io::Result<()> {
         Commands::Hooks { level } => {
             cli::hooks::execute(level);
         }
-        Commands::Mcp => {
+        Commands::Mcp {
+            action: Some(cli::McpAction::Serve),
+        } => {
+            std::process::exit(cli::mcp_bridge::run_grove_mcp());
+        }
+        Commands::Mcp { action: None } if !cli::mcp::in_task() => {
+            std::process::exit(cli::mcp_bridge::run_grove_mcp());
+        }
+        Commands::Mcp { action: None } => {
             tokio::runtime::Runtime::new()
                 .expect("Failed to create tokio runtime")
                 .block_on(async {

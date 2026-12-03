@@ -58,8 +58,13 @@ pub enum Commands {
         #[command(subcommand)]
         level: hooks::HookLevel,
     },
-    /// Start MCP server (stdio transport) for AI integration
-    Mcp,
+    /// Grove's MCP server over stdio. Inside a Task: that Task's tools for its
+    /// Agent. Elsewhere (or with `serve`): Grove MCP, the tools an outside app
+    /// uses to manage Projects, Tasks and Sessions, served by the running Grove.
+    Mcp {
+        #[command(subcommand)]
+        action: Option<McpAction>,
+    },
     /// Stdio↔HTTP bridge for the agent_graph MCP. Used by ACP agents whose
     /// MCP client doesn't accept ACP-injected MCP servers (e.g. Trae) — the
     /// user wires `command = "grove", args = ["mcp-bridge"]` into the agent's
@@ -316,4 +321,11 @@ mod tests {
             assert!(command.to_last_launch().is_some());
         }
     }
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum McpAction {
+    /// Serve Grove MCP to the app that started this (Claude Code, Codex,
+    /// Cursor, …). Needs Grove running on this computer.
+    Serve,
 }

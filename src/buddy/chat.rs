@@ -346,6 +346,14 @@ async fn start_turn(target: &Buddy, message: crate::acp::QueuedMessage) -> Resul
     }
 }
 
+/// A message from an app connected through Grove MCP.
+pub(crate) async fn deliver_from_app(
+    target: &Buddy,
+    message: crate::acp::QueuedMessage,
+) -> Result<()> {
+    deliver(target, message).await
+}
+
 /// Hand a message to a Buddy, saying so at once when it can't take it: not
 /// signed in, its Agent won't start, or the turn is refused.
 async fn deliver(target: &Buddy, message: crate::acp::QueuedMessage) -> Result<()> {

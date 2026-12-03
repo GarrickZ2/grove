@@ -516,25 +516,6 @@ pub fn remove_project(path: &str) -> Result<()> {
     Ok(())
 }
 
-/// 检查项目是否已注册
-///
-/// 自动处理 worktree:如果传入的路径是 worktree,会检查主 repo 是否已注册
-pub fn is_project_registered(path: &str) -> Result<bool> {
-    let resolved_path = resolve_project_path(path)?;
-    let hash = project_hash(&resolved_path);
-
-    let conn = crate::storage::database::try_connection()?;
-    let exists: bool = conn
-        .query_row(
-            "SELECT 1 FROM projects WHERE hash = ?1 LIMIT 1",
-            rusqlite::params![&hash],
-            |_| Ok(true),
-        )
-        .unwrap_or(false);
-
-    Ok(exists)
-}
-
 /// The Studio every Grove has from the start, so a first chat needs no setup.
 /// Its path is fixed rather than taken from its name: renaming it, or a user
 /// Studio with the same name, never touches it. It cannot be deleted or archived.

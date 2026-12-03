@@ -241,7 +241,7 @@ describe("OrbitSettingsPage", () => {
     await render("Permissions");
     expect(container.querySelector("h1")?.textContent).toBe("Permissions");
     expect(container.textContent).toContain("Allow AI browser action");
-    expect(container.textContent).not.toContain("MCP");
+    expect(container.querySelector(".ost-content")?.textContent).not.toContain("MCP");
     expect(navItem("Browser Control")).toBeUndefined();
   });
 

@@ -225,3 +225,12 @@
 .oui-hdr:has(.ost-hdr-slot){flex-wrap:wrap;row-gap:12px}
 .oui-hdr:has(.ost-hdr-slot) .oui-hdr-copy{flex:0 0 auto}
 .oui-hdr:has(.ost-hdr-slot) .oui-hdr-aside{flex:1 1 auto;min-width:0;justify-content:flex-end}
+
+/* Grove MCP */
+.ost-mcp-head{display:flex;align-items:center;gap:12px}
+.ost-mcp-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--o-muted)}
+.ost-mcp-status i{width:7px;height:7px;border-radius:50%;background:var(--o-track)}
+.ost-mcp-status i.is-on{background:var(--o-accent);box-shadow:0 0 0 3px color-mix(in oklab,var(--o-accent) 16%,transparent)}
+.ost-mcp-copy.is-done{color:var(--o-accent)}
+.ost-mcp-prompt-head{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:550}
+.ost-mcp-prompt{margin:8px 0 0;padding:12px 14px;border-radius:10px;background:color-mix(in oklab,var(--o-text) 4%,var(--o-bg));border:1px solid var(--o-border);font:12px/1.6 var(--o-font,inherit);white-space:pre-wrap;user-select:all;-webkit-user-select:all;color:color-mix(in oklab,var(--o-text) 85%,var(--o-muted))}

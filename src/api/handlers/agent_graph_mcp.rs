@@ -1142,6 +1142,7 @@ pub fn build_router() -> Router {
             "/browser-relay/{token}",
             axum::routing::get(crate::browser::relay::ws_handler),
         )
+        .merge(super::grove_mcp_auth::loopback_router())
 }
 
 #[cfg(test)]

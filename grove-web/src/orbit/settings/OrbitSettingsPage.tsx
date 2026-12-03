@@ -26,6 +26,7 @@ import { GeneralPage } from "./pages/GeneralPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { ShortcutsPage } from "./pages/ShortcutsPage";
 import { SystemPage } from "./pages/SystemPage";
+import { GroveMcpPage } from "./pages/GroveMcpPage";
 import { AIProvidersPage, CallPage, VoiceInputPage } from "./pages/voice";
 import { applyThemePreview } from "./themePreview";
 import "./orbit-settings.css";
@@ -57,6 +58,7 @@ function renderPage(pageId: SettingsPageId, settings: SettingsState, onPreviewTh
     case "appearance": return <AppearancePage onPreviewTheme={onPreviewTheme} />;
     case "shortcuts": return <ShortcutsPage />;
     case "notifications": return <NotificationsPage settings={settings} />;
+    case "mcp": return <GroveMcpPage headerSlot={headerSlot} />;
     case "system": return <SystemPage />;
     case "voice": return <VoiceInputPage />;
     case "call": return <CallPage />;

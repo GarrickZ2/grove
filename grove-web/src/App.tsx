@@ -68,6 +68,7 @@ import { TaskCommandPalette } from "./components/ui/TaskCommandPalette";
 import { ThemeProvider, BannerProvider, ProjectProvider, TerminalThemeProvider, NotificationProvider, ConfigProvider, CommandPaletteProvider, PreviewCommentProvider, useProject, useCommandPalette, useTheme, useConfig } from "./context";
 import { ConfirmDialog } from "./components/Dialogs";
 import { useReportDebugId } from "./perf/debugIdsStore";
+import { McpAuthorizePage } from './orbit/firstrun/McpAuthorizePage';
 import { AuthGate } from "./components/AuthGate";
 import { OptionalPerfProfiler } from "./perf/profilerShim";
 import type { Task } from "./data/types";
@@ -2103,6 +2104,18 @@ function App() {
           <PreviewCommentProvider>
             <PublicSharePage token={shareMatch[1]} />
           </PreviewCommentProvider>
+        </BannerProvider>
+      </ThemeProvider>
+    );
+  }
+  // An app asking to use Grove MCP: Grove's sign-in first, then the approval.
+  if (window.location.pathname === "/oauth/authorize") {
+    return (
+      <ThemeProvider>
+        <BannerProvider>
+          <AuthGate>
+            <McpAuthorizePage />
+          </AuthGate>
         </BannerProvider>
       </ThemeProvider>
     );

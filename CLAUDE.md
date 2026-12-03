@@ -275,11 +275,19 @@ Reset the histogram before measuring an isolated operation; otherwise the cold-s
 - `grove web` — Browser IDE on `http://localhost:3001`
 - `grove gui` — Native desktop window (requires `--features gui` build)
 - `grove remote` (formerly `grove mobile`) — Let phones and other machines connect (LAN, HMAC-signed requests); `--private` for localhost-only, `--passkey <key>` for custom secret
-- `grove mcp` — MCP server (stdio) for orchestrator agents
+- `grove mcp` — Inside a Task: that Task's tools for its Agent. Elsewhere, or `grove mcp serve`: Grove MCP over stdio (see below)
 - `grove acp` — Headless ACP bridge
 - `grove hooks <level>` — Send notification (`notice` / `warn` / `critical`)
 - `grove register` / `grove remove` — Manage registered projects
 - `grove migrate` — Legacy storage migration
+
+## Grove MCP
+
+Apps outside Grove (Claude Code in a terminal, Codex, Cursor, claude.ai) manage Projects, Tasks, Sessions, Buddies and Routines through Grove MCP, acting for the user. It reuses the Buddy's operations (`src/buddy/tools.rs`, `src/session_scope.rs` `App` scope) without the Buddy's conversation: an outside app can't be woken, so `send` waits for the turn and returns its outcome — as an MCP Task (SEP-2663) when the app supports Tasks, else inline with `wait` to continue (`src/grove_mcp/`, `src/api/handlers/grove_mcp.rs`).
+
+- **On this computer** — `grove mcp serve` bridges stdio to the loopback listener (`/grove-mcp/{token}`) with the owner-only token file `~/.grove/grove-mcp.token`.
+- **Over HTTP** — `/mcp` on Grove's own address, signed in the standard MCP way: OAuth 2.1 with PKCE and dynamic client registration (`src/api/handlers/grove_mcp_auth.rs`, `src/storage/grove_mcp.rs`). The authorize page `/oauth/authorize` is the web app behind Grove's own sign-in. Approved apps are listed and disconnected in Settings › Grove MCP; `mcp.enabled` turns it all off.
+- Messages an app sends carry an `mcp_message` envelope and the sender `mcp:<connection>`.
 
 ## AI Integration Flow (per-task)
 

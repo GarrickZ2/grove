@@ -39,7 +39,26 @@ const ACCEPT_HEADER: &str = "application/json, text/event-stream";
 /// if a custom agent takes longer to come up. `0` disables the timeout.
 const DEFAULT_TIMEOUT_SECS: u64 = 300;
 
+/// `grove mcp serve`: Grove MCP for an app on this computer, through the
+/// running Grove's loopback listener with the local token from disk.
+pub fn run_grove_mcp() -> i32 {
+    let token = match std::fs::read_to_string(crate::storage::grove_mcp::local_token_path()) {
+        Ok(token) => token.trim().to_owned(),
+        Err(_) => {
+            eprintln!(
+                "[grove mcp] Grove is not running on this computer. Open Grove, then try again."
+            );
+            return 1;
+        }
+    };
+    run_with(String::from("grove-mcp"), Some(token))
+}
+
 pub fn run(route: String) -> i32 {
+    run_with(route, None)
+}
+
+fn run_with(route: String, token: Option<String>) -> i32 {
     // multi_thread runtime so that long SSE responses don't starve other
     // pipelined requests when we tokio::spawn each one.
     let rt = match tokio::runtime::Builder::new_multi_thread()
@@ -53,11 +72,11 @@ pub fn run(route: String) -> i32 {
             return 1;
         }
     };
-    rt.block_on(async_main(&route))
+    rt.block_on(async_main(&route, token))
 }
 
-async fn async_main(route: &str) -> i32 {
-    let url = match resolve_endpoint(route) {
+async fn async_main(route: &str, token: Option<String>) -> i32 {
+    let url = match resolve_endpoint(route, token) {
         Ok(u) => u,
         Err(msg) => {
             eprintln!("[mcp-bridge] {}", msg);
@@ -274,13 +293,15 @@ async fn close_session(
 /// Build the full MCP HTTP URL by combining the listener port (env →
 /// `mcp.port` file) with the per-session token (env). Returns a human-readable
 /// error if neither source yields what we need.
-fn resolve_endpoint(route: &str) -> Result<String, String> {
-    let token = std::env::var("GROVE_MCP_TOKEN").map_err(|_| {
-        "GROVE_MCP_TOKEN not set — mcp-bridge must be spawned by an agent that \
+fn resolve_endpoint(route: &str, token: Option<String>) -> Result<String, String> {
+    let token = token
+        .map_or_else(|| std::env::var("GROVE_MCP_TOKEN"), Ok)
+        .map_err(|_| {
+            "GROVE_MCP_TOKEN not set — mcp-bridge must be spawned by an agent that \
          was launched by Grove (the parent agent process inherits the token \
          from Grove's spawn env)."
-            .to_string()
-    })?;
+                .to_string()
+        })?;
 
     let port = if let Ok(p) = std::env::var("GROVE_MCP_PORT") {
         p.parse::<u16>()

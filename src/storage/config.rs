@@ -409,10 +409,18 @@ impl Default for NotificationsConfig {
     }
 }
 
-/// MCP Server Config (Reserved for future extension)
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+/// Grove MCP: apps outside Grove (Claude Code in a terminal, Cursor, …)
+/// managing Projects, Tasks and Sessions through MCP.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpConfig {
-    // Reserved field, currently only used to show config explanation
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 /// Task sharing (see `storage::shares`).

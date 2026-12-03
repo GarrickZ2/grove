@@ -4,6 +4,7 @@ import {
   Keyboard,
   MessageSquare,
   MonitorCog,
+  Plug,
   Palette,
   ShieldCheck,
   SlidersHorizontal,
@@ -25,6 +26,7 @@ export type SettingsPageId =
   | "appearance"
   | "shortcuts"
   | "notifications"
+  | "mcp"
   | "system";
 
 export interface SettingsSub {
@@ -173,6 +175,18 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
     group: 3,
     subs: VOICE_PAGE_META.call.subs,
     keywords: VOICE_PAGE_META.call.keywords,
+  },
+  {
+    id: "mcp",
+    title: "Grove MCP",
+    icon: Plug,
+    hue: { from: "#2dd4bf", to: "#0e7490", glow: "rgba(13,148,136,.15)", strong: "rgba(14,116,144,.7)" },
+    group: 4,
+    subs: [
+      { id: "connect", label: "Connect" },
+      { id: "apps", label: "Connected apps" },
+    ],
+    keywords: ["mcp", "mcp server", "claude code", "codex", "cursor", "connect", "oauth", "external", "apps", "api"],
   },
   {
     id: "system",

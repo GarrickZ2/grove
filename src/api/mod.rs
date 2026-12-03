@@ -126,6 +126,24 @@ pub fn create_api_router() -> Router {
             post(handlers::update::install_app_update),
         )
         // Config API
+        // Grove MCP: Settings and the authorize page
+        .route(
+            "/grove-mcp",
+            get(handlers::grove_mcp_auth::settings)
+                .patch(handlers::grove_mcp_auth::update_settings),
+        )
+        .route(
+            "/grove-mcp/connections/{id}",
+            delete(handlers::grove_mcp_auth::revoke),
+        )
+        .route(
+            "/grove-mcp/oauth/client",
+            get(handlers::grove_mcp_auth::authorize_info),
+        )
+        .route(
+            "/grove-mcp/oauth/decide",
+            post(handlers::grove_mcp_auth::decide),
+        )
         .route("/config", get(handlers::config::get_config))
         .route("/config", patch(handlers::config::patch_config))
         // IM Connect adapters and their Grove Session targets.
@@ -1761,6 +1779,8 @@ pub fn create_router(
             )
             .route("/api/{*path}", any(api_not_found))
             .layer(middleware::from_fn(csrf::csrf_middleware))
+            // Grove MCP checks its own tokens; its OAuth endpoints are public.
+            .merge(handlers::grove_mcp_auth::public_router())
     };
 
     let router = with_frontend(api_router, static_dir);
@@ -2398,6 +2418,10 @@ pub async fn initialize_local_server_runtime(port: u16) -> std::io::Result<()> {
     // not an authenticated Grove client) knows where to POST events. Always
     // loopback — the MCP server runs on this same machine regardless of bind.
     crate::plugins::events::set_server_base(format!("http://127.0.0.1:{}", port));
+    // `grove mcp serve` reads it from disk to reach this server.
+    if let Err(error) = crate::storage::grove_mcp::local_token() {
+        eprintln!("[startup] failed to write the Grove MCP token: {error}");
+    }
 
     // Relay the aggregated Radio stream into plugin panels and backends holding
     // `chat:read`. Backends can consume it without a panel being open.

@@ -9,6 +9,8 @@ use crate::storage::{agent_graph as graph_db, buddies::Buddy, database, tasks};
 pub enum SessionScope {
     /// A Buddy acts for the user: every Session but its own conversations.
     Buddy(Buddy),
+    /// An app connected through Grove MCP acts for the user: every Session.
+    App,
     /// A Working Agent reaches the Sessions it works with, inside its Task:
     /// it reads those connected to it, and directs those it has an edge to.
     Graph {
@@ -39,7 +41,7 @@ impl SessionScope {
     }
 
     pub fn ensure_readable(&self, session: &str) -> Result<()> {
-        if matches!(self, Self::Buddy(_)) {
+        if matches!(self, Self::Buddy(_) | Self::App) {
             return Ok(());
         }
         let (_, task, chat) = self.graph_session(session)?;
@@ -53,8 +55,12 @@ impl SessionScope {
     }
 
     pub fn ensure_manageable(&self, session: &str) -> Result<()> {
-        if let Self::Buddy(buddy) = self {
-            return crate::buddy::tools::ensure_not_own_segment(buddy, session);
+        match self {
+            Self::Buddy(buddy) => {
+                return crate::buddy::tools::ensure_not_own_segment(buddy, session)
+            }
+            Self::App => return Ok(()),
+            Self::Graph { .. } => {}
         }
         let (_, _, chat) = self.graph_session(session)?;
         let has_edge = graph_db::outgoing_for_session(&database::connection(), &chat)?
@@ -74,6 +80,7 @@ impl SessionScope {
         let by = match self {
             Self::Buddy(_) => TurnActor::Buddy,
             Self::Graph { .. } => TurnActor::Agent,
+            Self::App => TurnActor::App,
         };
         TurnAction { by, kind }
     }

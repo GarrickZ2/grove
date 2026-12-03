@@ -399,6 +399,20 @@ function renderPluginInjectBadge(env: GroveMetaEnvelope): ReactNode {
   );
 }
 
+/** Shows which outside app (Grove MCP) a Prompt came from. */
+function renderMcpMessageBadge(env: GroveMetaEnvelope): ReactNode {
+  const name = (env.data as { app?: unknown }).app;
+  return (
+    <div
+      className="mb-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium"
+      style={{ borderColor: "var(--color-border)", color: "var(--color-text-muted)" }}
+      title={env.systemPrompt}
+    >
+      From <span style={{ color: "var(--color-text)" }}>{typeof name === "string" && name ? name : "an app"}</span>
+    </div>
+  );
+}
+
 const META_TONE: Record<NonNullable<ResolvedPluginMeta["badge"]>["tone"], string> = {
   neutral: "var(--color-text-muted)",
   success: "var(--color-success)",
@@ -462,6 +476,7 @@ export const GROVE_META_RENDERERS: Record<string, Renderer> = {
   browser_tab: (env) => renderBrowserTab(env),
   review_comment: (env) => renderReviewCommentCard(env),
   plugin_inject: (env) => renderPluginInjectBadge(env),
+  mcp_message: (env) => renderMcpMessageBadge(env),
 };
 
 /** Render an envelope, falling back to `systemPrompt` text on unknown type or
