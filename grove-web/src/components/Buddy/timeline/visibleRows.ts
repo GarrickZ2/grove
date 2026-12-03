@@ -20,7 +20,7 @@ export function visibleRows(state: BuddyTimelineState): BuddyRow[] {
   return turns.flatMap((turn, index) => {
     // A quiet turn is kept from the user; only what still needs them stays.
     const quiet = turn.find(row => row.kind === "quiet");
-    if (quiet) return turn.filter(row => row === quiet || ((row.kind === "approval" || row.kind === "question") && !row.resolved));
+    if (quiet) return turn.filter(row => row === quiet || row.kind === "call" || ((row.kind === "approval" || row.kind === "question") && !row.resolved));
     // Once the Buddy speaks with `say`, its other text is working notes.
     const said = turn.some(row => row.kind === "say");
     if (index === lastTurn && state.busy) return said ? turn.filter(row => !isAssistant(row)) : turn;

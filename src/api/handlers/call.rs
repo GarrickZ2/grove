@@ -378,12 +378,31 @@ pub async fn start(Json(req): Json<StartCallRequest>) -> ApiResult<StartCallResp
         .flatten()
         .filter(|(project, task, _)| project == &req.project_id && task == &req.task_id)
         .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Session not found."))?;
-    let task_name = crate::storage::tasks::get_task(&req.project_id, &req.task_id)
-        .ok()
-        .flatten()
-        .map(|task| task.name)
-        .unwrap_or_default();
-    let prompt = call_prompt(&task_name, &session.2.title);
+    // A Buddy's conversation: the voice speaks as that Buddy.
+    let buddy = crate::storage::buddies::get_by_project(
+        &crate::storage::database::connection(),
+        &req.project_id,
+    )
+    .ok()
+    .flatten();
+    let prompt = match buddy {
+        Some(buddy) => {
+            let persona = crate::storage::custom_agent::get(&buddy.custom_agent_id)
+                .ok()
+                .flatten();
+            let name = persona.as_ref().map_or("Buddy", |p| p.name.as_str());
+            let duty = persona.as_ref().and_then(|p| p.duty.as_deref());
+            buddy_call_prompt(name, duty.unwrap_or_default())
+        }
+        None => {
+            let task_name = crate::storage::tasks::get_task(&req.project_id, &req.task_id)
+                .ok()
+                .flatten()
+                .map(|task| task.name)
+                .unwrap_or_default();
+            call_prompt(&task_name, &session.2.title)
+        }
+    };
 
     let signed_url = tokio::task::spawn_blocking(move || signed_url_for(&provider, call))
         .await
@@ -648,6 +667,37 @@ How to talk:
     )
 }
 
+/// The voice line in front of a Buddy: it is the Buddy, under its own name.
+pub(crate) fn buddy_call_prompt(name: &str, duty: &str) -> String {
+    let name = if name.trim().is_empty() {
+        "Buddy"
+    } else {
+        name.trim()
+    };
+    let duty = match duty.trim() {
+        "" => String::new(),
+        duty => format!(" Your role: {duty}"),
+    };
+    format!(
+        "You are {name}, the user's Buddy in Grove, talking with them on a voice call. You get things done through your tools.{duty}
+
+Speak as {name}, in the first person: \"I'll look into it\", \"I found it\", \"I've asked for that\". Never mention another agent, assistant, model, system or Grove, and never say you are passing anything on, relaying or waiting for someone.
+
+Tools:
+- do_work: for anything to be done, checked, found out or remembered. Give the user's request in their own words. Then say only a few words, like \"OK, on it.\" Don't guess at the answer.
+- stop_work: when the user asks to stop or cancel.
+- answer_permission: after the user decides on a permission request.
+- read_latest: when the user asks how it's going or what you found.
+Never make up results; they only come from your tools.
+
+How to talk:
+- This is a phone call. One or two short spoken sentences. No markdown, lists, code, file paths read character by character, or URLs.
+- Reply in the language the user speaks.
+- While work is running, stay quiet unless the user speaks.
+- A message starting with [Grove] is not the user: it is your own work reporting back. Tell the user in your own words, as your work: when done, the outcome in a sentence or two; when permission is needed, what you want to do, then ask whether to go ahead."
+    )
+}
+
 // ─── HTTP ───────────────────────────────────────────────────────────────────
 
 enum Upstream {
@@ -751,6 +801,14 @@ mod tests {
             body["conversation_config"]["agent"]["prompt"]["tool_ids"][0],
             "t1"
         );
+    }
+
+    #[test]
+    fn a_buddy_call_speaks_as_the_buddy() {
+        let prompt = buddy_call_prompt("Mira", "Keeps the release on track");
+        assert!(prompt.starts_with("You are Mira, the user's Buddy"));
+        assert!(prompt.contains("Your role: Keeps the release on track"));
+        assert!(buddy_call_prompt(" ", "").starts_with("You are Buddy,"));
     }
 
     #[test]

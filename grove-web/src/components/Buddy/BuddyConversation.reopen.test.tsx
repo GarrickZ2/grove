@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import type { Buddy } from "../../api/buddies";
 import { BuddyConversation } from "./BuddyConversation";
 
-const session = vi.hoisted(() => ({ error: null as string | null, reconnect: vi.fn(), state: {}, promptCaps: null, hasEarlier: false, loadingEarlier: false, connected: true, loading: false, refreshMock: () => {}, dispatch: () => {}, sendEvent: () => {}, loadEarlier: async () => {} }));
+const session = vi.hoisted(() => ({ error: null as string | null, reconnect: vi.fn(), state: { rows: [], messages: [] } as object, promptCaps: null, hasEarlier: false, loadingEarlier: false, connected: true, loading: false, refreshMock: () => {}, dispatch: () => {}, sendEvent: () => {}, loadEarlier: async () => {} }));
 vi.mock("../../hooks/useBuddySession", () => ({ useBuddySession: () => session }));
 vi.mock("../../hooks/useBuddyComposer", () => ({ useBuddyComposer: () => ({ send: async () => {} }) }));
 vi.mock("./BuddyComposer", () => ({ BuddyComposer: () => null }));

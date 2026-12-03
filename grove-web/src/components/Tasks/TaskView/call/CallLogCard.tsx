@@ -10,10 +10,12 @@ const timeOf = (ms: number) => (ms ? new Date(ms).toLocaleTimeString([], { hour:
 
 /** A finished call where it ended in the Session: what came of it, and the
  *  way into its recording and transcript in the Calls panel. */
-export const CallLogCard = memo(function CallLogCard({ message, projectId, taskId }: { message: CallLogMessage; projectId: string; taskId: string }) {
+export const CallLogCard = memo(function CallLogCard({ message, projectId, taskId, openable = true }: { message: CallLogMessage; projectId: string; taskId: string;
+  /** False where there is no Calls panel to open it in (the mini Buddy window). */
+  openable?: boolean }) {
   const summary = useCallSummary(message.conversationId);
   const counts = requestCounts(message.requests);
-  const open = () => openCalls(projectId, taskId, { kind: "call", id: message.id });
+  const open = () => { if (openable) openCalls(projectId, taskId, { kind: "call", id: message.id }); };
   const rest = [
     counts.working ? `${counts.working} cut off` : null,
     counts.declined ? `${counts.declined} declined` : null,
@@ -23,7 +25,7 @@ export const CallLogCard = memo(function CallLogCard({ message, projectId, taskI
     <div className="ocall-log">
       <div className="ocall-divider"><span>Call ended · {timeOf(message.endedAt)}</span></div>
       <div className="ocall-card">
-        <button type="button" className="ocall-card-main" onClick={open}>
+        <button type="button" className="ocall-card-main" onClick={open} disabled={!openable}>
           <span className="ocall-card-kicker">
             <span className="ocall-card-icon"><Phone aria-hidden="true" /></span>
             Call · <span className="ocall-mono">{clock(message.endedAt - message.startedAt)}</span>
@@ -43,9 +45,11 @@ export const CallLogCard = memo(function CallLogCard({ message, projectId, taskI
             </span>
           )}
           <span className="ocall-card-fill" />
-          <button type="button" className="ocall-card-open" onClick={open}>
-            <Play aria-hidden="true" />{message.conversationId ? "Play & transcript" : "Transcript"}
-          </button>
+          {openable && (
+            <button type="button" className="ocall-card-open" onClick={open}>
+              <Play aria-hidden="true" />{message.conversationId ? "Play & transcript" : "Transcript"}
+            </button>
+          )}
         </div>
       </div>
     </div>

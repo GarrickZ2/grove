@@ -29,6 +29,7 @@ import { CreateBuddyGroupDialog } from "./group/CreateBuddyGroupDialog";
 import { readBuddyPreference, writeBuddyPreference } from "./buddyStorage";
 import { takeBuddyArrival, useMachineBuddies, type MachineBuddies } from "./useMachineBuddies";
 import { BuddySidePanel, type BuddyPanelTab } from "./BuddySidePanel/BuddySidePanel";
+import { OPEN_CALLS_EVENT, type OpenCallsDetail } from "../Tasks/TaskView/call/callStore";
 import "./buddy.css";
 import "./buddy-status.css";
 import "./buddy-redesign.css";
@@ -104,6 +105,15 @@ export function BuddyApp({ onExit = () => {}, request }: { onExit?: () => void; 
     else { setPanelOpen(true); writeBuddyPreference("panel-open", "true"); }
   };
   const openSettings = (id: string) => { select(id); showPanel("settings"); };
+  // A call card or the call bar's Transcript asks for this Buddy's Calls tab.
+  const showCalls = useRef(showPanel);
+  useEffect(() => { showCalls.current = showPanel; });
+  const callsProject = data.buddy?.project_hash;
+  useEffect(() => {
+    const open = (event: Event) => { if ((event as CustomEvent<OpenCallsDetail>).detail?.projectId === callsProject) showCalls.current("calls"); };
+    window.addEventListener(OPEN_CALLS_EVENT, open);
+    return () => window.removeEventListener(OPEN_CALLS_EVENT, open);
+  }, [callsProject]);
   const groupsChanged = () => { void groups.refresh(); };
   const delegations = useBuddyDelegations(data.buddy);
   const requests = useDelegationRequests(delegations.items);

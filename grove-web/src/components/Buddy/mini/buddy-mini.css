@@ -37,6 +37,7 @@ html.buddy-mini-page,html.buddy-mini-page body,html.buddy-mini-page #root{height
 
 /* Composer: one pill row like Messages, attach outside on the left, send inside on the right. */
 .buddy-mini .buddy-composer-wrap{width:auto;margin:6px 10px 10px}
+.buddy-mini .buddy-call-notice{width:auto;margin:0 10px -2px}
 .buddy-mini .buddy-composer.is-orbit{flex-direction:row;align-items:flex-end;gap:6px;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
 .buddy-mini .buddy-composer.is-orbit:focus-within,.buddy-mini .buddy-composer.is-orbit.is-running{background:none;box-shadow:none}
 .buddy-mini .buddy-composer.is-orbit>.buddy-oc-orbit{display:none}

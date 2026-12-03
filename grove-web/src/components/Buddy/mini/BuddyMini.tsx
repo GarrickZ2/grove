@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Poin
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ArrowUpRight, ChevronDown, Minus } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Minus, Phone } from "lucide-react";
+import { startBuddyCall } from "../useBuddyCall";
+import { useCallSettings } from "../../../hooks/useCallSettings";
 import { getBuddy, listBuddies, type Buddy, type BuddyStatus, type BuddySummary } from "../../../api/buddies";
 import { getBuddyGroup, GROUP_REF_PREFIX, listBuddyGroupMessages, listBuddyGroups, type BuddyGroup } from "../../../api/buddyGroups";
 import { useShellAuth } from "../../../hooks/useShellAuth";
@@ -146,6 +148,7 @@ function MiniWindow() {
   const collapsed = () => { setPhase("collapsed"); void invoke("buddy_mini_set_expanded", { expanded: false }).catch(() => {}); };
 
   const subject = group ?? buddy;
+  const callEnabled = useCallSettings().settings?.enabled === true;
   const waitingMember = group?.members.find((member) => member.status === "waiting");
   const waiting = !!waitingMember || buddy?.status === "waiting" || (buddy?.waiting_delegations ?? 0) > 0;
   const peek: Peek | null = phase !== "collapsed" || !subject ? null
@@ -168,6 +171,7 @@ function MiniWindow() {
         <span>{subject?.name ?? "Buddy"}</span>{others.length + groups.length > 1 && <ChevronDown size={14} aria-hidden="true" />}
       </button>
       <span className="buddy-mini-spacer" data-tauri-drag-region />
+      {buddy && !group && callEnabled && <button type="button" className="buddy-icon-button" aria-label="Call" title="Call" onClick={() => startBuddyCall(buddy.id)}><Phone size={15} /></button>}
       <button type="button" className="buddy-icon-button" aria-label="Back to Grove" title="Back to Grove" onClick={() => { void invoke("buddy_mini_open_in_main", { buddyId: id }).catch(() => {}); }}><ArrowUpRight size={16} /></button>
       <button type="button" className="buddy-icon-button" aria-label="Collapse" title="Collapse (Esc)" onClick={collapse}><Minus size={16} /></button>
     </header>
@@ -178,7 +182,7 @@ function MiniWindow() {
     </li>)}</ul>}
     {error && <p role="alert" className="buddy-mini-error">{error}</p>}
     {group && <BuddyGroupConversation key={group.id} group={group} buddies={others} compact onChanged={() => { void refresh(); }} />}
-    {buddy && <BuddyConversation key={`${buddy.id}-${buddy.active_session_id}`} buddy={buddy} open={!isCollapsed} onChanged={() => { void refresh(); }} others={others.filter((item) => item.id !== buddy.id)} />}
+    {buddy && <BuddyConversation key={`${buddy.id}-${buddy.active_session_id}`} buddy={buddy} open={!isCollapsed} callPanel={false} onChanged={() => { void refresh(); }} others={others.filter((item) => item.id !== buddy.id)} />}
   </div></>;
 }
 

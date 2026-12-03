@@ -11,7 +11,8 @@ interface CallBarProps {
   activity: string | null;
   permissionPending: boolean;
   transcriptOpen: boolean;
-  onTranscript: () => void;
+  /** Opens the live transcript; left out where there is nowhere to show it. */
+  onTranscript?: () => void;
   onStopAgent: () => void;
   onToggleMute: () => void;
   /** Typed words for the call. False when they couldn't go. */
@@ -101,9 +102,11 @@ export const CallBar = memo(function CallBar({ call, busy, activity, permissionP
           </span>
         </div>
         <div className="oc-who">
-          <button type="button" className={`oc-chip ocall-transcript-btn${transcriptOpen ? " is-on" : ""}`} onClick={onTranscript} aria-pressed={transcriptOpen}>
-            <AlignLeft aria-hidden="true" /> Transcript
-          </button>
+          {onTranscript && (
+            <button type="button" className={`oc-chip ocall-transcript-btn${transcriptOpen ? " is-on" : ""}`} onClick={onTranscript} aria-pressed={transcriptOpen}>
+              <AlignLeft aria-hidden="true" /> Transcript
+            </button>
+          )}
           <button type="button" className="oc-orb ocall-end" onClick={onHangUp} aria-label="Hang up" title="Hang up">
             <PhoneOff />
           </button>

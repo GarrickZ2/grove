@@ -34,7 +34,9 @@ function dayLabel(ms: number, now: number) {
 
 const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-export function CallsPanel({ projectId, taskId }: { projectId: string; taskId: string }) {
+export function CallsPanel({ projectId, taskId, turns = true }: { projectId: string; taskId: string;
+  /** False where the chat can't be scrolled to a request's turn (a Buddy's side panel). */
+  turns?: boolean }) {
   const key = callsKey(projectId, taskId);
   const view = useCalls(key);
   const [focus, setFocus] = useState<CallsFocus>(view.focus);
@@ -51,7 +53,7 @@ export function CallsPanel({ projectId, taskId }: { projectId: string; taskId: s
     updateCalls(key, { liveShown: liveOpen });
     return () => updateCalls(key, { liveShown: false });
   }, [key, liveOpen]);
-  const turn = (callId: string) => (number: number) => showCallTurn({ projectId, taskId, callId, number });
+  const turn = (callId: string) => (turns ? (number: number) => showCallTurn({ projectId, taskId, callId, number }) : undefined);
 
   if (showLive && view.live) {
     return <LiveCallView agentLabel={view.agentLabel} live={view.live} onBack={() => setFocus({ kind: "list" })} onTurn={turn(String(view.live.startedAt))} />;
@@ -164,7 +166,7 @@ function Transcript({ agentLabel, lines, requests, startedAt, current, live, act
   query: string;
   requestsOnly: boolean;
   onLine?: (line: CallLine) => void;
-  onTurn: (number: number) => void;
+  onTurn?: (number: number) => void;
 }) {
   const q = query.trim().toLowerCase();
   const entries = useMemo(() => entriesOf(lines, requests).filter((e) =>
@@ -190,7 +192,7 @@ function Transcript({ agentLabel, lines, requests, startedAt, current, live, act
         {entries.map((entry) => entry.kind === "request" ? (
           <div key={`r${entry.number}`} className="ocalls-line is-request">
             <span className="ocalls-at">{clock(entry.request.at - startedAt)}</span>
-            <CallRequestCard request={entry.request} number={entry.number} live={live} activity={activity} onTurn={() => onTurn(entry.number)} />
+            <CallRequestCard request={entry.request} number={entry.number} live={live} activity={activity} onTurn={onTurn ? () => onTurn(entry.number) : undefined} />
           </div>
         ) : (
           <div
@@ -224,7 +226,7 @@ function SearchRow({ query, setQuery, requestsOnly, setRequestsOnly }: { query: 
   );
 }
 
-function LiveCallView({ agentLabel, live, onBack, onTurn }: { agentLabel: string; live: LiveCall; onBack: () => void; onTurn: (n: number) => void }) {
+function LiveCallView({ agentLabel, live, onBack, onTurn }: { agentLabel: string; live: LiveCall; onBack: () => void; onTurn?: (n: number) => void }) {
   const now = useNow(true);
   const [query, setQuery] = useState("");
   const [requestsOnly, setRequestsOnly] = useState(false);
@@ -243,7 +245,7 @@ function LiveCallView({ agentLabel, live, onBack, onTurn }: { agentLabel: string
 
 const RATES = [1, 1.5, 2];
 
-function CallView({ agentLabel, call, onBack, onTurn }: { agentLabel: string; call: CallRecord; onBack: () => void; onTurn: (n: number) => void }) {
+function CallView({ agentLabel, call, onBack, onTurn }: { agentLabel: string; call: CallRecord; onBack: () => void; onTurn?: (n: number) => void }) {
   const summary = useCallSummary(call.conversationId);
   const today = useNow(false);
   const [tab, setTab] = useState<"transcript" | "requests" | "summary">("transcript");
@@ -387,7 +389,7 @@ function CallView({ agentLabel, call, onBack, onTurn }: { agentLabel: string; ca
           {call.requests.map((request, i) => (
             <div key={i} className="ocalls-line is-request">
               <span className="ocalls-at">{clock(request.at - call.startedAt)}</span>
-              <CallRequestCard request={request} number={i + 1} live={false} onTurn={() => onTurn(i + 1)} />
+              <CallRequestCard request={request} number={i + 1} live={false} onTurn={onTurn ? () => onTurn(i + 1) : undefined} />
             </div>
           ))}
         </div>

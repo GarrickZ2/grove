@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { Bookmark, Clock, List, SlidersHorizontal, X } from "lucide-react";
+import { Bookmark, Clock, List, Phone, SlidersHorizontal, X } from "lucide-react";
+import { CallsPanel } from "../../Tasks/TaskView/call/CallsPanel";
 import { BuddyAvatar } from "../BuddyAvatar";
 import type { Buddy } from "../../../api/buddies";
 import { BuddySettings } from "./BuddySettings";
@@ -9,10 +10,11 @@ import { useBuddyDelegationsContext } from "../delegations/buddyDelegationsConte
 import { MemoryPage } from "../../Memory/MemoryPage";
 import { readBuddyPreference, writeBuddyPreference } from "../buddyStorage";
 
-export type BuddyPanelTab = "delegations" | "routines" | "memory" | "settings";
+export type BuddyPanelTab = "delegations" | "calls" | "routines" | "memory" | "settings";
 /** What the Buddy handed off comes first. */
 const TABS: { id: BuddyPanelTab; label: string; Icon: typeof List }[] = [
   { id: "delegations", label: "Delegations", Icon: List },
+  { id: "calls", label: "Calls", Icon: Phone },
   { id: "routines", label: "Routines", Icon: Clock },
   { id: "memory", label: "Memory", Icon: Bookmark },
   { id: "settings", label: "Settings", Icon: SlidersHorizontal },
@@ -33,7 +35,7 @@ export function BuddySidePanel({ buddy, tab, onTab, onChanged, onArchive, onClos
     </div>
     <div className="buddy-panel-tabs is-segmented" role="tablist" aria-label="Buddy panel tabs">{TABS.map(({ id, label, Icon }) => <button type="button" role="tab" key={id} id={`buddy-tab-${id}`} aria-controls="buddy-panel-content" aria-selected={id === tab} aria-label={id === "delegations" && needsYou > 0 ? `${label}, ${needsYou} need you` : label} title={label} onClick={() => onTab(id)}><Icon aria-hidden="true" />{id === "delegations" && needsYou > 0 && <span className="buddy-tab-dot" aria-hidden="true" />}</button>)}</div>
     <div id="buddy-panel-content" className="buddy-panel-content" role="tabpanel" aria-labelledby={`buddy-tab-${tab}`} key={`${buddy.id}-${tab}`}>
-      {tab === "settings" ? <BuddySettings buddy={buddy} onChanged={onChanged} onArchive={onArchive} /> : tab === "memory" ? <MemoryPage buddy={buddy} /> : tab === "delegations" ? <BuddyDelegations buddy={buddy} /> : <BuddyRoutines buddy={buddy} onMemory={() => onTab("memory")} />}
+      {tab === "settings" ? <BuddySettings buddy={buddy} onChanged={onChanged} onArchive={onArchive} /> : tab === "memory" ? <MemoryPage buddy={buddy} /> : tab === "delegations" ? <BuddyDelegations buddy={buddy} /> : tab === "calls" ? <CallsPanel projectId={buddy.project_hash} taskId={buddy.local_task_id} turns={false} /> : <BuddyRoutines buddy={buddy} onMemory={() => onTab("memory")} />}
     </div>
   </aside>;
 }

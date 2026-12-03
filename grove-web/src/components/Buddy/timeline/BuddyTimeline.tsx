@@ -30,6 +30,7 @@ import { SayMessage } from "./SayMessage";
 import { readReply, type QuotedMessage } from "../buddyReplies";
 import { listBuddyRoutines } from "../../../api/buddyResources";
 import type { Automation } from "../../../api/automations";
+import { CallLogCard } from "../../Tasks/TaskView/call/CallLogCard";
 
 function AssistantBubbles({ content }: { content: string }) {
   const bubbles = useMemo(() => chatBubbles(content), [content]);
@@ -93,7 +94,7 @@ function sayEffects(state: BuddyTimelineState) {
   return { reactions, choices };
 }
 
-export function BuddyTimeline({ buddy, state, connected, loading = false, onRespond, onAnswer, onSkip, onOpenQuestion, onSendText, onReact, onReply, onLook, arriving = false, hasEarlier = false, loadingEarlier = false, onLoadEarlier, others = [] }: { onSendText?: (text: string) => void; onLook?: (avatar: string | null) => Promise<void>; onReact?: (messageId: string, emoji: string | null) => void; onReply?: (quote: QuotedMessage) => void; arriving?: boolean; others?: BuddySummary[]; hasEarlier?: boolean; loadingEarlier?: boolean; onLoadEarlier?: () => void; buddy: Buddy; state: BuddyTimelineState; connected: boolean; loading?: boolean; onRespond: (id: string, option: string) => void; onAnswer: (question: Question, answers: SurveyAnswers, markdown: string) => Promise<void>; onSkip: (question: Question) => void; onOpenQuestion: (question: Question) => void }) {
+export function BuddyTimeline({ buddy, state, connected, loading = false, onRespond, onAnswer, onSkip, onOpenQuestion, onSendText, onReact, onReply, onLook, arriving = false, hasEarlier = false, loadingEarlier = false, onLoadEarlier, others = [], callsOpenable = true }: { callsOpenable?: boolean; onSendText?: (text: string) => void; onLook?: (avatar: string | null) => Promise<void>; onReact?: (messageId: string, emoji: string | null) => void; onReply?: (quote: QuotedMessage) => void; arriving?: boolean; others?: BuddySummary[]; hasEarlier?: boolean; loadingEarlier?: boolean; onLoadEarlier?: () => void; buddy: Buddy; state: BuddyTimelineState; connected: boolean; loading?: boolean; onRespond: (id: string, option: string) => void; onAnswer: (question: Question, answers: SurveyAnswers, markdown: string) => Promise<void>; onSkip: (question: Question) => void; onOpenQuestion: (question: Question) => void }) {
   const orbit = useOrbitInterface();
   const scroll = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -157,6 +158,7 @@ export function BuddyTimeline({ buddy, state, connected, loading = false, onResp
         return <SayMessage key={row.id} row={row} active={!!choice?.active} picked={choice?.picked} onChoose={onSendText}
           reacted={state.reactions?.[id]} onReact={onReact ? emoji => onReact(id, emoji) : undefined} onReply={onReply ? () => onReply({ id, text: row.text }) : undefined} />;
       }
+      if (row.kind === "call") return <CallLogCard key={row.id} message={row.log} projectId={buddy.project_hash} taskId={buddy.local_task_id} openable={callsOpenable} />;
       if (row.kind === "look") return <LookChange key={row.id} buddy={buddy} row={row} onUndo={onLook} onAnother={onSendText ? () => onSendText("Try another look.") : undefined} />;
       if (row.kind === "quiet") return <QuietTurn key={row.id} reason={row.reason} text={withoutApprovalNotes(quietTurnText(state, row.id))} />;
       if (row.kind === "activity") return <ActivityLine key={row.id} activity={row} buddy={buddy} />;

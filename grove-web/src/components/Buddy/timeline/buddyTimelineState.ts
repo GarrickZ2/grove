@@ -3,6 +3,7 @@ import type { ChatMessage, ServerEvent } from "../../Tasks/TaskView/TaskChat";
 import { reduceMessageChunk } from "../../Tasks/TaskView/messageChunks";
 import { reduceV2Message } from "../../Tasks/TaskView/v2Messages";
 import type { AskFormDefinition, AcpElicitationSnapshot } from "../../Tasks/TaskView/formPillTypes";
+import { callLogFromEvent, type CallLogMessage } from "../../Tasks/TaskView/call/callLogs";
 
 export type BuddyEvent = { type: string; [key: string]: unknown };
 export interface Approval { kind: "approval"; id: string; title: string; detail: string; options: { option_id: string; name: string; kind: string }[]; resolved?: string }
@@ -14,7 +15,9 @@ export interface DelegationRow { kind: "delegation"; id: string; title: string; 
 export interface SayRow { kind: "say"; id: string; text: string; choices: string[]; react?: string; card?: { html: string; title?: string } }
 /** The Buddy changed how it looks; `before` is what it looked like, for undo. */
 export interface LookRow { kind: "look"; id: string; before: string | null; after: string }
-export type BuddyRow = { kind: "message"; id: string; index: number } | SayRow | LookRow | { kind: "quiet"; id: string; reason: string } | Approval | Question | Activity | DelegationRow | { kind: "event"; id: string; text: string; failed?: boolean; notice?: { lead: string; name?: string; detail?: string; tone?: "neutral" | "error";
+/** A call with the Buddy, where it ended. */
+export interface CallRow { kind: "call"; id: string; log: CallLogMessage }
+export type BuddyRow = { kind: "message"; id: string; index: number } | SayRow | LookRow | CallRow | { kind: "quiet"; id: string; reason: string } | Approval | Question | Activity | DelegationRow | { kind: "event"; id: string; text: string; failed?: boolean; notice?: { lead: string; name?: string; detail?: string; tone?: "neutral" | "error";
   /** For a message to another Buddy: who it went to (the name may be all the agent gave). */
   buddyId?: string } };
 export interface BuddyTimelineState { auth?: AuthRequiredState | null; messages: ChatMessage[]; rows: BuddyRow[]; busy: boolean; activity: string | null; started: number; hidden: string[]; pending: Record<string, { text: string; attachments: unknown[] }>; dispatched: string[]; routineCalls?: Record<string, { verb: string; name: string }>;
@@ -159,6 +162,11 @@ export function reduceBuddyEvent(state: BuddyTimelineState, event: BuddyEvent, n
       const reactions = { ...state.reactions };
       if (emoji) reactions[target] = emoji; else delete reactions[target];
       return { ...state, reactions };
+    }
+    case "call_log": {
+      const log = callLogFromEvent(event);
+      if (!log || state.rows.some(row => row.kind === "call" && row.log.id === log.id)) return state;
+      return { ...state, rows: [...state.rows, { kind: "call", id: `call-${log.id}`, log }] };
     }
     case "quiet_turn": return { ...state, rows: [...state.rows, { kind: "quiet", id: `quiet-${state.rows.length}`, reason: string(event.reason) }] };
     case "plan": case "plan_update": case "plan_document_update": return activity(state, "plan", "Planning next steps", now);

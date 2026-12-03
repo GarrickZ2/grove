@@ -1,3 +1,5 @@
+// The call bar is built from the composer's parts; their styles load first so the call's own win.
+import "../Tasks/TaskView/composer/orbit-composer.css";
 import { updateBuddy } from "../../api/buddies";
 import { BUDDY_SEND_EVENT, type BuddySendDetail } from "./buddySend";
 import { useEffect, useRef, useState } from "react";
@@ -15,6 +17,10 @@ import { BuddyTimeline } from "./timeline/BuddyTimeline";
 import type { BuddyTimelineState } from "./timeline/buddyTimelineState";
 import { SentPopContext, sentPops } from "../Tasks/TaskView/conversation/sentPop";
 import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
+import { useBuddyCall } from "./useBuddyCall";
+import { CallBar } from "../Tasks/TaskView/call/CallBar";
+import { CallConnect } from "../Tasks/TaskView/call/CallConnect";
+import { openCalls } from "../Tasks/TaskView/call/callStore";
 
 const LOCAL_TASK_ID = "_local";
 
@@ -24,7 +30,9 @@ function lastFailure(state: BuddyTimelineState): string | null {
   return last?.kind === "event" && last.failed ? last.id : null;
 }
 
-export function BuddyConversation({ buddy, onChanged, arriving = false, others = [], open = true }: { buddy: Buddy; onChanged: () => void; arriving?: boolean;
+export function BuddyConversation({ buddy, onChanged, arriving = false, others = [], open = true, callPanel = true }: { buddy: Buddy; onChanged: () => void; arriving?: boolean;
+  /** False where there is no Calls tab (the mini window): no Transcript button, cards don't open. */
+  callPanel?: boolean;
   /** The user's other Buddies, for @-mentions. */
   others?: BuddySummary[];
   /** False while kept alive out of sight (the collapsed mini window). */
@@ -61,12 +69,23 @@ export function BuddyConversation({ buddy, onChanged, arriving = false, others =
     return () => window.removeEventListener(BUDDY_SEND_EVENT, ask);
   }, [buddy.id]);
   const handlers = requestHandlers({ sendEvent: session.sendEvent, dispatch: session.dispatch, sendText: text => composer.send(text, []) });
+  const call = useBuddyCall({
+    buddy: current,
+    state: session.state,
+    send: (text) => {
+      if (!composer.connected) return false;
+      void composer.send(text, []).then(sent, (reason) => console.error("The call couldn't reach the Buddy", reason));
+      return true;
+    },
+    stop: () => { try { composer.stop(); } catch { /* the alert above already says the session is away */ } },
+    respond: handlers.respond,
+  });
   return <SentPopContext.Provider value={orbit ? sentPops : null}><div className="buddy-conversation">
     {session.error && <div role="alert" className="buddy-alert"><AlertCircle size={14} aria-hidden="true" /><span>{session.error}</span><button type="button" onClick={session.reconnect}>Reconnect</button></div>}
     <BuddyTimeline others={everyone} arriving={arriving} hasEarlier={session.hasEarlier} loadingEarlier={session.loadingEarlier} onLoadEarlier={() => { void session.loadEarlier(); }} buddy={current} state={session.state} connected={session.connected} loading={session.loading}
       onRespond={handlers.respond} onAnswer={handlers.answer} onSkip={handlers.skip} onOpenQuestion={handlers.open} onSendText={text => { void composer.send(text, []); }}
       onLook={async avatar => { await updateBuddy(buddy.id, { avatar }); onChanged(); }}
-      onReact={(messageId, emoji) => { try { session.sendEvent({ type: "react", message_id: messageId, emoji }); } catch { /* the alert above already says the session is away */ } }} onReply={setQuote} />
+      onReact={(messageId, emoji) => { try { session.sendEvent({ type: "react", message_id: messageId, emoji }); } catch { /* the alert above already says the session is away */ } }} onReply={setQuote} callsOpenable={callPanel} />
     {session.state.auth && <AuthRequiredPanel message={session.state.auth} index={0} agentLabel={buddy.name} projectId={buddy.project_hash} taskId={LOCAL_TASK_ID} chatId={buddy.active_session_id ?? undefined}
       onAuthLogin={(_, methodId) => {
         session.dispatch({ type: "buddy_auth_progress", method_id: methodId });
@@ -74,6 +93,11 @@ export function BuddyConversation({ buddy, onChanged, arriving = false, others =
       }}
       onAuthRetry={() => { session.dispatch({ type: "buddy_auth_progress" }); session.sendEvent({ type: "retry_authentication" }); }}
       onTerminalEnd={(_, message) => session.dispatch({ type: "buddy_auth_cancelled", message })} />}
-    <BuddyComposer buddy={current} onSent={sent} promptCaps={session.promptCaps} mentionable={everyone} quote={quote} onClearQuote={() => setQuote(null)} />
+    {call.error && <div className="buddy-call-notice"><CallConnect error={call.error} onRetry={() => void call.start()} onDismiss={call.clearError} /></div>}
+    {call.call
+      ? <div className="buddy-composer-wrap buddy-call"><div className="oc-shell"><CallBar call={call.call} busy={session.state.busy} activity={call.snapshot.activity} permissionPending={!!call.snapshot.permission} transcriptOpen={call.transcriptShown}
+          onTranscript={callPanel ? () => openCalls(buddy.project_hash, buddy.local_task_id, { kind: "live" }) : undefined}
+          onStopAgent={() => { try { composer.stop(); } catch { /* the alert above already says the session is away */ } }} onToggleMute={call.toggleMute} onSay={call.say} onHangUp={call.end} /></div></div>
+      : <BuddyComposer buddy={current} onSent={sent} promptCaps={session.promptCaps} mentionable={everyone} quote={quote} onClearQuote={() => setQuote(null)} />}
   </div></SentPopContext.Provider>;
 }
