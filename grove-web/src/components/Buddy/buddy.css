@@ -238,7 +238,7 @@
 /* Settings tab: avatar first, then Profile / Agent / IM / Archive as separated groups. */
 .buddy-settings{gap:0;padding:12px 20px 24px}
 .buddy-settings-avatar{border:0;padding:4px 0 18px;min-width:0}.buddy-settings-avatar legend{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.buddy-settings-avatar .buddy-avatar-options{flex-wrap:wrap;justify-content:center}
+.buddy-settings-avatar .buddy-avatar-options{justify-content:center;gap:2px}.buddy-settings-avatar .buddy-avatar-options button{width:32px;height:32px;flex-shrink:1}
 .buddy-settings-group{display:flex;flex-direction:column;gap:12px;padding:18px 0;border-top:1px solid var(--buddy-border);min-width:0}
 .buddy-mcp-list{display:flex;flex-direction:column;margin:0;padding:0;list-style:none;border:1px solid var(--buddy-border);border-radius:10px}.buddy-mcp-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;min-width:0}.buddy-mcp-list li+li{border-top:1px solid var(--buddy-border)}.buddy-mcp-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.buddy-mcp-list small{flex-shrink:0}
 .buddy-settings-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.buddy-text-button{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:6px;font-size:12px;color:var(--color-text-muted);white-space:nowrap}.buddy-text-button:hover:not(:disabled){background:var(--buddy-selected);color:var(--color-text)}.buddy-text-button:disabled{opacity:.5;cursor:default}.buddy-text-button .is-spinning{animation:buddy-spin 900ms linear infinite}@keyframes buddy-spin{to{transform:rotate(360deg)}}

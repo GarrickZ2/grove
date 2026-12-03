@@ -48,10 +48,6 @@ export function BuddyAvatarPicker({ value, onChange, preview = true, name, onRed
   return <fieldset className="buddy-avatar-picker"><legend>Avatar</legend>
     {preview && <span key={JSON.stringify(value)} className="buddy-avatar-preview"><BuddyAvatar id="preview" avatar={JSON.stringify(value)} size={72} /></span>}
     <div className="buddy-avatar-parts" role="tablist" aria-label="Avatar parts">{PARTS.map(item => <button type="button" role="tab" key={item.id} aria-selected={item.id === part} onClick={() => setPart(item.id)}>{item.label}</button>)}</div>
-    <div className="buddy-avatar-actions">
-      <button type="button" onClick={surprise}><Shuffle size={13} aria-hidden="true" />Surprise me</button>
-      {onRedesign && <button type="button" className="is-primary" onClick={onRedesign}><Sparkles size={13} aria-hidden="true" />Let {name ?? "it"} redesign</button>}
-    </div>
     <div className="buddy-avatar-grid" role="group" aria-label={current.label}>
       {part === "shape" && drawn && <button type="button" aria-label="Its own drawing" aria-pressed title="Drawn by the Buddy"><img className="buddy-avatar-drawing" src={buddyDrawingSource(value.image!)} alt="" /></button>}
       {current.options.map(option => <button type="button" key={option} aria-label={part === "shape" ? `${option} avatar` : `${label(option)} ${current.label.toLowerCase()}`} aria-pressed={chosen === option && !(part === "shape" && drawn)} title={label(option)} onClick={() => choose(option)}>
@@ -63,5 +59,9 @@ export function BuddyAvatarPicker({ value, onChange, preview = true, name, onRed
     {part === "shape" || part === "texture"
       ? <div className="buddy-avatar-options" aria-label="Avatar color">{BUDDY_AVATAR_COLORS.map(color => <button type="button" key={color} aria-label={`${color} color`} aria-pressed={value.color === color} onClick={() => onChange({ ...value, color })}><span style={{ width: 16, height: 16, borderRadius: "50%", background: color }} /></button>)}</div>
       : worn && <div className="buddy-avatar-options" aria-label="Accessory color">{BUDDY_AVATAR_ACCENTS.map(accent => <button type="button" key={accent} aria-label={`${accent} accessories`} aria-pressed={(value.accent ?? BUDDY_AVATAR_ACCENTS[0]) === accent} onClick={() => onChange({ ...value, accent })}><span style={{ width: 16, height: 16, borderRadius: "50%", background: accent, boxShadow: "inset 0 0 0 1px color-mix(in oklab, currentColor 20%, transparent)" }} /></button>)}</div>}
+    <div className="buddy-avatar-actions">
+      <button type="button" onClick={surprise}><Shuffle size={13} aria-hidden="true" />Surprise me</button>
+      {onRedesign && <button type="button" onClick={onRedesign} title={`Let ${name ?? "it"} design its own look`}><Sparkles size={13} aria-hidden="true" />Redesign</button>}
+    </div>
   </fieldset>;
 }
