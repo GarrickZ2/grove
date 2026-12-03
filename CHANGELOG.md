@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.1] - 2026-12-02
+
+### Fixed
+
+- **Networks that inspect HTTPS** — Requests to ElevenLabs and other providers trust the certificates installed on this computer, so they work behind company proxies.
+- **Deleting a provider or Speaking Profile** — Asks in Grove's own dialog; the desktop app showed nothing and kept it.
+- **Call settings** — The voice, language and service menus match the rest of Settings, with provider icons and voice samples. "None" is gone from the service menu, and a deleted provider no longer shows as an id.
+- **Clearer errors** — A refused key, an untrusted certificate or no network each say so, and a call refused for its key offers Change key.
+- **Provider form** — No blank space beside the API key.
+- **Buddy avatar picker** — Surprise me and Redesign sit under the options.
+
 ## [0.16.0] - 2026-12-02
 
 ### Added
