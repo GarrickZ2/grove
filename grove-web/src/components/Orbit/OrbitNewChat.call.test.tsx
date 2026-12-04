@@ -26,7 +26,7 @@ vi.mock("../Tasks/TaskView/composer/useMentionSources", () => ({
 }));
 vi.mock("../Tasks/TaskView/useInitialChatLoad", () => ({ buildDefaultSessionTitle: () => "New Chat" }));
 
-const callSettings = vi.hoisted(() => ({ current: { enabled: true, providerId: "eleven", voiceId: "", voiceName: "", language: "" } }));
+const callSettings = vi.hoisted(() => ({ current: { enabled: true, providerId: "eleven", agentId: "" } }));
 vi.mock("../../hooks/useCallSettings", () => ({
   useCallSettings: () => ({ settings: callSettings.current, error: null, save: vi.fn(async () => true) }),
   refreshCallSettings: vi.fn(),

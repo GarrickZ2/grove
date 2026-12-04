@@ -1,28 +1,25 @@
-import { useEffect, useRef, useState } from "react";
-import { listSpeakingVoices } from "../../../../api";
-import { getCallLanguages, type CallLanguage } from "../../../../api/call";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { ArrowUpRight, AudioLines, Check, ChevronDown, Pause, Play, Plus, RotateCw, TriangleAlert } from "lucide-react";
+import {
+  createCallAgent, getCallAgent, listCallAgents, listCallLlms, listCallVoiceModels, syncCallAgent,
+  type CallAgent, type CallAgentSummary, type CallLlm, type CallVoice, type CallVoiceModel,
+} from "../../../../api/call";
 import { useCallSettings } from "../../../../hooks/useCallSettings";
-import { Pause, Play } from "lucide-react";
 import { Combobox } from "../../../../components/ui";
 import { useProviderProfiles } from "../../../../components/AI/useAISettingsData";
-import { voiceMeta } from "../../../../components/AI/useSpeakingProfileEditor";
-import type { ProviderProfile, SpeakingVoice } from "../../../../components/AI/types";
-import { Button, Group, Row, Toggle } from "../../../ui";
+import type { ProviderProfile } from "../../../../components/AI/types";
+import { Block, Button, Group, Row, Toggle, usePopover } from "../../../ui";
 import { LoadingGroup, Notice, ProviderSelect } from "./VoiceControls";
+import { CallVoiceLibrary } from "./CallVoiceLibrary";
+import { languageName, useVoicePreview, voiceTags } from "./callVoice";
 import { openProviders } from "./voiceFormat";
 import "./voice.css";
-
-/** A language's name in the user's own language, else the name ElevenLabs gives. */
-function languageLabel(language: CallLanguage): string {
-  try {
-    const names = new Intl.DisplayNames([navigator.language], { type: "language" });
-    return names.of(language.code) ?? language.name;
-  } catch {
-    return language.name;
-  }
-}
+import "./call.css";
 
 const isElevenLabs = (provider: ProviderProfile) => provider.type.toLowerCase() === "elevenlabs";
+
+const errorText = (cause: unknown) => (cause as { message?: string } | null)?.message ?? String(cause);
+const errorCode = (cause: unknown) => (cause as { data?: { code?: string } } | null)?.data?.code;
 
 export function CallPage() {
   const { providers, loading } = useProviderProfiles();
@@ -31,188 +28,468 @@ export function CallPage() {
   if (loading || (!settings && !error)) return <LoadingGroup label="Loading call settings" />;
   if (!settings) return <Notice tone="error" standalone>{error}</Notice>;
   const services = providers.filter(isElevenLabs);
+  const ready = settings.enabled && services.length > 0 && settings.providerId;
+  // With one ElevenLabs connected there is nothing to choose.
+  const chooseService = services.length !== 1 || services[0].id !== settings.providerId;
 
   return (
-    <Group anchorId="call">
-      {error && <Notice tone="error">{error}</Notice>}
-      <Row title="Calls">
-        <Toggle checked={settings.enabled} label="Calls" onChange={(enabled) => void save({ ...settings, enabled })} />
-      </Row>
-      {settings.enabled && (services.length === 0 ? (
-        <Row title="Voice service">
-          <Button variant="primary" onClick={openProviders}>Connect ElevenLabs</Button>
+    <>
+      <Group anchorId="call">
+        {error && <Notice tone="error">{error}</Notice>}
+        <Row title="Calls">
+          <Toggle checked={settings.enabled} label="Calls" onChange={(enabled) => void save({ ...settings, enabled })} />
         </Row>
-      ) : (
-        <>
+        {settings.enabled && chooseService && (
           <Row title="Voice service">
-            <ProviderSelect
-              providers={services}
-              value={settings.providerId}
-              clearable={false}
-              onChange={(providerId) => { if (providerId) void save({ ...settings, providerId, voiceId: "", voiceName: "" }); }}
-            />
+            {services.length === 0 ? (
+              <Button variant="primary" onClick={openProviders}>Connect ElevenLabs</Button>
+            ) : (
+              <ProviderSelect
+                providers={services}
+                value={settings.providerId}
+                clearable={false}
+                onChange={(providerId) => { if (providerId) void save({ ...settings, providerId, agentId: "" }); }}
+              />
+            )}
           </Row>
-          <Row title="Voice">
-            <CallVoicePicker
-              key={settings.providerId}
-              providerId={settings.providerId}
-              value={settings.voiceId}
-              valueName={settings.voiceName}
-              onChange={(voice) => void save({ ...settings, voiceId: voice.voiceId, voiceName: voice.name })}
-            />
+        )}
+      </Group>
+      {ready && (
+        <AgentEditor
+          key={`${settings.providerId}:${settings.agentId}`}
+          agentId={settings.agentId}
+          onPick={(agentId) => void save({ ...settings, agentId })}
+        />
+      )}
+    </>
+  );
+}
+
+// ─── The Agent: read from ElevenLabs, edited here, written on Sync ──────────
+
+/** The Agent as ElevenLabs has it: a stub prompt reads as differing from the
+ *  full one shown, so the page offers to sync it. */
+const asStored = (agent: CallAgent): CallAgent => (agent.stub_prompt ? { ...agent, prompt: "" } : agent);
+
+/** What a sync writes; the rest of CallAgent is read-only. */
+const editable = (agent: CallAgent) => JSON.stringify([
+  agent.name, agent.language, agent.first_message, agent.prompt, agent.llm, agent.temperature,
+  agent.voice.voice_id, agent.tts_model, agent.stability, agent.similarity_boost, agent.speed,
+  agent.turn_timeout, agent.max_duration_seconds,
+]);
+
+type Loaded =
+  | { state: "loading" }
+  | { state: "none" }
+  | { state: "gone" }
+  | { state: "error"; message: string }
+  | { state: "ready"; agent: CallAgent };
+
+function AgentEditor({ agentId, onPick }: { agentId: string; onPick: (agentId: string) => void }) {
+  const [loaded, setLoaded] = useState<Loaded>(agentId ? { state: "loading" } : { state: "none" });
+  const [draft, setDraft] = useState<CallAgent | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [justSynced, setJustSynced] = useState(false);
+  const [agents, setAgents] = useState<CallAgentSummary[] | null>(null);
+  const [models, setModels] = useState<CallVoiceModel[] | null>(null);
+  const [llms, setLlms] = useState<CallLlm[] | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  const read = useCallback(() => {
+    if (!agentId) return;
+    setLoaded({ state: "loading" });
+    getCallAgent()
+      .then((agent) => { setLoaded({ state: "ready", agent: asStored(agent) }); setDraft(agent); setSyncError(null); })
+      .catch((cause) => {
+        const code = errorCode(cause);
+        setLoaded(code === "call_agent_gone" ? { state: "gone" } : code === "no_call_agent" ? { state: "none" } : { state: "error", message: errorText(cause) });
+      });
+  }, [agentId]);
+
+  useEffect(() => {
+    if (!agentId) return;
+    let live = true;
+    getCallAgent()
+      .then((agent) => { if (live) { setLoaded({ state: "ready", agent: asStored(agent) }); setDraft(agent); } })
+      .catch((cause) => {
+        if (!live) return;
+        const code = errorCode(cause);
+        setLoaded(code === "call_agent_gone" ? { state: "gone" } : code === "no_call_agent" ? { state: "none" } : { state: "error", message: errorText(cause) });
+      });
+    return () => { live = false; };
+  }, [agentId]);
+
+  useEffect(() => {
+    let live = true;
+    listCallAgents().then((list) => { if (live) setAgents(list); }).catch(() => { if (live) setAgents([]); });
+    listCallVoiceModels().then((list) => { if (live) setModels(list); }).catch(() => { if (live) setModels([]); });
+    listCallLlms().then((list) => { if (live) setLlms(list); }).catch(() => { if (live) setLlms([]); });
+    return () => { live = false; };
+  }, []);
+
+  const createAgent = async () => {
+    setCreating(true);
+    try {
+      const agent = await createCallAgent("Grove Call");
+      setAgents((list) => [{ agent_id: agent.agent_id, name: agent.name, grove: true, created_at: Date.now() / 1000 }, ...(list ?? [])]);
+      onPick(agent.agent_id);
+    } catch (cause) {
+      setLoaded({ state: "error", message: errorText(cause) });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const picker = (
+    <AgentPicker
+      agents={agents}
+      value={agentId}
+      creating={creating}
+      onPick={onPick}
+      onCreate={() => void createAgent()}
+    />
+  );
+
+  if (loaded.state !== "ready" || !draft) {
+    return (
+      <Group title="Agent">
+        {loaded.state === "loading" ? (
+          <Block><div className="ost-vc-loading"><span className="oui-skel" /><span className="oui-skel" /></div></Block>
+        ) : (
+          <Row
+            leading={<span className="ost-vc-orb is-empty" aria-hidden="true" />}
+            title={loaded.state === "gone" ? "This agent is gone from ElevenLabs" : loaded.state === "error" ? "Couldn't read the agent" : "No call agent"}
+            description={loaded.state === "error" ? loaded.message : undefined}
+          >
+            {loaded.state === "error" && <Button variant="ghost" onClick={read}><RotateCw />Retry</Button>}
+            {picker}
           </Row>
-          <Row title="Language">
-            <CallLanguagePicker key={settings.providerId} value={settings.language} onChange={(language) => void save({ ...settings, language })} />
-          </Row>
-        </>
-      ))}
+        )}
+      </Group>
+    );
+  }
+
+  const agent = loaded.agent;
+  const dirty = editable(draft) !== editable(agent);
+  const set = (patch: Partial<CallAgent>) => { setDraft((current) => (current ? { ...current, ...patch } : current)); setJustSynced(false); };
+
+  const sync = async () => {
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      const written = await syncCallAgent(draft);
+      setLoaded({ state: "ready", agent: asStored(written) });
+      setDraft(written);
+      setAgents((list) => list?.map((item) => (item.agent_id === written.agent_id ? { ...item, name: written.name } : item)) ?? list);
+      setJustSynced(true);
+    } catch (cause) {
+      setSyncError(errorText(cause));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="ost-vc-hero">
+        <span className="ost-vc-orb" aria-hidden="true" />
+        <div className="ost-vc-hero-main">
+          <input
+            className="ost-vc-name"
+            value={draft.name}
+            aria-label="Agent name"
+            placeholder="Agent name"
+            spellCheck={false}
+            onChange={(event) => set({ name: event.target.value })}
+          />
+          <div className="ost-vc-hero-meta">
+            <a
+              className="ost-vc-hero-sub"
+              href={`https://elevenlabs.io/app/agents/agents/${encodeURIComponent(agent.agent_id)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open in ElevenLabs"
+            >
+              <span>ElevenLabs</span>
+              <span className="ost-vc-hero-dot" aria-hidden="true">·</span>
+              <span className="ost-v-id">{agent.agent_id}</span>
+              <ArrowUpRight />
+            </a>
+            <span className="ost-vc-hero-dot" aria-hidden="true">·</span>
+            <button type="button" className="ost-vc-hero-reload" onClick={read} disabled={syncing} title="Read this agent from ElevenLabs again">
+              <RotateCw />Reload
+            </button>
+          </div>
+        </div>
+        <div className="ost-vc-hero-actions">
+          {justSynced && !dirty && <span className="ost-vc-synced"><Check />Synced</span>}
+          {picker}
+        </div>
+      </div>
+      {agent.missing_tools && (
+        <div className="ost-vc-warn"><TriangleAlert /><span>Grove's call tools aren't on this agent. Sync adds them.</span></div>
+      )}
+
+      <VoiceGroup draft={draft} models={models} onChange={set} />
+      <ConversationGroup draft={draft} llms={llms} onChange={set} />
+
+      <Group title="Turns">
+        <Row title="Silence before it speaks up">
+          <Seconds value={draft.turn_timeout} min={1} max={30} onChange={(turn_timeout) => set({ turn_timeout })} />
+        </Row>
+        <Row title="Longest call">
+          <Seconds value={Math.round(draft.max_duration_seconds / 60)} unit="min" min={1} max={120} onChange={(minutes) => set({ max_duration_seconds: minutes * 60 })} />
+        </Row>
+      </Group>
+
+      <div className={`ost-vc-dock${dirty || syncError || (agent.missing_tools && !dirty) ? " is-on" : ""}`} aria-hidden={!(dirty || syncError || agent.missing_tools)}>
+        <span className="ost-vc-dock-dot" />
+        <span className="ost-vc-dock-text">{syncError ?? (dirty ? "Changes not in ElevenLabs yet" : "Tools missing")}</span>
+        {dirty && !agent.stub_prompt && <Button variant="ghost" size="sm" disabled={syncing} onClick={() => { setDraft(agent); setSyncError(null); }}>Discard</Button>}
+        <Button variant="primary" size="sm" disabled={syncing} onClick={() => void sync()}>
+          {syncing ? <RotateCw className="ost-spin" /> : null}Sync
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function AgentPicker({ agents, value, creating, onPick, onCreate }: {
+  agents: CallAgentSummary[] | null;
+  value: string;
+  creating: boolean;
+  onPick: (agentId: string) => void;
+  onCreate: () => void;
+}) {
+  const { open, close, toggle, rootRef } = usePopover();
+  const pick = (run: () => void) => { close(); run(); };
+  return (
+    <span ref={rootRef} className="oui-pop-anchor">
+      <Button variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={open} disabled={creating} onClick={toggle}>
+        {creating ? <><RotateCw className="ost-spin" />Creating…</> : <>Switch agent<ChevronDown /></>}
+      </Button>
+      {open && (
+        <div className="oui-pop ost-vc-agents" role="menu" aria-label="Agents">
+          <div className="ost-vc-agents-list">
+            {agents === null
+              ? <div className="ost-vc-agents-empty"><span className="oui-skel" /></div>
+              : agents.map((agent) => {
+                const current = agent.agent_id === value;
+                return (
+                  <button
+                    key={agent.agent_id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={current}
+                    className={`ost-vc-agent${current ? " is-current" : ""}`}
+                    onClick={() => pick(() => { if (!current) onPick(agent.agent_id); })}
+                  >
+                    <span className={`ost-vc-orb is-mini${agent.grove ? "" : " is-plain"}`} aria-hidden="true" />
+                    <span className="ost-vc-agent-copy">
+                      <b>{agent.name || agent.agent_id}</b>
+                      <span>{agent.created_at ? new Date(agent.created_at * 1000).toLocaleDateString() : agent.agent_id}</span>
+                    </span>
+                    {current && <Check className="ost-vc-agent-check" />}
+                  </button>
+                );
+              })}
+          </div>
+          <div className="ost-vc-agents-sep" />
+          <button type="button" role="menuitem" className="ost-vc-agent" onClick={() => pick(onCreate)}>
+            <span className="ost-vc-agent-plus" aria-hidden="true"><Plus /></span>
+            <span className="ost-vc-agent-copy"><b>New agent</b></span>
+          </button>
+        </div>
+      )}
+    </span>
+  );
+}
+
+// ─── Voice ──────────────────────────────────────────────────────────────────
+
+function VoiceGroup({ draft, models, onChange }: { draft: CallAgent; models: CallVoiceModel[] | null; onChange: (patch: Partial<CallAgent>) => void }) {
+  const [library, setLibrary] = useState(false);
+  const preview = useVoicePreview();
+  const voice = draft.voice;
+  const model = models?.find((item) => item.model_id === draft.tts_model);
+  const languages = useMemo(() => {
+    const list = model?.languages ?? [];
+    return list.some((language) => language.code === draft.language) || !draft.language ? list : [...list, { code: draft.language, name: draft.language }];
+  }, [model, draft.language]);
+  const modelOptions = (models ?? []).map((item) => ({ id: item.model_id, value: item.model_id, label: item.name, description: item.model_id }));
+  if (draft.tts_model && !modelOptions.some((option) => option.value === draft.tts_model)) {
+    modelOptions.push({ id: draft.tts_model, value: draft.tts_model, label: draft.tts_model, description: "" });
+  }
+  const tags = voiceTags(voice);
+  // The library filters by any language a model speaks, not only this one's.
+  const allLanguages = useMemo(() => {
+    const seen = new Map<string, CallVoiceModel["languages"][number]>();
+    for (const item of models ?? []) for (const language of item.languages) if (!seen.has(language.code)) seen.set(language.code, language);
+    return [...seen.values()].sort((a, b) => languageName(a.code, a.name).localeCompare(languageName(b.code, b.name)));
+  }, [models]);
+
+  return (
+    <Group title="Voice">
+      <div className="ost-vc-voice">
+        <button
+          type="button"
+          className="ost-vc-play is-lg"
+          disabled={!voice.preview_url}
+          aria-label={preview.playing === voice.voice_id ? "Stop preview" : "Play preview"}
+          onClick={() => preview.toggle(voice)}
+        >
+          {preview.playing === voice.voice_id ? <Pause /> : voice.preview_url ? <Play /> : <AudioLines />}
+        </button>
+        <div className="ost-vc-voice-copy">
+          <span className="ost-vc-voice-name">{voice.name || voice.voice_id || "No voice"}</span>
+          <span className="ost-vc-tags">
+            {tags.map((tag) => <span key={tag} className="ost-vc-tag">{tag}</span>)}
+            {voice.owner_id && <span className="ost-vc-tag is-accent">Library</span>}
+          </span>
+        </div>
+        <Button onClick={() => setLibrary(true)}>Change<ChevronDown /></Button>
+      </div>
+      <Row title="Voice model">
+        <div className="ost-picker">
+          <Combobox options={modelOptions} value={draft.tts_model} onChange={(tts_model) => onChange({ tts_model })} allowCustom={false} size="compact" loading={models === null} placeholder="Model" />
+        </div>
+      </Row>
+      <Row title="Language">
+        <div className="ost-picker">
+          <Combobox
+            options={languages.map((language) => ({ id: language.code, value: language.code, label: languageName(language.code, language.name), description: language.code }))}
+            value={draft.language}
+            onChange={(language) => onChange({ language })}
+            allowCustom={false}
+            size="compact"
+            searchable
+            searchPlaceholder="Search languages"
+            loading={models === null}
+            emptyText="No language matches"
+            placeholder="Language"
+          />
+        </div>
+      </Row>
+      <Row title="Speed"><Slider value={draft.speed} min={0.7} max={1.2} step={0.01} onChange={(speed) => onChange({ speed })} /></Row>
+      <Row title="Stability"><Slider value={draft.stability} min={0} max={1} step={0.01} onChange={(stability) => onChange({ stability })} /></Row>
+      <Row title="Similarity"><Slider value={draft.similarity_boost} min={0} max={1} step={0.01} onChange={(similarity_boost) => onChange({ similarity_boost })} /></Row>
+      <CallVoiceLibrary
+        open={library}
+        current={voice}
+        language={draft.language}
+        languages={allLanguages}
+        onClose={() => setLibrary(false)}
+        onPick={(picked: CallVoice) => { onChange({ voice: picked }); setLibrary(false); }}
+      />
     </Group>
   );
 }
 
-/** "Auto" plus every language the call's voice model speaks. */
-function CallLanguagePicker({ value, onChange }: { value: string; onChange: (code: string) => void }) {
-  const [languages, setLanguages] = useState<CallLanguage[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    let live = true;
-    getCallLanguages()
-      .then((list) => { if (live) setLanguages(list); })
-      .catch(() => { if (live) { setLanguages([]); setFailed(true); } });
-    return () => { live = false; };
-  }, []);
-  const query = search.trim().toLowerCase();
-  const options = [
-    { id: "auto", value: "", label: "Auto" },
-    ...(languages ?? [])
-      .map((language) => ({ id: language.code, value: language.code, label: languageLabel(language), description: language.name }))
-      .filter((option) => !query || `${option.label} ${option.description} ${option.value}`.toLowerCase().includes(query)),
-  ];
-  if (value && !options.some((option) => option.value === value)) options.push({ id: value, value, label: languageLabel({ code: value, name: value }), description: "" });
+// ─── Conversation ───────────────────────────────────────────────────────────
+
+const VARIABLES = ["assistant_name", "work_context"];
+
+function ConversationGroup({ draft, llms, onChange }: { draft: CallAgent; llms: CallLlm[] | null; onChange: (patch: Partial<CallAgent>) => void }) {
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const options = (llms ?? [])
+    .filter((llm) => !llm.deprecated || llm.id === draft.llm)
+    .map((llm) => ({
+      id: llm.id,
+      value: llm.id,
+      label: llm.id,
+      description: llm.deprecated ? `Deprecated${llm.replacement ? ` · use ${llm.replacement}` : ""}` : undefined,
+    }));
+  if (draft.llm && !options.some((option) => option.value === draft.llm)) options.unshift({ id: draft.llm, value: draft.llm, label: draft.llm, description: undefined });
+  const current = llms?.find((llm) => llm.id === draft.llm);
+
+  const insert = (name: string) => {
+    const field = promptRef.current;
+    const token = `{{${name}}}`;
+    const start = field?.selectionStart ?? draft.prompt.length;
+    const end = field?.selectionEnd ?? start;
+    onChange({ prompt: draft.prompt.slice(0, start) + token + draft.prompt.slice(end) });
+    requestAnimationFrame(() => { field?.focus(); field?.setSelectionRange(start + token.length, start + token.length); });
+  };
+
   return (
-    <div className="ost-picker">
-      <Combobox
-        options={options}
-        value={value}
-        onChange={onChange}
-        allowCustom={false}
-        size="compact"
-        searchable
-        searchValue={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Search languages"
-        loading={languages === null}
-        notice={failed ? "Couldn't load languages from ElevenLabs" : undefined}
-        emptyText="No language matches"
-      />
-    </div>
+    <Group title="Conversation">
+      <Row title="Language model" description={current?.deprecated ? <span className="ost-vc-deprecated">Deprecated by ElevenLabs{current.replacement ? ` · ${current.replacement} replaces it` : ""}</span> : undefined}>
+        <div className="ost-picker">
+          <Combobox options={options} value={draft.llm} onChange={(llm) => onChange({ llm })} allowCustom={false} size="compact" searchable searchPlaceholder="Search models" loading={llms === null} emptyText="No model matches" placeholder="Model" />
+        </div>
+      </Row>
+      <Row title="Temperature"><Slider value={draft.temperature} min={0} max={1} step={0.01} onChange={(temperature) => onChange({ temperature })} /></Row>
+      <Block>
+        <div className="ost-vc-fieldhead"><span>First message</span></div>
+        <textarea
+          className="oui-field ost-vc-text is-short"
+          value={draft.first_message}
+          placeholder="Silent until the user speaks"
+          onChange={(event) => onChange({ first_message: event.target.value })}
+        />
+      </Block>
+      <Block>
+        <div className="ost-vc-fieldhead">
+          <span>System prompt</span>
+          <span className="ost-vc-vars">
+            {VARIABLES.map((name) => (
+              <button key={name} type="button" className="ost-vc-var" onClick={() => insert(name)}>{`{{${name}}}`}</button>
+            ))}
+          </span>
+        </div>
+        <textarea
+          ref={promptRef}
+          className="oui-field ost-vc-text is-prompt"
+          value={draft.prompt}
+          spellCheck={false}
+          onChange={(event) => onChange({ prompt: event.target.value })}
+        />
+      </Block>
+    </Group>
   );
 }
 
-/** The provider's voices in the same dropdown as the page's other settings,
- *  searched and paged as it scrolls; the round button plays a voice's sample. */
-function CallVoicePicker({ providerId, value, valueName, onChange }: {
-  providerId: string;
-  value: string;
-  valueName: string;
-  onChange: (voice: { voiceId: string; name: string }) => void;
-}) {
-  const [voices, setVoices] = useState<SpeakingVoice[]>([]);
-  const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [pageToken, setPageToken] = useState<string | undefined>();
-  const [playing, setPlaying] = useState<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+// ─── Small controls ─────────────────────────────────────────────────────────
 
-  useEffect(() => {
-    if (!providerId) return;
-    let live = true;
-    const timer = window.setTimeout(() => {
-      setLoading(true);
-      listSpeakingVoices(providerId, { search: search.trim() || undefined, pageSize: 50 })
-        .then((page) => {
-          if (!live) return;
-          setVoices(page.voices);
-          setPageToken(page.nextPageToken);
-          setFailed(false);
-        })
-        .catch(() => { if (live) { setVoices([]); setFailed(true); } })
-        .finally(() => { if (live) setLoading(false); });
-    }, 200);
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [providerId, search]);
-
-  const loadMore = () => {
-    if (!pageToken || loading) return;
-    setLoading(true);
-    listSpeakingVoices(providerId, { search: search.trim() || undefined, nextPageToken: pageToken, pageSize: 50 })
-      .then((page) => {
-        setVoices((current) => [...current, ...page.voices.filter((voice) => !current.some((item) => item.voiceId === voice.voiceId))]);
-        setPageToken(page.nextPageToken);
-      })
-      .catch(() => setPageToken(undefined))
-      .finally(() => setLoading(false));
-  };
-
-  const preview = (voice: SpeakingVoice) => {
-    audioRef.current?.pause();
-    audioRef.current = null;
-    if (playing === voice.voiceId || !voice.previewUrl) { setPlaying(null); return; }
-    const audio = new Audio(voice.previewUrl);
-    audioRef.current = audio;
-    setPlaying(voice.voiceId);
-    audio.onended = () => setPlaying(null);
-    audio.onerror = () => setPlaying(null);
-    void audio.play().catch(() => setPlaying(null));
-  };
-  useEffect(() => () => audioRef.current?.pause(), []);
-
-  const options = [
-    ...(search.trim() ? [] : [{ id: "default", value: "", label: "Default" }]),
-    ...voices.map((voice) => ({
-      id: voice.voiceId,
-      value: voice.voiceId,
-      label: voice.name,
-      description: voiceMeta(voice).join(" · ") || undefined,
-      icon: voice.previewUrl ? (
-        <span
-          role="button"
-          tabIndex={-1}
-          className="ost-voice-play"
-          aria-label={playing === voice.voiceId ? `Stop ${voice.name}` : `Play ${voice.name}`}
-          onClick={(event) => { event.stopPropagation(); preview(voice); }}
-        >
-          {playing === voice.voiceId ? <Pause /> : <Play />}
-        </span>
-      ) : <span className="ost-voice-play is-empty" aria-hidden="true" />,
-    })),
-  ];
-  if (value && !voices.some((voice) => voice.voiceId === value)) {
-    options.push({ id: value, value, label: valueName || "Selected voice", description: undefined, icon: undefined });
-  }
-
+function Slider({ value, min, max, step, onChange }: { value: number; min: number; max: number; step: number; onChange: (value: number) => void }) {
+  const fill = ((Math.min(max, Math.max(min, value)) - min) / (max - min)) * 100;
   return (
-    <div className="ost-picker">
-      <Combobox
-        options={options}
+    <span className="ost-vc-slider">
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
         value={value}
-        onChange={(voiceId) => onChange({ voiceId, name: voices.find((voice) => voice.voiceId === voiceId)?.name ?? (voiceId === value ? valueName : "") })}
-        placeholder="Default"
-        allowCustom={false}
-        size="compact"
-        searchable
-        searchValue={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Search voices"
-        loading={loading}
-        hasMore={!!pageToken}
-        onLoadMore={loadMore}
-        disabled={!providerId}
-        notice={failed ? "Couldn't load voices from ElevenLabs" : undefined}
-        emptyText="No voice matches"
+        style={{ "--fill": `${fill}%` } as CSSProperties}
+        onChange={(event) => onChange(Number(event.target.value))}
       />
-    </div>
+      <output>{value.toFixed(2)}</output>
+    </span>
+  );
+}
+
+function Seconds({ value, min, max, unit = "s", onChange }: { value: number; min: number; max: number; unit?: string; onChange: (value: number) => void }) {
+  const [text, setText] = useState(String(value));
+  const [shown, setShown] = useState(value);
+  if (shown !== value) { setShown(value); setText(String(value)); }
+  const commit = () => {
+    const number = Math.round(Number(text));
+    if (Number.isFinite(number)) onChange(Math.min(max, Math.max(min, number)));
+    else setText(String(value));
+  };
+  return (
+    <span className="ost-v-num">
+      <input
+        className="oui-field"
+        inputMode="numeric"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => { if (event.key === "Enter") commit(); }}
+      />
+      {unit}
+    </span>
   );
 }

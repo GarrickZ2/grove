@@ -65,11 +65,8 @@ export interface AgentCallBridge {
   onLog?: (log: CallLog) => void;
 }
 
-/** "Auto" speaks the browser's language; English is the Agent's own default. */
-function callLanguage(configured: string): string | null {
-  const code = (configured || (typeof navigator !== "undefined" ? navigator.language.split("-")[0] : "")).toLowerCase();
-  return code && code !== "en" ? code : null;
-}
+/** The user's language, for an Agent the first call makes. */
+const userLanguage = () => (typeof navigator !== "undefined" ? navigator.language.split("-")[0].toLowerCase() : "en");
 
 export interface CallError {
   message: string;
@@ -167,21 +164,15 @@ export function useAgentCall(bridge: AgentCallBridge) {
     setCall({ phase: "connecting", speaking: false, muted: false, startedAt: Date.now(), lines: [], requests: [] });
     try {
       const [info, { Conversation }] = await Promise.all([
-        startCall({ projectId: current.projectId, taskId: current.taskId, chatId }),
+        startCall({ projectId: current.projectId, taskId: current.taskId, chatId, language: userLanguage() }),
         import("@elevenlabs/client"),
       ]);
       if (chatRef.current !== chatId) return;
-      const language = callLanguage(info.language);
+      // The Agent speaks as it is set up in ElevenLabs: nothing is overridden.
       const conversation = await Conversation.startSession({
         signedUrl: info.signedUrl,
         connectionType: "websocket",
-        overrides: {
-          agent: {
-            prompt: { prompt: info.prompt },
-            ...(language ? { language: language as never } : {}),
-          },
-          ...(info.voiceId ? { tts: { voiceId: info.voiceId } } : {}),
-        },
+        dynamicVariables: info.dynamicVariables,
         clientTools: {
           do_work: ({ text }: { text?: string }) => {
             const message = (text ?? "").trim();

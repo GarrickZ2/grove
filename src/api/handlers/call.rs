@@ -1,6 +1,8 @@
 //! Agent Call: a realtime voice service (ElevenLabs Agents) in front of a
-//! Session's Agent. The browser holds the call; Grove keeps the voice Agent
-//! defined in the user's ElevenLabs account and signs each call in.
+//! Session's Agent. The browser holds the call; Grove signs each call in to
+//! the voice Agent picked in Settings. The Agent's settings are the user's:
+//! Settings reads them from ElevenLabs and writes them back only on Sync, and
+//! a call overrides none of them.
 //!
 //! The voice Agent does no work itself. Its four client tools run in the
 //! browser and act on the Session: send the user's words, stop the turn,
@@ -13,16 +15,8 @@ use serde_json::{json, Value};
 use crate::storage::ai::{self, ProviderProfile};
 use crate::storage::config;
 
-/// Bump when the Agent or its tools change, so existing Agents are rewritten.
-const AGENT_REVISION: &str = "grove-call-3";
+/// The name of an Agent Grove makes; the user renames it in Settings.
 const AGENT_NAME: &str = "Grove Call";
-const LLM: &str = "gemini-2.5-flash";
-/// The voice model for every language but English; it decides which
-/// languages a call can speak.
-const TTS_MODEL: &str = "eleven_flash_v2_5";
-/// ElevenLabs makes an English Agent use a v2 model; the other languages,
-/// added as presets, switch to `TTS_MODEL` on their own.
-const ENGLISH_TTS_MODEL: &str = "eleven_flash_v2";
 /// ElevenLabs re-engages after this much silence (its maximum); the browser
 /// also reports activity so the line stays quiet while the Agent works.
 const TURN_TIMEOUT_SECS: u32 = 30;
@@ -65,27 +59,30 @@ pub struct CallSettingsDto {
     pub enabled: bool,
     #[serde(default)]
     pub provider_id: String,
+    /// The voice Agent calls use; empty until one is picked or made.
     #[serde(default)]
-    pub voice_id: String,
-    #[serde(default)]
-    pub voice_name: String,
-    #[serde(default)]
-    pub language: String,
+    pub agent_id: String,
 }
 
 fn enabled_by_default() -> bool {
     true
 }
 
+/// The Agent picked for this provider's account, if any.
+fn selected_agent(call: &config::CallConfig, provider: &ProviderProfile) -> Option<String> {
+    (call.agent_provider_id == provider.id && is_agent_id(&call.agent_id))
+        .then(|| call.agent_id.clone())
+}
+
 fn settings_dto(call: &config::CallConfig) -> CallSettingsDto {
+    let provider = call_provider(&call.provider_id);
     CallSettingsDto {
         enabled: !call.disabled,
-        provider_id: call_provider(&call.provider_id)
-            .map(|p| p.id)
+        agent_id: provider
+            .as_ref()
+            .and_then(|p| selected_agent(call, p))
             .unwrap_or_default(),
-        voice_id: call.voice_id.clone(),
-        voice_name: call.voice_name.clone(),
-        language: call.language.clone(),
+        provider_id: provider.map(|p| p.id).unwrap_or_default(),
     }
 }
 
@@ -93,38 +90,106 @@ pub async fn get_settings() -> Json<CallSettingsDto> {
     Json(settings_dto(&config::load_config().call))
 }
 
-#[derive(Debug, Serialize)]
+pub async fn save_settings(Json(req): Json<CallSettingsDto>) -> ApiResult<CallSettingsDto> {
+    if !req.provider_id.is_empty()
+        && !ai::get_provider(&req.provider_id).is_some_and(|p| is_elevenlabs(&p))
+    {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "Calls need an ElevenLabs provider.",
+        ));
+    }
+    if !req.agent_id.is_empty() && !is_agent_id(&req.agent_id) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Not an agent id."));
+    }
+    let provider = call_provider(&req.provider_id);
+    let mut edit = config::edit_config()
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    edit.call.disabled = !req.enabled;
+    edit.call.provider_id = req.provider_id;
+    edit.call.agent_id = req.agent_id;
+    edit.call.agent_provider_id = provider.map(|p| p.id).unwrap_or_default();
+    let saved = edit
+        .save()
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(settings_dto(&saved.call)))
+}
+
+/// ElevenLabs ids (agents, voices, tools) are letters, digits, `_` and `-`;
+/// anything else never reaches a URL.
+fn is_agent_id(id: &str) -> bool {
+    is_conversation_id(id)
+}
+
+/// Runs a blocking ElevenLabs exchange off the async runtime.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, (StatusCode, Json<Value>)> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|message| fail(StatusCode::BAD_GATEWAY, message))
+}
+
+fn current_provider() -> Result<ProviderProfile, (StatusCode, Json<Value>)> {
+    call_provider(&config::load_config().call.provider_id).ok_or_else(no_voice_service)
+}
+
+// ─── What ElevenLabs offers ─────────────────────────────────────────────────
+
+#[derive(Debug, Serialize, PartialEq)]
 pub struct CallLanguage {
     pub code: String,
     pub name: String,
 }
 
 #[derive(Debug, Serialize)]
-pub struct CallLanguagesResponse {
+pub struct CallVoiceModel {
+    pub model_id: String,
+    pub name: String,
     pub languages: Vec<CallLanguage>,
 }
 
-/// The languages a call can speak: those ElevenLabs lists for the call's
-/// voice model.
-pub async fn languages() -> ApiResult<CallLanguagesResponse> {
-    let call = config::load_config().call;
-    let provider = call_provider(&call.provider_id).ok_or_else(no_voice_service)?;
-    let models = tokio::task::spawn_blocking(move || request(&provider, "GET", "models", None))
-        .await
-        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| fail(StatusCode::BAD_GATEWAY, e.message()))?;
-    Ok(Json(CallLanguagesResponse {
-        languages: model_languages(&models, TTS_MODEL),
+#[derive(Debug, Serialize)]
+pub struct CallModelsResponse {
+    pub models: Vec<CallVoiceModel>,
+}
+
+/// The voice models an Agent can speak with, and each one's languages.
+pub async fn models() -> ApiResult<CallModelsResponse> {
+    let provider = current_provider()?;
+    let models =
+        blocking(move || request(&provider, "GET", "models", None).map_err(|e| e.message()))
+            .await?;
+    Ok(Json(CallModelsResponse {
+        models: voice_models(&models),
     }))
 }
 
-fn model_languages(models: &Value, model_id: &str) -> Vec<CallLanguage> {
+fn voice_models(models: &Value) -> Vec<CallVoiceModel> {
     models
         .as_array()
         .into_iter()
         .flatten()
-        .find(|model| model.get("model_id").and_then(Value::as_str) == Some(model_id))
-        .and_then(|model| model.get("languages"))
+        .filter(|model| model.get("can_do_text_to_speech").and_then(Value::as_bool) == Some(true))
+        .filter_map(|model| {
+            let model_id = model.get("model_id")?.as_str()?.to_string();
+            Some(CallVoiceModel {
+                name: model
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&model_id)
+                    .to_string(),
+                languages: model_languages(model),
+                model_id,
+            })
+        })
+        .collect()
+}
+
+fn model_languages(model: &Value) -> Vec<CallLanguage> {
+    model
+        .get("languages")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -147,35 +212,283 @@ fn model_languages(models: &Value, model_id: &str) -> Vec<CallLanguage> {
         .collect()
 }
 
-pub async fn save_settings(Json(req): Json<CallSettingsDto>) -> ApiResult<CallSettingsDto> {
-    if !req.provider_id.is_empty()
-        && !ai::get_provider(&req.provider_id).is_some_and(|p| is_elevenlabs(&p))
-    {
-        return Err(fail(
-            StatusCode::BAD_REQUEST,
-            "Calls need an ElevenLabs provider.",
-        ));
+#[derive(Debug, Serialize, PartialEq)]
+pub struct CallLlm {
+    pub id: String,
+    pub deprecated: bool,
+    /// What ElevenLabs moves a deprecated model to.
+    pub replacement: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CallLlmsResponse {
+    pub llms: Vec<CallLlm>,
+}
+
+/// The language models ElevenLabs runs an Agent on.
+pub async fn llms() -> ApiResult<CallLlmsResponse> {
+    let provider = current_provider()?;
+    let list = blocking(move || {
+        request(&provider, "GET", "convai/llm/list", None).map_err(|e| e.message())
+    })
+    .await?;
+    Ok(Json(CallLlmsResponse {
+        llms: llm_list(&list),
+    }))
+}
+
+fn llm_list(list: &Value) -> Vec<CallLlm> {
+    list.get("llms")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|llm| llm.get("is_checkpoint").and_then(Value::as_bool) != Some(true))
+        .filter_map(|llm| {
+            let id = llm.get("llm")?.as_str()?.to_string();
+            // A model of the user's own needs its server set in ElevenLabs.
+            if id == "custom-llm" {
+                return None;
+            }
+            let deprecation = llm.get("deprecation_info");
+            Some(CallLlm {
+                deprecated: deprecation
+                    .and_then(|d| d.get("is_deprecated"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                replacement: deprecation
+                    .and_then(|d| d.get("replacement_model"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                id,
+            })
+        })
+        .collect()
+}
+
+// ─── Voices: the account's own and the shared library ───────────────────────
+
+#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
+pub struct CallVoice {
+    pub voice_id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Set for a library voice: whose it is, so it can be added to the account.
+    #[serde(default)]
+    pub owner_id: String,
+    #[serde(default)]
+    pub preview_url: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub locale: String,
+    #[serde(default)]
+    pub accent: String,
+    #[serde(default)]
+    pub gender: String,
+    #[serde(default)]
+    pub age: String,
+    #[serde(default)]
+    pub use_case: String,
+    #[serde(default)]
+    pub descriptive: String,
+    #[serde(default)]
+    pub category: String,
+    /// Other languages the voice is verified to speak.
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// How many people added it (library voices).
+    #[serde(default)]
+    pub users: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CallVoicesQuery {
+    /// `mine` (the account's voices) or `explore` (the shared library).
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub search: String,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub gender: String,
+    #[serde(default)]
+    pub age: String,
+    #[serde(default)]
+    pub use_case: String,
+    /// The `next` of the previous page.
+    #[serde(default)]
+    pub next: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CallVoicesResponse {
+    pub voices: Vec<CallVoice>,
+    pub total: Option<i64>,
+    /// Pass back as `next` for the following page; absent on the last.
+    pub next: Option<String>,
+}
+
+pub async fn voices(
+    axum::extract::Query(query): axum::extract::Query<CallVoicesQuery>,
+) -> ApiResult<CallVoicesResponse> {
+    let provider = current_provider()?;
+    blocking(move || list_call_voices(&provider, &query))
+        .await
+        .map(Json)
+}
+
+fn query_string(pairs: &[(&str, &str)]) -> String {
+    let mut out = url::form_urlencoded::Serializer::new(String::new());
+    for (key, value) in pairs {
+        if !value.trim().is_empty() {
+            out.append_pair(key, value.trim());
+        }
     }
-    let language = req.language.trim().to_ascii_lowercase();
-    if !(language.is_empty()
-        || (language.len() <= 5
-            && language
-                .chars()
-                .all(|c| c.is_ascii_alphabetic() || c == '-')))
-    {
-        return Err(fail(StatusCode::BAD_REQUEST, "Unknown language."));
+    out.finish()
+}
+
+fn list_call_voices(
+    provider: &ProviderProfile,
+    query: &CallVoicesQuery,
+) -> Result<CallVoicesResponse, String> {
+    if query.source == "explore" {
+        let page = query.next.parse::<u32>().unwrap_or(0).to_string();
+        let path = format!(
+            "shared-voices?{}",
+            query_string(&[
+                ("page_size", "30"),
+                ("page", &page),
+                ("search", &query.search),
+                ("language", &query.language),
+                ("gender", &query.gender),
+                ("age", &query.age),
+                ("use_cases", &query.use_case),
+            ])
+        );
+        let value = request(provider, "GET", &path, None).map_err(|e| e.message())?;
+        let more = value.get("has_more").and_then(Value::as_bool) == Some(true);
+        return Ok(CallVoicesResponse {
+            voices: value
+                .get("voices")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(library_voice)
+                .collect(),
+            total: value.get("total_count").and_then(Value::as_i64),
+            next: more.then(|| (page.parse::<u32>().unwrap_or(0) + 1).to_string()),
+        });
     }
-    let mut edit = config::edit_config()
-        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    edit.call.disabled = !req.enabled;
-    edit.call.provider_id = req.provider_id;
-    edit.call.voice_id = req.voice_id.trim().to_string();
-    edit.call.voice_name = req.voice_name.trim().to_string();
-    edit.call.language = language;
-    let saved = edit
-        .save()
-        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(settings_dto(&saved.call)))
+    let path = format!(
+        "v2/voices?{}",
+        query_string(&[
+            ("page_size", "50"),
+            ("include_total_count", "true"),
+            ("search", &query.search),
+            ("next_page_token", &query.next),
+        ])
+    );
+    let value = request(provider, "GET", &path, None).map_err(|e| e.message())?;
+    let wanted = |voice: &CallVoice| {
+        let matches = |want: &str, have: &str| want.is_empty() || want.eq_ignore_ascii_case(have);
+        (query.language.is_empty()
+            || voice.language.eq_ignore_ascii_case(&query.language)
+            || voice
+                .languages
+                .iter()
+                .any(|l| l.eq_ignore_ascii_case(&query.language)))
+            && matches(&query.gender, &voice.gender)
+            && matches(&query.age, &voice.age)
+            && matches(&query.use_case, &voice.use_case)
+    };
+    Ok(CallVoicesResponse {
+        voices: value
+            .get("voices")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(account_voice)
+            .filter(wanted)
+            .collect(),
+        total: value.get("total_count").and_then(Value::as_i64),
+        next: value
+            .get("next_page_token")
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty())
+            .filter(|_| value.get("has_more").and_then(Value::as_bool) != Some(false))
+            .map(str::to_string),
+    })
+}
+
+fn text_at(value: &Value, pointer: &str) -> String {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+fn verified_languages(voice: &Value) -> Vec<String> {
+    let mut languages: Vec<String> = Vec::new();
+    for language in voice
+        .get("verified_languages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(code) = language.get("language").and_then(Value::as_str) {
+            let code = code.to_ascii_lowercase();
+            if !languages.contains(&code) {
+                languages.push(code);
+            }
+        }
+    }
+    languages
+}
+
+fn library_voice(voice: &Value) -> Option<CallVoice> {
+    Some(CallVoice {
+        voice_id: voice.get("voice_id")?.as_str()?.to_string(),
+        name: text_at(voice, "/name"),
+        owner_id: text_at(voice, "/public_owner_id"),
+        preview_url: text_at(voice, "/preview_url"),
+        description: text_at(voice, "/description"),
+        language: text_at(voice, "/language"),
+        locale: text_at(voice, "/locale"),
+        accent: text_at(voice, "/accent"),
+        gender: text_at(voice, "/gender"),
+        age: text_at(voice, "/age"),
+        use_case: text_at(voice, "/use_case"),
+        descriptive: text_at(voice, "/descriptive"),
+        category: text_at(voice, "/category"),
+        languages: verified_languages(voice),
+        users: voice.get("cloned_by_count").and_then(Value::as_i64),
+    })
+}
+
+fn account_voice(voice: &Value) -> Option<CallVoice> {
+    Some(CallVoice {
+        voice_id: voice.get("voice_id")?.as_str()?.to_string(),
+        name: text_at(voice, "/name"),
+        owner_id: String::new(),
+        preview_url: text_at(voice, "/preview_url"),
+        description: text_at(voice, "/description"),
+        language: text_at(voice, "/labels/language"),
+        locale: text_at(voice, "/labels/locale"),
+        accent: text_at(voice, "/labels/accent"),
+        gender: text_at(voice, "/labels/gender"),
+        age: text_at(voice, "/labels/age"),
+        use_case: text_at(voice, "/labels/use_case"),
+        descriptive: text_at(voice, "/labels/descriptive"),
+        category: text_at(voice, "/category"),
+        languages: verified_languages(voice),
+        users: None,
+    })
 }
 
 // ─── A finished call, kept in its Session ───────────────────────────────────
@@ -259,7 +572,7 @@ fn conversation_provider(id: &str) -> Result<ProviderProfile, (StatusCode, Json<
     if !is_conversation_id(id) {
         return Err(fail(StatusCode::BAD_REQUEST, "Not a call id."));
     }
-    call_provider(&config::load_config().call.provider_id).ok_or_else(no_voice_service)
+    current_provider()
 }
 
 #[derive(Debug, Serialize, Default, PartialEq)]
@@ -353,6 +666,519 @@ pub async fn conversation_audio(
         .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
+// ─── The call Agent, as it is in ElevenLabs ─────────────────────────────────
+
+/// The settings of the Agent Grove reads and writes. Everything else on the
+/// Agent is left as the user set it in ElevenLabs.
+#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
+pub struct CallAgentDto {
+    #[serde(default)]
+    pub agent_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub first_message: String,
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub llm: String,
+    #[serde(default)]
+    pub temperature: f64,
+    #[serde(default)]
+    pub voice: CallVoice,
+    #[serde(default)]
+    pub tts_model: String,
+    #[serde(default)]
+    pub stability: f64,
+    #[serde(default)]
+    pub similarity_boost: f64,
+    #[serde(default)]
+    pub speed: f64,
+    #[serde(default)]
+    pub turn_timeout: f64,
+    #[serde(default)]
+    pub max_duration_seconds: i64,
+    /// Grove's tools are not all on the Agent; a sync puts them back.
+    #[serde(default)]
+    pub missing_tools: bool,
+    /// The Agent holds an earlier Grove version's stub prompt; `prompt` is
+    /// the full one, written on the next sync.
+    #[serde(default)]
+    pub stub_prompt: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CallAgentSummary {
+    pub agent_id: String,
+    pub name: String,
+    /// Made by Grove.
+    pub grove: bool,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CallAgentsResponse {
+    pub agents: Vec<CallAgentSummary>,
+}
+
+/// The Agents in the account, to pick the one calls use.
+pub async fn agents() -> ApiResult<CallAgentsResponse> {
+    let provider = current_provider()?;
+    blocking(move || list_agents(&provider))
+        .await
+        .map(|agents| Json(CallAgentsResponse { agents }))
+}
+
+fn list_agents(provider: &ProviderProfile) -> Result<Vec<CallAgentSummary>, String> {
+    let mut agents = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..10 {
+        let path = format!(
+            "convai/agents?{}",
+            query_string(&[("page_size", "100"), ("cursor", &cursor)])
+        );
+        let page = request(provider, "GET", &path, None).map_err(|e| e.message())?;
+        for agent in page
+            .get("agents")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(agent_id) = agent.get("agent_id").and_then(Value::as_str) else {
+                continue;
+            };
+            agents.push(CallAgentSummary {
+                agent_id: agent_id.to_string(),
+                name: text_at(agent, "/name"),
+                grove: agent
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("grove"))),
+                created_at: agent
+                    .get("created_at_unix_secs")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_default(),
+            });
+        }
+        cursor = text_at(&page, "/next_cursor");
+        if cursor.is_empty() || page.get("has_more").and_then(Value::as_bool) != Some(true) {
+            break;
+        }
+    }
+    Ok(agents)
+}
+
+fn agent_not_picked() -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "message": "No call agent yet.", "code": "no_call_agent" })),
+    )
+}
+
+/// The picked Agent's settings, read from ElevenLabs as they are now.
+pub async fn get_agent() -> ApiResult<CallAgentDto> {
+    let call = config::load_config().call;
+    let provider = call_provider(&call.provider_id).ok_or_else(no_voice_service)?;
+    let agent_id = selected_agent(&call, &provider).ok_or_else(agent_not_picked)?;
+    let read = tokio::task::spawn_blocking(move || {
+        if let Err(e) = upgrade_agent(&provider, &agent_id) {
+            eprintln!("[call] Couldn't upgrade the call agent: {}", e.message());
+        }
+        read_agent(&provider, &agent_id)
+    })
+    .await
+    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    match read {
+        Ok(agent) => Ok(Json(agent)),
+        Err(Upstream::Status(404, _)) => Err(agent_gone()),
+        Err(e) => Err(fail(StatusCode::BAD_GATEWAY, e.message())),
+    }
+}
+
+fn agent_gone() -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({
+            "message": "The call agent is gone from ElevenLabs.",
+            "code": "call_agent_gone",
+        })),
+    )
+}
+
+/// Brings an Agent an earlier Grove version made up to date, once: off the
+/// retired model, and onto the full prompt calls no longer send with them.
+/// Anything the user set themselves is left alone.
+fn upgrade_agent(provider: &ProviderProfile, agent_id: &str) -> Result<bool, Upstream> {
+    let path = format!("convai/agents/{agent_id}");
+    let agent = request(provider, "GET", &path, None)?;
+    let Some(patch) = upgrade_patch(&agent) else {
+        return Ok(false);
+    };
+    request(provider, "PATCH", &path, Some(&patch))?;
+    Ok(true)
+}
+
+fn upgrade_patch(agent: &Value) -> Option<Value> {
+    let made_by_grove = agent
+        .get("tags")
+        .and_then(Value::as_array)
+        .is_some_and(|tags| tags.iter().any(|tag| tag == "grove"));
+    if !made_by_grove {
+        return None;
+    }
+    let mut prompt = serde_json::Map::new();
+    if text_at(agent, "/conversation_config/agent/prompt/llm") == OLD_LLM {
+        prompt.insert("llm".into(), json!(UPGRADED_LLM));
+    }
+    if text_at(agent, "/conversation_config/agent/prompt/prompt") == OLD_STUB_PROMPT {
+        prompt.insert("prompt".into(), json!(DEFAULT_PROMPT));
+    }
+    if prompt.is_empty() {
+        return None;
+    }
+    if let Some(tool_ids) = agent.pointer("/conversation_config/agent/prompt/tool_ids") {
+        prompt.insert("tool_ids".into(), tool_ids.clone());
+    }
+    Some(json!({ "conversation_config": { "agent": { "prompt": prompt } } }))
+}
+
+/// At startup, the picked Agent is upgraded in the background, so an
+/// install that never opens Call settings stops using what Grove retired.
+pub fn upgrade_at_startup() {
+    let call = config::load_config().call;
+    let Some(provider) = call_provider(&call.provider_id) else {
+        return;
+    };
+    let Some(agent_id) = selected_agent(&call, &provider) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        if let Err(e) = upgrade_agent(&provider, &agent_id) {
+            eprintln!("[call] Couldn't upgrade the call agent: {}", e.message());
+        }
+    });
+}
+
+fn read_agent(provider: &ProviderProfile, agent_id: &str) -> Result<CallAgentDto, Upstream> {
+    let agent = request(provider, "GET", &format!("convai/agents/{agent_id}"), None)?;
+    let mut dto = agent_dto(&agent);
+    if is_agent_id(&dto.voice.voice_id) {
+        if let Ok(voice) = request(
+            provider,
+            "GET",
+            &format!("voices/{}", dto.voice.voice_id),
+            None,
+        ) {
+            if let Some(voice) = account_voice(&voice) {
+                dto.voice = voice;
+            }
+        }
+    }
+    Ok(dto)
+}
+
+fn agent_dto(agent: &Value) -> CallAgentDto {
+    let number = |pointer: &str| {
+        agent
+            .pointer(pointer)
+            .and_then(Value::as_f64)
+            .unwrap_or_default()
+    };
+    CallAgentDto {
+        agent_id: text_at(agent, "/agent_id"),
+        name: text_at(agent, "/name"),
+        language: text_at(agent, "/conversation_config/agent/language"),
+        first_message: text_at(agent, "/conversation_config/agent/first_message"),
+        prompt: match text_at(agent, "/conversation_config/agent/prompt/prompt") {
+            // Earlier Grove versions stored a stub and sent the real prompt
+            // with each call; calls send nothing now, so offer the real one.
+            prompt if prompt == OLD_STUB_PROMPT => DEFAULT_PROMPT.to_string(),
+            prompt => prompt,
+        },
+        llm: text_at(agent, "/conversation_config/agent/prompt/llm"),
+        temperature: number("/conversation_config/agent/prompt/temperature"),
+        voice: CallVoice {
+            voice_id: text_at(agent, "/conversation_config/tts/voice_id"),
+            ..CallVoice::default()
+        },
+        tts_model: text_at(agent, "/conversation_config/tts/model_id"),
+        stability: number("/conversation_config/tts/stability"),
+        similarity_boost: number("/conversation_config/tts/similarity_boost"),
+        speed: number("/conversation_config/tts/speed"),
+        turn_timeout: number("/conversation_config/turn/turn_timeout"),
+        max_duration_seconds: agent
+            .pointer("/conversation_config/conversation/max_duration_seconds")
+            .and_then(Value::as_i64)
+            .unwrap_or_default(),
+        missing_tools: !missing_tools(agent).is_empty(),
+        stub_prompt: text_at(agent, "/conversation_config/agent/prompt/prompt") == OLD_STUB_PROMPT,
+    }
+}
+
+/// Grove's tools that are not on the Agent.
+fn missing_tools(agent: &Value) -> Vec<Value> {
+    let present: Vec<&str> = agent
+        .pointer("/conversation_config/agent/prompt/tools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|tool| tool.get("type").and_then(Value::as_str) == Some("client"))
+        .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+        .collect();
+    client_tools()
+        .into_iter()
+        .filter(|tool| !present.contains(&tool["name"].as_str().unwrap_or_default()))
+        .collect()
+}
+
+/// The Agent's tool ids with Grove's tools added where missing: the account's
+/// own copies when it has them, else new ones.
+fn tool_ids_with_grove_tools(
+    provider: &ProviderProfile,
+    agent: &Value,
+) -> Result<Vec<String>, String> {
+    let mut ids: Vec<String> = agent
+        .pointer("/conversation_config/agent/prompt/tool_ids")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().map(str::to_string))
+        .collect();
+    let missing = missing_tools(agent);
+    if missing.is_empty() {
+        return Ok(ids);
+    }
+    let listed = request(provider, "GET", "convai/tools", None).map_err(|e| e.message())?;
+    let existing = |name: &str| {
+        listed
+            .get("tools")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|tool| {
+                tool.pointer("/tool_config/type").and_then(Value::as_str) == Some("client")
+                    && tool.pointer("/tool_config/name").and_then(Value::as_str) == Some(name)
+            })
+            .and_then(|tool| tool.get("id").and_then(Value::as_str))
+            .map(str::to_string)
+    };
+    for tool in missing {
+        let id = match existing(tool["name"].as_str().unwrap_or_default()) {
+            Some(id) => id,
+            None => create_tool(provider, &tool)?,
+        };
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+fn create_tool(provider: &ProviderProfile, tool: &Value) -> Result<String, String> {
+    let response = request(
+        provider,
+        "POST",
+        "convai/tools",
+        Some(&json!({ "tool_config": tool })),
+    )
+    .map_err(|e| e.message())?;
+    response
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "ElevenLabs did not return a tool id.".to_string())
+}
+
+/// Writes the settings to the picked Agent and returns it as ElevenLabs then
+/// has it.
+pub async fn sync_agent(Json(req): Json<CallAgentDto>) -> ApiResult<CallAgentDto> {
+    let call = config::load_config().call;
+    let provider = call_provider(&call.provider_id).ok_or_else(no_voice_service)?;
+    let agent_id = selected_agent(&call, &provider).ok_or_else(agent_not_picked)?;
+    let written = tokio::task::spawn_blocking(move || -> Result<CallAgentDto, Upstream> {
+        let agent = request(&provider, "GET", &format!("convai/agents/{agent_id}"), None)?;
+        let tool_ids = tool_ids_with_grove_tools(&provider, &agent).map_err(Upstream::Other)?;
+        let voice_id = account_voice_id(&provider, &req.voice).map_err(Upstream::Other)?;
+        request(
+            &provider,
+            "PATCH",
+            &format!("convai/agents/{agent_id}"),
+            Some(&agent_patch(&req, &voice_id, &tool_ids)),
+        )?;
+        read_agent(&provider, &agent_id)
+    })
+    .await
+    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    match written {
+        Ok(agent) => Ok(Json(agent)),
+        Err(Upstream::Status(404, detail)) if detail.contains("agent") => Err(agent_gone()),
+        Err(e) => Err(fail(StatusCode::BAD_GATEWAY, e.message())),
+    }
+}
+
+/// A library voice is added to the account first: an Agent can only speak
+/// with the account's own voices.
+fn account_voice_id(provider: &ProviderProfile, voice: &CallVoice) -> Result<String, String> {
+    if voice.owner_id.is_empty() || !is_agent_id(&voice.voice_id) {
+        return Ok(voice.voice_id.clone());
+    }
+    if request(provider, "GET", &format!("voices/{}", voice.voice_id), None).is_ok() {
+        return Ok(voice.voice_id.clone());
+    }
+    if !voice.owner_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Not a library voice.".into());
+    }
+    let name = if voice.name.is_empty() {
+        "Voice"
+    } else {
+        &voice.name
+    };
+    let added = request(
+        provider,
+        "POST",
+        &format!("voices/add/{}/{}", voice.owner_id, voice.voice_id),
+        Some(&json!({ "new_name": name })),
+    )
+    .map_err(|e| e.message())?;
+    Ok(added
+        .get("voice_id")
+        .and_then(Value::as_str)
+        .unwrap_or(&voice.voice_id)
+        .to_string())
+}
+
+fn agent_patch(agent: &CallAgentDto, voice_id: &str, tool_ids: &[String]) -> Value {
+    let mut prompt = json!({
+        "prompt": agent.prompt,
+        "temperature": agent.temperature,
+        "tool_ids": tool_ids,
+    });
+    if !agent.llm.is_empty() {
+        prompt["llm"] = json!(agent.llm);
+    }
+    let mut tts = json!({
+        "stability": agent.stability,
+        "similarity_boost": agent.similarity_boost,
+        "speed": agent.speed,
+    });
+    if !agent.tts_model.is_empty() {
+        tts["model_id"] = json!(agent.tts_model);
+    }
+    if !voice_id.is_empty() {
+        tts["voice_id"] = json!(voice_id);
+    }
+    let mut body = json!({
+        "conversation_config": {
+            "agent": {
+                "first_message": agent.first_message,
+                "language": agent.language,
+                "prompt": prompt,
+            },
+            "tts": tts,
+            "turn": { "turn_timeout": agent.turn_timeout },
+            "conversation": { "max_duration_seconds": agent.max_duration_seconds },
+        }
+    });
+    if !agent.name.trim().is_empty() {
+        body["name"] = json!(agent.name.trim());
+    }
+    body
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateAgentRequest {
+    #[serde(default)]
+    pub name: String,
+    /// The language it speaks at first: the user's own.
+    #[serde(default)]
+    pub language: String,
+}
+
+/// Makes a new Agent with Grove's tools and picks it for calls.
+pub async fn create_agent(Json(req): Json<CreateAgentRequest>) -> ApiResult<CallAgentDto> {
+    let provider = current_provider()?;
+    let agent = blocking(move || {
+        let agent_id = make_agent(&provider, &req.name, &req.language)?;
+        pick_agent(&provider, &agent_id)?;
+        read_agent(&provider, &agent_id).map_err(|e| e.message())
+    })
+    .await?;
+    Ok(Json(agent))
+}
+
+fn pick_agent(provider: &ProviderProfile, agent_id: &str) -> Result<(), String> {
+    let mut edit = config::edit_config().map_err(|e| e.to_string())?;
+    edit.call.provider_id = provider.id.clone();
+    edit.call.agent_id = agent_id.to_string();
+    edit.call.agent_provider_id = provider.id.clone();
+    edit.save().map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn make_agent(provider: &ProviderProfile, name: &str, language: &str) -> Result<String, String> {
+    let language = language.trim().to_ascii_lowercase();
+    let language = if language.is_empty()
+        || language.len() > 5
+        || !language
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || c == '-')
+    {
+        "en".to_string()
+    } else {
+        language
+    };
+    let tool_ids = tool_ids_with_grove_tools(provider, &json!({}))?;
+    let name = if name.trim().is_empty() {
+        AGENT_NAME
+    } else {
+        name.trim()
+    };
+    let response = request(
+        provider,
+        "POST",
+        "convai/agents/create",
+        Some(&new_agent_body(name, &language, &tool_ids)),
+    )
+    .map_err(|e| e.message())?;
+    response
+        .get("agent_id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "ElevenLabs did not return an agent id.".to_string())
+}
+
+/// A new Agent: Grove's prompt and tools, the user's language, and
+/// ElevenLabs' own defaults for everything else (its language model included).
+fn new_agent_body(name: &str, language: &str, tool_ids: &[String]) -> Value {
+    // ElevenLabs makes English Agents use a v2 voice model and every other
+    // language a v2.5 one.
+    let tts_model = if language == "en" {
+        "eleven_flash_v2"
+    } else {
+        "eleven_flash_v2_5"
+    };
+    json!({
+        "name": name,
+        "tags": ["grove"],
+        "conversation_config": {
+            "agent": {
+                "first_message": "",
+                "language": language,
+                "prompt": { "prompt": DEFAULT_PROMPT, "tool_ids": tool_ids },
+                "dynamic_variables": {
+                    "dynamic_variable_placeholders": {
+                        "assistant_name": "Grove",
+                        "work_context": "",
+                    }
+                }
+            },
+            "tts": { "model_id": tts_model },
+            "turn": { "turn_timeout": TURN_TIMEOUT_SECS }
+        }
+    })
+}
+
 // ─── Starting a call ────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
@@ -360,16 +1186,20 @@ pub struct StartCallRequest {
     pub project_id: String,
     pub task_id: String,
     pub chat_id: String,
+    /// The user's language, for an Agent made for this first call.
+    #[serde(default)]
+    pub language: String,
 }
 
 #[derive(Debug, Serialize)]
 pub struct StartCallResponse {
     pub signed_url: String,
-    pub prompt: String,
-    pub language: String,
-    pub voice_id: String,
+    /// Values for the `{{…}}` variables the Agent's prompt may use.
+    pub dynamic_variables: serde_json::Map<String, Value>,
 }
 
+/// Signs a call in to the picked Agent, as it is. The call changes nothing on
+/// it; the first call makes one when none is picked yet.
 pub async fn start(Json(req): Json<StartCallRequest>) -> ApiResult<StartCallResponse> {
     let call = config::load_config().call;
     let provider = call_provider(&call.provider_id).ok_or_else(no_voice_service)?;
@@ -385,14 +1215,14 @@ pub async fn start(Json(req): Json<StartCallRequest>) -> ApiResult<StartCallResp
     )
     .ok()
     .flatten();
-    let prompt = match buddy {
+    let variables = match buddy {
         Some(buddy) => {
             let persona = crate::storage::custom_agent::get(&buddy.custom_agent_id)
                 .ok()
                 .flatten();
-            let name = persona.as_ref().map_or("Buddy", |p| p.name.as_str());
+            let name = persona.as_ref().map_or("", |p| p.name.as_str());
             let duty = persona.as_ref().and_then(|p| p.duty.as_deref());
-            buddy_call_prompt(name, duty.unwrap_or_default())
+            buddy_variables(name, duty.unwrap_or_default())
         }
         None => {
             let task_name = crate::storage::tasks::get_task(&req.project_id, &req.task_id)
@@ -400,129 +1230,40 @@ pub async fn start(Json(req): Json<StartCallRequest>) -> ApiResult<StartCallResp
                 .flatten()
                 .map(|task| task.name)
                 .unwrap_or_default();
-            call_prompt(&task_name, &session.2.title)
+            task_variables(&task_name, &session.2.title)
         }
     };
-
-    let signed_url = tokio::task::spawn_blocking(move || signed_url_for(&provider, call))
-        .await
-        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|message| fail(StatusCode::BAD_GATEWAY, message))?;
-    let saved = config::load_config().call;
+    let picked = selected_agent(&call, &provider);
+    let language = req.language;
+    let signed = tokio::task::spawn_blocking(move || -> Result<String, Upstream> {
+        let agent_id = match picked {
+            Some(agent_id) => agent_id,
+            None => {
+                let agent_id =
+                    make_agent(&provider, AGENT_NAME, &language).map_err(Upstream::Other)?;
+                pick_agent(&provider, &agent_id).map_err(Upstream::Other)?;
+                agent_id
+            }
+        };
+        get_signed_url(&provider, &agent_id)
+    })
+    .await
+    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let signed_url = match signed {
+        Ok(url) => url,
+        Err(Upstream::Status(404, _)) => return Err(agent_gone()),
+        Err(e) => return Err(fail(StatusCode::BAD_GATEWAY, e.message())),
+    };
     Ok(Json(StartCallResponse {
         signed_url,
-        prompt,
-        language: saved.language,
-        voice_id: saved.voice_id,
+        dynamic_variables: variables,
     }))
-}
-
-/// Make sure the voice Agent exists and is current, then sign a call in.
-fn signed_url_for(provider: &ProviderProfile, call: config::CallConfig) -> Result<String, String> {
-    let agent_id = ensure_agent(provider, &call)?;
-    match get_signed_url(provider, &agent_id) {
-        Err(Upstream::Status(404, _)) => {
-            // Deleted in the ElevenLabs dashboard: make a new one.
-            let fresh = config::CallConfig {
-                agent_id: String::new(),
-                ..call
-            };
-            let agent_id = ensure_agent(provider, &fresh)?;
-            get_signed_url(provider, &agent_id).map_err(|e| e.message())
-        }
-        other => other.map_err(|e| e.message()),
-    }
-}
-
-fn ensure_agent(provider: &ProviderProfile, call: &config::CallConfig) -> Result<String, String> {
-    let same_account = call.agent_provider_id == provider.id && !call.agent_id.is_empty();
-    if same_account && call.agent_revision == AGENT_REVISION {
-        return Ok(call.agent_id.clone());
-    }
-    let models = request(provider, "GET", "models", None).map_err(|e| e.message())?;
-    let languages: Vec<String> = model_languages(&models, TTS_MODEL)
-        .into_iter()
-        .map(|language| language.code)
-        .collect();
-    let tool_ids = create_tools(provider)?;
-    let body = agent_body(&tool_ids, &languages);
-    let written = if same_account {
-        match request(
-            provider,
-            "PATCH",
-            &format!("convai/agents/{}", call.agent_id),
-            Some(&body),
-        ) {
-            Ok(_) => Ok(call.agent_id.clone()),
-            Err(Upstream::Status(404, _)) => create_agent(provider, &body),
-            Err(e) => Err(e.message()),
-        }
-    } else {
-        create_agent(provider, &body)
-    };
-    let agent_id = match written {
-        Ok(id) => id,
-        Err(error) => {
-            // Tools attached to nothing would pile up on every failed try.
-            delete_tools(provider, &tool_ids);
-            return Err(error);
-        }
-    };
-    let old_tools: Vec<String> = if same_account {
-        call.tool_ids.clone()
-    } else {
-        Vec::new()
-    };
-    let mut edit = config::edit_config().map_err(|e| e.to_string())?;
-    edit.call.agent_id = agent_id.clone();
-    edit.call.agent_provider_id = provider.id.clone();
-    edit.call.agent_revision = AGENT_REVISION.to_string();
-    edit.call.tool_ids = tool_ids;
-    edit.save().map_err(|e| e.to_string())?;
-    // The previous revision's tools are no longer attached to anything.
-    delete_tools(provider, &old_tools);
-    Ok(agent_id)
-}
-
-fn delete_tools(provider: &ProviderProfile, ids: &[String]) {
-    for id in ids {
-        let _ = request(provider, "DELETE", &format!("convai/tools/{id}"), None);
-    }
-}
-
-fn create_agent(provider: &ProviderProfile, body: &Value) -> Result<String, String> {
-    let response =
-        request(provider, "POST", "convai/agents/create", Some(body)).map_err(|e| e.message())?;
-    response
-        .get("agent_id")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| "ElevenLabs did not return an agent id.".to_string())
-}
-
-fn create_tools(provider: &ProviderProfile) -> Result<Vec<String>, String> {
-    let mut ids = Vec::new();
-    for tool in client_tools() {
-        let response = request(
-            provider,
-            "POST",
-            "convai/tools",
-            Some(&json!({ "tool_config": tool })),
-        )
-        .map_err(|e| e.message())?;
-        let id = response
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "ElevenLabs did not return a tool id.".to_string())?;
-        ids.push(id.to_string());
-    }
-    Ok(ids)
 }
 
 fn get_signed_url(provider: &ProviderProfile, agent_id: &str) -> Result<String, Upstream> {
     let path = format!(
-        "convai/conversation/get-signed-url?agent_id={}",
-        url::form_urlencoded::byte_serialize(agent_id.as_bytes()).collect::<String>()
+        "convai/conversation/get-signed-url?{}",
+        query_string(&[("agent_id", agent_id)])
     );
     let response = request(provider, "GET", &path, None)?;
     response
@@ -532,7 +1273,7 @@ fn get_signed_url(provider: &ProviderProfile, agent_id: &str) -> Result<String, 
         .ok_or_else(|| Upstream::Other("ElevenLabs did not return a signed URL.".into()))
 }
 
-// ─── The voice Agent's definition ───────────────────────────────────────────
+// ─── Grove's part of the Agent ──────────────────────────────────────────────
 
 fn client_tool(name: &str, description: &str, parameters: Value, expects_response: bool) -> Value {
     json!({
@@ -549,11 +1290,13 @@ fn no_parameters() -> Value {
     json!({ "type": "object", "properties": {}, "required": [] })
 }
 
+/// The tools the browser answers during a call; their names are what it
+/// handles, so they are never renamed.
 fn client_tools() -> Vec<Value> {
     vec![
         client_tool(
             "do_work",
-            "Do what the user asks in this coding session: anything to be done, checked, changed or answered about the project.",
+            "Do what the user asks: anything to be done, checked, changed, found out or answered.",
             json!({
                 "type": "object",
                 "properties": {
@@ -594,66 +1337,27 @@ fn client_tools() -> Vec<Value> {
     ]
 }
 
-/// The prompt stored on the Agent; each call replaces it with `call_prompt`.
-const BASE_PROMPT: &str = "You are the voice line for a coding session in Grove. Pass requests to the coding agent with do_work.";
+/// The model earlier Grove versions put on every Agent; ElevenLabs retired it.
+const OLD_LLM: &str = "gemini-2.5-flash";
+/// What those Agents move to: the model ElevenLabs gives a new Agent.
+const UPGRADED_LLM: &str = "deepseek-v41-flash";
 
-fn agent_body(tool_ids: &[String], languages: &[String]) -> Value {
-    // Every language but English is a preset, so a call can switch to it.
-    let presets: serde_json::Map<String, Value> = languages
-        .iter()
-        .filter(|code| code.as_str() != "en")
-        .map(|code| (code.clone(), json!({ "overrides": {} })))
-        .collect();
-    json!({
-        "name": AGENT_NAME,
-        "tags": ["grove"],
-        "conversation_config": {
-            "agent": {
-                "first_message": "",
-                "language": "en",
-                "prompt": {
-                    "prompt": BASE_PROMPT,
-                    "llm": LLM,
-                    "tool_ids": tool_ids,
-                }
-            },
-            "tts": { "model_id": ENGLISH_TTS_MODEL },
-            "language_presets": presets,
-            "turn": { "turn_timeout": TURN_TIMEOUT_SECS }
-        },
-        "platform_settings": {
-            "overrides": {
-                "conversation_config_override": {
-                    "agent": {
-                        "prompt": { "prompt": true },
-                        "first_message": true,
-                        "language": true
-                    },
-                    "tts": { "voice_id": true }
-                }
-            }
-        }
-    })
-}
+/// What Agents made by earlier Grove versions hold as their prompt.
+const OLD_STUB_PROMPT: &str =
+    "You are the voice line for a coding session in Grove. Pass requests to the coding agent with do_work.";
 
-pub(crate) fn call_prompt(task: &str, session: &str) -> String {
-    let work = match (task.trim(), session.trim()) {
-        ("", "") => String::new(),
-        (task, "") => format!(" You are working on \"{task}\"."),
-        ("", session) => format!(" This conversation is \"{session}\"."),
-        (task, session) => {
-            format!(" You are working on \"{task}\"; this conversation is \"{session}\".")
-        }
-    };
-    // The user should feel they talk to the one assistant doing the work, not
-    // to someone passing messages along.
-    format!(
-        "You are the user's coding assistant in Grove, talking with them on a voice call. You do the work through your tools.{work}
+/// The `{{…}}` variables each call fills in.
+const ASSISTANT_NAME: &str = "assistant_name";
+const WORK_CONTEXT: &str = "work_context";
 
-Speak as the one doing the work, in the first person: \"I'll look into it\", \"I found the cause\", \"I changed the test\". Never mention another agent, assistant, model, system or Grove, and never say you are passing anything on, relaying or waiting for someone.
+/// The prompt a new Agent starts with. The user changes it in Settings or in
+/// ElevenLabs; Grove never writes it again on its own.
+const DEFAULT_PROMPT: &str = "You are {{assistant_name}}, talking with the user on a voice call. You get things done through your tools. {{work_context}}
+
+Speak as {{assistant_name}}, in the first person: \"I'll look into it\", \"I found it\", \"I changed the test\". Never mention another agent, assistant, model or system, and never say you are passing anything on, relaying or waiting for someone.
 
 Tools:
-- do_work: for anything to be done, checked, changed or answered about the project. Give the user's request in their own words. Then say only a few words, like \"OK, on it.\" Don't guess at the answer.
+- do_work: for anything to be done, checked, changed, found out or answered. Give the user's request in their own words. Then say only a few words, like \"OK, on it.\" Don't guess at the answer.
 - stop_work: when the user asks to stop or cancel.
 - answer_permission: after the user decides on a permission request.
 - read_latest: when the user asks how it's going or what you found.
@@ -663,39 +1367,40 @@ How to talk:
 - This is a phone call. One or two short spoken sentences. No markdown, lists, code, file paths read character by character, or URLs.
 - Reply in the language the user speaks.
 - While work is running, stay quiet unless the user speaks.
-- A message starting with [Grove] is not the user: it is your own work reporting back. Tell the user in your own words, as your work: when done, the outcome in a sentence or two; when permission is needed, what you want to do, then ask whether to go ahead."
-    )
+- A message starting with [Grove] is not the user: it is your own work reporting back. Tell the user in your own words, as your work: when done, the outcome in a sentence or two; when permission is needed, what you want to do, then ask whether to go ahead.";
+
+fn variables(name: &str, context: String) -> serde_json::Map<String, Value> {
+    let mut map = serde_json::Map::new();
+    map.insert(ASSISTANT_NAME.into(), json!(name));
+    map.insert(WORK_CONTEXT.into(), json!(context));
+    map
 }
 
-/// The voice line in front of a Buddy: it is the Buddy, under its own name.
-pub(crate) fn buddy_call_prompt(name: &str, duty: &str) -> String {
+/// A call in a Task's Session.
+pub(crate) fn task_variables(task: &str, session: &str) -> serde_json::Map<String, Value> {
+    let context = match (task.trim(), session.trim()) {
+        ("", "") => String::new(),
+        (task, "") => format!("You are working on \"{task}\"."),
+        ("", session) => format!("This conversation is \"{session}\"."),
+        (task, session) => {
+            format!("You are working on \"{task}\"; this conversation is \"{session}\".")
+        }
+    };
+    variables("the user's coding assistant", context)
+}
+
+/// A call with a Buddy: the voice is the Buddy, under its own name.
+pub(crate) fn buddy_variables(name: &str, duty: &str) -> serde_json::Map<String, Value> {
     let name = if name.trim().is_empty() {
         "Buddy"
     } else {
         name.trim()
     };
-    let duty = match duty.trim() {
+    let context = match duty.trim() {
         "" => String::new(),
-        duty => format!(" Your role: {duty}"),
+        duty => format!("Your role: {duty}"),
     };
-    format!(
-        "You are {name}, the user's Buddy in Grove, talking with them on a voice call. You get things done through your tools.{duty}
-
-Speak as {name}, in the first person: \"I'll look into it\", \"I found it\", \"I've asked for that\". Never mention another agent, assistant, model, system or Grove, and never say you are passing anything on, relaying or waiting for someone.
-
-Tools:
-- do_work: for anything to be done, checked, found out or remembered. Give the user's request in their own words. Then say only a few words, like \"OK, on it.\" Don't guess at the answer.
-- stop_work: when the user asks to stop or cancel.
-- answer_permission: after the user decides on a permission request.
-- read_latest: when the user asks how it's going or what you found.
-Never make up results; they only come from your tools.
-
-How to talk:
-- This is a phone call. One or two short spoken sentences. No markdown, lists, code, file paths read character by character, or URLs.
-- Reply in the language the user speaks.
-- While work is running, stay quiet unless the user speaks.
-- A message starting with [Grove] is not the user: it is your own work reporting back. Tell the user in your own words, as your work: when done, the outcome in a sentence or two; when permission is needed, what you want to do, then ask whether to go ahead."
-    )
+    variables(name, context)
 }
 
 // ─── HTTP ───────────────────────────────────────────────────────────────────
@@ -737,6 +1442,9 @@ fn api_url(provider: &ProviderProfile, path: &str) -> String {
         base
     };
     let base = base.strip_suffix("/v1").unwrap_or(base);
+    if path.starts_with("v2/") {
+        return format!("{base}/{path}");
+    }
     format!("{base}/v1/{path}")
 }
 
@@ -773,42 +1481,196 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prompt_names_the_work_and_speaks_as_the_worker() {
-        let prompt = call_prompt("Fix login", "Flaky test");
-        assert!(prompt.contains("\"Fix login\""));
-        assert!(prompt.contains("\"Flaky test\""));
-        assert!(prompt.contains("in the first person"));
-        assert!(!call_prompt("", "").contains("working on"));
-    }
-
-    #[test]
-    fn agent_allows_the_overrides_each_call_sends() {
-        let body = agent_body(&["t1".into()], &["en".into(), "zh".into()]);
-        let overrides = &body["platform_settings"]["overrides"]["conversation_config_override"];
-        assert_eq!(overrides["agent"]["prompt"]["prompt"], true);
-        assert_eq!(overrides["agent"]["language"], true);
-        assert_eq!(overrides["tts"]["voice_id"], true);
-        // ElevenLabs refuses an English Agent on a v2.5 model.
-        assert_eq!(
-            body["conversation_config"]["tts"]["model_id"],
-            ENGLISH_TTS_MODEL
-        );
-        let presets = body["conversation_config"]["language_presets"]
-            .as_object()
-            .unwrap();
-        assert!(presets.contains_key("zh") && !presets.contains_key("en"));
-        assert_eq!(
-            body["conversation_config"]["agent"]["prompt"]["tool_ids"][0],
-            "t1"
-        );
+    fn task_calls_name_the_work() {
+        let vars = task_variables("Fix login", "Flaky test");
+        assert_eq!(vars[ASSISTANT_NAME], "the user's coding assistant");
+        let context = vars[WORK_CONTEXT].as_str().unwrap();
+        assert!(context.contains("\"Fix login\"") && context.contains("\"Flaky test\""));
+        assert_eq!(task_variables("", "")[WORK_CONTEXT], "");
     }
 
     #[test]
     fn a_buddy_call_speaks_as_the_buddy() {
-        let prompt = buddy_call_prompt("Mira", "Keeps the release on track");
-        assert!(prompt.starts_with("You are Mira, the user's Buddy"));
-        assert!(prompt.contains("Your role: Keeps the release on track"));
-        assert!(buddy_call_prompt(" ", "").starts_with("You are Buddy,"));
+        let vars = buddy_variables("Mira", "Keeps the release on track");
+        assert_eq!(vars[ASSISTANT_NAME], "Mira");
+        assert_eq!(vars[WORK_CONTEXT], "Your role: Keeps the release on track");
+        assert_eq!(buddy_variables(" ", "")[ASSISTANT_NAME], "Buddy");
+    }
+
+    #[test]
+    fn the_default_prompt_uses_only_the_variables_a_call_fills() {
+        let filled = task_variables("", "");
+        let mut rest = DEFAULT_PROMPT;
+        while let Some(start) = rest.find("{{") {
+            let end = rest[start..].find("}}").unwrap() + start;
+            assert!(filled.contains_key(&rest[start + 2..end]));
+            rest = &rest[end + 2..];
+        }
+    }
+
+    #[test]
+    fn a_new_agent_leaves_the_model_to_elevenlabs() {
+        let body = new_agent_body("Grove Call", "zh", &["t1".into()]);
+        let agent = &body["conversation_config"]["agent"];
+        assert!(agent["prompt"].get("llm").is_none());
+        assert_eq!(agent["prompt"]["tool_ids"][0], "t1");
+        assert_eq!(agent["language"], "zh");
+        assert_eq!(
+            body["conversation_config"]["tts"]["model_id"],
+            "eleven_flash_v2_5"
+        );
+        assert_eq!(
+            new_agent_body("x", "en", &[])["conversation_config"]["tts"]["model_id"],
+            "eleven_flash_v2"
+        );
+        // Nothing is overridable: a call changes nothing on it.
+        assert!(body.get("platform_settings").is_none());
+    }
+
+    #[test]
+    fn reading_and_syncing_the_same_settings_round_trips() {
+        let agent = json!({
+            "agent_id": "agent_1",
+            "name": "Release voice",
+            "conversation_config": {
+                "agent": {
+                    "first_message": "Hi",
+                    "language": "zh",
+                    "prompt": {
+                        "prompt": "Be brief.",
+                        "llm": "gemini-3.8-flash",
+                        "temperature": 0.3,
+                        "tool_ids": ["t1"],
+                        "tools": [{ "type": "client", "name": "do_work" }]
+                    }
+                },
+                "tts": { "model_id": "eleven_flash_v2_5", "voice_id": "v1", "stability": 0.5, "similarity_boost": 0.8, "speed": 1.1 },
+                "turn": { "turn_timeout": 20.0 },
+                "conversation": { "max_duration_seconds": 900 }
+            }
+        });
+        let dto = agent_dto(&agent);
+        assert_eq!(dto.name, "Release voice");
+        assert_eq!(dto.llm, "gemini-3.8-flash");
+        assert_eq!(dto.voice.voice_id, "v1");
+        assert!(dto.missing_tools);
+        let patch = agent_patch(&dto, "v1", &["t1".into(), "t2".into()]);
+        let config = &patch["conversation_config"];
+        assert_eq!(patch["name"], "Release voice");
+        assert_eq!(config["agent"]["prompt"]["llm"], "gemini-3.8-flash");
+        assert_eq!(config["agent"]["prompt"]["tool_ids"][1], "t2");
+        assert_eq!(config["agent"]["first_message"], "Hi");
+        assert_eq!(config["tts"]["voice_id"], "v1");
+        assert_eq!(config["tts"]["speed"], 1.1);
+        assert_eq!(config["conversation"]["max_duration_seconds"], 900);
+    }
+
+    #[test]
+    fn an_agent_with_the_old_stub_prompt_reads_as_the_default_one() {
+        let agent = json!({ "conversation_config": { "agent": { "prompt": { "prompt": OLD_STUB_PROMPT } } } });
+        assert_eq!(agent_dto(&agent).prompt, DEFAULT_PROMPT);
+        assert!(agent_dto(&agent).stub_prompt);
+    }
+
+    #[test]
+    fn agents_from_earlier_versions_leave_the_retired_model_and_the_stub() {
+        let old = json!({
+            "tags": ["grove"],
+            "conversation_config": { "agent": { "prompt": { "prompt": OLD_STUB_PROMPT, "llm": OLD_LLM, "tool_ids": ["t1"] } } }
+        });
+        let prompt = &upgrade_patch(&old).unwrap()["conversation_config"]["agent"]["prompt"];
+        assert_eq!(prompt["llm"], UPGRADED_LLM);
+        assert_eq!(prompt["prompt"], DEFAULT_PROMPT);
+        assert_eq!(prompt["tool_ids"][0], "t1");
+
+        // What the user set is theirs, and so is an Agent Grove didn't make.
+        let edited = json!({
+            "tags": ["grove"],
+            "conversation_config": { "agent": { "prompt": { "prompt": "Be brief.", "llm": "gemini-3.5-flash" } } }
+        });
+        assert!(upgrade_patch(&edited).is_none());
+        let theirs =
+            json!({ "conversation_config": { "agent": { "prompt": { "llm": OLD_LLM } } } });
+        assert!(upgrade_patch(&theirs).is_none());
+    }
+
+    #[test]
+    fn missing_tools_are_the_grove_ones_not_on_the_agent() {
+        let all = json!({ "conversation_config": { "agent": { "prompt": { "tools": [
+            { "type": "client", "name": "do_work" },
+            { "type": "client", "name": "stop_work" },
+            { "type": "client", "name": "answer_permission" },
+            { "type": "client", "name": "read_latest" }
+        ] } } } });
+        assert!(missing_tools(&all).is_empty());
+        assert_eq!(missing_tools(&json!({})).len(), 4);
+    }
+
+    #[test]
+    fn llms_keep_deprecation_and_drop_checkpoints() {
+        let list = json!({ "llms": [
+            { "llm": "gemini-2.5-flash", "is_checkpoint": false, "deprecation_info": { "is_deprecated": true, "replacement_model": "gemini-3.5-flash" } },
+            { "llm": "gemini-3.8-flash", "is_checkpoint": false, "deprecation_info": null },
+            { "llm": "gpt-5.1-2025-11-13", "is_checkpoint": true },
+            { "llm": "custom-llm" }
+        ] });
+        assert_eq!(
+            llm_list(&list),
+            vec![
+                CallLlm {
+                    id: "gemini-2.5-flash".into(),
+                    deprecated: true,
+                    replacement: "gemini-3.5-flash".into()
+                },
+                CallLlm {
+                    id: "gemini-3.8-flash".into(),
+                    deprecated: false,
+                    replacement: String::new()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn voices_read_from_the_library_and_the_account() {
+        let library = library_voice(&json!({
+            "voice_id": "v1", "name": "Arthur", "public_owner_id": "abc", "language": "zh",
+            "accent": "standard", "gender": "male", "cloned_by_count": 998,
+            "verified_languages": [{ "language": "zh" }, { "language": "zh" }, { "language": "en" }]
+        }))
+        .unwrap();
+        assert_eq!(library.owner_id, "abc");
+        assert_eq!(library.users, Some(998));
+        assert_eq!(library.languages, ["zh", "en"]);
+        let mine = account_voice(&json!({
+            "voice_id": "v2", "name": "Jade", "labels": { "language": "zh", "gender": "female" }
+        }))
+        .unwrap();
+        assert_eq!(
+            (mine.language.as_str(), mine.gender.as_str()),
+            ("zh", "female")
+        );
+        assert!(mine.owner_id.is_empty());
+    }
+
+    #[test]
+    fn voice_models_are_the_speaking_ones() {
+        let models = json!([
+            { "model_id": "eleven_flash_v2_5", "name": "Flash v2.5", "can_do_text_to_speech": true, "languages": [
+                { "language_id": "en", "name": "English" },
+                { "language_id": "ZH", "name": "Chinese" },
+                { "language_id": "", "name": "?" }
+            ] },
+            { "model_id": "eleven_english_sts_v2", "can_do_text_to_speech": false, "languages": [] }
+        ]);
+        let models = voice_models(&models);
+        assert_eq!(models.len(), 1);
+        let codes: Vec<_> = models[0]
+            .languages
+            .iter()
+            .map(|l| l.code.as_str())
+            .collect();
+        assert_eq!(codes, ["en", "zh"]);
     }
 
     #[test]
@@ -852,22 +1714,6 @@ mod tests {
     }
 
     #[test]
-    fn languages_come_from_the_call_voice_model() {
-        let models = json!([
-            { "model_id": "eleven_v3", "languages": [{ "language_id": "en", "name": "English" }] },
-            { "model_id": TTS_MODEL, "languages": [
-                { "language_id": "en", "name": "English" },
-                { "language_id": "ZH", "name": "Chinese" },
-                { "language_id": "", "name": "?" }
-            ] }
-        ]);
-        let languages = model_languages(&models, TTS_MODEL);
-        let codes: Vec<_> = languages.iter().map(|l| l.code.as_str()).collect();
-        assert_eq!(codes, ["en", "zh"]);
-        assert!(model_languages(&json!({}), TTS_MODEL).is_empty());
-    }
-
-    #[test]
     fn api_url_handles_base_forms() {
         let mut provider = ProviderProfile {
             id: "p".into(),
@@ -881,6 +1727,10 @@ mod tests {
         assert_eq!(
             api_url(&provider, "convai/tools"),
             "https://api.elevenlabs.io/v1/convai/tools"
+        );
+        assert_eq!(
+            api_url(&provider, "v2/voices?page_size=1"),
+            "https://api.elevenlabs.io/v2/voices?page_size=1"
         );
         provider.base_url = "https://api.elevenlabs.io/v1/".into();
         assert_eq!(

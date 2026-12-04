@@ -536,24 +536,13 @@ pub struct CallConfig {
     /// AI provider (ElevenLabs) whose key runs the call.
     #[serde(default)]
     pub provider_id: String,
-    #[serde(default)]
-    pub voice_id: String,
-    #[serde(default)]
-    pub voice_name: String,
-    /// ISO 639-1 code, or empty for automatic.
-    #[serde(default)]
-    pub language: String,
-    /// The voice Agent Grove created in that provider's account.
+    /// The voice Agent in that provider's account that calls use. Its
+    /// settings live in ElevenLabs; Grove reads them and writes them only
+    /// when the user syncs from Settings.
     #[serde(default)]
     pub agent_id: String,
     #[serde(default)]
     pub agent_provider_id: String,
-    /// Which Grove definition the Agent was last written with.
-    #[serde(default)]
-    pub agent_revision: String,
-    /// The client tools Grove created for that Agent.
-    #[serde(default)]
-    pub tool_ids: Vec<String>,
 }
 
 /// Symbol-indexing config (cmd+click navigation).

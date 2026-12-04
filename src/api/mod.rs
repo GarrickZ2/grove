@@ -1143,7 +1143,17 @@ pub fn create_api_router() -> Router {
             "/call/settings",
             get(handlers::call::get_settings).put(handlers::call::save_settings),
         )
-        .route("/call/languages", get(handlers::call::languages))
+        .route("/call/models", get(handlers::call::models))
+        .route("/call/llms", get(handlers::call::llms))
+        .route("/call/voices", get(handlers::call::voices))
+        .route(
+            "/call/agents",
+            get(handlers::call::agents).post(handlers::call::create_agent),
+        )
+        .route(
+            "/call/agent",
+            get(handlers::call::get_agent).put(handlers::call::sync_agent),
+        )
         .route("/call/start", post(handlers::call::start))
         .route("/call/log", post(handlers::call::save_log))
         .route(
@@ -2514,6 +2524,7 @@ pub async fn initialize_local_server_runtime(port: u16) -> std::io::Result<()> {
     // scheduled tick.
     start_automation_runtime();
     crate::connect::start();
+    handlers::call::upgrade_at_startup();
     crate::buddy::delegations::start();
     crate::agent_graph::replies::start();
     crate::buddy::group::start();

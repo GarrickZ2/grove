@@ -1,0 +1,142 @@
+/* Settings › Call: the ElevenLabs Agent and its voice library. Prefixed
+   `ost-v` so Orbit's reduced-motion rule ([class*="ost-"]) covers it. */
+
+/* The Agent, at the head of the page */
+.ost-vc-hero{position:relative;z-index:3;display:flex;align-items:center;gap:16px;margin-top:28px;padding:18px 18px 16px;border:1px solid var(--o-border);border-radius:var(--o-radius-lg);background:var(--o-group);box-shadow:var(--o-shadow-1)}
+.ost-vc-orb{width:52px;height:52px;flex-shrink:0;border-radius:50%;background:
+  radial-gradient(circle at 32% 28%,rgb(255 255 255 / 70%),transparent 42%),
+  conic-gradient(from 210deg,#7aa7ff,#9be7d8,#f5c3ff,#7aa7ff);
+  box-shadow:inset 0 0 0 .5px rgb(0 0 0 / 12%),0 10px 24px -14px rgb(60 90 200 / 70%)}
+.ost-vc-orb.is-empty{width:32px;height:32px;background:var(--o-selected);box-shadow:inset 0 0 0 1px var(--o-border)}
+.ost-vc-hero-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.ost-vc-name{width:100%;margin:0 0 0 -6px;padding:2px 6px;border:1px solid transparent;border-radius:var(--o-radius-sm);background:none;font:inherit;font-size:19px;font-weight:600;letter-spacing:-.01em;color:var(--o-text);transition:border-color 160ms,background-color 160ms}
+.ost-vc-name:hover{background:var(--o-hover)}
+.ost-vc-name:focus{outline:none;border-color:var(--o-border-strong);background:var(--o-bg)}
+.ost-vc-hero-sub{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;align-self:flex-start;font-size:12px;color:var(--o-muted);text-decoration:none;transition:color 160ms}
+.ost-vc-hero-sub .ost-v-id{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ost-vc-hero-sub svg{width:12px;height:12px;flex-shrink:0;opacity:.5;transition:opacity 160ms}
+.ost-vc-hero-sub:hover{color:var(--o-text)}
+.ost-vc-hero-sub:hover svg{opacity:1}
+.ost-vc-hero-dot{opacity:.6}
+.ost-vc-hero-meta{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;color:var(--o-muted)}
+.ost-vc-hero-reload{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;padding:0;border:0;background:none;font:inherit;color:var(--o-muted);cursor:pointer;transition:color 160ms}
+.ost-vc-hero-reload svg{width:11px;height:11px}
+.ost-vc-hero-reload:hover:not(:disabled){color:var(--o-text)}
+.ost-vc-hero-reload:disabled{opacity:.5;cursor:default}
+
+/* Switching between the account's Agents */
+.ost-vc-agents{width:280px;padding:5px}
+.ost-vc-agents-list{max-height:280px;overflow-y:auto}
+.ost-vc-agents-empty{padding:10px}
+.ost-vc-agents-empty .oui-skel{display:block;width:60%;height:12px}
+.ost-vc-agents-sep{height:1px;margin:5px 6px;background:var(--o-border)}
+.ost-vc-agent{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border:0;border-radius:var(--o-radius);background:none;font:inherit;color:var(--o-text);text-align:left;cursor:pointer;transition:background-color var(--o-dur-fast)}
+.ost-vc-agent:hover{background:var(--o-hover)}
+.ost-vc-agent-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.ost-vc-agent-copy b{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ost-vc-agent-copy span{font-size:11.5px;color:var(--o-muted)}
+.ost-vc-agent-check{width:14px;height:14px;flex-shrink:0;color:var(--o-accent)}
+.ost-vc-orb.is-mini{width:24px;height:24px;box-shadow:inset 0 0 0 .5px rgb(0 0 0 / 12%)}
+.ost-vc-orb.is-plain{filter:grayscale(1);opacity:.55}
+.ost-vc-agent-plus{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex-shrink:0;border-radius:50%;background:var(--o-selected);color:var(--o-muted)}
+.ost-vc-agent-plus svg{width:13px;height:13px}
+.ost-vc-hero-actions{display:flex;align-items:center;gap:6px;align-self:flex-start;flex-shrink:0}
+.ost-vc-hero-actions svg{width:14px;height:14px}
+.ost-vc-synced{display:inline-flex;align-items:center;gap:4px;margin-right:4px;font-size:12px;color:var(--o-success);animation:ost-v-in 260ms var(--o-ease-out) both}
+.ost-vc-synced svg{width:13px;height:13px;stroke-width:2.4}
+.ost-vc-loading{display:flex;flex-direction:column;gap:8px;padding:6px 0}
+.ost-vc-loading .oui-skel:first-child{width:40%;height:14px}
+.ost-vc-loading .oui-skel:last-child{width:65%;height:10px}
+
+.ost-vc-warn{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px 14px;border-radius:var(--o-radius);font-size:12.5px;color:var(--o-warn);background:color-mix(in oklab,var(--o-warn) 8%,transparent);border:1px solid color-mix(in oklab,var(--o-warn) 22%,transparent)}
+.ost-vc-warn svg{width:14px;height:14px;flex-shrink:0}
+
+/* The current voice */
+.ost-vc-voice{display:flex;align-items:center;gap:14px;padding:14px 16px;border-bottom:1px solid var(--o-border)}
+.ost-vc-voice-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.ost-vc-voice-name{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ost-vc-voice .oui-btn svg{width:14px;height:14px}
+.ost-vc-tags{display:flex;flex-wrap:wrap;gap:4px}
+.ost-vc-tag{display:inline-flex;align-items:center;height:19px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;text-transform:capitalize;white-space:nowrap;color:var(--o-muted);background:var(--o-selected)}
+.ost-vc-tag.is-accent{color:var(--o-accent);background:var(--o-accent-soft)}
+
+.ost-vc-play{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex-shrink:0;border-radius:50%;border:1px solid var(--o-border);background:var(--o-bg);color:var(--o-text);cursor:pointer;transition:background-color 160ms,transform 160ms var(--o-ease-pop)}
+.ost-vc-play svg{width:12px;height:12px;fill:currentColor;stroke-width:0}
+.ost-vc-play:hover:not(:disabled){background:var(--o-hover);transform:scale(1.06)}
+.ost-vc-play:disabled{opacity:.4;cursor:default}
+.ost-vc-play.is-lg{width:44px;height:44px;border:0;background:var(--o-ink);color:var(--o-on-ink);box-shadow:0 8px 18px -10px rgb(0 0 0 / 50%)}
+.ost-vc-play.is-lg svg{width:15px;height:15px}
+.ost-vc-play.is-lg:hover:not(:disabled){background:var(--o-ink)}
+.ost-vc-play.is-lg svg.lucide-audio-lines{fill:none;stroke-width:2}
+
+/* Sliders */
+.ost-vc-slider{display:inline-flex;align-items:center;gap:12px;width:260px;max-width:100%}
+.ost-vc-slider input{flex:1;min-width:0;height:18px;margin:0;appearance:none;-webkit-appearance:none;background:transparent;cursor:pointer}
+.ost-vc-slider input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(to right,var(--o-text) var(--fill),var(--o-track) var(--fill))}
+.ost-vc-slider input::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(to right,var(--o-text) var(--fill),var(--o-track) var(--fill))}
+.ost-vc-slider input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--o-bg);box-shadow:0 0 0 .5px var(--o-border-strong),0 1px 4px rgb(0 0 0 / 22%);transition:transform 160ms var(--o-ease-pop)}
+.ost-vc-slider input::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:var(--o-bg);box-shadow:0 0 0 .5px var(--o-border-strong),0 1px 4px rgb(0 0 0 / 22%)}
+.ost-vc-slider input:active::-webkit-slider-thumb{transform:scale(1.15)}
+.ost-vc-slider input:focus-visible{outline:none}
+.ost-vc-slider input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--o-accent-soft),0 0 0 1px var(--o-accent)}
+.ost-vc-slider output{width:34px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;color:var(--o-muted)}
+
+/* Prompt and first message */
+.ost-vc-fieldhead{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:500}
+.ost-vc-fieldhead>span:first-child{flex:1}
+.ost-vc-vars{display:flex;gap:4px}
+.ost-vc-var{height:22px;padding:0 7px;border:1px solid var(--o-border);border-radius:6px;background:var(--o-bg);font-family:var(--o-font-mono);font-size:11px;color:var(--o-muted);cursor:pointer;transition:color 140ms,border-color 140ms}
+.ost-vc-var:hover{color:var(--o-text);border-color:var(--o-border-strong)}
+.ost-vc-text{display:block;width:100%;box-sizing:border-box;height:auto;margin-top:10px;padding:9px 11px;line-height:1.55;resize:vertical;font:inherit;font-size:13px}
+.ost-vc-text.is-short{min-height:58px}
+.ost-vc-text.is-prompt{min-height:300px;font-family:var(--o-font-mono);font-size:12px;line-height:1.65}
+.ost-vc-deprecated{color:var(--o-warn)}
+
+/* Sync dock: floats at the bottom while the page differs from ElevenLabs */
+.ost-vc-dock{position:sticky;bottom:20px;z-index:5;display:flex;align-items:center;gap:10px;width:max-content;max-width:100%;margin:28px auto 0;padding:7px 7px 7px 14px;border-radius:999px;border:1px solid var(--o-border);background:var(--o-frost);backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6);box-shadow:var(--o-shadow-2);font-size:12.5px;opacity:0;transform:translateY(12px) scale(.98);pointer-events:none;transition:opacity 200ms var(--o-ease-out),transform 260ms var(--o-ease-pop)}
+.ost-vc-dock.is-on{opacity:1;transform:none;pointer-events:auto}
+.ost-vc-dock-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;background:var(--o-warn)}
+.ost-vc-dock-text{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ost-vc-dock .oui-btn{border-radius:999px}
+
+/* Voice library dialog */
+.ost-vl{padding:0;overflow:hidden}
+.ost-vl-grid{display:grid;grid-template-columns:256px minmax(0,1fr);height:min(680px,calc(100vh - 96px))}
+.ost-vl-filters{display:flex;flex-direction:column;gap:6px;padding:20px 16px;border-right:1px solid var(--o-border);background:color-mix(in oklab,var(--o-bg) 60%,transparent);overflow-y:auto}
+.ost-vl-flabel{margin:12px 2px 2px;font-size:11.5px;font-weight:600;color:var(--o-muted)}
+.ost-vl-flabel:first-child{margin-top:0}
+.ost-vl-filters .oui-seg-btn{font-size:11.5px;padding:0 4px}
+.ost-vl-chips{display:flex;flex-wrap:wrap;gap:5px}
+.ost-vl-chip{height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--o-border);background:var(--o-bg);font-size:12px;color:var(--o-muted);cursor:pointer;transition:color 140ms,border-color 140ms,background-color 140ms}
+.ost-vl-chip:hover{color:var(--o-text)}
+.ost-vl-chip.is-on{color:var(--o-on-ink);background:var(--o-ink);border-color:var(--o-ink)}
+.ost-vl-main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.ost-vl-head{display:flex;align-items:center;gap:10px;padding:16px 16px 8px 20px}
+.ost-vl-search{flex:1;min-width:0}
+.ost-vl-count{padding:4px 20px 8px;font-size:12px;color:var(--o-muted);min-height:16px}
+.ost-vl-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 8px 12px}
+.ost-vl-row{display:grid;grid-template-columns:30px minmax(0,1fr) 170px 110px 56px 16px;align-items:center;gap:12px;min-height:56px;padding:6px 12px;border-radius:var(--o-radius);cursor:pointer;transition:background-color 120ms}
+.ost-vl-row:hover,.ost-vl-row:focus-visible{background:var(--o-hover);outline:none}
+.ost-vl-row.is-sel{background:var(--o-selected)}
+.ost-vl-row.is-skel{cursor:default;grid-template-columns:1fr}
+.ost-vl-row.is-skel .oui-skel{height:12px;width:58%}
+.ost-vl-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ost-vl-name{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ost-vl-desc{font-size:11.5px;color:var(--o-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ost-vl-lang{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;white-space:nowrap}
+.ost-vl-langname{font-weight:500}
+.ost-vl-accent{color:var(--o-muted);text-transform:capitalize;overflow:hidden;text-overflow:ellipsis}
+.ost-vl-use{font-size:12px;color:var(--o-muted);text-transform:capitalize;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ost-vl-users{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--o-muted);font-variant-numeric:tabular-nums}
+.ost-vl-users svg{width:12px;height:12px}
+.ost-vl-check svg{width:15px;height:15px;color:var(--o-accent);stroke-width:2.4}
+.ost-vl-empty{padding:40px 0;text-align:center;font-size:12.5px;color:var(--o-muted)}
+.ost-vl-sentinel{height:1px}
+
+@media (max-width:760px){
+  .ost-vl-grid{grid-template-columns:1fr;height:calc(100vh - 80px)}
+  .ost-vl-filters{display:none}
+  .ost-vl-row{grid-template-columns:30px minmax(0,1fr) 16px}
+  .ost-vl-lang,.ost-vl-use,.ost-vl-users{display:none}
+  .ost-vc-hero{flex-wrap:wrap}
+}
