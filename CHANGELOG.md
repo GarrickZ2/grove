@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.3] - 2026-12-03
+
+### Added
+
+- **Call agent settings** — Settings → Call shows your ElevenLabs agent as it is and lets you change its name, voice (browse and preview voices in Explore), voice model, language, language model, temperature, first message, system prompt, turn timeout and call length. Changes are written to ElevenLabs only when you press Sync; Reload reads it again.
+- **Choose the call agent** — Pick any agent in your ElevenLabs account, or make a new one.
+
+### Changed
+
+- **Calls leave the agent as it is** — A call no longer overrides or rewrites the agent's settings, so edits made in ElevenLabs stay.
+- **Retired model replaced** — Agents still on gemini-2.5-flash move to deepseek-v41-flash.
+
+### Fixed
+
+- **A new "Grove Call" agent on calls** — A call no longer makes a new agent when the picked one can't be found; it asks you to pick one in Settings.
+
 ## [0.16.2] - 2026-12-03
 
 ### Added
