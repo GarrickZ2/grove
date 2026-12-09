@@ -14,6 +14,11 @@
   html .orbit-row { min-height: 44px; }
   html .orbit-section-add,
   html .orbit-more-button { width: 40px; height: 40px; }
+  /* A fingertip to hit, the pointer-sized square to see: it stays inside the row. */
+  html .orbit-more-button { padding: 6px; }
+  html .orbit-more-button,
+  html .orbit-more-button:hover,
+  html .orbit-more-button[aria-expanded="true"] { background-clip: content-box; }
   html .orbit-task-section-toggle { min-height: 40px; }
   html .orbit-task-section-heading { min-height: 44px; }
   /* Revealed on hover elsewhere, and there is no hover here. */

@@ -201,7 +201,7 @@
 .orbit-task-row.is-selected { background: color-mix(in oklab, var(--color-text) 10%, var(--orbit-surface)); }
 .orbit-task-toggle { display: flex; align-items: center; gap: 7px; min-width: 0; height: 34px; flex: 1; padding: 0 8px; color: inherit; background: transparent; border: 0; font-size: 14px; text-align: left; cursor: pointer; }
 .orbit-task-toggle svg { flex: none; }
-.orbit-task-new { position: absolute; right: 2px; top: 2px; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; color: var(--color-text-muted); background: transparent; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+.orbit-task-new { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; color: var(--color-text-muted); background: transparent; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
 .orbit-task-row:hover .orbit-task-new, .orbit-task-row:focus-within .orbit-task-new { opacity: 1; pointer-events: auto; }
 .orbit-task-row:hover .orbit-task-toggle, .orbit-task-row:focus-within .orbit-task-toggle { padding-right: 66px; }
 .orbit-error { padding: 8px 10px; color: var(--color-text-muted); font-size: 11px; }
@@ -220,14 +220,14 @@
 .orbit-session-row.is-selected { background: color-mix(in oklab, var(--color-text) 12%, transparent); }
 .orbit-session-row .orbit-session { flex: 1; width: auto; }
 .orbit-session-row .orbit-session:hover { background: transparent; }
-.orbit-row-menu { position: absolute; right: 3px; top: 3px; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+.orbit-row-menu { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity .12s ease; }
 .orbit-task-row > .orbit-row-menu { right: 34px; }
 .orbit-session-row:hover .orbit-row-menu, .orbit-session-row:focus-within .orbit-row-menu, .orbit-task-row:hover .orbit-row-menu, .orbit-task-row:focus-within .orbit-row-menu { opacity: 1; pointer-events: auto; }
 .orbit-more-button { display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); cursor: pointer; }
 .orbit-more-button:hover, .orbit-more-button[aria-expanded="true"] { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
 .orbit-row-menu:has(.orbit-session-live-slot > *) .orbit-session-fallback { display: none; }
 /* Pin: revealed on hover beside the menu; a pinned session keeps it visible at the row's end. */
-.orbit-session-pin { position: absolute; top: 3px; right: 33px; display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+.orbit-session-pin { position: absolute; top: 50%; transform: translateY(-50%); right: 33px; display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
 .orbit-session-pin:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
 .orbit-session-row.is-pinned .orbit-session-pin { color: var(--color-warning); }
 .orbit-session-row:hover .orbit-session-pin, .orbit-session-row:focus-within .orbit-session-pin, .orbit-session-row.is-pinned .orbit-session-pin { opacity: 1; pointer-events: auto; }
@@ -314,10 +314,9 @@
 /* No hover on touch: row actions stay visible. */
 .orbit-sidebar.is-drawer .orbit-row-menu,
 .orbit-sidebar.is-drawer .orbit-section-archive,
-.orbit-sidebar.is-drawer .orbit-task-new { opacity: 1; pointer-events: auto; top: 6px; }
-.orbit-sidebar.is-drawer .orbit-task-new { top: 6px; }
+.orbit-sidebar.is-drawer .orbit-task-new { opacity: 1; pointer-events: auto; }
 .orbit-sidebar.is-drawer .orbit-session-row .orbit-session { padding-right: 72px; }
-.orbit-sidebar.is-drawer .orbit-session-pin { top: 6px; right: 35px; opacity: 1; pointer-events: auto; }
+.orbit-sidebar.is-drawer .orbit-session-pin { right: 35px; opacity: 1; pointer-events: auto; }
 .orbit-sidebar.is-drawer .orbit-session-row.is-pinned:not(:hover):not(:focus-within) .orbit-session-pin { right: 35px; }
 .orbit-sidebar.is-drawer .orbit-task-row .orbit-task-toggle { padding-right: 72px; }
 .orbit-sidebar.is-drawer .orbit-footer { padding: 10px 12px 12px; border-top: 0; }

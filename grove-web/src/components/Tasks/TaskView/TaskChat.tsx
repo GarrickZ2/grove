@@ -919,7 +919,7 @@ export function SessionActionsMenu({
       items={items}
       trigger={
         <>
-          <MoreHorizontal className={surface === "header" ? "h-3.5 w-3.5" : "h-3 w-3"} />
+          <MoreHorizontal className={surface === "header" ? "h-3.5 w-3.5" : surface === "orbit" ? "h-4 w-4" : "h-3 w-3"} />
           {surface !== "orbit" && <span>More</span>}
         </>
       }
