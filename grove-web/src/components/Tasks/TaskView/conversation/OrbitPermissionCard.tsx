@@ -112,7 +112,7 @@ export const OrbitPermissionRequest = memo(function OrbitPermissionRequest({
 /** A resolved request, as a quiet record in the timeline. */
 export const OrbitPermissionRecord = memo(function OrbitPermissionRecord({ message }: { message: OrbitPermission }) {
   const resolved = message.resolved ?? "";
-  const outcome = permissionOutcome(resolved);
+  const outcome = permissionOutcome(resolved, message.options);
   const Icon = outcome === "cancelled" ? AlertTriangle : outcome === "allowed" ? ShieldCheck : ShieldX;
   const label = outcome === "cancelled" ? "Cancelled" : outcome === "allowed" ? "Allowed" : "Denied";
   const heading = message.title || message.description;

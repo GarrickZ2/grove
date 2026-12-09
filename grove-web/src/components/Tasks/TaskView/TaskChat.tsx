@@ -5557,6 +5557,20 @@ export function TaskChat({
               runtime.syncRequested = true;
               setHistorySyncVersion((version) => version + 1);
             }
+          } else if (data?.type === "history_gap") {
+            // The server skipped updates for this socket. Busy and the queue
+            // follow with live values; reload history for the transcript. A
+            // request already in flight may predate the gap, so supersede it.
+            runtime.loaded = false;
+            runtime.needsResync = true;
+            if (chatId === getActiveChatId()) {
+              const generation = runtime.generation + 1;
+              runtime.generation = generation;
+              runtime.loadingGeneration = generation;
+              runtime.bufferedEvents = [];
+              runtime.syncRequested = true;
+              setHistorySyncVersion((version) => version + 1);
+            }
           } else if (data?.type === "session_ended") {
             setChatConnectionStatus(chatId, (current) => current === "failed" ? current : "disconnected");
             runtime.connected = false;
@@ -10861,7 +10875,7 @@ export function TaskChat({
   );
 
   const composerPanelBody = (
-                    <div className={`${activeComposerPanel === "permission" || (orbitShell && activeComposerPanel === "ask_form") ? "flex max-h-[min(360px,48vh)] flex-col overflow-hidden" : mobileDetailsPanelOpen ? "mobile-composer-sheet-content" : orbitActiveTray === "subagents" ? "" /* .oc-tray scrolls */ : activeComposerPanel === "subagents" && selectedSubagentId ? "max-h-[min(560px,58vh)] overflow-y-auto overscroll-contain" : "max-h-[min(360px,48vh)] overflow-y-auto overscroll-contain"} ${activeComposerPanel === "previewComments" || activeComposerPanel === "subagents" ? "" : activeComposerPanel === "pending" ? "px-2.5 py-1.5" : "px-3 py-3"}`}>
+                    <div className={`${orbitShell && activeComposerPanel === "ask_form" ? `flex flex-col overflow-hidden ${isPhoneLayout ? "max-h-[calc(min(60dvh,520px)-22px)]" : "max-h-[min(360px,48vh)]"}` : activeComposerPanel === "permission" ? "flex max-h-[min(360px,48vh)] flex-col overflow-hidden" : mobileDetailsPanelOpen ? "mobile-composer-sheet-content" : orbitActiveTray === "subagents" ? "" /* .oc-tray scrolls */ : activeComposerPanel === "subagents" && selectedSubagentId ? "max-h-[min(560px,58vh)] overflow-y-auto overscroll-contain" : "max-h-[min(360px,48vh)] overflow-y-auto overscroll-contain"} ${activeComposerPanel === "previewComments" || activeComposerPanel === "subagents" ? "" : activeComposerPanel === "pending" ? "px-2.5 py-1.5" : "px-3 py-3"}`}>
                       {activeComposerPanel === "quota" && (
                         agentQuota ? <AgentQuotaCard usage={agentQuota} refreshing={quotaRefreshing} onRefresh={refreshAgentQuota} /> : <p className="py-4 text-center text-sm text-[var(--color-text-muted)]">Quota data is unavailable.</p>
                       )}

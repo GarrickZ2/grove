@@ -3,9 +3,13 @@ export type PermissionOptionLike = { option_id: string; name: string; kind: stri
 export type PermissionOutcome = "allowed" | "denied" | "cancelled";
 
 /** What a resolved request's selected option name means. */
-export function permissionOutcome(resolved: string): PermissionOutcome {
+export function permissionOutcome(resolved: string, options: readonly PermissionOptionLike[] = []): PermissionOutcome {
   const value = resolved.toLowerCase();
   if (value === "cancelled") return "cancelled";
+  // The chosen option's kind says what it means; its name may be any answer, in any language.
+  const chosen = options.find((option) => option.name === resolved || option.option_id === resolved);
+  if (chosen?.kind.startsWith("allow")) return "allowed";
+  if (chosen?.kind.startsWith("reject")) return "denied";
   return value.includes("allow") || value.includes("yes") ? "allowed" : "denied";
 }
 

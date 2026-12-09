@@ -1,4 +1,4 @@
-import { blankAnswer, buildSubmittedMarkdown, answerValue, validationError, type LocalAnswer } from "./surveyAnswers";
+import { blankAnswer, buildSubmittedMarkdown, answerValues, validationError, type LocalAnswer } from "./surveyAnswers";
 /**
  * FormPill — body of the `ask_form` composer panel.
  *
@@ -106,13 +106,8 @@ export function FormPill({
     const nextError = validationError(definition, answers);
     setError(nextError);
     if (nextError) return;
-    const values: SurveyAnswers = {};
-    for (const question of definition.questions) {
-      const value = answerValue(question, answers[question.id]);
-      if (value !== undefined) values[question.id] = value;
-    }
     fireSubmit({
-      answers: values,
+      answers: answerValues(definition, answers),
       markdown: buildSubmittedMarkdown(definition, answers),
     });
   }, [definition, answers, fireSubmit]);
@@ -145,26 +140,31 @@ export function FormPill({
           <div className="ocv-decision-text">
             <div className="ocv-decision-eyebrow">{agentName ? `${agentName} needs your input` : "Needs your input"}</div>
             <div className="ocv-decision-title">{definition.title}</div>
-            {requestMessage && <p className="oc-ask-body">{requestMessage}</p>}
-            {definition.description && definition.description !== requestMessage && <p className="oc-ask-body">{definition.description}</p>}
           </div>
         </div>
         {(error || externalError) && <p className="oc-tray-error" role="alert">{error || externalError}</p>}
-        {currentQuestion && (
-          <div className="oc-form-qhead">
-            <span className="oc-form-step">{currentTab + 1}/{total}</span>
-            <span className="oc-form-qtitle">{currentQuestion.title}</span>
-            {currentQuestion.required && <span className="oc-form-required">Required</span>}
-          </div>
-        )}
-        {currentQuestion && (
-          <FormScrollBody resetKey={currentTab}>
+        {/* A long request message scrolls with the options instead of crowding them out. */}
+        <FormScrollBody resetKey={currentTab}>
+          {(requestMessage || definition.description && definition.description !== requestMessage) && (
+            <div className="oc-form-intro">
+              {requestMessage && <p className="oc-ask-body">{requestMessage}</p>}
+              {definition.description && definition.description !== requestMessage && <p className="oc-ask-body">{definition.description}</p>}
+            </div>
+          )}
+          {currentQuestion && (
+            <div className="oc-form-qhead">
+              <span className="oc-form-step">{currentTab + 1}/{total}</span>
+              <span className="oc-form-qtitle">{currentQuestion.title}</span>
+              {currentQuestion.required && <span className="oc-form-required">Required</span>}
+            </div>
+          )}
+          {currentQuestion && (
             <div className="oc-form-question">
               {currentQuestion.description && <p className="oc-ask-body">{currentQuestion.description}</p>}
               <QuestionControls question={currentQuestion} answer={answers[currentQuestion.id]} onChange={(next) => updateAnswer(currentQuestion.id, next)} />
             </div>
-          </FormScrollBody>
-        )}
+          )}
+        </FormScrollBody>
         <div className="ocv-decision-actions">
           <button type="button" className="ocv-btn is-quiet" disabled={disabled} onClick={fireDismiss}>Cancel</button>
           {onDecline && <button type="button" className="ocv-btn is-quiet" disabled={disabled} onClick={fireDecline}>Decline</button>}

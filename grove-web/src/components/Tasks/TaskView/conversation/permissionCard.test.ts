@@ -9,6 +9,9 @@ describe("permission card", () => {
     expect(permissionOutcome("Yes, and auto-accept edits")).toBe("allowed");
     expect(permissionOutcome("Reject")).toBe("denied");
     expect(permissionOutcome("cancelled")).toBe("cancelled");
+    const answers = [{ option_id: "1", name: "全部低分题", kind: "allow_once" }, { option_id: "2", name: "不要", kind: "reject_once" }];
+    expect(permissionOutcome("全部低分题", answers)).toBe("allowed");
+    expect(permissionOutcome("不要", answers)).toBe("denied");
   });
 
   it("groups options and stacks long or unusual sets", () => {

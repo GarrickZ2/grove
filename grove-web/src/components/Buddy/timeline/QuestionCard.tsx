@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { elicitationToSurvey, type SurveyAnswers } from "../../Tasks/TaskView/formPillTypes";
-import { blankAnswer, answerValue, buildSubmittedMarkdown, validationError, type LocalAnswer } from "../../Tasks/TaskView/surveyAnswers";
+import { blankAnswer, answerValues, buildSubmittedMarkdown, validationError, type LocalAnswer } from "../../Tasks/TaskView/surveyAnswers";
 import type { Question } from "./buddyTimelineState";
 
 export function QuestionCard({ question, connected, onSubmit, onSkip, onOpen, source }: { question: Question; connected: boolean; onSubmit: (answers: SurveyAnswers, markdown: string) => Promise<void>; onSkip: () => void; onOpen: () => void; source?: string }) {
@@ -15,7 +15,7 @@ export function QuestionCard({ question, connected, onSubmit, onSkip, onOpen, so
     if (!definition || sending) return;
     const invalid = validationError(definition, answers); setError(invalid); if (invalid) return;
     setSending(true);
-    try { const values: SurveyAnswers = {}; for (const q of definition.questions) { const value = answerValue(q, answers[q.id]); if (value !== undefined) values[q.id] = value; } await onSubmit(values, buildSubmittedMarkdown(definition, answers)); }
+    try { await onSubmit(answerValues(definition, answers), buildSubmittedMarkdown(definition, answers)); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Could not send answers."); }
     finally { setSending(false); }
   };

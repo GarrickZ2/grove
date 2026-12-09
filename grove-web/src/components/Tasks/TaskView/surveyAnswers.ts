@@ -1,4 +1,4 @@
-import type { AskFormDefinition, FormQuestionDef } from "./formPillTypes";
+import type { AskFormDefinition, FormQuestionDef, SurveyAnswers } from "./formPillTypes";
 
 export type LocalAnswer =
   | {
@@ -163,6 +163,29 @@ export function answerValue(
     case "boolean":
       return answer.value ?? undefined;
   }
+}
+
+/** Every answered question as the values the form sends, keyed by field. */
+export function answerValues(
+  definition: AskFormDefinition,
+  answers: Record<string, LocalAnswer>,
+): SurveyAnswers {
+  const values: SurveyAnswers = {};
+  for (const q of definition.questions) {
+    const answer = answers[q.id];
+    if ((q.type === "single_choice" || q.type === "multi_choice") && q.customField
+      && (answer?.type === "single_choice" || answer?.type === "multi_choice")) {
+      const custom = answer.useCustom ? answer.customText.trim() : "";
+      if (custom) values[q.customField] = custom;
+      if (answer.type === "single_choice") {
+        if (!answer.useCustom && answer.selectedOption) values[q.id] = answer.selectedOption;
+      } else if (answer.selectedOptions.length > 0) values[q.id] = [...answer.selectedOptions];
+      continue;
+    }
+    const value = answerValue(q, answer);
+    if (value !== undefined) values[q.id] = value;
+  }
+  return values;
 }
 
 export function validationError(

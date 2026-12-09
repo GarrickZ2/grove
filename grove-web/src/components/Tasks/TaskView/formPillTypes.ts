@@ -22,12 +22,16 @@ export type FormQuestionDef =
       type: "single_choice";
       options: FormOptionDef[];
       allowCustom?: boolean;
+      /** The form field the custom answer is sent under, when not this question's own. */
+      customField?: string;
       default?: string;
     })
   | (BaseQuestionDef & {
       type: "multi_choice";
       options: FormOptionDef[];
       allowCustom?: boolean;
+      /** The form field the custom answer is sent under, when not this question's own. */
+      customField?: string;
       default?: string[];
       minItems?: number;
       maxItems?: number;
@@ -193,6 +197,22 @@ export function elicitationToSurvey(snapshot: AcpElicitationSnapshot): AskFormDe
   return {
     title: schema.title || "Information requested",
     description: schema.description,
-    questions,
+    questions: foldCustomFields(questions),
   };
+}
+
+/** Claude Agent's AskUserQuestion sends every question as two fields: the
+ *  choice (`question_0`) and a free-text "Other" (`question_0_custom`). Show
+ *  them as one question whose Other box answers into the second field. */
+function foldCustomFields(questions: FormQuestionDef[]): FormQuestionDef[] {
+  const byId = new Map(questions.map((question) => [question.id, question]));
+  const folded = new Set<string>();
+  const merged = questions.map((question) => {
+    if (question.type !== "single_choice" && question.type !== "multi_choice") return question;
+    const custom = byId.get(`${question.id}_custom`);
+    if (!custom || custom.type !== "text" || custom.required) return question;
+    folded.add(custom.id);
+    return { ...question, allowCustom: true, customField: custom.id };
+  });
+  return merged.filter((question) => !folded.has(question.id));
 }
