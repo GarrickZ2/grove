@@ -7,9 +7,9 @@
 //! provider agents (e.g. opencode) may derive a richer key from the selected
 //! model so different upstream pools don't collide.
 //!
-//! Reads local credential files (OAuth tokens) and, for Claude Code on macOS,
-//! also falls back to the login keychain. We never refresh tokens and never
-//! write credentials back. If a token is expired or any upstream call fails,
+//! Reads local credential files (OAuth tokens) and, for Claude Code and
+//! Antigravity on macOS, the login keychain. We never write credentials back;
+//! only Antigravity's expired access token is refreshed, in memory. If a token is expired or any upstream call fails,
 //! the function returns `None` and the frontend hides the quota badge.
 //!
 //! Results are cached in memory per `quota_id` with a 60s fresh TTL plus an
@@ -20,6 +20,7 @@
 //! exposed by each upstream module (e.g. [`claude::fetch_with_credentials`],
 //! [`codex::fetch_with_token`]) to avoid duplicating upstream API code.
 
+pub mod acp_quota;
 mod agents;
 mod hermes_auth;
 mod opencode_auth;
@@ -223,9 +224,12 @@ pub trait AcpQuotaProvider: Send + Sync {
 /// Static registry of all known ACP quota providers, keyed by agent name.
 static PROVIDERS: Lazy<HashMap<&'static str, Box<dyn AcpQuotaProvider>>> = Lazy::new(|| {
     let mut m: HashMap<&'static str, Box<dyn AcpQuotaProvider>> = HashMap::new();
-    // Keys are CANONICAL agent ids (post-v2.6). Frontend's `useAgentQuota`
-    // gates the same set; if you add a new provider, mirror the id in both
-    // places.
+    // Keys are CANONICAL agent ids (post-v2.6). Only used for Agents that do
+    // not report their own quota over ACP (see `acp_quota`).
+    m.insert(
+        "antigravity-acp",
+        Box::new(agents::antigravity::AntigravityProvider),
+    );
     m.insert("claude-acp", Box::new(agents::claude::ClaudeProvider));
     m.insert("codex-acp", Box::new(agents::codex::CodexProvider));
     m.insert("gemini", Box::new(agents::gemini::GeminiProvider));
@@ -272,6 +276,10 @@ pub async fn fetch_usage(
     model: Option<&str>,
     force: bool,
 ) -> Result<AgentUsage, UsageError> {
+    // An Agent that reports its own quota over ACP is shown as it reports it.
+    if let Some(reported) = acp_quota::lookup(agent) {
+        return reported.ok_or(UsageError::UnsupportedAgent);
+    }
     let provider = get_provider(agent).ok_or(UsageError::UnsupportedAgent)?;
     let quota_id = provider.quota_id(model);
 

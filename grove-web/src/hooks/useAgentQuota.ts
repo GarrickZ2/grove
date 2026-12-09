@@ -3,22 +3,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAgentUsage, type AgentUsage } from '../api/agentUsage';
 
 /**
- * Canonical agent IDs that support quota fetching. Custom agents and other
- * built-ins return `null` and the badge hides the quota. Post-v2.6 every
- * chat.agent is a canonical id (see `installed_agents::canonicalize_agent_id`).
- */
-const SUPPORTED_AGENTS = new Set([
-  'claude-acp',
-  'codex-acp',
-  'gemini',
-  'github-copilot-cli',
-  'kimi',
-  'opencode',
-  'minimax',
-  'hermes',
-]);
-
-/**
  * Agents whose quota pool depends on the selected model. For these agents the
  * `model` argument is part of the cache key server-side and must be threaded
  * through. For standalone built-ins (claude/codex/gemini/copilot/kimi) all
@@ -42,7 +26,8 @@ export interface UseAgentQuotaResult {
  * - `refresh()` forces a bypass of the backend cache (`?force=true`).
  *   Refresh calls are suppressed until the initial fetch for the current
  *   agent has started, avoiding a duplicate upstream hit on agent switch.
- * - Returns `null` for unsupported agent IDs and on any fetch failure —
+ * - Returns `null` when the server has no quota for the agent (it reports
+ *   none over ACP and Grove has no reader for it) and on any fetch failure —
  *   the UI then hides the quota badge entirely.
  *
  * `model` is only forwarded for model-aware multi-provider agents (see
@@ -79,7 +64,6 @@ export function useAgentQuota(
   }
 
   const fetchData = useCallback(async (agent: string, force: boolean, m?: string) => {
-    if (!SUPPORTED_AGENTS.has(agent)) return;
     requestIdRef.current += 1;
     const requestId = requestIdRef.current;
     // Yield a microtask before flipping to "refreshing" so this is not a
@@ -106,7 +90,7 @@ export function useAgentQuota(
   }, []);
 
   useEffect(() => {
-    if (!agentId || !SUPPORTED_AGENTS.has(agentId)) {
+    if (!agentId) {
       // Invalidate any in-flight request; the next render will hide the
       // badge because `cached.agent` won't match the new `agentId`.
       requestIdRef.current += 1;
@@ -129,7 +113,7 @@ export function useAgentQuota(
   useEffect(() => {
     const wasBusy = prevBusyRef.current;
     prevBusyRef.current = busy;
-    if (!agentId || !SUPPORTED_AGENTS.has(agentId)) return;
+    if (!agentId) return;
     if (!initialFetchStartedRef.current) return;
     if (wasBusy && !busy) {
       // fetchData awaits a microtask before any setState; the busy→idle edge
@@ -148,7 +132,7 @@ export function useAgentQuota(
 
   // Only surface the cached usage if it belongs to the current agent. This
   // prevents a stale quota from flashing on-screen during agent switch.
-  const isActiveAgent = !!agentId && SUPPORTED_AGENTS.has(agentId);
+  const isActiveAgent = !!agentId;
   const usage = isActiveAgent && cached?.agent === agentId ? cached : null;
   const effectiveRefreshing = isActiveAgent ? refreshing : false;
 

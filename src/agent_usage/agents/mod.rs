@@ -6,6 +6,7 @@
 //! dispatcher live here so multi-provider agents (opencode, hermes) don't
 //! duplicate the match logic.
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod gemini;

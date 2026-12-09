@@ -106,6 +106,11 @@ enum SessionReadiness {
     Failed(String),
 }
 
+/// How far a subscriber (a chat's browser socket) may fall behind the
+/// session's updates. A long turn emits hundreds to thousands of updates; a
+/// socket that falls further behind is told to catch up (`HistoryGap`).
+const UPDATE_CHANNEL_CAPACITY: usize = 4096;
+
 /// ACP 会话句柄 — 外部持有，用于查询状态和发送操作
 pub struct AcpSessionHandle {
     pub key: String,
@@ -5524,7 +5529,7 @@ pub async fn get_or_start_session(
             rt.block_on(local.run_until(async move {
                 let key_clone = key.clone();
 
-                let (update_tx, update_rx) = broadcast::channel::<AcpUpdate>(256);
+                let (update_tx, update_rx) = broadcast::channel::<AcpUpdate>(UPDATE_CHANNEL_CAPACITY);
                 let (cmd_tx, cmd_rx) = mpsc::channel::<AcpCommand>(32);
                 let (shutdown_tx, _) = tokio::sync::watch::channel(false);
 
@@ -6235,6 +6240,16 @@ async fn run_acp_connection(
         .on_receive_notification(
             {
                 let state = Arc::clone(&state);
+                async move |notification: acp::QuotaStatusUpdateNotification, _cx| {
+                    store_quota_snapshot(&state.handle, &notification.pools);
+                    Ok(())
+                }
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_notification(
+            {
+                let state = Arc::clone(&state);
                 async move |notification: acp::CompleteElicitationNotification, _cx| {
                     handle_complete_elicitation(&state, notification)
                 }
@@ -6672,6 +6687,7 @@ async fn drive_session(
         .options
         .is_some();
     let supports_auth_status = init_resp.agent_capabilities.auth.status.is_some();
+    let supports_quota = init_resp.agent_capabilities.quota.is_some();
     let supports_session_status = init_resp
         .agent_capabilities
         .session_capabilities
@@ -7706,6 +7722,23 @@ async fn drive_session(
         }
     }
 
+    if supports_quota {
+        crate::agent_usage::acp_quota::mark_supported(&handle.configured_agent_id);
+        let handle = Arc::clone(&handle);
+        let conn = conn.clone();
+        tokio::spawn(async move {
+            if let Ok(Ok(status)) = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                conn.send_request(acp::QuotaStatusRequest::new())
+                    .block_task(),
+            )
+            .await
+            {
+                store_quota_snapshot(&handle, &status.pools);
+            }
+        });
+    }
+
     // 处理命令循环
     while let Some(cmd) = handle.next_command(cmd_rx).await {
         match cmd {
@@ -8429,15 +8462,21 @@ async fn drive_session(
                                     .to_string(),
                             });
                         } else {
+                            let message = prompt_error_text(
+                                &handle,
+                                i32::from(e.code),
+                                e.data.as_ref(),
+                                e.to_string(),
+                            );
                             handle.emit(AcpUpdate::PromptFailed {
                                 message_ids: message_ids.clone(),
-                                message: e.to_string(),
+                                message: message.clone(),
                             });
                             handle.emit(AcpUpdate::Error {
                                 // Preserve the Agent/ACP error text as-is. The event type
                                 // already provides the prompt-failure context; adding another
                                 // label here produced "Prompt error: Internal error: ...".
-                                message: e.to_string(),
+                                message,
                             });
                         }
                     }
@@ -11693,6 +11732,29 @@ impl AcpSessionHandle {
 }
 
 /// 获取已存在的 ACP 会话句柄（不启动新会话）
+/// The text shown for a failed prompt. `-32003` (Quota exceeded) says which
+/// limit was hit and when it resets instead of the raw error and its data.
+fn prompt_error_text(
+    handle: &AcpSessionHandle,
+    code: i32,
+    data: Option<&serde_json::Value>,
+    raw: String,
+) -> String {
+    if code == -32003 {
+        crate::agent_usage::acp_quota::quota_exceeded(&handle.configured_agent_id, data)
+    } else {
+        raw
+    }
+}
+
+/// Keep a quota snapshot the Agent reported (`quota/status` or
+/// `quota/status_update`, v1 or v2) for the quota badge.
+fn store_quota_snapshot(handle: &AcpSessionHandle, pools: &impl serde::Serialize) {
+    if let Ok(pools) = serde_json::to_value(pools) {
+        crate::agent_usage::acp_quota::store_snapshot(&handle.configured_agent_id, pools);
+    }
+}
+
 pub fn get_session_handle(key: &str) -> Option<Arc<AcpSessionHandle>> {
     ACP_SESSIONS
         .read()
@@ -11887,7 +11949,7 @@ pub fn new_handle_for_test(
     broadcast::Receiver<AcpUpdate>,
     TestSessionGuard,
 ) {
-    let (update_tx, update_rx) = broadcast::channel::<AcpUpdate>(256);
+    let (update_tx, update_rx) = broadcast::channel::<AcpUpdate>(UPDATE_CHANNEL_CAPACITY);
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<AcpCommand>(32);
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
 

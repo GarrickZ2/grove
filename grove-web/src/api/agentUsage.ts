@@ -30,8 +30,8 @@ export interface AgentUsage {
 }
 
 /**
- * Fetch agent usage quota. Returns `null` on any failure (404, network error,
- * parse error). A `null` return tells the caller to hide the quota badge.
+ * Fetch agent usage quota. Returns `null` when there is none (204) and on any
+ * failure (network error, parse error). A `null` return tells the caller to hide the quota badge.
  *
  * `force=true` bypasses the backend's 60s in-memory cache.
  *
@@ -50,7 +50,9 @@ export async function getAgentUsage(
     if (model) params.set('model', model);
     const qs = params.toString();
     const suffix = qs ? `?${qs}` : '';
-    return await apiClient.get<AgentUsage>(`/api/v1/agent-usage/${agent}${suffix}`);
+    // 204 (no quota for this agent) comes back without a usage payload.
+    const usage = await apiClient.get<AgentUsage | undefined>(`/api/v1/agent-usage/${agent}${suffix}`);
+    return usage?.agent ? usage : null;
   } catch {
     return null;
   }

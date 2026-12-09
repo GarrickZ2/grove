@@ -496,6 +496,9 @@ enum ServerMessage {
         content: Option<String>,
     },
     SessionEnded,
+    /// This socket fell behind and skipped updates. Busy and the queue follow
+    /// it with their live values; the client reloads history for the rest.
+    HistoryGap,
     /// 用户直接执行终端命令（Shell 模式）
     TerminalExecute {
         command: String,
@@ -1613,7 +1616,34 @@ async fn handle_acp_ws(
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        // Skipped updates may include the turn's end and the
+                        // queue drain. Resend what the client cannot rebuild
+                        // from history, then let it reload history.
+                        let catch_up = [
+                            ServerMessage::HistoryGap,
+                            ServerMessage::Busy {
+                                value: handle_for_updates
+                                    .is_busy
+                                    .load(std::sync::atomic::Ordering::Relaxed),
+                            },
+                            ServerMessage::QueueUpdate {
+                                messages: handle_for_updates.get_queue(),
+                            },
+                        ];
+                        let mut closed = false;
+                        for msg in catch_up {
+                            if let Ok(json) = serde_json::to_string(&msg) {
+                                if ws_sender.send(Message::Text(json.into())).await.is_err() {
+                                    closed = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if closed {
+                            break;
+                        }
+                    }
                 },
             }
         }

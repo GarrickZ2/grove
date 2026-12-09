@@ -49,6 +49,16 @@ where
             },
             agent_client_protocol::on_receive_notification!(),
         )
+        .on_receive_notification(
+            {
+                let state = Arc::clone(&state);
+                async move |notification: v2::QuotaStatusUpdateNotification, _connection| {
+                    super::store_quota_snapshot(&state.handle, &notification.pools);
+                    Ok(())
+                }
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
         .on_receive_request(
             {
                 let state = Arc::clone(&state);
@@ -515,6 +525,23 @@ async fn drive(
             }
         }
     }
+    if initialized.capabilities.quota.is_some() {
+        crate::agent_usage::acp_quota::mark_supported(&state.handle.configured_agent_id);
+        let handle = Arc::clone(&state.handle);
+        let connection = connection.clone();
+        tokio::spawn(async move {
+            if let Ok(Ok(status)) = tokio::time::timeout(
+                SETUP_REQUEST_TIMEOUT,
+                connection
+                    .send_request(v2::QuotaStatusRequest::new())
+                    .block_task(),
+            )
+            .await
+            {
+                super::store_quota_snapshot(&handle, &status.pools);
+            }
+        });
+    }
     let (prompt_tx, mut prompt_rx) = mpsc::unbounded_channel::<acp::Result<v2::PromptResponse>>();
     let mut turn: Option<Turn> = None;
     let mut terminals = super::v2_terminal::Terminals::default();
@@ -633,7 +660,8 @@ async fn drive(
                         Err(error) => {
                             state.handle.emit(super::AcpUpdate::Busy { value: foreground.is_active() });
                             state.handle.emit(super::AcpUpdate::TurnInterrupted { start_ts: active.start, end_ts: chrono::Utc::now().timestamp(), usage: None });
-                            state.handle.emit(super::AcpUpdate::PromptFailed { message_ids: active.message_ids.clone(), message: error.to_string() });
+                            let message = super::prompt_error_text(&state.handle, i32::from(error.code), error.data.as_ref(), error.to_string());
+                            state.handle.emit(super::AcpUpdate::PromptFailed { message_ids: active.message_ids.clone(), message: message.clone() });
                             if i32::from(error.code) == -32000 {
                                 *state.handle.pending_auth_retry.lock().unwrap() = Some(active.retry.clone());
                                 let methods = state.handle.auth_methods.lock().unwrap().clone();
@@ -641,7 +669,7 @@ async fn drive(
                                 *state.handle.pending_auth.lock().unwrap() = Some(super::PendingAuthState { methods: methods.clone(), agent_name: agent_name.clone() });
                                 state.handle.emit(super::AcpUpdate::AuthRequired { methods, agent_name });
                             } else {
-                                state.handle.emit(super::AcpUpdate::Error { message: error.to_string() });
+                                state.handle.emit(super::AcpUpdate::Error { message });
                             }
                             turn = None;
                             if !foreground.is_active() { state.handle.drain_queue_if_ready(); }
@@ -1991,9 +2019,10 @@ for line in sys.stdin:
     }
 
     /// A v2 Agent that records its requests. `argv[2]`: `options` advertises
-    /// every optional session method; `plain` none; `gone` has lost its session.
+    /// every optional session method; `plain` none; `gone` has lost its session;
+    /// `quota` reports its quota.
     const V2_FIXTURE: &str = r#"
-import json, sys
+import json, sys, time
 mode = sys.argv[2]
 current = {'model': 'sonnet', 'fast': False}
 def send(msg): print(json.dumps(msg), flush=True)
@@ -2010,6 +2039,17 @@ for line in sys.stdin:
         session = {} if mode == 'plain' else {'options':{}, 'status':{}, 'archive':{}, 'title':{}}
         result = {'protocolVersion':2, 'info':{'name':'fixture','version':'1'},
                   'capabilities':{'session':session, 'auth':{} if mode == 'plain' else {'status':{}}}}
+        if mode == 'quota': result['capabilities']['quota'] = {}
+    elif method == 'quota/status':
+        send({'jsonrpc':'2.0','id':ident,'result':{'pools':[{'poolId':'plan','label':'Fixture Pro','meters':[
+            {'meterId':'5h','label':'5-hour limit','usedPercent':40,'window':'PT5H'}]}]}})
+        time.sleep(0.3)
+        send({'jsonrpc':'2.0','method':'quota/status_update','params':{'pools':[{'poolId':'plan','label':'Fixture Pro','meters':[
+            {'meterId':'5h','label':'5-hour limit','usedPercent':70,'window':'PT5H'}]}]}})
+        continue
+    elif method == 'session/prompt' and mode == 'quota':
+        send({'jsonrpc':'2.0','id':ident,'error':{'code':-32003,'message':'Quota exceeded','data':{'poolId':'plan','meterId':'5h'}}})
+        continue
     elif method == 'session/new':
         result = {'sessionId':'new-session', 'configOptions':options()}
     elif method == 'session/resume':
@@ -2212,6 +2252,70 @@ for line in sys.stdin:
             .unwrap();
         assert_eq!(snapshot["config_options"][0]["id"], "model");
         assert_eq!(snapshot["agent_version"], "1");
+    }
+
+    #[tokio::test]
+    async fn v2_agent_quota_is_shown_as_the_agent_reports_it() {
+        let _lock = crate::storage::database::test_lock().lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(dir.path().to_path_buf()));
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::storage::set_grove_dir_override(None);
+            }
+        }
+        let _reset = Reset;
+        let key = format!("v2-quota-{}", uuid::Uuid::new_v4());
+        add_v2_chat(&key, "quota", None);
+        let (config, trace) = v2_fixture_config(dir.path(), &key, "quota", "quota");
+        let (handle, mut events) =
+            super::super::get_or_start_session(format!("{key}:task:quota"), config)
+                .await
+                .unwrap();
+        wait_for_request(&trace, "quota/status").await;
+        // The answer to `quota/status`, then the `quota/status_update` after it.
+        let remaining = |expected: f32| async move {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let usage = crate::agent_usage::fetch_usage("v2-fixture", None, false)
+                        .await
+                        .ok();
+                    if usage
+                        .as_ref()
+                        .is_some_and(|usage| usage.percentage_remaining == expected)
+                    {
+                        return usage.unwrap();
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("quota never reached {expected}% left"))
+        };
+        remaining(60.0).await;
+        let usage = remaining(30.0).await;
+        assert_eq!(usage.plan.as_deref(), Some("Fixture Pro"));
+        assert_eq!(usage.windows[0].label, "5-hour limit");
+        assert_eq!(usage.windows[0].total_window_seconds, Some(18000));
+
+        // A turn refused with `-32003` says which limit was hit and uses it up.
+        handle
+            .send_prompt("hi".into(), Vec::new(), None, false, None)
+            .await
+            .unwrap();
+        let message = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if let super::super::AcpUpdate::Error { message } = events.recv().await.unwrap() {
+                    return message;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(message, "Quota exceeded: 5-hour limit.");
+        remaining(0.0).await;
+        handle.archive_and_kill().await.unwrap();
     }
 
     #[tokio::test]
