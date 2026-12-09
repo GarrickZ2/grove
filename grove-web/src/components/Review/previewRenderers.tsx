@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { FileInfoPreview } from "../ui/FileInfoPreview";
 import { fileInfoCategory, looksBinary } from "../ui/filePreviewPolicy";
-import { lazy, Suspense, useEffect, useRef, useMemo, useState, useId, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useMemo, useState, useId, type ReactNode, type ComponentProps } from 'react';
 import { MarkdownRenderer, MermaidBlock, D2Block } from '../ui/MarkdownRenderer';
 import anchorSource from '../../utils/commentAnchor.js?raw';
 import { PreviewCommentHost, type MarkdownCommentConfig, type MarkdownCommentMarker } from './PreviewCommentHost';
@@ -9,6 +9,8 @@ import { highlightCode as highlightLocal, detectLanguage as detectLanguageLocal 
 import type { DataTable } from './dataTableParsers';
 import type { FileLocation } from '../ui/fileLocation';
 import { useAuthenticatedFileUrl } from '../../hooks/useAuthenticatedFileUrl';
+import { splitFrontmatter } from './frontmatter';
+import { MarkdownFrontmatter } from './MarkdownFrontmatter';
 import { injectHtmlFileNavigation, HTML_FILE_NAVIGATION_MESSAGE } from './htmlFileNavigation';
 
 // AG Grid Community + papaparse together weigh ~300 kB gzipped. The data-table
@@ -120,7 +122,7 @@ const markdownRenderer: PreviewRenderer = {
   contentType: 'text',
   layout: 'document',
   renderFull: ({ content, onImageClick, onSvgClick, previewComment, sketchContext, location }) => (
-    <MarkdownRenderer
+    <MarkdownDocument
       content={content}
       renderMode="document"
       onImageClick={onImageClick}
@@ -135,6 +137,19 @@ const markdownRenderer: PreviewRenderer = {
   ),
   supportsDiffSegments: true,
 };
+
+/** A Markdown file as a document: its frontmatter (SKILL.md, memory, MDC
+ *  rules) as properties, then the body. */
+function MarkdownDocument({ content, ...rest }: ComponentProps<typeof MarkdownRenderer>) {
+  const split = useMemo(() => splitFrontmatter(content), [content]);
+  if (!split) return <MarkdownRenderer content={content} {...rest} />;
+  return (
+    <>
+      <MarkdownFrontmatter entries={split.entries} />
+      <MarkdownRenderer content={split.body} {...rest} />
+    </>
+  );
+}
 
 const mermaidRenderer: PreviewRenderer = {
   id: 'mermaid',

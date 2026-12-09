@@ -88,6 +88,8 @@ export interface FileNavRequest {
   mode?: 'diff' | 'full';
   /** Monotonic counter so repeated clicks on the same file still trigger */
   seq: number;
+  /** A linked Project's task the file belongs to; absent for the task's own. */
+  target?: { projectId: string; taskId: string };
 }
 
 interface DiffReviewPageProps {
