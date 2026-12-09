@@ -50,19 +50,44 @@ struct GroveLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) { details(context) }
             } compactLeading: {
-                HStack(spacing: 4) {
+                // The iPhone Duo's island stands upright in its narrow side
+                // column: words that fit beside a camera don't fit there.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        mark(16)
+                        Text("Grove").font(.caption2.weight(.medium)).fixedSize()
+                    }
                     mark(16)
-                    Text("Grove").font(.caption2.weight(.medium)).fixedSize()
                 }
             } compactTrailing: {
-                Text(compactStatus(context)).font(.caption2.weight(.semibold))
-                    .lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: 80, alignment: .trailing)
+                ViewThatFits(in: .horizontal) {
+                    Text(compactStatus(context)).font(.caption2.weight(.semibold))
+                        .lineLimit(1).fixedSize().frame(maxWidth: 80, alignment: .trailing)
+                    compactGlyph(context)
+                }
             } minimal: {
                 mark(18)
             }
             .widgetURL(URL(string: context.state.link))
             .keylineTint(.mint)
         }
+    }
+    /// The status as a symbol, with how many when there are several.
+    private func compactGlyph(_ c: ActivityViewContext<GroveActivityAttributes>) -> some View {
+        let (symbol, count, tint): (String, Int, Color) =
+            c.isStale ? ("clock", 0, .gray)
+            : c.state.waiting > 0 ? ("hand.raised.fill", c.state.waiting, .orange)
+            : c.state.running > 0 ? ("ellipsis", c.state.running, .mint)
+            : c.state.connecting > 0 ? ("antenna.radiowaves.left.and.right", 0, .mint)
+            : c.state.failed > 0 ? ("xmark", c.state.failed, .red)
+            : c.state.status == "cancelled" ? ("stop.fill", 0, .gray)
+            : ("checkmark", 0, .mint)
+        return HStack(spacing: 2) {
+            Image(systemName: symbol)
+            if c.state.sessionCount > 1 && count > 0 { Text("\(count)") }
+        }
+        .font(.caption2.weight(.semibold)).foregroundStyle(tint).fixedSize()
+        .accessibilityLabel(compactStatus(c))
     }
     private func compactStatus(_ c: ActivityViewContext<GroveActivityAttributes>) -> String {
         if c.isStale { return "Update pending" }
