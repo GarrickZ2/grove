@@ -82,7 +82,7 @@ const INSTANT = { duration: 0 } as const;
 type Gesture =
   | { kind: "pan"; pointer: number; x: number; y: number; view: View; moved: boolean }
   | { kind: "node"; pointer: number; chat: string; x: number; y: number; origin: Point; moved: boolean }
-  | { kind: "link"; pointer: number; from: string };
+  | { kind: "link"; pointer: number; from: string; x: number; y: number; moved: boolean };
 
 interface LinkDrag {
   from: string;
@@ -224,9 +224,9 @@ export function GraphCanvas(props: GraphCanvasProps) {
     if (handle) {
       event.preventDefault();
       const from = handle.dataset.graphHandle!;
-      gesture.current = { kind: "link", pointer: event.pointerId, from };
+      // One "+" button: a click spawns a child, a drag draws a connection.
+      gesture.current = { kind: "link", pointer: event.pointerId, from, x: event.clientX, y: event.clientY, moved: false };
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      setLink({ from, to: toWorld(event.clientX, event.clientY), hover: null });
       return;
     }
     if (target.closest("[data-graph-hit]")) return;
@@ -245,6 +245,10 @@ export function GraphCanvas(props: GraphCanvasProps) {
     const g = gesture.current;
     if (!g || g.pointer !== event.pointerId) return;
     if (g.kind === "link") {
+      if (!g.moved) {
+        if (Math.hypot(event.clientX - g.x, event.clientY - g.y) < DRAG_THRESHOLD_PX) return;
+        g.moved = true;
+      }
       const over = cardUnder(event.clientX, event.clientY);
       const hover = over && over !== g.from
         ? (() => { const v = checkEdge(g.from, over); return v.ok ? { id: over, ok: true } : { id: over, ok: false, reason: v.reason }; })()
@@ -285,6 +289,10 @@ export function GraphCanvas(props: GraphCanvasProps) {
     setPanning(false);
     setDraggingCard(null);
     if (g.kind === "link") {
+      if (!g.moved) {
+        if (!cancelled) onSpawnFrom(g.from);
+        return;
+      }
       const hover = cancelled ? null : link?.hover ?? null;
       setLink(null);
       onLinkHover?.(null);
@@ -336,6 +344,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
   const linkFrom = link ? positions.get(link.from) : undefined;
   const pendingFrom = pendingLink ? positions.get(pendingLink.from) : undefined;
   const pendingTo = pendingLink ? positions.get(pendingLink.to) : undefined;
+  // Edges as "from>to": an edge whose reverse is here too is drawn bent.
+  const twoWay = new Set(edges.map((e) => `${e.from}>${e.to}`));
 
   return (
     <div
@@ -346,6 +356,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
       onPointerMove={onPointerMove}
       onPointerUp={(event) => endGesture(event)}
       onPointerCancel={(event) => endGesture(event, true)}
+      // Agent icons are <img>s, which the browser would start dragging on its own.
+      onDragStart={(event) => event.preventDefault()}
       onDoubleClick={(event) => {
         if ((event.target as Element).closest("[data-graph-hit],[data-graph-node]")) return;
         onCanvasDoubleClick();
@@ -364,7 +376,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
             const from = positions.get(edge.from);
             const to = positions.get(edge.to);
             if (!from || !to) return null;
-            const { d } = edgeGeometry(from, to, r, below);
+            const { d } = edgeGeometry(from, to, r, below, twoWay.has(`${edge.to}>${edge.from}`));
             const state = deriveEdgeState(edge.from, edge.to);
             const selected = selectedEdge === edge.edge_id;
             return (
@@ -396,7 +408,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
           if (!purpose || !from || !to) return null;
           const state = deriveEdgeState(edge.from, edge.to);
           if (!showsEdgeLabel(state, { compact, dense, hot: isHot(edge) })) return null;
-          const { label } = edgeGeometry(from, to, r, below);
+          const { label } = edgeGeometry(from, to, r, below, twoWay.has(`${edge.to}>${edge.from}`));
           const selected = selectedEdge === edge.edge_id;
           return (
             <motion.button
@@ -495,16 +507,15 @@ export function GraphCanvas(props: GraphCanvasProps) {
                 {ring === "ask" || ring === "err" ? <span className={`ogr-badge is-${ring}`}>!</span> : null}
                 {ring === "done" ? <span className="ogr-badge is-done"><Check /></span> : null}
                 {queued > 0 ? <span className="ogr-node-q oui-tnum" title={`${queued} queued ${queued === 1 ? "message" : "messages"}`}>{queued}</span> : null}
-                {/* Hover affordances: drag the handle onto another agent to connect; "+" spawns a child. */}
-                <span className="ogr-handle" data-graph-handle={node.chat_id} title="Drag onto another agent to connect" />
               </span>
               <button
                 type="button"
                 className="ogr-node-spawn"
-                data-graph-hit=""
+                data-graph-handle={node.chat_id}
                 aria-label={`Spawn a child of ${node.name}`}
-                title="Spawn child"
-                onClick={(event) => { event.stopPropagation(); onSpawnFrom(node.chat_id); }}
+                title="Click to spawn a child · drag onto another agent to connect"
+                // Pointer clicks are handled as a gesture; this is the keyboard's Enter / Space.
+                onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onSpawnFrom(node.chat_id); }}
                 onDoubleClick={(event) => event.stopPropagation()}
               >
                 <Plus />

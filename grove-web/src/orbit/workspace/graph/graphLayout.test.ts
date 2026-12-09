@@ -117,14 +117,18 @@ describe("graphLayout", () => {
     expect(chooseLayout(ids(15), [], 358, 600).compact).toBe(true);
   });
 
-  it("draws a curved arrow between the circles' edges, with the label at the middle", () => {
+  it("draws a straight arrow between the circles' edges, bent only when asked", () => {
     const { d, label } = edgeGeometry({ x: 0, y: 0 }, { x: 0, y: 200 }, 22);
-    expect(d.startsWith("M 0 28 Q")).toBe(true);
+    expect(d.startsWith("M 0 28 Q 0 ")).toBe(true);
     expect(d.endsWith(" 0 169")).toBe(true);
+    expect(label.x).toBe(0);
     expect(label.y).toBeGreaterThan(0);
     expect(label.y).toBeLessThan(200);
-    // Bent sideways, not a straight line.
-    expect(label.x).not.toBe(0);
+    // Agents connected both ways: each arrow bends to its own side.
+    const there = edgeGeometry({ x: 0, y: 0 }, { x: 0, y: 200 }, 22, 0, true);
+    const back = edgeGeometry({ x: 0, y: 200 }, { x: 0, y: 0 }, 22, 0, true);
+    expect(Math.sign(there.label.x)).toBe(-Math.sign(back.label.x));
+    expect(there.label.x).not.toBe(0);
   });
 
   it("fits bounds into the viewport and zooms around a point", () => {

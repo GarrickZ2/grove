@@ -46,14 +46,15 @@ describe("scaleGraph", () => {
     expect(stack?.counts).toMatchObject({ failed: 1, working: 1, done: STACK_ABOVE - 1 });
   });
 
-  it("does not stack a fan-out at the threshold, or the open session", () => {
+  it("does not stack a fan-out at the threshold, and keeps a stack folded when one of it is open", () => {
     const kids = Array.from({ length: STACK_ABOVE }, (_, i) => node(`k${i}`, { parent_id: "p" }));
     const out = scaleGraph([node("p"), ...kids], kids.map((k) => edge("p", k.chat_id)), { currentId: "p", statusOf: idle });
     expect(out.summaries.size).toBe(0);
-    const more = [...kids, node("k98", { parent_id: "p" }), node("k99", { parent_id: "p" })];
+    // One over the threshold: opening a child must not unfold all of them.
+    const more = [...kids, node("k99", { parent_id: "p" })];
     const opened = scaleGraph([node("p"), ...more], more.map((k) => edge("p", k.chat_id)), { currentId: "k3", statusOf: idle });
-    expect(opened.nodes.map((n) => n.chat_id)).toContain("k3");
-    expect(opened.summaries.get("stack:p")?.members).not.toContain("k3");
+    expect(opened.nodes.map((n) => n.chat_id)).not.toContain("k3");
+    expect(opened.summaries.get("stack:p")?.members).toHaveLength(STACK_ABOVE + 1);
   });
 
   it("does not stack children that were connected by hand", () => {

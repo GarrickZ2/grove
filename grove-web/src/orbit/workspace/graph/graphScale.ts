@@ -150,7 +150,8 @@ export function scaleGraph(nodes: GraphNode[], edges: GraphEdge[], { currentId, 
   const leafKids = new Map<string, string[]>();
   for (const e of edges) {
     const child = byId.get(e.to);
-    if (!child || child.parent_id !== e.from || degree.get(e.to) !== 1 || e.to === current) continue;
+    // Which Session is open never changes the stack, so opening one keeps it folded.
+    if (!child || child.parent_id !== e.from || degree.get(e.to) !== 1) continue;
     leafKids.set(e.from, [...(leafKids.get(e.from) ?? []), e.to]);
   }
   const stacked = new Map<string, string>();

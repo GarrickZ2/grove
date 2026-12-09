@@ -246,12 +246,13 @@ export function chooseLayout(ids: string[], edges: Pair[], width: number, height
 }
 
 /**
- * Curved arrow between two circles of radius `r`: a gentle quadratic bend,
- * trimmed to leave a gap at both ends and room for the arrowhead. An end that
- * leaves downward also clears the `below`-tall name label under its circle.
- * `label` is the curve's midpoint, where the task pill sits.
+ * Arrow between two circles of radius `r`: a straight line, or a gentle bend
+ * when `curved` (two agents connected both ways, so the arrows stay apart).
+ * It is trimmed to leave a gap at both ends and room for the arrowhead; an end
+ * that leaves downward also clears the `below`-tall name label under its
+ * circle. `label` is the line's midpoint, where the task pill sits.
  */
-export function edgeGeometry(from: Point, to: Point, r: number = METRICS.regular.r, below = 0): { d: string; label: Point } {
+export function edgeGeometry(from: Point, to: Point, r: number = METRICS.regular.r, below = 0, curved = false): { d: string; label: Point } {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const len = Math.hypot(dx, dy) || 1;
@@ -263,7 +264,7 @@ export function edgeGeometry(from: Point, to: Point, r: number = METRICS.regular
   const gapT = r + 9 + clear(-uy);
   const sx = from.x + ux * gapS, sy = from.y + uy * gapS;
   const tx = to.x - ux * gapT, ty = to.y - uy * gapT;
-  const bend = Math.min(36, len * 0.12);
+  const bend = curved ? Math.min(28, len * 0.1) : 0;
   const cx = (sx + tx) / 2 - uy * bend, cy = (sy + ty) / 2 + ux * bend;
   const f = (n: number) => Math.round(n * 10) / 10;
   return {

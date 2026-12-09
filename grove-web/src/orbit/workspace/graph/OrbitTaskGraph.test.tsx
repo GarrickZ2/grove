@@ -248,10 +248,24 @@ describe("OrbitTaskGraph", () => {
     document.elementFromPoint = () => target;
     act(() => {
       pointer("pointerdown", handle);
-      pointer("pointermove", handle);
-      pointer("pointerup", handle);
+      pointer("pointermove", handle, { clientX: 40, clientY: 40 });
+      pointer("pointerup", handle, { clientX: 40, clientY: 40 });
     });
     expect(container.querySelector(".ogr-toast")?.textContent).toBe("Reverse edge already exists");
+    expect(addGraphEdge).not.toHaveBeenCalled();
+  });
+
+  it("spawns a child when the + is clicked instead of dragged", async () => {
+    getTaskGraph.mockResolvedValue(GRAPH);
+    render();
+    await flush();
+    const plus = container.querySelector('[data-graph-handle="c2"]')!;
+    expect(plus.getAttribute("aria-label")).toBe("Spawn a child of Coder");
+    act(() => {
+      pointer("pointerdown", plus);
+      pointer("pointerup", plus);
+    });
+    expect(container.textContent).toContain("Spawn child of Coder");
     expect(addGraphEdge).not.toHaveBeenCalled();
   });
 

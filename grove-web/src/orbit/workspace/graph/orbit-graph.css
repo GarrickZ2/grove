@@ -49,6 +49,7 @@
 .ogr-node.is-drop-bad .ogr-av{box-shadow:0 0 0 2px var(--o-error),0 0 0 7px color-mix(in oklab,var(--o-error) 16%,transparent)}
 .ogr-icon{display:flex;align-items:center;justify-content:center;transition:filter 200ms,opacity 200ms}
 .ogr-icon svg{display:block}
+.ogr-canvas img{-webkit-user-drag:none;user-select:none}
 .ogr-node.is-off .ogr-icon{opacity:.5}
 .ogr-node.is-off .ogr-av{background:color-mix(in oklab,var(--o-bg) 92%,var(--o-text))}
 
@@ -81,17 +82,15 @@
 .ogr-node.is-quiet:is(:hover,:focus-visible,.is-dragged) .ogr-nl{visibility:visible;opacity:1;z-index:3;padding:1px 6px;border-radius:6px;background:var(--o-bg);box-shadow:0 0 0 .5px var(--o-border),var(--o-shadow-1)}
 
 /* Hover affordances: connect handle (east) and spawn "+" (south-west). */
-.ogr-handle{position:absolute;right:-8px;top:50%;width:12px;height:12px;margin-top:-6px;box-sizing:border-box;border-radius:50%;background:var(--o-accent);border:2px solid var(--o-bg);box-shadow:0 0 0 1px var(--o-accent);cursor:crosshair;opacity:0;transform:scale(.5);transition:opacity 150ms,transform 220ms var(--o-ease-pop);touch-action:none;pointer-events:auto}
-.ogr-handle::before{content:"";position:absolute;inset:-8px;border-radius:50%}
-.ogr-node-spawn{position:absolute;left:calc(var(--ogr-r) * -0.72 - 9px);top:calc(var(--ogr-r) * 0.72 - 9px);width:18px;height:18px;padding:0;box-sizing:border-box;border-radius:50%;border:1px solid var(--o-border-strong);background:var(--o-bg);color:var(--o-muted);display:flex;align-items:center;justify-content:center;cursor:pointer;opacity:0;transform:scale(.5);pointer-events:auto;z-index:1;transition:opacity 150ms,transform 220ms var(--o-ease-pop),color var(--o-dur-fast),border-color var(--o-dur-fast)}
+.ogr-node-spawn{position:absolute;left:calc(var(--ogr-r) * -0.72 - 9px);top:calc(var(--ogr-r) * 0.72 - 9px);width:18px;height:18px;padding:0;box-sizing:border-box;border-radius:50%;border:1px solid var(--o-border-strong);background:var(--o-bg);color:var(--o-muted);display:flex;align-items:center;justify-content:center;cursor:pointer;opacity:0;transform:scale(.5);pointer-events:auto;touch-action:none;z-index:1;transition:opacity 150ms,transform 220ms var(--o-ease-pop),color var(--o-dur-fast),border-color var(--o-dur-fast)}
+.ogr-node-spawn::before{content:"";position:absolute;inset:-6px;border-radius:50%}
 .ogr-node-spawn svg{width:11px;height:11px;stroke-width:2.4}
 .ogr-node-spawn:hover{color:var(--o-text);border-color:var(--o-accent)}
-.ogr-node:not(.is-dim):is(:hover,.is-sel,:focus-within) :is(.ogr-handle,.ogr-node-spawn){opacity:1;transform:none}
+.ogr-node:not(.is-dim):is(:hover,.is-sel,:focus-within) .ogr-node-spawn{opacity:1;transform:none}
 .ogr-canvas:is(.is-linking,.is-dragging,.is-panning) .ogr-node-spawn{opacity:0;pointer-events:none}
-.ogr-canvas.is-linking .ogr-handle{opacity:0}
 .ogr-canvas.is-linking :is(.ogr-av,.ogr-nl){cursor:crosshair}
 .ogr-canvas.is-linking{cursor:crosshair}
-@media (hover:none){.ogr-handle{opacity:.85;transform:none}}
+@media (hover:none){.ogr-node-spawn{opacity:.85;transform:none}}
 .ogr-draft{fill:none;stroke:var(--o-muted);stroke-width:1.8;stroke-dasharray:5 4}
 .ogr-draft.is-ok{stroke:var(--o-accent)}
 .ogr-draft.is-bad{stroke:var(--o-error)}
@@ -253,8 +252,6 @@
 .ogr-sum-arc.is-work{stroke:var(--o-accent)}
 .ogr-sum-arc.is-ask{stroke:var(--o-warn)}
 .ogr-sum-arc.is-err{stroke:var(--o-error)}
-.ogr-sum.is-stack .ogr-av{box-shadow:0 0 0 1px var(--o-border),6px -6px 0 -1px var(--o-bg),6px -6px 0 0 color-mix(in oklab,var(--o-border) 80%,transparent),12px -12px 0 -1px var(--o-bg),12px -12px 0 0 color-mix(in oklab,var(--o-border) 50%,transparent),0 6px 16px -8px rgb(0 0 0 / 35%)}
-.ogr-sum.is-stack.is-sel .ogr-av{box-shadow:0 0 0 1px var(--o-border),0 0 0 6px var(--o-accent-soft),6px -6px 0 -1px var(--o-bg),6px -6px 0 0 color-mix(in oklab,var(--o-border) 80%,transparent),12px -12px 0 -1px var(--o-bg),12px -12px 0 0 color-mix(in oklab,var(--o-border) 50%,transparent)}
 .ogr-sum-n{font-size:14px;font-weight:700;color:var(--o-text)}
 .ogr-sum-c{position:absolute;right:-8px;bottom:-4px;min-width:18px;height:16px;padding:0 5px;box-sizing:border-box;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:650;color:var(--o-text);background:var(--o-group);box-shadow:0 0 0 1px var(--o-border),0 0 0 3px var(--o-group)}
 .ogr-sum .ogr-badge{min-width:15px;width:auto;padding:0 3px;box-sizing:border-box;border-radius:999px}

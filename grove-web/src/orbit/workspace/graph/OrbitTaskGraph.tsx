@@ -291,7 +291,7 @@ export function OrbitTaskGraph({ projectId, taskId }: OrbitTaskGraphProps) {
         {edges.length === 0 && nodes.length > 1 && !showDock && !linkPrompt ? (
           <div className="ogr-tip" role="note" style={shelfInset ? { bottom: shelfInset + 12 } : undefined}>
             <ArrowRight aria-hidden="true" />
-            <span className="oui-truncate">No delegations yet. Drag the dot on an agent onto another to hand off work.</span>
+            <span className="oui-truncate">No delegations yet. Drag the + on an agent onto another to hand off work.</span>
           </div>
         ) : null}
         <AnimatePresence>
