@@ -66,6 +66,17 @@ interface TaskEditorProps {
   hideHeader?: boolean;
   /** Replaces the file tree's "Files" heading (the linked-project switcher). */
   treeTitle?: ReactNode;
+  /** Open this file (at a 1-based line) — a file link clicked in the chat.
+   *  A new `seq` opens it again. */
+  openRequest?: EditorOpenRequest | null;
+}
+
+export interface EditorOpenRequest {
+  file: string;
+  line?: number;
+  seq: number;
+  /** A linked Project's task the file belongs to; absent for the task's own. */
+  target?: { projectId: string; taskId: string };
 }
 
 /** Map file extensions to Monaco language IDs */
@@ -470,7 +481,7 @@ const isReadOnlyPreview = (path: string) => {
   return t === 'image' || t === 'binary';
 };
 
-export function TaskEditor({ projectId, taskId, onClose, fullscreen = false, onToggleFullscreen, hideHeader = false, treeTitle }: TaskEditorProps) {
+export function TaskEditor({ projectId, taskId, onClose, fullscreen = false, onToggleFullscreen, hideHeader = false, treeTitle, openRequest }: TaskEditorProps) {
   const { isMobile } = useIsMobile();
   const { theme } = useTheme();
   const [fileNodes, setFileNodes] = useState<FileTreeNode[]>([]);
@@ -790,7 +801,8 @@ export function TaskEditor({ projectId, taskId, onClose, fullscreen = false, onT
     editor.revealLineInCenter(line);
     editor.setPosition({ lineNumber: line, column });
     editor.focus();
-  }, [selectedFile, fileContent]);
+    // monacoInstance: Monaco mounts after the first file loads in a fresh panel.
+  }, [selectedFile, fileContent, monacoInstance]);
 
   // handleSelectFile is closed over by the DefinitionProvider registered
   // on Monaco mount. The provider is registered once but needs to see
@@ -799,6 +811,22 @@ export function TaskEditor({ projectId, taskId, onClose, fullscreen = false, onT
   useEffect(() => {
     handleSelectFileRef.current = handleSelectFile;
   }, [handleSelectFile]);
+
+  // A file link from the chat: open the file and go to the line.
+  const handledOpenRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!openRequest || handledOpenRef.current === openRequest.seq) return;
+    handledOpenRef.current = openRequest.seq;
+    const line = Math.max((openRequest.line ?? 1) - 1, 0);
+    const editor = editorRef.current;
+    if (openRequest.file === selectedFile && editor) {
+      editor.revealLineInCenter(line + 1);
+      editor.setPosition({ lineNumber: line + 1, column: 1 });
+      return;
+    }
+    pendingJumpRef.current = { file: openRequest.file, line, col: 0 };
+    void handleSelectFileRef.current(openRequest.file);
+  }, [openRequest, selectedFile]);
 
   // Handle editor content change
   const handleEditorChange = useCallback((value: string | undefined) => {

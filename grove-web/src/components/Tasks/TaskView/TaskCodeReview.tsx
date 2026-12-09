@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
 import {
   X,
@@ -94,6 +94,14 @@ export function TaskCodeReview({
 
   const { active, select } = useProjectTarget(`grove:review-target:${projectId}:${taskId}`, targets);
   const linker = useProjectLinker(projectId, taskId, select);
+  // A file link from the chat can name a linked Project: switch to it.
+  const requestProject = navigateToFile ? navigateToFile.target?.projectId ?? projectId : null;
+  const handledNavRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!navigateToFile || !requestProject || handledNavRef.current === navigateToFile.seq) return;
+    handledNavRef.current = navigateToFile.seq;
+    if (targets.some((t) => t.projectId === requestProject)) select(requestProject);
+  }, [navigateToFile, requestProject, targets, select]);
   const showSwitcher = (linkedProjects?.length ?? 0) > 0;
   // In an Orbit panel shell the shell header is the title (and owns close);
   // Review puts its controls in that header (see Review/OrbitReviewChrome).
@@ -145,8 +153,8 @@ export function TaskCodeReview({
             projectId={active.projectId}
             taskId={active.taskId}
             embedded
-            // File-open requests come from this task's chat and address its own tree.
-            navigateToFile={active.linked ? null : navigateToFile}
+            // A file-open request names the Project whose tree it addresses.
+            navigateToFile={requestProject === active.projectId ? navigateToFile : null}
             isGitRepo={active.isGitRepo}
             isChatBusy={isChatBusy}
             title={showSwitcher ? (

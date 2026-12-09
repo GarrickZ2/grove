@@ -24,14 +24,14 @@ import type { PanelType, TabNodeConfig } from './types';
 import type { FileNavRequest } from '../../Review';
 import { TaskTerminal } from '../TaskView/TaskTerminal';
 import type { ArtifactPreviewRequest } from '../TaskInfoPanel/tabs';
-import { studioArtifactResolves } from '../TaskInfoPanel/tabs/artifactsModel';
+import { routeFileLink } from './fileLinkRoute';
+import type { EditorOpenRequest } from '../TaskView/TaskEditor';
 import { OPEN_SKETCH_EVENT, type OpenSketchDetail } from '../../ui/sketchChipCache';
 import { OPEN_DESIGN_EVENT, type OpenDesignDetail } from '../../Studio/DesignPage/designModel';
 import { OPEN_BROWSER_EVENT, type OpenBrowserDetail } from '../../../api/browser';
 import { ContextMenu, type ContextMenuItem } from '../../ui/ContextMenu';
 import { useConfig, useProject } from '../../../context';
 import { useIsMobile } from '../../../hooks';
-import { apiClient } from '../../../api/client';
 import { listActivePlugins, type Plugin } from '../../../api/plugins';
 import { useLinkedReviewProjects } from '../../../hooks/useLinkedReviewProjects';
 import { useOpenReviewRequests, type OpenReviewRequest } from '../../../orbit/workspace/openReview';
@@ -51,6 +51,7 @@ import {
   panelShortcutDisplay,
   PLUGIN_PANEL_PREFIX,
   type PanelRenderCtx,
+  type HostFileRequest,
 } from './panelRegistry';
 import { MOD_KEY_PREFIX } from "../../../keyboard";
 
@@ -66,6 +67,18 @@ function stripMaximizedNodes(node: any): void {
   if (node.children) {
     node.children.forEach(stripMaximizedNodes);
   }
+}
+
+// The File panel is opened by a chat file link alone (FILE_PANEL), so a saved
+// layout never brings it back: its tabs are dropped on load.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function stripFileTabs(node: any): void {
+  if (!node?.children) return;
+  node.children = node.children.filter((child: { type?: string; component?: string }) => !(child.type === 'tab' && child.component === 'file'));
+  if (node.type === 'tabset' && typeof node.selected === 'number' && node.selected >= node.children.length) {
+    node.selected = Math.max(0, node.children.length - 1);
+  }
+  node.children.forEach(stripFileTabs);
 }
 
 /** How many tabs host the same panel as `node` (plugins by plugin id). */
@@ -330,6 +343,7 @@ export const FlexLayoutContainer = forwardRef<
         return null;
       }
       stripMaximizedNodes(json.layout);
+      stripFileTabs(json.layout);
       return json;
     };
     const defaultLayout: IJsonModel = {
@@ -710,46 +724,34 @@ export const FlexLayoutContainer = forwardRef<
   const handleChatBecameIdle = useCallback(() => setLastChatIdleAt(Date.now()), []);
   const handleBusyStateChange = useCallback((busy: boolean) => setIsChatBusy(busy), []);
 
+  const [editorOpenRequest, setEditorOpenRequest] = useState<EditorOpenRequest | null>(null);
+  const [hostFileRequest, setHostFileRequest] = useState<HostFileRequest | null>(null);
+
+  // A file link clicked in the chat: open it where it belongs (see
+  // routeFileLink). False when there is nothing there to open.
   const navigateToFile = useCallback(async (filePath: string, line?: number, mode: 'diff' | 'full' = 'full'): Promise<boolean> => {
-    // Existence probe — the jump needs to know the file is real before
-    // opening the panel. HEAD reuses the existing /file/raw route so we
-    // don't add a new endpoint. 404 → caller renders a fallback.
-    try {
-      const probeUrl = `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(task.id)}/file/raw?path=${encodeURIComponent(filePath)}`;
-      await apiClient.head(probeUrl);
-      // 4xx = file truly missing → bail. 5xx is server flake; be optimistic
-      // and let the panel render its own fallback rather than denying the
-      // user the chance to open it.
-    } catch (error) {
-      const status = (error as { status?: number })?.status;
-      if (status !== undefined && status >= 400 && status < 500) return false;
-      // Network failure (offline, dev server restart) — don't punish the
-      // user; open the panel and let its content fetch fall back.
-    }
-    // The file server reaches more than the Artifacts panel lists; a Studio
-    // link the panel can't open falls back to plain text.
-    if (isStudio && !(await studioArtifactResolves(projectId, task.id, filePath))) return false;
+    const route = await routeFileLink({ projectId, taskId: task.id, isStudio, linkedProjects: linkedReviewProjects }, filePath);
+    if (route.kind === 'missing') return false;
+    if (route.kind === 'handled') return true;
     const seq = ++navSeqRef.current;
-    const allTabs = getAllTabs();
-    if (isStudio) {
-      setArtifactPreviewRequest({ file: filePath, seq });
-      const artifactsTab = allTabs.find((t) => t.getComponent() === 'artifacts');
-      if (artifactsTab) {
-        model.doAction(Actions.selectTab(artifactsTab.getId()));
-      } else {
-        addPanel('artifacts');
-      }
+    const panel = route.kind;
+    if (route.kind === 'file') {
+      setHostFileRequest({ path: route.path, seq });
+    } else if (route.kind === 'artifacts') {
+      setArtifactPreviewRequest({ file: route.file, seq });
+    } else if (route.kind === 'review') {
+      setFileNavRequest({ file: route.file, line, mode, seq, ...(route.target ? { target: route.target } : {}) });
     } else {
-      setFileNavRequest({ file: filePath, line, mode, seq });
-      const reviewTab = allTabs.find((t) => t.getComponent() === 'review');
-      if (reviewTab) {
-        model.doAction(Actions.selectTab(reviewTab.getId()));
-      } else {
-        addPanel('review');
-      }
+      setEditorOpenRequest({ file: route.file, line, seq, ...(route.target ? { target: route.target } : {}) });
+    }
+    const existing = getAllTabs().find((t) => t.getComponent() === panel);
+    if (existing) {
+      model.doAction(Actions.selectTab(existing.getId()));
+    } else {
+      addPanel(panel);
     }
     return true;
-  }, [model, getAllTabs, addPanel, isStudio, projectId, task.id]);
+  }, [model, getAllTabs, addPanel, isStudio, projectId, task.id, linkedReviewProjects]);
 
   // "Open in Review" from elsewhere (Orbit Dashboard, Comments panel): see
   // orbit/workspace/openReview.ts.
@@ -1074,6 +1076,8 @@ export const FlexLayoutContainer = forwardRef<
       navigateToFile,
       fileNavRequest,
       artifactPreviewRequest,
+      editorOpenRequest,
+      hostFileRequest,
       lastChatIdleAt,
       isChatBusy,
       onChatBecameIdle: handleChatBecameIdle,
@@ -1103,7 +1107,7 @@ export const FlexLayoutContainer = forwardRef<
       );
     }
     return <div style={flexWrapStyle(key)}>{renderPanel(key, ctx)}</div>;
-  }, [projectId, task, model, isStudio, terminalAvailable, orbit, isActive, closeTabById, navigateToFile, fileNavRequest, artifactPreviewRequest, lastChatIdleAt, isChatBusy, handleChatBecameIdle, handleBusyStateChange, taskIsGitRepo, plugins, linkedReviewProjects, tabActionSlots]);
+  }, [projectId, task, model, isStudio, terminalAvailable, orbit, isActive, closeTabById, navigateToFile, fileNavRequest, artifactPreviewRequest, editorOpenRequest, hostFileRequest, lastChatIdleAt, isChatBusy, handleChatBecameIdle, handleBusyStateChange, taskIsGitRepo, plugins, linkedReviewProjects, tabActionSlots]);
 
   // Track empty state
   const [isEmpty, setIsEmpty] = useState(() => getAllTabs().length === 0);

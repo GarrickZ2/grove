@@ -1,7 +1,9 @@
 export type FileRoot =
   | { kind: "project" }
   | { kind: "resource" }
-  | { kind: "task"; taskId: string };
+  | { kind: "task"; taskId: string }
+  /** Anywhere on the Grove host; `path` is absolute and `projectId` unused. */
+  | { kind: "host" };
 
 /** Identifies a file and the storage namespace that owns it. */
 export interface FileLocation {
@@ -108,5 +110,7 @@ export function fileLocationUrl(location: FileLocation, referenceSuffix = ''): s
       return `/api/v1/projects/${location.projectId}/resource/files/raw?path=${encodedPath}${suffix}`;
     case "project":
       return `/api/v1/projects/${location.projectId}/files/raw?path=${encodedPath}${suffix}`;
+    case "host":
+      return `/api/v1/host-files/raw?path=${encodedPath}${suffix}`;
   }
 }

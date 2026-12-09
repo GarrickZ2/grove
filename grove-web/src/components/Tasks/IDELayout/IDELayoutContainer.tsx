@@ -60,8 +60,8 @@ import { useConfig, useProject } from "../../../context";
 import { usePanelOrder } from "../PanelSystem/usePanelOrder";
 import { useIsMobile } from "../../../hooks";
 import { useLinkedReviewProjects } from "../../../hooks/useLinkedReviewProjects";
-import { apiClient } from "../../../api/client";
-import { studioArtifactResolves } from "../TaskInfoPanel/tabs/artifactsModel";
+import { routeFileLink } from "../PanelSystem/fileLinkRoute";
+import type { EditorOpenRequest } from "../TaskView/TaskEditor";
 import { listActivePlugins, type Plugin } from "../../../api/plugins";
 import {
   OPEN_PLUGIN_PANEL_EVENT,
@@ -77,7 +77,9 @@ import {
   buildPanelCatalog,
   panelShortcutDisplay,
   PLUGIN_PANEL_PREFIX,
+  FILE_PANEL,
   type PanelRenderCtx,
+  type HostFileRequest,
   type PanelDescriptor,
 } from "../PanelSystem/panelRegistry";
 
@@ -150,6 +152,8 @@ interface IDELayoutInternalState {
   infoVisible: boolean;
   fileNavRequest: FileNavRequest | null;
   artifactPreviewRequest: ArtifactPreviewRequest | null;
+  editorOpenRequest: EditorOpenRequest | null;
+  hostFileRequest: HostFileRequest | null;
   lastChatIdleAt: number | undefined;
   isChatBusy: boolean;
   terminalTabs: TerminalTab[];
@@ -639,6 +643,8 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         infoVisible,
         fileNavRequest: null,
         artifactPreviewRequest: null,
+        editorOpenRequest: null,
+        hostFileRequest: null,
         lastChatIdleAt: undefined,
         isChatBusy: false,
         terminalTabs,
@@ -902,42 +908,34 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       setStateTagged((prev) => migrateToOrbitSlots(prev, terminalPosition));
     }, [orbitDesk, terminalPosition, setStateTagged]);
 
+    // A file link clicked in the chat: open it where it belongs (see
+    // routeFileLink). False when there is nothing there to open.
     const handleNavigateToFile = useCallback(
       async (filePath: string, line?: number, mode?: "diff" | "full"): Promise<boolean> => {
-        // Probe existence via the existing /file/raw route (HEAD reuses the
-        // GET handler in axum). 404 → caller renders a markdown fallback
-        // and we never open the panel for a phantom path.
-        try {
-          const probeUrl = `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(task.id)}/file/raw?path=${encodeURIComponent(filePath)}`;
-          await apiClient.head(probeUrl);
-          // 4xx = file truly missing → bail. 5xx is server flake; be
-          // optimistic and let the panel render its own fallback rather
-          // than denying the user the chance to open it.
-        } catch (error) {
-          const status = (error as { status?: number })?.status;
-          if (status !== undefined && status >= 400 && status < 500) return false;
-          // Network failure (offline, dev server restart) — don't punish
-          // the user; open the panel and let its content fetch fall back.
-        }
-        // The file server reaches more than the Artifacts panel lists; a
-        // Studio link the panel can't open falls back to plain text.
-        if (isStudio && !(await studioArtifactResolves(projectId, task.id, filePath))) return false;
+        const route = await routeFileLink({ projectId, taskId: task.id, isStudio, linkedProjects: linkedReviewProjects }, filePath);
+        if (route.kind === "missing") return false;
+        if (route.kind === "handled") return true;
         navSeqRef.current += 1;
         const seq = navSeqRef.current;
-        if (isStudio) {
-          update({ artifactPreviewRequest: { file: filePath, seq } });
+        const target = (route.kind === "review" || route.kind === "editor") && route.target ? { target: route.target } : {};
+        if (route.kind === "file") {
+          update({ hostFileRequest: { path: route.path, seq } });
+        } else if (route.kind === "artifacts") {
+          update({ artifactPreviewRequest: { file: route.file, seq } });
+        } else if (route.kind === "review") {
+          update({ fileNavRequest: { file: route.file, line, mode, seq, ...target } });
         } else {
-          update({ fileNavRequest: { file: filePath, line, mode, seq } });
+          update({ editorOpenRequest: { file: route.file, line, seq, ...target } });
         }
         setStateTagged((prev) => ({
           ...prev,
-          auxType: isStudio ? "artifacts" : "review",
+          auxType: route.kind,
           auxVisible: true,
           ...(isMobile ? { chatVisible: false, infoVisible: false } : {}),
         }));
         return true;
       },
-      [isStudio, isMobile, update, setStateTagged, projectId, task.id],
+      [isStudio, isMobile, update, setStateTagged, projectId, task.id, linkedReviewProjects],
     );
 
     const handleChatBecameIdle = useCallback(() => {
@@ -1176,10 +1174,12 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       if (putAway) Object.assign(current, { auxVisible: putAway.auxVisible, infoVisible: putAway.infoVisible, chatVisible: putAway.chatVisible });
       if (!isMobile) desktopVisibilityRef.current = current;
       const saved = visibilityToPersist(current, desktopVisibilityRef.current, isMobile, orbitLayout);
+      // The File panel is opened by a chat link alone; it is not reopened on reload.
+      const transient = state.auxType === "file";
       savePersistedState(projectId, task.id, {
-        auxType: state.auxType,
-        auxVisible: saved.auxVisible,
-        chatVisible: saved.chatVisible,
+        auxType: transient ? null : state.auxType,
+        auxVisible: transient ? false : saved.auxVisible,
+        chatVisible: transient ? true : saved.chatVisible,
         infoType: state.infoType,
         infoVisible: saved.infoVisible,
         terminalTabs: state.terminalTabs,
@@ -1385,6 +1385,8 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       onClose,
       fileNavRequest: state.fileNavRequest,
       artifactPreviewRequest: state.artifactPreviewRequest,
+      editorOpenRequest: state.editorOpenRequest,
+      hostFileRequest: state.hostFileRequest,
       lastChatIdleAt: state.lastChatIdleAt,
       isChatBusy: state.isChatBusy,
       onChatBecameIdle: handleChatBecameIdle,
@@ -1403,7 +1405,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       ),
       plugins: panelPlugins,
       linkedReviewProjects,
-    }), [projectId, task, isStudio, isGitRepo, terminalAvailable, orbitLayout, isActive, state.fileNavRequest, state.artifactPreviewRequest, state.lastChatIdleAt, state.isChatBusy, handleChatBecameIdle, handleBusyStateChange, state.terminalTabs, state.terminalActiveId, update, panelPlugins, linkedReviewProjects, orbitPhone]);
+    }), [projectId, task, isStudio, isGitRepo, terminalAvailable, orbitLayout, isActive, state.fileNavRequest, state.artifactPreviewRequest, state.editorOpenRequest, state.hostFileRequest, state.lastChatIdleAt, state.isChatBusy, handleChatBecameIdle, handleBusyStateChange, state.terminalTabs, state.terminalActiveId, update, panelPlugins, linkedReviewProjects, orbitPhone]);
 
     // Aux column. Terminal renders its own multi-tab header (no slot);
     // everything else is wrapped in PanelSlot with the registry's label/icon.
@@ -1521,7 +1523,9 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       .map((d) => ({ d, kind: d.category === "info" ? "info" : "aux" }));
     const phoneOpenPanel = phonePanelList.find((panel) => panel.kind === "aux"
       ? state.auxVisible && state.auxType === panel.d.key
-      : state.infoVisible && state.infoType === panel.d.key) ?? null;
+      : state.infoVisible && state.infoType === panel.d.key)
+      // The File panel has no button of its own, but it is the one showing.
+      ?? (state.auxVisible && state.auxType === FILE_PANEL.key ? { d: FILE_PANEL, kind: "aux" } : null);
     // Same mutually-exclusive switching the mobile toolbar does.
     const openPhonePanel = (panel: OrbitPhonePanel) => update(panel.kind === "aux"
       ? { auxType: panel.d.key, auxVisible: true, chatVisible: false, infoVisible: false }

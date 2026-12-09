@@ -14,7 +14,7 @@ import type { CSSProperties, ElementType, ReactNode } from "react";
 import {
   Terminal, MessageSquare, Code, FileCode, BarChart3, GitBranch, FileText,
   MessageCircle, FolderOpen, Pencil, Network, Info, Puzzle, Sparkle, Globe, Frame,
-  FileDiff, LineSquiggle, Notebook, Palette, Phone,
+  FileDiff, LineSquiggle, Notebook, Palette, Phone, File,
 } from "lucide-react";
 import { PanelShell, PanelEmpty, PANEL_HUES, type PanelHue } from "../../../orbit/ui";
 import type { Task } from "../../../data/types";
@@ -26,6 +26,7 @@ import { ChatOrNewSession } from "../../Orbit/ChatOrNewSession";
 import { OptionalPerfProfiler } from "../../../perf/profilerShim";
 import { TaskCodeReview } from "../TaskView/TaskCodeReview";
 import { LinkedTaskEditor } from "../TaskView/LinkedTaskEditor";
+import type { EditorOpenRequest } from "../TaskView/TaskEditor";
 import { TaskGraph } from "../TaskView/TaskGraph";
 import { StatsTab, GitTab, NotesTab, CommentsTab, ArtifactsTab } from "../TaskInfoPanel/tabs";
 import type { ArtifactPreviewRequest } from "../TaskInfoPanel/tabs";
@@ -36,6 +37,7 @@ import { BrowserPanel } from "../BrowserPanel/BrowserPanel";
 import { CallsPanel } from "../TaskView/call/CallsPanel";
 import { commandRegistry, userKeymapStore, effectiveBindings, formatKeyDisplay } from "../../../keyboard";
 import type { LinkedReviewProject } from "../../../hooks/useLinkedReviewProjects";
+import { HostFileView } from "../../ui/HostFileView";
 
 /** The real keybinding display for a panel's `panel.<key>.open` command,
  *  resolved from the live keymap (static catalog + runtime plugin commands +
@@ -72,6 +74,10 @@ export interface PanelRenderCtx {
   /** Review: a pending file-navigation request object. */
   fileNavRequest?: FileNavRequest | null;
   artifactPreviewRequest?: ArtifactPreviewRequest | null;
+  /** Editor: a pending open-file request from a chat file link. */
+  editorOpenRequest?: EditorOpenRequest | null;
+  /** File: the file outside Grove a chat file link opened (see FILE_PANEL). */
+  hostFileRequest?: HostFileRequest | null;
   lastChatIdleAt?: number;
   isChatBusy?: boolean;
   onChatBecameIdle?: () => void;
@@ -83,6 +89,12 @@ export interface PanelRenderCtx {
   plugins?: Plugin[];
   /** Linked Projects the Review and Editor panels can switch to. */
   linkedReviewProjects?: LinkedReviewProject[];
+}
+
+/** A file outside Grove for the File panel; `seq` tells a repeat click apart. */
+export interface HostFileRequest {
+  path: string;
+  seq: number;
 }
 
 /** What decides whether a panel applies to the current task. */
@@ -108,6 +120,8 @@ export interface OrbitPanelMeta {
   context?: (ctx: PanelRenderCtx) => ReactNode;
   /** `scroll` (padded, scrolls) or `fill` (edge to edge). Default `fill`. */
   body?: "scroll" | "fill";
+  /** False: the panel draws its own header, so Orbit adds no frame. */
+  frame?: boolean;
 }
 
 export interface PanelDescriptor {
@@ -126,7 +140,7 @@ export interface PanelDescriptor {
 
 // FlexLayout tab content wrapping (IDE Layout uses PanelSlot + CSS instead).
 const FLEX_SCROLL = new Set(["stats", "git", "notes", "comments"]);
-const FLEX_HIDDEN = new Set(["graph", "artifacts", "sketch", "design", "browser"]);
+const FLEX_HIDDEN = new Set(["graph", "artifacts", "sketch", "design", "browser", "file"]);
 
 /** The FlexLayout tab content wrapper style for a panel key. */
 export function flexWrapStyle(key: string): CSSProperties {
@@ -223,6 +237,7 @@ export const BUILT_IN_PANELS: PanelDescriptor[] = [
         projectId={ctx.projectId}
         taskId={ctx.task.id}
         linkedProjects={ctx.linkedReviewProjects}
+        openRequest={ctx.editorOpenRequest ?? null}
         hideHeader
         fullscreen
         onClose={ctx.onClose}
@@ -353,8 +368,27 @@ export const BUILT_IN_PANELS: PanelDescriptor[] = [
   },
 ];
 
+/**
+ * File: a file outside Grove that a chat file link points to, read-only, in
+ * the left column (see routeFileLink). It is opened only by such a link, so it
+ * is kept out of BUILT_IN_PANELS (no toolbar button, menu entry or command),
+ * and the layouts do not restore it after a reload.
+ */
+export const FILE_PANEL: PanelDescriptor = {
+  key: "file",
+  label: "File",
+  icon: File,
+  color: "var(--color-text-muted)",
+  category: "aux",
+  available: always,
+  orbit: { hue: PANEL_HUES.slate, frame: false },
+  render: (ctx) => (ctx.hostFileRequest
+    ? <HostFileView key={ctx.hostFileRequest.path} path={ctx.hostFileRequest.path} onClose={ctx.onClose} />
+    : null),
+};
+
 const BUILT_IN_BY_KEY: Record<string, PanelDescriptor> = Object.fromEntries(
-  BUILT_IN_PANELS.map((p) => [p.key, p]),
+  [...BUILT_IN_PANELS, FILE_PANEL].map((p) => [p.key, p]),
 );
 
 /** Prefix marking a plugin panel key: `plugin:<id>`. */
@@ -453,6 +487,7 @@ export function renderOrbitPanel(key: string, ctx: PanelRenderCtx, frame: OrbitP
     );
   }
   const meta = d.orbit;
+  if (meta?.frame === false) return d.render(ctx);
   return (
     <PanelShell
       glyph={meta?.glyph ?? d.icon}

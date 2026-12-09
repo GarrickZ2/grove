@@ -644,6 +644,11 @@ pub fn create_api_router() -> Router {
             "/projects/{id}/tasks/{taskId}/files/raw",
             get(handlers::files::task_file),
         )
+        // Any file on the host, for file links in chat. Owner only: share
+        // links have their own routes and never reach these.
+        .route("/host-files/resolve", get(handlers::host_files::resolve))
+        .route("/host-files/raw", get(handlers::host_files::raw))
+        .route("/host-files/open", post(handlers::host_files::open))
         // Studio Resource API
         .route(
             "/projects/{id}/resource",

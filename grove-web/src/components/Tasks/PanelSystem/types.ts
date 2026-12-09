@@ -4,7 +4,8 @@
 
 // 面板类型枚举
 export type PanelType = 'terminal' | 'chat' | 'review' | 'editor' | 'graph'
-  | 'stats' | 'git' | 'notes' | 'comments' | 'artifacts' | 'sketch' | 'design' | 'browser' | 'calls';
+  | 'stats' | 'git' | 'notes' | 'comments' | 'artifacts' | 'sketch' | 'design' | 'browser' | 'calls'
+  | 'file';
 
 // 面板实例配置
 export interface PanelInstanceConfig {

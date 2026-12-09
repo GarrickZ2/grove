@@ -164,6 +164,11 @@ interface FilePreviewDrawerProps {
   fileSize?: number;
   /** Open with the default app of the machine hosting Grove. */
   onOpenFile?: () => void;
+  /** The preview is a panel of its own (the task's File panel, the Buddy
+   *  side panel): it fills its container, with no backdrop and no slide. */
+  fill?: boolean;
+  /** Where the file is, shown muted after its name. */
+  filePath?: string;
 }
 
 /** The file's open comments, and the way to hand them all to the agent. */
@@ -252,6 +257,12 @@ function threadOf(comment: ReviewCommentEntry) {
   };
 }
 
+/** The folder a file is in, with the home folder written as ~. */
+function folderOf(path: string): string {
+  const folder = path.replace(/[\\/][^\\/]*$/, "") || path;
+  return folder.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=$|[\\/])/, "~");
+}
+
 export function FilePreviewDrawer({
   fileName,
   content,
@@ -274,6 +285,8 @@ export function FilePreviewDrawer({
   unpreviewable = false,
   fileSize,
   onOpenFile,
+  fill = false,
+  filePath,
 }: FilePreviewDrawerProps) {
   const renderer = unpreviewable ? fileInfoRenderer : resolveFullRenderer(fileName, content);
   const wide = renderer?.id === 'html';
@@ -599,7 +612,7 @@ export function FilePreviewDrawer({
 
   const drawer = (
     <>
-      {!fullscreen && !groveFullscreen && (
+      {!fullscreen && !groveFullscreen && !fill && (
         <motion.div
           className="absolute inset-0 z-20 bg-black/20"
           onClick={onClose}
@@ -626,12 +639,12 @@ export function FilePreviewDrawer({
             }
           }
         }}
-        className={`outline-none ${fullscreen || groveFullscreen ? 'fixed inset-0 z-[9998] flex flex-col shadow-2xl' : `file-preview-drawer absolute inset-y-0 right-0 z-30 ${wide ? 'w-[min(96vw,1100px)]' : 'w-[min(92vw,780px)]'} max-w-full flex flex-col shadow-2xl`}`}
+        className={`outline-none ${fullscreen || groveFullscreen ? 'fixed inset-0 z-[9998] flex flex-col shadow-2xl' : fill ? 'file-preview-drawer absolute inset-0 flex flex-col' : `file-preview-drawer absolute inset-y-0 right-0 z-30 ${wide ? 'w-[min(96vw,1100px)]' : 'w-[min(92vw,780px)]'} max-w-full flex flex-col shadow-2xl`}`}
         style={{
           background: "var(--color-bg)",
-          ...(fullscreen || groveFullscreen ? {} : { borderLeft: "1px solid var(--color-border)" }),
+          ...(fullscreen || groveFullscreen || fill ? {} : { borderLeft: "1px solid var(--color-border)" }),
         }}
-        initial={{ x: "100%" }}
+        initial={fill ? false : { x: "100%" }}
         animate={{ x: 0 }}
         exit={{ x: "100%" }}
         transition={{ type: "spring", damping: 30, stiffness: 300 }}
@@ -648,8 +661,19 @@ export function FilePreviewDrawer({
           }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <Eye className="w-4 h-4 shrink-0" style={{ color: "var(--color-highlight)" }} />
-            <span className="text-sm font-medium truncate">{fileName}</span>
+            {!filePath && <Eye className="w-4 h-4 shrink-0" style={{ color: "var(--color-highlight)" }} />}
+            {filePath ? (
+              // A file from anywhere on the machine: its name first, and under
+              // it the folder, cut from the left so its nearest part shows.
+              <div className="file-preview-title min-w-0 flex flex-col" title={filePath}>
+                <span className="text-sm font-medium truncate">{fileName}</span>
+                <span className="file-preview-dir truncate text-[11px] select-text" dir="rtl" style={{ color: "var(--color-text-muted)" }}>
+                  <bdi dir="ltr">{folderOf(filePath)}</bdi>
+                </span>
+              </div>
+            ) : (
+              <span className="text-sm font-medium truncate">{fileName}</span>
+            )}
             <span
               className="text-[9px] px-1.5 py-0.5 rounded font-mono shrink-0"
               style={{ background: "var(--color-bg-tertiary)", color: "var(--color-text-muted)" }}
@@ -750,7 +774,7 @@ export function FilePreviewDrawer({
             >
               <Download className="w-4 h-4" />
             </button>
-            <button
+            {!fill && <button
               onClick={() => setFullscreen(f => !f)}
               className="p-1.5 rounded-md transition-colors"
               title={fullscreen ? "Exit panel fullscreen" : "Panel fullscreen"}
@@ -759,7 +783,7 @@ export function FilePreviewDrawer({
               onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
             >
               {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-            </button>
+            </button>}
             <button
               onClick={() => setGroveFullscreen(f => !f)}
               className="p-1.5 rounded-md transition-colors"

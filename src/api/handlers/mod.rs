@@ -24,6 +24,7 @@ pub mod git;
 pub mod grove_mcp;
 pub mod grove_mcp_auth;
 pub mod hooks;
+pub mod host_files;
 pub mod keymap;
 pub mod libraries;
 pub mod machines;

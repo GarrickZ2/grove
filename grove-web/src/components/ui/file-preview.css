@@ -8,3 +8,6 @@
 .file-preview-head button:not(.hidden, .comment-pop *){display:inline-flex}
 .file-preview-head button:not(.comment-pop *){align-items:center;justify-content:center;gap:4px;min-width:26px;height:26px;padding:0 6px;border-radius:var(--o-radius-sm)}
 .file-preview-head button:not(.comment-pop *) svg{width:14px;height:14px}
+.file-preview-title > span:first-child{font-size:13px;font-weight:600;line-height:16px}
+.file-preview-dir{line-height:14px;text-align:left}
+.file-preview-head > div:first-child > .file-preview-title + span{font-size:9px;font-weight:400}

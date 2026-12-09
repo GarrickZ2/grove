@@ -1,4 +1,4 @@
-import { Children, isValidElement, useState, useEffect, useRef, useId, memo, useMemo, type IframeHTMLAttributes } from "react";
+import { Children, isValidElement, useContext, useState, useEffect, useRef, useId, memo, useMemo, type IframeHTMLAttributes } from "react";
 import { Check, Code, Copy, FileText, Hash, Loader2, Play, Terminal, WrapText } from "lucide-react";
 import { renderD2 } from "../../api";
 import type { RenderD2Error } from "../../api";
@@ -78,6 +78,7 @@ import { MarkdownCommentHost, type MarkdownCommentConfig } from "../Review/Previ
 import { selectedMarkdownForRange } from "./markdownClipboard";
 import { previewCommentTaskLabel, useOptionalPreviewComments, type PreviewCommentLocator } from "../../context";
 import { filePathFromUrl } from "../../utils/filesystemPath";
+import { FileLinkContext } from "./fileLinkContext";
 
 /** Languages whose code blocks may be executed in the terminal. */
 const RUNNABLE_SHELL_LANGS = new Set(["bash", "sh", "shell", "zsh"]);
@@ -1194,7 +1195,9 @@ function EmbeddedHtmlIframe({ src, fitLocalHtml, className, height, ...props }: 
   );
 }
 
-export const MarkdownRenderer = memo(function MarkdownRenderer({ content, renderMode = "compact", onFileClick, resolveImageUrl, location: locationProp, onMermaidClick, onImageClick, onD2Click, enableRunCommand, sketchContext: sketchContextProp, sketchRenderMode = "chip", enableHeadingIds, onHeadingLinkClick, comments }: MarkdownRendererProps) {
+export const MarkdownRenderer = memo(function MarkdownRenderer({ content, renderMode = "compact", onFileClick: onFileClickProp, resolveImageUrl, location: locationProp, onMermaidClick, onImageClick, onD2Click, enableRunCommand, sketchContext: sketchContextProp, sketchRenderMode = "chip", enableHeadingIds, onHeadingLinkClick, comments }: MarkdownRendererProps) {
+  const contextFileClick = useContext(FileLinkContext);
+  const onFileClick = onFileClickProp ?? contextFileClick;
   // Callers often build `location` and `sketchContext` inline, so each parent
   // render hands over a new object with the same value. Keep them stable by
   // value: otherwise `components` is rebuilt, react-markdown remounts the

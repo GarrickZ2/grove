@@ -246,7 +246,16 @@ pub(crate) async fn serve(
     headers: HeaderMap,
 ) -> Result<Response<Body>, ApiErr> {
     let canonical = resolve_local_file(&project_id, root, &query.path)?;
-    let mut file = tokio::fs::File::open(&canonical)
+    serve_canonical(&canonical, &query.disposition, headers).await
+}
+
+/// Stream a file that has already been resolved and checked by the caller.
+pub(crate) async fn serve_canonical(
+    canonical: &FsPath,
+    disposition: &Disposition,
+    headers: HeaderMap,
+) -> Result<Response<Body>, ApiErr> {
+    let mut file = tokio::fs::File::open(canonical)
         .await
         .map_err(|_| error(StatusCode::NOT_FOUND, "Failed to read file"))?;
     let file_size = file
@@ -254,14 +263,14 @@ pub(crate) async fn serve(
         .await
         .map_err(|_| error(StatusCode::NOT_FOUND, "Failed to read file metadata"))?
         .len();
-    let mime = mime_guess::from_path(&canonical).first_or_octet_stream();
+    let mime = mime_guess::from_path(canonical).first_or_octet_stream();
     let filename = studio_common::sanitize_filename_for_header(
         &canonical
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".to_string()),
     );
-    let disposition = match query.disposition {
+    let disposition = match disposition {
         Disposition::Inline => format!("inline; filename=\"{filename}\""),
         Disposition::Attachment => format!("attachment; filename=\"{filename}\""),
     };
