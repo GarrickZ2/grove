@@ -11,7 +11,8 @@ import type { ProviderProfile } from "../../../../components/AI/types";
 import { Block, Button, Group, Row, Toggle, usePopover } from "../../../ui";
 import { LoadingGroup, Notice, ProviderSelect } from "./VoiceControls";
 import { CallVoiceLibrary } from "./CallVoiceLibrary";
-import { languageName, useVoicePreview, voiceTags } from "./callVoice";
+import { agentModel, agentModels, languageName, useVoicePreview, voiceTags } from "./callVoice";
+import { ConfirmDialog } from "../../../../components/Dialogs/ConfirmDialog";
 import { openProviders } from "./voiceFormat";
 import "./voice.css";
 import "./call.css";
@@ -78,6 +79,10 @@ const editable = (agent: CallAgent) => JSON.stringify([
   agent.turn_timeout, agent.max_duration_seconds,
 ]);
 
+/** Edits not synced yet, per Agent, while Grove is open: leaving the page or
+ *  switching Agents keeps them. Never written anywhere. */
+const unsynced = new Map<string, CallAgent>();
+
 type Loaded =
   | { state: "loading" }
   | { state: "none" }
@@ -95,9 +100,12 @@ function AgentEditor({ agentId, onPick }: { agentId: string; onPick: (agentId: s
   const [models, setModels] = useState<CallVoiceModel[] | null>(null);
   const [llms, setLlms] = useState<CallLlm[] | null>(null);
   const [creating, setCreating] = useState(false);
+  const [confirmReload, setConfirmReload] = useState(false);
 
+  /** Reads the Agent from ElevenLabs again; edits not synced are dropped. */
   const read = useCallback(() => {
     if (!agentId) return;
+    unsynced.delete(agentId);
     setLoaded({ state: "loading" });
     getCallAgent()
       .then((agent) => { setLoaded({ state: "ready", agent: asStored(agent) }); setDraft(agent); setSyncError(null); })
@@ -111,7 +119,7 @@ function AgentEditor({ agentId, onPick }: { agentId: string; onPick: (agentId: s
     if (!agentId) return;
     let live = true;
     getCallAgent()
-      .then((agent) => { if (live) { setLoaded({ state: "ready", agent: asStored(agent) }); setDraft(agent); } })
+      .then((agent) => { if (live) { setLoaded({ state: "ready", agent: asStored(agent) }); setDraft(unsynced.get(agent.agent_id) ?? agent); } })
       .catch((cause) => {
         if (!live) return;
         const code = errorCode(cause);
@@ -172,7 +180,15 @@ function AgentEditor({ agentId, onPick }: { agentId: string; onPick: (agentId: s
 
   const agent = loaded.agent;
   const dirty = editable(draft) !== editable(agent);
-  const set = (patch: Partial<CallAgent>) => { setDraft((current) => (current ? { ...current, ...patch } : current)); setJustSynced(false); };
+  const set = (patch: Partial<CallAgent>) => {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = { ...current, ...patch };
+      unsynced.set(next.agent_id, next);
+      return next;
+    });
+    setJustSynced(false);
+  };
 
   const sync = async () => {
     setSyncing(true);
@@ -181,6 +197,7 @@ function AgentEditor({ agentId, onPick }: { agentId: string; onPick: (agentId: s
       const written = await syncCallAgent(draft);
       setLoaded({ state: "ready", agent: asStored(written) });
       setDraft(written);
+      unsynced.delete(written.agent_id);
       setAgents((list) => list?.map((item) => (item.agent_id === written.agent_id ? { ...item, name: written.name } : item)) ?? list);
       setJustSynced(true);
     } catch (cause) {
@@ -217,7 +234,7 @@ function AgentEditor({ agentId, onPick }: { agentId: string; onPick: (agentId: s
               <ArrowUpRight />
             </a>
             <span className="ost-vc-hero-dot" aria-hidden="true">·</span>
-            <button type="button" className="ost-vc-hero-reload" onClick={read} disabled={syncing} title="Read this agent from ElevenLabs again">
+            <button type="button" className="ost-vc-hero-reload" onClick={() => (dirty ? setConfirmReload(true) : read())} disabled={syncing} title="Read this agent from ElevenLabs again">
               <RotateCw />Reload
             </button>
           </div>
@@ -246,11 +263,20 @@ function AgentEditor({ agentId, onPick }: { agentId: string; onPick: (agentId: s
       <div className={`ost-vc-dock${dirty || syncError || (agent.missing_tools && !dirty) ? " is-on" : ""}`} aria-hidden={!(dirty || syncError || agent.missing_tools)}>
         <span className="ost-vc-dock-dot" />
         <span className="ost-vc-dock-text">{syncError ?? (dirty ? "Changes not in ElevenLabs yet" : "Tools missing")}</span>
-        {dirty && !agent.stub_prompt && <Button variant="ghost" size="sm" disabled={syncing} onClick={() => { setDraft(agent); setSyncError(null); }}>Discard</Button>}
+        {dirty && !agent.stub_prompt && <Button variant="ghost" size="sm" disabled={syncing} onClick={() => { unsynced.delete(agent.agent_id); setDraft(agent); setSyncError(null); }}>Discard</Button>}
         <Button variant="primary" size="sm" disabled={syncing} onClick={() => void sync()}>
           {syncing ? <RotateCw className="ost-spin" /> : null}Sync
         </Button>
       </div>
+      <ConfirmDialog
+        isOpen={confirmReload}
+        title="Discard changes?"
+        message="Your changes aren't in ElevenLabs yet."
+        confirmLabel="Discard and reload"
+        variant="warning"
+        onConfirm={() => { setConfirmReload(false); read(); }}
+        onCancel={() => setConfirmReload(false)}
+      />
     </>
   );
 }
@@ -312,12 +338,20 @@ function VoiceGroup({ draft, models, onChange }: { draft: CallAgent; models: Cal
   const [library, setLibrary] = useState(false);
   const preview = useVoicePreview();
   const voice = draft.voice;
-  const model = models?.find((item) => item.model_id === draft.tts_model);
+  // Every language an Agent can speak; picking one moves the voice model to
+  // one ElevenLabs takes for it.
   const languages = useMemo(() => {
-    const list = model?.languages ?? [];
+    const seen = new Map<string, CallVoiceModel["languages"][number]>();
+    const callModels = [...agentModels("en"), ...agentModels("xx")];
+    for (const item of models ?? []) if (callModels.includes(item.model_id)) for (const language of item.languages) if (!seen.has(language.code)) seen.set(language.code, language);
+    const list = [...seen.values()].sort((a, b) => languageName(a.code, a.name).localeCompare(languageName(b.code, b.name)));
     return list.some((language) => language.code === draft.language) || !draft.language ? list : [...list, { code: draft.language, name: draft.language }];
-  }, [model, draft.language]);
-  const modelOptions = (models ?? []).map((item) => ({ id: item.model_id, value: item.model_id, label: item.name, description: item.model_id }));
+  }, [models, draft.language]);
+  const allowed = agentModels(draft.language);
+  const modelOptions = (models ?? [])
+    .filter((item) => allowed.includes(item.model_id))
+    .sort((a, b) => allowed.indexOf(a.model_id) - allowed.indexOf(b.model_id))
+    .map((item) => ({ id: item.model_id, value: item.model_id, label: item.name, description: item.model_id }));
   if (draft.tts_model && !modelOptions.some((option) => option.value === draft.tts_model)) {
     modelOptions.push({ id: draft.tts_model, value: draft.tts_model, label: draft.tts_model, description: "" });
   }
@@ -360,7 +394,7 @@ function VoiceGroup({ draft, models, onChange }: { draft: CallAgent; models: Cal
           <Combobox
             options={languages.map((language) => ({ id: language.code, value: language.code, label: languageName(language.code, language.name), description: language.code }))}
             value={draft.language}
-            onChange={(language) => onChange({ language })}
+            onChange={(language) => onChange({ language, tts_model: agentModel(language, draft.tts_model) })}
             allowCustom={false}
             size="compact"
             searchable
@@ -379,8 +413,15 @@ function VoiceGroup({ draft, models, onChange }: { draft: CallAgent; models: Cal
         current={voice}
         language={draft.language}
         languages={allLanguages}
+        models={models ?? []}
         onClose={() => setLibrary(false)}
-        onPick={(picked: CallVoice) => { onChange({ voice: picked }); setLibrary(false); }}
+        onPick={(picked: CallVoice) => {
+          // A voice that doesn't speak the Agent's language brings its own.
+          const speaks = new Set([picked.language, ...picked.languages, ...picked.verified.map((item) => item.language)].filter(Boolean));
+          const language = picked.language && !speaks.has(draft.language) && languages.some((item) => item.code === picked.language) ? picked.language : draft.language;
+          onChange({ voice: picked, language, tts_model: agentModel(language, draft.tts_model) });
+          setLibrary(false);
+        }}
       />
     </Group>
   );

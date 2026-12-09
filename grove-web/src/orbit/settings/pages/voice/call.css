@@ -115,16 +115,25 @@
 .ost-vl-search{flex:1;min-width:0}
 .ost-vl-count{padding:4px 20px 8px;font-size:12px;color:var(--o-muted);min-height:16px}
 .ost-vl-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 8px 12px}
-.ost-vl-row{display:grid;grid-template-columns:30px minmax(0,1fr) 170px 110px 56px 16px;align-items:center;gap:12px;min-height:56px;padding:6px 12px;border-radius:var(--o-radius);cursor:pointer;transition:background-color 120ms}
+.ost-vl-row{display:grid;grid-template-columns:30px minmax(0,1fr) 190px 100px 56px 16px;align-items:center;gap:12px;min-height:56px;padding:6px 12px;border-radius:var(--o-radius);cursor:pointer;transition:background-color 120ms}
 .ost-vl-row:hover,.ost-vl-row:focus-visible{background:var(--o-hover);outline:none}
 .ost-vl-row.is-sel{background:var(--o-selected)}
 .ost-vl-row.is-skel{cursor:default;grid-template-columns:1fr}
 .ost-vl-row.is-skel .oui-skel{height:12px;width:58%}
 .ost-vl-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
-.ost-vl-name{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ost-vl-name{display:flex;align-items:center;gap:8px;min-width:0;font-size:13px;font-weight:500}
+.ost-vl-nametext{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ost-vl-desc{font-size:11.5px;color:var(--o-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ost-vl-lang{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;white-space:nowrap}
 .ost-vl-langname{font-weight:500}
+.ost-vl-langcol{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ost-vl-models{font-size:11px;color:var(--o-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ost-vl-models.is-off{color:var(--o-warn)}
+.ost-vl-name .ost-vc-tag{flex-shrink:0;text-transform:none}
+.ost-vc-tag.is-paid{color:var(--o-warn);background:color-mix(in oklab,var(--o-warn) 14%,transparent)}
+.ost-vl-row.is-locked{cursor:not-allowed}
+.ost-vl-row.is-locked .ost-vl-name{color:var(--o-muted)}
+.ost-vl-row.is-locked .ost-vl-desc,.ost-vl-row.is-locked .ost-vl-langcol,.ost-vl-row.is-locked .ost-vl-use,.ost-vl-row.is-locked .ost-vl-users{opacity:.55}
 .ost-vl-accent{color:var(--o-muted);text-transform:capitalize;overflow:hidden;text-overflow:ellipsis}
 .ost-vl-use{font-size:12px;color:var(--o-muted);text-transform:capitalize;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ost-vl-users{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--o-muted);font-variant-numeric:tabular-nums}
@@ -137,6 +146,8 @@
   .ost-vl-grid{grid-template-columns:1fr;height:calc(100vh - 80px)}
   .ost-vl-filters{display:none}
   .ost-vl-row{grid-template-columns:30px minmax(0,1fr) 16px}
-  .ost-vl-lang,.ost-vl-use,.ost-vl-users{display:none}
+  .ost-vl-langcol,.ost-vl-use,.ost-vl-users{display:none}
   .ost-vc-hero{flex-wrap:wrap}
 }
+/* The agent menu opens out of the card when no agent can be shown. */
+.oui-group:has(.ost-vc-agents){overflow:visible}

@@ -39,3 +39,17 @@ export function useVoicePreview() {
   return { playing, toggle };
 }
 
+
+/** The voice models an Agent may use: ElevenLabs takes only Flash or Turbo,
+ *  v2 for English and v2.5 for every other language. Flash first. */
+export function agentModels(language: string): [string, string] {
+  return !language || language === "en"
+    ? ["eleven_flash_v2", "eleven_turbo_v2"]
+    : ["eleven_flash_v2_5", "eleven_turbo_v2_5"];
+}
+
+/** `wanted` when the language allows it, else the same kind in the version it needs. */
+export function agentModel(language: string, wanted: string): string {
+  const allowed = agentModels(language);
+  return allowed.includes(wanted) ? wanted : wanted.includes("turbo") ? allowed[1] : allowed[0];
+}

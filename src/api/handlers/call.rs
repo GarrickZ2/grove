@@ -302,6 +302,20 @@ pub struct CallVoice {
     /// How many people added it (library voices).
     #[serde(default)]
     pub users: Option<i64>,
+    /// Each language the voice is verified in, with the voice model it was
+    /// verified on.
+    #[serde(default)]
+    pub verified: Vec<VerifiedLanguage>,
+    /// A library voice only paid ElevenLabs plans can use.
+    #[serde(default)]
+    pub paid_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VerifiedLanguage {
+    pub language: String,
+    #[serde(default)]
+    pub model_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -327,6 +341,9 @@ pub struct CallVoicesQuery {
 #[derive(Debug, Serialize)]
 pub struct CallVoicesResponse {
     pub voices: Vec<CallVoice>,
+    /// The ElevenLabs plan of the account (`free`, `starter`, ...); empty
+    /// when it couldn't be read.
+    pub tier: String,
     pub total: Option<i64>,
     /// Pass back as `next` for the following page; absent on the last.
     pub next: Option<String>,
@@ -372,6 +389,7 @@ fn list_call_voices(
         let value = request(provider, "GET", &path, None).map_err(|e| e.message())?;
         let more = value.get("has_more").and_then(Value::as_bool) == Some(true);
         return Ok(CallVoicesResponse {
+            tier: account_tier(provider),
             voices: value
                 .get("voices")
                 .and_then(Value::as_array)
@@ -406,6 +424,7 @@ fn list_call_voices(
             && matches(&query.use_case, &voice.use_case)
     };
     Ok(CallVoicesResponse {
+        tier: account_tier(provider),
         voices: value
             .get("voices")
             .and_then(Value::as_array)
@@ -431,6 +450,32 @@ fn text_at(value: &Value, pointer: &str) -> String {
         .unwrap_or_default()
         .trim()
         .to_string()
+}
+
+/// The account's ElevenLabs plan, e.g. `free`.
+fn account_tier(provider: &ProviderProfile) -> String {
+    request(provider, "GET", "user/subscription", None)
+        .map(|value| text_at(&value, "/tier").to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+fn verified(voice: &Value) -> Vec<VerifiedLanguage> {
+    let mut out: Vec<VerifiedLanguage> = Vec::new();
+    for item in voice
+        .get("verified_languages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let entry = VerifiedLanguage {
+            language: text_at(item, "/language").to_ascii_lowercase(),
+            model_id: text_at(item, "/model_id"),
+        };
+        if !entry.language.is_empty() && !out.contains(&entry) {
+            out.push(entry);
+        }
+    }
+    out
 }
 
 fn verified_languages(voice: &Value) -> Vec<String> {
@@ -468,6 +513,8 @@ fn library_voice(voice: &Value) -> Option<CallVoice> {
         category: text_at(voice, "/category"),
         languages: verified_languages(voice),
         users: voice.get("cloned_by_count").and_then(Value::as_i64),
+        verified: verified(voice),
+        paid_only: voice.get("free_users_allowed").and_then(Value::as_bool) == Some(false),
     })
 }
 
@@ -488,6 +535,8 @@ fn account_voice(voice: &Value) -> Option<CallVoice> {
         category: text_at(voice, "/category"),
         languages: verified_languages(voice),
         users: None,
+        verified: verified(voice),
+        paid_only: false,
     })
 }
 
@@ -828,15 +877,15 @@ fn upgrade_patch(agent: &Value) -> Option<Value> {
     if !made_by_grove {
         return None;
     }
+    // Only an Agent still as an earlier version left it, with the stub
+    // prompt: once upgraded, or edited by anyone, it is never touched again.
+    if text_at(agent, "/conversation_config/agent/prompt/prompt") != OLD_STUB_PROMPT {
+        return None;
+    }
     let mut prompt = serde_json::Map::new();
+    prompt.insert("prompt".into(), json!(DEFAULT_PROMPT));
     if text_at(agent, "/conversation_config/agent/prompt/llm") == OLD_LLM {
         prompt.insert("llm".into(), json!(UPGRADED_LLM));
-    }
-    if text_at(agent, "/conversation_config/agent/prompt/prompt") == OLD_STUB_PROMPT {
-        prompt.insert("prompt".into(), json!(DEFAULT_PROMPT));
-    }
-    if prompt.is_empty() {
-        return None;
     }
     if let Some(tool_ids) = agent.pointer("/conversation_config/agent/prompt/tool_ids") {
         prompt.insert("tool_ids".into(), tool_ids.clone());
@@ -1014,8 +1063,35 @@ pub async fn sync_agent(Json(req): Json<CallAgentDto>) -> ApiResult<CallAgentDto
     match written {
         Ok(agent) => Ok(Json(agent)),
         Err(Upstream::Status(404, detail)) if detail.contains("agent") => Err(agent_gone()),
-        Err(e) => Err(fail(StatusCode::BAD_GATEWAY, e.message())),
+        Err(e) => Err(fail(StatusCode::BAD_GATEWAY, plain_error(&e.message()))),
     }
+}
+
+/// ElevenLabs' refusals in words a person can act on.
+fn plain_error(message: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("not available for free users") {
+        return "This voice needs a paid ElevenLabs plan. Pick another voice.".into();
+    }
+    if lower.contains("must use turbo or flash") {
+        return "This voice model can't speak this language. Pick another model.".into();
+    }
+    if lower.contains("quota") || lower.contains("credits") {
+        return "Your ElevenLabs account is out of credits.".into();
+    }
+    if lower.contains("http 401") || lower.contains("invalid_api_key") {
+        return "ElevenLabs didn't accept the API key. Check it in AI providers.".into();
+    }
+    // Otherwise ElevenLabs' own words, without the transport and the
+    // validator's prefixes.
+    let rest = message
+        .split_once(": ")
+        .filter(|(head, _)| head.starts_with("ElevenLabs returned HTTP"))
+        .map_or(message, |(_, rest)| rest);
+    let rest = rest
+        .trim_start_matches("Invalid agent configuration: ")
+        .trim_start_matches("Value error, ");
+    format!("ElevenLabs didn't take it: {rest}")
 }
 
 /// A library voice is added to the account first: an Agent can only speak
@@ -1063,9 +1139,7 @@ fn agent_patch(agent: &CallAgentDto, voice_id: &str, tool_ids: &[String]) -> Val
         "similarity_boost": agent.similarity_boost,
         "speed": agent.speed,
     });
-    if !agent.tts_model.is_empty() {
-        tts["model_id"] = json!(agent.tts_model);
-    }
+    tts["model_id"] = json!(agent_tts_model(&agent.language, &agent.tts_model));
     if !voice_id.is_empty() {
         tts["voice_id"] = json!(voice_id);
     }
@@ -1150,14 +1224,32 @@ fn make_agent(provider: &ProviderProfile, name: &str, language: &str) -> Result<
 
 /// A new Agent: Grove's prompt and tools, the user's language, and
 /// ElevenLabs' own defaults for everything else (its language model included).
-fn new_agent_body(name: &str, language: &str, tool_ids: &[String]) -> Value {
-    // ElevenLabs makes English Agents use a v2 voice model and every other
-    // language a v2.5 one.
-    let tts_model = if language == "en" {
-        "eleven_flash_v2"
+/// The voice models an Agent may use: ElevenLabs takes only Flash or Turbo,
+/// v2 for English and v2.5 for every other language.
+pub fn agent_tts_models(language: &str) -> [&'static str; 2] {
+    if language.is_empty() || language.eq_ignore_ascii_case("en") {
+        ["eleven_flash_v2", "eleven_turbo_v2"]
     } else {
-        "eleven_flash_v2_5"
-    };
+        ["eleven_flash_v2_5", "eleven_turbo_v2_5"]
+    }
+}
+
+/// `wanted` when the language allows it, else the same kind (Flash or Turbo)
+/// in the version the language needs.
+fn agent_tts_model(language: &str, wanted: &str) -> &'static str {
+    let allowed = agent_tts_models(language);
+    allowed
+        .into_iter()
+        .find(|model| *model == wanted)
+        .unwrap_or(if wanted.contains("turbo") {
+            allowed[1]
+        } else {
+            allowed[0]
+        })
+}
+
+fn new_agent_body(name: &str, language: &str, tool_ids: &[String]) -> Value {
+    let tts_model = agent_tts_model(language, "");
     json!({
         "name": name,
         "tags": ["grove"],
@@ -1199,7 +1291,9 @@ pub struct StartCallResponse {
 }
 
 /// Signs a call in to the picked Agent, as it is. The call changes nothing on
-/// it; the first call makes one when none is picked yet.
+/// it. When none is picked yet, or the picked one is gone, the newest Agent
+/// Grove made in the account is picked, and a new one made only if there is
+/// none.
 pub async fn start(Json(req): Json<StartCallRequest>) -> ApiResult<StartCallResponse> {
     let call = config::load_config().call;
     let provider = call_provider(&call.provider_id).ok_or_else(no_voice_service)?;
@@ -1234,18 +1328,34 @@ pub async fn start(Json(req): Json<StartCallRequest>) -> ApiResult<StartCallResp
         }
     };
     let picked = selected_agent(&call, &provider);
+    // ElevenLabs may still list an Agent for a moment after deleting it.
+    let gone = picked.clone();
     let language = req.language;
     let signed = tokio::task::spawn_blocking(move || -> Result<String, Upstream> {
-        let agent_id = match picked {
-            Some(agent_id) => agent_id,
-            None => {
-                let agent_id =
-                    make_agent(&provider, AGENT_NAME, &language).map_err(Upstream::Other)?;
-                pick_agent(&provider, &agent_id).map_err(Upstream::Other)?;
-                agent_id
-            }
+        // The newest Agent Grove made in this account, else a new one.
+        let fresh = |provider: &ProviderProfile| -> Result<String, Upstream> {
+            let existing = list_agents(provider)
+                .map_err(Upstream::Other)?
+                .into_iter()
+                .filter(|agent| agent.grove && Some(agent.agent_id.as_str()) != gone.as_deref())
+                .max_by_key(|agent| agent.created_at)
+                .map(|agent| agent.agent_id);
+            let agent_id = match existing {
+                Some(agent_id) => agent_id,
+                None => make_agent(provider, AGENT_NAME, &language).map_err(Upstream::Other)?,
+            };
+            pick_agent(provider, &agent_id).map_err(Upstream::Other)?;
+            Ok(agent_id)
         };
-        get_signed_url(&provider, &agent_id)
+        match picked {
+            Some(agent_id) => match get_signed_url(&provider, &agent_id) {
+                // The picked Agent was deleted in ElevenLabs: make a new one
+                // rather than leave calls failing.
+                Err(Upstream::Status(404, _)) => get_signed_url(&provider, &fresh(&provider)?),
+                other => other,
+            },
+            None => get_signed_url(&provider, &fresh(&provider)?),
+        }
     })
     .await
     .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -1583,15 +1693,47 @@ mod tests {
         assert_eq!(prompt["prompt"], DEFAULT_PROMPT);
         assert_eq!(prompt["tool_ids"][0], "t1");
 
-        // What the user set is theirs, and so is an Agent Grove didn't make.
+        // What the user set is theirs, and so is an Agent Grove didn't make:
+        // the retired model picked later, with a prompt of their own, stays.
         let edited = json!({
             "tags": ["grove"],
-            "conversation_config": { "agent": { "prompt": { "prompt": "Be brief.", "llm": "gemini-3.5-flash" } } }
+            "conversation_config": { "agent": { "prompt": { "prompt": "Be brief.", "llm": OLD_LLM } } }
         });
         assert!(upgrade_patch(&edited).is_none());
         let theirs =
             json!({ "conversation_config": { "agent": { "prompt": { "llm": OLD_LLM } } } });
         assert!(upgrade_patch(&theirs).is_none());
+    }
+
+    #[test]
+    fn agents_get_a_voice_model_elevenlabs_takes_for_their_language() {
+        assert_eq!(agent_tts_model("en", "eleven_turbo_v2"), "eleven_turbo_v2");
+        assert_eq!(
+            agent_tts_model("en", "eleven_flash_v2_5"),
+            "eleven_flash_v2"
+        );
+        assert_eq!(agent_tts_model("en", "eleven_v4"), "eleven_flash_v2");
+        assert_eq!(
+            agent_tts_model("zh", "eleven_flash_v2"),
+            "eleven_flash_v2_5"
+        );
+        assert_eq!(
+            agent_tts_model("zh", "eleven_turbo_v2"),
+            "eleven_turbo_v2_5"
+        );
+        assert_eq!(agent_tts_model("zh", ""), "eleven_flash_v2_5");
+    }
+
+    #[test]
+    fn refusals_read_as_what_to_do() {
+        assert!(plain_error(
+            "ElevenLabs returned HTTP 400: This voice is not available for free users."
+        )
+        .contains("paid"));
+        assert_eq!(
+            plain_error("ElevenLabs returned HTTP 400: Invalid agent configuration: Value error, Something else."),
+            "ElevenLabs didn't take it: Something else."
+        );
     }
 
     #[test]
