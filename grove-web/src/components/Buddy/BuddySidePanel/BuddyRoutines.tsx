@@ -7,7 +7,7 @@ import { useBuddyResource } from "../../../hooks/useBuddyResource";
 import { errorMessage } from "../../../utils/errorMessage";
 import { describeAutomationSchedule, describeSchedule, formatRelative, scheduleEnded } from "../../Automation/automationFormat";
 import { ToggleSwitch } from "../../Automation/ToggleSwitch";
-import { AutomationDialog } from "../../Automation/AutomationDialog";
+import { RoutineDialog } from "./RoutineDialog";
 import { ConfirmDialog } from "../../Dialogs";
 
 function RoutineDescription({ text }: { text: string }) {
@@ -43,7 +43,7 @@ export function BuddyRoutines({ buddy, onMemory }: { buddy: Buddy; onMemory?: ()
     </article>)}
     {data?.length === 0 && <p className="buddy-muted">No routines yet.</p>}
     <button type="button" className="buddy-button" onClick={() => setEditing("new")}><Plus size={15} />New routine</button><p className="buddy-muted">or ask in chat</p>
-    {editing && <AutomationDialog key={editing === "new" ? "new" : editing.id} isOpen buddy={buddy} projectId={buddy.project_hash} initial={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSubmit={async input => { await saveBuddyRoutine(buddy, input, editing === "new" ? undefined : editing.id); await refresh(); }} />}
+    {editing && <RoutineDialog key={editing === "new" ? "new" : editing.id} buddy={buddy} initial={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSubmit={async input => { await saveBuddyRoutine(buddy, input, editing === "new" ? undefined : editing.id); await refresh(); }} />}
     <ConfirmDialog isOpen={!!deleting} title="Delete routine?" message={`Delete ${deleting?.name ?? "this routine"}?`} variant="danger" confirmLabel="Delete" actionsDisabled={busy !== null} onCancel={() => setDeleting(null)} onConfirm={() => { if (deleting) void perform(deleting, "delete"); }} />
   </section>;
 }

@@ -8,6 +8,10 @@
 .oui-dlg-scrim{position:absolute;inset:0;background:color-mix(in oklab,#000 26%,transparent);-webkit-backdrop-filter:blur(3px) saturate(1.1);backdrop-filter:blur(3px) saturate(1.1)}
 .oui-dlg-frame{position:relative;max-height:100%;display:flex;flex-direction:column;min-height:0}
 .oui-dlg-frame>*{min-height:0}
+/* The software keyboard covers the lower screen without shrinking the page:
+   the dialog sits above it, and its fields scroll inside the panel. */
+html.grove-keyboard-open .oui-dlg-root:not(.is-sheet){padding-top:12px;padding-bottom:calc(var(--grove-kb-inset,0px) + 12px)}
+html.grove-keyboard-open .oui-dlg-root:not(.is-sheet) .oui-dlg-body{overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 
 /* Bottom sheet (phones): the sheet is the surface; panels inside go flat. */
 .oui-dlg-sheet{position:relative;width:100%;max-height:100%;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;border-radius:18px 18px 0 0;background:color-mix(in oklab,var(--o-bg) 92%,transparent);-webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);border-top:1px solid var(--o-border);box-shadow:0 -20px 60px -24px rgb(0 0 0 / 40%);padding-bottom:var(--grove-safe-bottom,env(safe-area-inset-bottom))}

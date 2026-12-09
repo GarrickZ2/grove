@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Automation, AutomationRun } from "../../api/automations";
-import { buildDayTimeline, dayLine, footLine, nextRunBadge, runExcerpt, scheduleText, sessionTargetText, taskTargetText } from "./automationView";
+import { buildDayTimeline, dayLine, footLine, groupDone, isDoneAutomation, nextRunBadge, nextRunLine, runExcerpt, scheduleText, sessionTargetText, taskTargetText } from "./automationView";
 
 const NOW = new Date(2030, 5, 12, 14, 0).getTime();
 const sec = (h: number, m = 0, day = 12) => Math.floor(new Date(2030, 5, day, h, m).getTime() / 1000);
@@ -89,5 +89,34 @@ describe("scheduleText", () => {
     expect(scheduleText(auto(), NOW)).toBe("At 09:00");
     expect(scheduleText(auto({ starts_at: sec(0, 0, 20), ends_at: sec(0, 0, 30) }), NOW)).toBe("At 09:00, from Jun 20, until Jun 30");
     expect(scheduleText(auto({ run_once_at: sec(16, 5, 14) }), NOW)).toBe("Once on Jun 14 16:05");
+  });
+});
+
+describe("done automations", () => {
+  it("counts a fired one-time run or a closed window as done, never a managed row", () => {
+    expect(isDoneAutomation(auto({ enabled: false, run_once_at: 1_577_836_800 }), false)).toBe(true);
+    expect(isDoneAutomation(auto({ enabled: false, ends_at: 1_577_836_800 }), false)).toBe(true);
+    expect(isDoneAutomation(auto({ enabled: false }), false)).toBe(false);
+    expect(isDoneAutomation(auto({ enabled: false, run_once_at: 1_577_836_800 }), true)).toBe(false);
+  });
+  it("groups newest first: this week, then by month", () => {
+    const rows = [
+      auto({ id: "old", last_run_at: sec(9, 0, 2) - 40 * 86_400 }),
+      auto({ id: "week", last_run_at: sec(9, 0, 10) }),
+      auto({ id: "june", last_run_at: sec(9, 0, 2) }),
+    ];
+    expect(groupDone(rows, NOW).map((g) => [g.label, g.rows.map((r) => r.id)])).toEqual([
+      ["This week", ["week"]],
+      ["June", ["june"]],
+      ["April", ["old"]],
+    ]);
+  });
+});
+
+describe("nextRunLine", () => {
+  it("names the day, the time and how far off it is", () => {
+    expect(nextRunLine(auto({ next_run_at: sec(9, 0, 15) }), null, NOW)).toBe("Next Sat, Jun 15 at 09:00 · in 3 days");
+    expect(nextRunLine(auto({ next_run_at: sec(9, 0, 13) }), null, NOW)).toBe("Next Thu, Jun 13 at 09:00 · in 19h");
+    expect(nextRunLine(auto({ enabled: false, next_run_at: sec(23) }), null, NOW)).toBe("Paused");
   });
 });

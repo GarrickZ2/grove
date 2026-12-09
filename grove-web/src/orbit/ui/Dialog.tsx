@@ -51,9 +51,27 @@ function Layer({
     ? { zIndex, top: sheetRect.top, height: `${sheetRect.height}px`, bottom: "auto" }
     : { zIndex };
   const role = alert ? "alertdialog" : "dialog";
+  // The keyboard rises after a field takes focus and the panel shrinks above
+  // it; bring the field back into view once it has.
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    let timer: number | undefined;
+    const reveal = (event: FocusEvent) => {
+      const field = event.target;
+      if (!(field instanceof HTMLElement) || !field.matches("input, textarea, [contenteditable]")) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (document.documentElement.classList.contains("grove-keyboard-open")) field.scrollIntoView({ block: "nearest" });
+      }, 350);
+    };
+    root.addEventListener("focusin", reveal);
+    return () => { root.removeEventListener("focusin", reveal); window.clearTimeout(timer); };
+  }, []);
   return (
     <MotionConfig reducedMotion="user">
-      <div className={`orbit-ui oui-dlg-root${sheet ? " is-sheet" : ""}${hasMacWindowControls ? " has-mac-controls" : ""}${present ? "" : " is-leaving"}`} style={rootStyle}>
+      <div ref={rootRef} className={`orbit-ui oui-dlg-root${sheet ? " is-sheet" : ""}${hasMacWindowControls ? " has-mac-controls" : ""}${present ? "" : " is-leaving"}`} style={rootStyle}>
         <motion.div
           className="oui-dlg-scrim"
           initial={{ opacity: 0 }}

@@ -1,0 +1,132 @@
+/* Automation editor: title, the prompt in a composer box with its chips, and
+   the When sentence. Used by the Automation page and the Buddy routine dialog. */
+.oau-ed{flex:1;min-height:0;display:flex;flex-direction:column}
+.oau-ed-body{flex:1;min-height:0;padding:16px 22px 18px}
+.oau-ed.is-disabled .oau-composer,.oau-ed.is-disabled .oau-when{opacity:.6}
+.oau-sec{position:relative;animation:oui-enter var(--o-dur-enter) var(--o-ease-out) both}
+.oau-sec:has(.oui-pop){z-index:10}
+.oau-sec+.oau-sec{margin-top:18px}
+.oau-sec:nth-child(2){animation-delay:40ms}.oau-sec:nth-child(3){animation-delay:80ms}.oau-sec:nth-child(4){animation-delay:120ms}.oau-sec:nth-child(5){animation-delay:160ms}
+.oau-title-row{display:flex;align-items:center;gap:4px}
+.oau-title-in{flex:1;min-width:0;margin:0;border:0;outline:0;background:transparent;font:inherit;font-size:19px;font-weight:650;letter-spacing:-.02em;color:var(--o-text);padding:2px 6px;margin-left:-6px;border-radius:var(--o-radius-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:background-color var(--o-dur-fast),box-shadow 200ms}
+.oau-title-in::placeholder{color:color-mix(in oklab,var(--o-text) 30%,transparent)}
+input.oau-title-in:hover:not(:disabled){background:var(--o-hover)}
+input.oau-title-in:focus{background:var(--o-bg);box-shadow:0 0 0 1px var(--o-border-strong),0 0 0 4px var(--o-hover)}
+.orbit-ui .oau-title-in:focus-visible{outline:0}
+.oau-lbl{display:flex;align-items:baseline;gap:6px;font-size:12px;font-weight:600;color:var(--o-muted);margin-bottom:8px}
+.oau-lbl small{font-weight:400;font-size:11.5px}
+.oau-foot{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--o-border);flex-shrink:0}
+.oau-foot-line{flex:1;min-width:0;font-size:12px;color:var(--o-muted)}
+
+/* The prompt box: same surface as the chat composer. */
+.oau-composer{
+  --oc-line:color-mix(in oklab,var(--color-border) 62%,transparent);
+  --oc-line2:color-mix(in oklab,var(--color-text) 14%,transparent);
+  --oc-fill:color-mix(in oklab,var(--color-text) 4%,transparent);
+  --oc-fill2:color-mix(in oklab,var(--color-text) 8%,transparent);
+  --oc-muted:var(--color-text-muted);
+  --oc-faint:color-mix(in oklab,var(--color-text-muted) 72%,transparent);
+  --oc-amber:var(--color-warning);
+  --oc-ease:cubic-bezier(.25,1,.5,1);
+  --oc-pop:cubic-bezier(.3,1.5,.5,1);
+  border:1px solid var(--o-border);border-radius:14px;background:var(--o-bg);box-shadow:0 1px 2px var(--o-shadow);transition:border-color var(--o-dur-fast),box-shadow 200ms
+}
+.oau-composer:focus-within{border-color:var(--o-border-strong);box-shadow:0 1px 2px var(--o-shadow),0 8px 24px -14px rgb(0 0 0 / 25%)}
+.oau-composer textarea{display:block;width:100%;box-sizing:border-box;min-height:96px;max-height:240px;resize:none;field-sizing:content;border:0;outline:0;background:transparent;padding:12px 14px 6px;font:inherit;font-size:13px;line-height:1.6;color:var(--o-text)}
+.oau-composer textarea::placeholder{color:color-mix(in oklab,var(--o-text) 36%,transparent)}
+.orbit-ui .oau-composer textarea:focus-visible{outline:0}
+.oau-bar{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:6px 8px 8px}
+.oau-vsep{width:1px;height:16px;margin:0 4px;background:var(--o-border)}
+.oau-chip-anchor{min-width:0}
+.oau-chip{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:260px;height:30px;padding:0 9px;border:0;border-radius:999px;background:none;font:inherit;font-size:12.5px;color:color-mix(in oklab,var(--o-text) 82%,var(--o-muted));cursor:pointer;transition:background-color var(--o-dur-fast),color var(--o-dur-fast)}
+.oau-chip:hover:not(:disabled),.oau-chip.is-open{background:var(--o-hover);color:var(--o-text)}
+.oau-chip:disabled{cursor:default}
+.oau-chip>svg:first-child{width:14px;height:14px;flex-shrink:0;color:var(--o-muted)}
+.oau-chip-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oau-cv{width:11px;height:11px;flex-shrink:0;opacity:.55}
+.oau-setup{display:inline-flex;min-width:0}
+.oau-setup .oc-setup-chip{background:none;box-shadow:none;color:color-mix(in oklab,var(--o-text) 82%,var(--o-muted))}
+.oau-setup .oc-setup-chip:hover,.oau-setup .oc-setup-chip.is-open{background:var(--o-hover);color:var(--o-text)}
+.oau-setup .oc-setup-ag{background:none;color:inherit}
+
+/* Popovers from the chips and tokens */
+.oui-pop.oau-pop{display:flex;flex-direction:column;gap:6px;width:240px;padding:6px;z-index:60;overflow-y:auto;overscroll-behavior:contain}
+.oui-pop.oau-pop.is-wide{width:300px}
+.oau-opts{display:flex;flex-direction:column;max-height:240px;overflow-y:auto}
+.oau-opt{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:0 8px;border:0;border-radius:7px;background:none;font:inherit;font-size:13px;color:var(--o-text);text-align:left;cursor:pointer;transition:background-color var(--o-dur-fast)}
+.oau-opt:hover:not(:disabled){background:var(--o-hover)}
+.oau-opt>svg:first-child{width:14px;height:14px;flex-shrink:0;color:var(--o-muted)}
+.oau-opt>span{flex:1;min-width:0}
+.oau-opt small{font-size:11.5px;color:var(--o-muted)}
+.oau-opt-ck{width:14px;height:14px;flex-shrink:0;color:var(--o-text)}
+.oau-pop-sep{height:1px;margin:2px 6px;background:var(--o-border)}
+.oau-pop-note{margin:4px 8px;font-size:12px;line-height:1.45;color:var(--o-muted)}
+.oau-pop-lbl{padding:4px 8px 0;font-size:11.5px;font-weight:600;color:var(--o-muted)}
+.oau-pop-in{height:32px;box-sizing:border-box;padding:0 10px;border:1px solid var(--o-border);border-radius:8px;background:var(--o-bg);font:inherit;font-size:13px;color:var(--o-text);outline:0}
+.oau-pop-in:focus{border-color:var(--o-border-strong)}
+.oau-tok-menu{gap:0}
+
+/* When: one box, a sentence of values, a bar under it. */
+.oau-when{position:relative;border:1px solid var(--o-border);border-radius:14px;background:var(--o-bg);box-shadow:0 1px 2px var(--o-shadow)}
+.oau-when-line{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:12px 12px 10px 14px;font-size:14px;line-height:28px;color:var(--o-muted)}
+.oau-when-w{padding:0 2px;white-space:nowrap}
+.oau-tok{display:inline-flex;align-items:center;gap:4px;height:28px;box-sizing:border-box;padding:0 8px;border:0;border-radius:7px;background:var(--o-selected);font:inherit;font-size:14px;font-weight:550;color:var(--o-text);cursor:pointer;transition:background-color var(--o-dur-fast),transform 140ms var(--o-ease-toggle)}
+.oau-tok:hover:not(:disabled),.oau-tok.is-open,.oau-tok-in:focus{background:color-mix(in oklab,var(--o-text) 11%,transparent)}
+.oau-tok:active:not(:disabled):not(input){transform:scale(.97)}
+.oau-tok:disabled{cursor:default}
+.oau-tok.is-num{font-variant-numeric:tabular-nums}
+.oau-tok-in{outline:0;color-scheme:light dark}
+.oau-tok-in::-webkit-calendar-picker-indicator{opacity:.45;cursor:pointer}
+.oau-cron{width:150px;font-family:var(--o-font-mono);font-size:13px;font-weight:500}
+.oau-days{display:inline-flex;gap:2px;padding:2px;border-radius:8px;background:var(--o-selected)}
+.oau-day-btn{width:26px;height:24px;padding:0;border:0;border-radius:6px;background:none;font:inherit;font-size:12px;font-weight:600;color:var(--o-muted);cursor:pointer;transition:background-color 160ms,color 160ms,box-shadow 160ms,transform 140ms}
+.oau-day-btn:active:not(:disabled){transform:scale(.92)}
+.oau-day-btn.is-on{background:color-mix(in oklab,var(--o-text) 13%,var(--o-bg));color:var(--o-text);box-shadow:0 1px 2px var(--o-shadow),0 0 0 1px var(--o-border)}
+.oau-when-events{display:flex;align-items:center;gap:8px;margin:0 12px 10px 14px;padding:0 10px;height:32px;border-radius:8px;background:var(--o-selected)}
+.oau-when-events svg{width:13px;height:13px;flex-shrink:0;color:var(--o-muted)}
+.oau-when-events input{flex:1;min-width:0;border:0;outline:0;background:none;font-family:var(--o-font-mono);font-size:12.5px;color:var(--o-text)}
+.oau-when-bar{display:flex;align-items:center;gap:6px;min-height:34px;padding:2px 8px 2px 14px;border-top:1px solid var(--o-border);font-size:12px;color:var(--o-muted)}
+.oau-when-next,.oau-when-err{display:inline-flex;align-items:center;gap:6px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.oau-when-next svg{width:13px;height:13px;flex-shrink:0}
+.oau-when-err{color:var(--o-error)}
+.oau-when-acts{display:inline-flex;align-items:center;gap:2px;flex-shrink:0}
+.oau-when-act{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border:0;border-radius:999px;background:none;font:inherit;font-size:12px;color:var(--o-muted);cursor:pointer;transition:background-color var(--o-dur-fast),color var(--o-dur-fast)}
+.oau-when-act:hover:not(:disabled){background:var(--o-hover);color:var(--o-text)}
+.oau-when-act.is-set{color:var(--o-text)}
+.oau-when-act svg{width:13px;height:13px}
+.oui-pop.oau-range{right:0;left:auto;width:220px;padding:10px;gap:8px}
+.oau-range .oau-when-act{align-self:flex-start}
+
+/* Inside the Buddy routine dialog */
+.oau-routine-dlg .oau-ed-body{padding:4px 20px 14px}
+.oau-routine-dlg .oau-foot{border-top:0;padding:4px 20px 16px}
+
+/* Time and date pickers */
+.oui-pop.oau-time{flex-direction:row;gap:2px;width:auto;padding:4px}
+.oau-time-col{display:flex;flex-direction:column;gap:1px;width:52px;max-height:216px;overflow-y:auto}
+.oau-time-cell{flex-shrink:0;height:28px;border:0;border-radius:6px;background:none;font:inherit;font-size:13px;font-variant-numeric:tabular-nums;color:var(--o-text);cursor:pointer}
+.oau-time-cell:hover{background:var(--o-hover)}
+.oau-time-cell.is-on{background:var(--o-text);color:var(--o-bg);font-weight:600}
+.oui-pop.oau-cal-pop{width:252px;padding:10px}
+.oau-cal-head{display:flex;align-items:center;gap:2px;margin:0 0 6px 4px}
+.oau-cal-head b{flex:1;font-size:13px;font-weight:600}
+.oau-cal-nav{width:26px;height:26px;display:flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:6px;background:none;color:var(--o-muted);cursor:pointer}
+.oau-cal-nav:hover{background:var(--o-hover);color:var(--o-text)}
+.oau-cal-nav svg{width:14px;height:14px}
+.oau-cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
+.oau-cal-dow{height:24px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:var(--o-muted)}
+.oau-cal-day{height:30px;padding:0;border:0;border-radius:7px;background:none;font:inherit;font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--o-text);cursor:pointer}
+.oau-cal-day:hover{background:var(--o-hover)}
+.oau-cal-day.is-today{color:var(--o-accent);font-weight:600}
+.oau-cal-day.is-on{background:var(--o-text);color:var(--o-bg);font-weight:600}
+.oau-range-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--o-muted)}
+.oau-range-btn{height:28px;padding:0 9px;border:1px solid var(--o-border);border-radius:7px;background:var(--o-bg);font:inherit;font-size:12.5px;color:var(--o-text);cursor:pointer}
+.oau-range-btn:hover,.oau-range-btn.is-open{border-color:var(--o-border-strong)}
+.oui-pop.oau-pop.is-up{top:auto;bottom:calc(100% + 8px);transform-origin:bottom left}
+.oau-every{display:flex;align-items:center;gap:2px;height:32px;padding:0 4px 0 8px;font-size:13px;color:var(--o-text)}
+.oau-every>span:first-child{margin-right:4px}
+.oau-every>span:last-child{margin-left:4px;color:var(--o-muted)}
+.oau-every-n{width:24px;height:24px;padding:0;border:0;border-radius:6px;background:none;font:inherit;font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--o-muted);cursor:pointer}
+.oau-every-n:hover{background:var(--o-hover);color:var(--o-text)}
+.oau-every-n.is-on{background:var(--o-text);color:var(--o-bg);font-weight:600}
+.oau-tok-menu{width:248px}

@@ -127,6 +127,18 @@ export function useProjectAutomations(projectId: string | null) {
     }
   }, [projectId, refresh]);
 
+  /** Delete several rows, then refresh once. Stops at the first failure. */
+  const removeMany = useCallback(async (ids: string[]) => {
+    if (!projectId) return;
+    try {
+      for (const id of ids) await deleteAutomation(projectId, id);
+    } catch (e) {
+      setErrorMsg(errorText(e));
+    } finally {
+      void refresh();
+    }
+  }, [projectId, refresh]);
+
   /** Optimistic partial update of one row (enable flag, name, prompt).
    *  Resolves with the server's verdict; `error` is set when it refused
    *  (the follow-up refresh clears `errorMsg`, so callers that need to keep
@@ -155,7 +167,7 @@ export function useProjectAutomations(projectId: string | null) {
 
   return {
     automations, isLoading, errorMsg, setErrorMsg, runsRefreshTick, triggeringId, togglingId,
-    refresh, submit, trigger, cancelRun, remove, patch, toggleEnabled,
+    refresh, submit, trigger, cancelRun, remove, removeMany, patch, toggleEnabled,
   };
 }
 

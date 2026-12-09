@@ -52,6 +52,51 @@ export function footLine(a: Automation, managedBy: string | null): string {
   return a.event_triggers?.length ? "Runs when its event fires" : managedBy ? `Scheduled by ${managedBy}` : "";
 }
 
+/** A user row that has run its course: a one-time run that fired, or a window that closed. */
+export function isDoneAutomation(a: Automation, managed: boolean): boolean {
+  return !managed && scheduleEnded(a);
+}
+
+/** When a done row finished, in ms: its last run, else when it was due to end. */
+export function doneAt(a: Automation): number {
+  return (a.last_run_at ?? a.run_once_at ?? a.ends_at ?? a.updated_at ?? 0) * 1000;
+}
+
+export interface DoneGroup {
+  label: string;
+  rows: Automation[];
+}
+
+/** Done rows newest first: this week, then one group per month. */
+export function groupDone(rows: Automation[], now: number): DoneGroup[] {
+  const weekAgo = startOfDay(now) - 6 * DAY;
+  const groups: DoneGroup[] = [];
+  const thisYear = new Date(now).getFullYear();
+  for (const a of [...rows].sort((l, r) => doneAt(r) - doneAt(l))) {
+    const at = doneAt(a);
+    const date = new Date(at);
+    const label = at >= weekAgo
+      ? "This week"
+      : formatDate(at, date.getFullYear() === thisYear ? { month: "long" } : { month: "long", year: "numeric" });
+    const last = groups[groups.length - 1];
+    if (last?.label === label) last.rows.push(a);
+    else groups.push({ label, rows: [a] });
+  }
+  return groups;
+}
+
+/** The When box's bar for a saved row. */
+export function nextRunLine(a: Automation, managedBy: string | null, now: number): string {
+  if (!a.enabled) return "Paused";
+  if (a.next_run_at) {
+    const at = a.next_run_at * 1000;
+    const days = Math.round((startOfDay(at) - startOfDay(now)) / DAY);
+    const when = at - now < DAY ? relativeText(at, now) : days === 1 ? "tomorrow" : `in ${days} days`;
+    return `Next ${formatDate(at, { weekday: "short", month: "short", day: "numeric" })} at ${formatClock(at)} · ${when}`;
+  }
+  return a.event_triggers?.length ? "Runs when its event fires" : managedBy ? `Scheduled by ${managedBy}` : "";
+}
+
 export function taskTargetText(a: Automation, taskName: (id: string) => string | undefined): string {
   if (a.task_mode === "new") return a.task_template?.name ? `New task · ${a.task_template.name}` : "New task each run";
   if (a.task_id === "_local") return "Local task";
