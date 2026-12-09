@@ -1,4 +1,4 @@
-import { appendHmacToUrl, getApiHost } from "./client";
+import { apiHostAt, appendHmacToUrl } from "./client";
 import { getChatHistory, reconnectChat } from "./tasks";
 import { getChatSocket, registerChatSocket } from "./chatSockets";
 import { watchChatConnection, withConnectionDeadline } from "../components/Tasks/TaskView/chatConnectionAttempt";
@@ -19,7 +19,7 @@ export function afterHistory(history: BuddyEvent[], buffered: BuddyEvent[]): Bud
   return buffered;
 }
 
-type SessionIdentity = Pick<Buddy, "project_hash" | "local_task_id" | "active_session_id">;
+type SessionIdentity = Pick<Buddy, "project_hash" | "local_task_id" | "active_session_id" | "at">;
 
 /** What the agent accepts inside a prompt (ACP promptCapabilities). Text and resource links always work. */
 export interface PromptCapabilities { image: boolean; audio: boolean }
@@ -64,13 +64,13 @@ export function connectBuddySession(buddy: SessionIdentity, callbacks: { history
       socket = getChatSocket(buddy.project_hash, buddy.local_task_id, buddy.active_session_id);
       if (!socket) {
         const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-        const url = await withConnectionDeadline(() => appendHmacToUrl(`${protocol}//${getApiHost()}/api/v1/projects/${encodeURIComponent(buddy.project_hash)}/tasks/${encodeURIComponent(buddy.local_task_id)}/chats/${encodeURIComponent(buddy.active_session_id)}/ws`), 15000, "Could not prepare the session connection.");
+        const url = await withConnectionDeadline(() => appendHmacToUrl(`${protocol}//${apiHostAt(buddy.at)}/api/v1/projects/${encodeURIComponent(buddy.project_hash)}/tasks/${encodeURIComponent(buddy.local_task_id)}/chats/${encodeURIComponent(buddy.active_session_id)}/ws`), 15000, "Could not prepare the session connection.");
         if (stopped) return;
         socket = new WebSocket(url); owned = true; registerChatSocket(socket);
         releaseWatch = watchChatConnection(socket, callbacks.error, () => {});
       } else { queueMode(); callbacks.ready(true); }
       socket.addEventListener("message", received); socket.addEventListener("close", closed);
-      const history = await withConnectionDeadline(() => getChatHistory(buddy.project_hash, buddy.local_task_id, buddy.active_session_id, 0, recentTurns ? { recentTurns } : {}), 20000, "Could not load conversation history.");
+      const history = await withConnectionDeadline(() => getChatHistory(buddy.project_hash, buddy.local_task_id, buddy.active_session_id, 0, recentTurns ? { recentTurns } : {}, buddy.at), 20000, "Could not load conversation history.");
       if (stopped) return;
       // A shared socket already sent session_ready; the stored session snapshot fills in.
       const snapshot = promptCapabilities(history.session?.prompt_capabilities);
@@ -100,7 +100,7 @@ const AGENT_RESTARTED = "grove:buddy-agent-restarted";
 /** Restart the Buddy's ACP process, keeping its conversation. The next
  *  connection resumes the session with fresh MCP servers and instructions. */
 export async function restartBuddyAgent(buddy: SessionIdentity): Promise<void> {
-  await reconnectChat(buddy.project_hash, buddy.local_task_id, buddy.active_session_id);
+  await reconnectChat(buddy.project_hash, buddy.local_task_id, buddy.active_session_id, undefined, buddy.at);
   window.dispatchEvent(new CustomEvent(AGENT_RESTARTED, { detail: buddy.active_session_id }));
 }
 

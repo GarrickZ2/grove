@@ -134,7 +134,7 @@ export function useMemoryProject(projectId: string | null, { liveEvents, agentsR
 
 export type MemoryProjectState = ReturnType<typeof useMemoryProject>;
 
-function useMemoryRunUpdates(projectId: string | null, automationId: string | undefined, onUpdate: (update: Omit<MemoryRunStreamUpdate, "sequence">) => void) {
+export function useMemoryRunUpdates(projectId: string | null, automationId: string | undefined, onUpdate: (update: Omit<MemoryRunStreamUpdate, "sequence">) => void) {
   useEffect(() => {
     if (!projectId || !automationId) return;
     let ws: WebSocket | null = null;

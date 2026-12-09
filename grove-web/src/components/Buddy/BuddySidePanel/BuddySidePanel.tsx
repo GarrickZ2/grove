@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { HostFileView } from "../../ui/HostFileView";
 import { Bookmark, Clock, List, Phone, SlidersHorizontal, X } from "lucide-react";
 import { CallsPanel } from "../../Tasks/TaskView/call/CallsPanel";
 import { BuddyAvatar } from "../BuddyAvatar";
@@ -19,14 +20,27 @@ const TABS: { id: BuddyPanelTab; label: string; Icon: typeof List }[] = [
   { id: "memory", label: "Memory", Icon: Bookmark },
   { id: "settings", label: "Settings", Icon: SlidersHorizontal },
 ];
+/** The Buddy panel's column: its width (dragged, kept under widthKey) and resize handle. */
+function BuddyPanelFrame({ label, widthKey, defaultWidth, children }: { label: string; widthKey: string; defaultWidth: number; children: ReactNode }) {
+  const [width, setWidth] = useState(() => Math.max(320, Math.min(Math.max(320, window.innerWidth - 600), Number(readBuddyPreference(widthKey, String(defaultWidth))) || defaultWidth)));
+  const drag = useRef<{ x: number; width: number } | null>(null);
+  const resize = (next: number) => { const value = Math.round(Math.max(320, Math.min(Math.max(320, window.innerWidth - 600), next))); setWidth(value); writeBuddyPreference(widthKey, String(value)); };
+  return <aside className="buddy-side-panel" style={{ width }} aria-label={label}>
+    <button type="button" role="separator" aria-label="Resize Buddy panel" aria-orientation="vertical" aria-valuenow={width} aria-valuemin={320} className="buddy-panel-resizer" onPointerDown={(event) => { drag.current = { x: event.clientX, width }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { if (drag.current) resize(drag.current.width + drag.current.x - event.clientX); }} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); resize(width + (event.key === "ArrowLeft" ? 20 : -20)); } }} />
+    {children}
+  </aside>;
+}
+
+/** A file a link in the conversation points to, read-only, in the Buddy panel's place. Its × goes back to what the panel showed.
+ *  Pages and documents need more room than the panel's tabs, so it keeps a width of its own. */
+export function BuddyFilePanel({ path, onClose }: { path: string; onClose: () => void }) {
+  return <BuddyPanelFrame label="File" widthKey="file-panel-width" defaultWidth={Math.round(window.innerWidth * 0.4)}><HostFileView key={path} path={path} onClose={onClose} /></BuddyPanelFrame>;
+}
+
 /** On desktop the header toggle opens and closes the panel; only the phone sheet needs its own close button. */
 export function BuddySidePanel({ buddy, tab, onTab, onChanged, onArchive, onClose, closable = false }: { buddy: Buddy; tab: BuddyPanelTab; onTab: (tab: BuddyPanelTab) => void; onChanged: (buddy: Buddy) => void; onArchive: () => void; onClose: () => void; closable?: boolean }) {
-  const [width, setWidth] = useState(() => Math.max(320, Math.min(Math.max(320, window.innerWidth - 600), Number(readBuddyPreference("panel-width", "340")) || 340)));
-  const drag = useRef<{ x: number; width: number } | null>(null);
   const needsYou = useBuddyDelegationsContext().items.filter((item) => item.status === "waiting").length;
-  const resize = (next: number) => { const value = Math.round(Math.max(320, Math.min(Math.max(320, window.innerWidth - 600), next))); setWidth(value); writeBuddyPreference("panel-width", String(value)); };
-  return <aside className="buddy-side-panel" style={{ width }} aria-label="Buddy panel">
-    <button type="button" role="separator" aria-label="Resize Buddy panel" aria-orientation="vertical" aria-valuenow={width} aria-valuemin={320} className="buddy-panel-resizer" onPointerDown={(event) => { drag.current = { x: event.clientX, width }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { if (drag.current) resize(drag.current.width + drag.current.x - event.clientX); }} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); resize(width + (event.key === "ArrowLeft" ? 20 : -20)); } }} />
+  return <BuddyPanelFrame label="Buddy panel" widthKey="panel-width" defaultWidth={340}>
     {closable && <button type="button" className="buddy-icon-button buddy-panel-close" aria-label="Close panel" onClick={onClose}><X /></button>}
     <div className="buddy-profile">
       <span className="buddy-profile-avatar"><BuddyAvatar id={buddy.id} avatar={buddy.avatar} size={84} state={buddy.status} /></span>
@@ -37,5 +51,5 @@ export function BuddySidePanel({ buddy, tab, onTab, onChanged, onArchive, onClos
     <div id="buddy-panel-content" className="buddy-panel-content" role="tabpanel" aria-labelledby={`buddy-tab-${tab}`} key={`${buddy.id}-${tab}`}>
       {tab === "settings" ? <BuddySettings buddy={buddy} onChanged={onChanged} onArchive={onArchive} /> : tab === "memory" ? <MemoryPage buddy={buddy} /> : tab === "delegations" ? <BuddyDelegations buddy={buddy} /> : tab === "calls" ? <CallsPanel projectId={buddy.project_hash} taskId={buddy.local_task_id} turns={false} /> : <BuddyRoutines buddy={buddy} onMemory={() => onTab("memory")} />}
     </div>
-  </aside>;
+  </BuddyPanelFrame>;
 }

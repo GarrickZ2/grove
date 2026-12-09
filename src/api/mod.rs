@@ -1909,6 +1909,17 @@ pub(crate) fn sign_ws_url(ws_url: &str, authorization: &RemoteAuthorization) -> 
     let Ok(mut url) = url::Url::parse(ws_url) else {
         return ws_url.to_string();
     };
+    // A frontend signature for this server is no good over there: replace it.
+    let kept: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(key, _)| !matches!(key.as_ref(), "device_id" | "ts" | "nonce" | "sig"))
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    if kept.is_empty() {
+        url.set_query(None);
+    } else {
+        url.query_pairs_mut().clear().extend_pairs(kept);
+    }
     if let Some(id) = &authorization.device_id {
         url.query_pairs_mut().append_pair("device_id", id);
     }
@@ -1990,6 +2001,26 @@ async fn ws_proxy_handler(
     handle_websocket_proxy(ws, remote_target, headers, target).await
 }
 
+/// One client per kind for every proxied request, so connections are kept
+/// between them instead of set up again each time.
+fn proxy_client(follow_redirects: bool) -> reqwest::Client {
+    static FOLLOWING: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    static STOPPING: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let cell = if follow_redirects {
+        &FOLLOWING
+    } else {
+        &STOPPING
+    };
+    cell.get_or_init(|| {
+        let mut builder = reqwest::Client::builder().danger_accept_invalid_certs(true);
+        if !follow_redirects {
+            builder = builder.redirect(reqwest::redirect::Policy::none());
+        }
+        builder.build().unwrap_or_else(|_| reqwest::Client::new())
+    })
+    .clone()
+}
+
 /// Handler for proxying normal HTTP requests.
 pub(crate) async fn http_proxy_handler(
     State(target): State<Arc<ProxyTarget>>,
@@ -2023,12 +2054,8 @@ pub(crate) async fn http_proxy_handler(
     let sig_query = req.uri().query().map(str::to_string);
     let body = req.into_body();
 
-    let mut client = reqwest::Client::builder().danger_accept_invalid_certs(true);
-    if target.signer.is_some() {
-        // A redirect here is a sign-in page, never an API answer.
-        client = client.redirect(reqwest::redirect::Policy::none());
-    }
-    let client = client.build().unwrap_or_else(|_| reqwest::Client::new());
+    // A redirect to a signing proxy is a sign-in page, never an API answer.
+    let client = proxy_client(target.signer.is_none());
 
     let mut builder = client.request(method.clone(), &remote_target);
 
@@ -2725,6 +2752,27 @@ pub async fn start_server(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn signing_a_websocket_url_replaces_the_signature_it_carried() {
+        let authorization = super::RemoteAuthorization {
+            signing_key: "key".into(),
+            device_id: Some("device-b".into()),
+        };
+        let signed = super::sign_ws_url(
+            "ws://peer/api/v1/radio/events/ws?session=1&device_id=device-a&ts=1&nonce=n&sig=old",
+            &authorization,
+        );
+        let url = url::Url::parse(&signed).unwrap();
+        let count = |key: &str| url.query_pairs().filter(|(k, _)| k == key).count();
+        for key in ["device_id", "ts", "nonce", "sig"] {
+            assert_eq!(count(key), 1, "{key} in {signed}");
+        }
+        assert!(url
+            .query_pairs()
+            .any(|(k, v)| k == "device_id" && v == "device-b"));
+        assert!(url.query_pairs().any(|(k, v)| k == "session" && v == "1"));
+    }
+
     use super::*;
     use tower::ServiceExt;
 

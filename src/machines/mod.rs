@@ -204,6 +204,9 @@ pub struct PairInput {
     pub passkey: String,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    /// The paired machine this connects again, at a new address or passkey.
+    #[serde(default)]
+    pub replaces: Option<String>,
 }
 
 fn pairing_client(headers: &BTreeMap<String, String>) -> Result<reqwest::Client> {
@@ -286,10 +289,15 @@ async fn login(
 /// record for the pair.
 pub async fn pair(input: PairInput) -> Result<Profile> {
     let mut url = normalize_url(&input.url)?;
+    let replaces = input.replaces.as_deref();
+    // The record from last time: the machine being edited, or the same address.
+    let previous_peer = |url: &str| -> Result<Option<Peer>> {
+        Ok(store::peers()?.into_iter().find(|peer| {
+            replaces.is_some_and(|id| peer.profile.id == id) || peer.url.as_deref() == Some(url)
+        }))
+    };
     // Connecting again keeps what got through last time, unless replaced.
-    let mut headers = store::peers()?
-        .into_iter()
-        .find(|peer| peer.url.as_deref() == Some(url.as_str()))
+    let mut headers = previous_peer(&url)?
         .map(|peer| peer.headers)
         .unwrap_or_default();
     headers.extend(clean_headers(input.headers)?);
@@ -323,10 +331,7 @@ pub async fn pair(input: PairInput) -> Result<Profile> {
 
     let (device_id, device_key) = if required {
         // Connecting again replaces the device from last time.
-        let previous = store::peers()?
-            .into_iter()
-            .find(|peer| peer.url.as_deref() == Some(url.as_str()))
-            .and_then(|peer| peer.device_id);
+        let previous = previous_peer(&url)?.and_then(|peer| peer.device_id);
         let (id, key) = login(&client, &url, &input.passkey, previous.as_deref()).await?;
         (Some(id), Some(key))
     } else {
@@ -350,6 +355,12 @@ pub async fn pair(input: PairInput) -> Result<Profile> {
     if profile.id == this()?.id {
         return Err(GroveError::invalid_data("That address is this machine"));
     }
+    if replaces.is_some_and(|id| id != profile.id) {
+        return Err(GroveError::invalid_data(format!(
+            "That address is {}, a different machine",
+            profile.name
+        )));
+    }
 
     let proxy_port = store::peer(&profile.id)?.and_then(|peer| peer.proxy_port);
     store::save_peer(Peer {
@@ -360,8 +371,8 @@ pub async fn pair(input: PairInput) -> Result<Profile> {
         headers,
         profile: profile.clone(),
     })?;
-    // A window on this machine may still be signing with the old key.
-    proxy::close(&profile.id).await;
+    // The port signs with the old key until it picks up the new one.
+    proxy::reload(&profile.id).await;
     link::connect(&profile.id);
     Ok(profile)
 }
@@ -373,7 +384,7 @@ pub async fn refresh_session(id: &str, cookie: &str) -> Result<()> {
     if !store::update_peer(id, |peer| peer.headers.extend(headers))? {
         return Err(GroveError::not_found("Machine not found"));
     }
-    proxy::close(id).await;
+    proxy::reload(id).await;
     link::connect(id);
     Ok(())
 }

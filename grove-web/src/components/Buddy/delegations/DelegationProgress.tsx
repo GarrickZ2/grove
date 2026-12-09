@@ -5,6 +5,7 @@ import { MarkdownRenderer } from "../../ui/MarkdownRenderer";
 import { progressRows } from "./progressRows";
 import { restoreBuddyHistory } from "../timeline/buddySegmentHistory";
 import { emptyBuddyTimeline, reduceBuddyEvent, type BuddyTimelineState } from "../timeline/buddyTimelineState";
+import { useBuddyAt } from "../buddyMachine";
 
 /** Turns loaded from the subagent's session: enough to follow the work without the whole history. */
 const RECENT_TURNS = 3;
@@ -12,17 +13,18 @@ const RECENT_TURNS = 3;
 /** Watches the delegated session read-only while the card is open. */
 function useDelegationTimeline(delegation: BuddyDelegation): { timeline: BuddyTimelineState; loaded: boolean; error: string | null } {
   const [state, setState] = useState<{ key: string; timeline: BuddyTimelineState; loaded: boolean; error: string | null }>({ key: "", timeline: emptyBuddyTimeline(), loaded: false, error: null });
-  const key = `${delegation.target_project}|${delegation.target_task}|${delegation.target_session}`;
+  const at = useBuddyAt();
+  const key = `${at ?? ""}|${delegation.target_project}|${delegation.target_task}|${delegation.target_session}`;
   useEffect(() => {
     const update = (change: (value: typeof state) => typeof state) => setState(previous => change(previous.key === key ? previous : { key, timeline: emptyBuddyTimeline(), loaded: false, error: null }));
-    const dispose = connectBuddySession({ project_hash: delegation.target_project, local_task_id: delegation.target_task, active_session_id: delegation.target_session }, {
+    const dispose = connectBuddySession({ project_hash: delegation.target_project, local_task_id: delegation.target_task, active_session_id: delegation.target_session, at }, {
       history: (events, busy) => update(value => ({ ...value, loaded: true, error: null, timeline: { ...restoreBuddyHistory(events), busy } })),
       event: event => update(value => ({ ...value, timeline: reduceBuddyEvent(value.timeline, event) })),
       ready: () => {},
       error: message => update(value => ({ ...value, loaded: true, error: message })),
     }, { compact: false, recentTurns: RECENT_TURNS });
     return () => { dispose(); };
-  }, [key, delegation.target_project, delegation.target_task, delegation.target_session]);
+  }, [key, at, delegation.target_project, delegation.target_task, delegation.target_session]);
   return state.key === key ? state : { timeline: emptyBuddyTimeline(), loaded: false, error: null };
 }
 

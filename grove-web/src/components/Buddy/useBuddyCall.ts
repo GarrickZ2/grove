@@ -6,6 +6,7 @@ import type { CallSnapshot } from "../Tasks/TaskView/call/callSignals";
 import type { CallLogMessage } from "../Tasks/TaskView/call/callLogs";
 import { callsKey, updateCalls, useCalls } from "../Tasks/TaskView/call/callStore";
 import type { BuddyTimelineState } from "./timeline/buddyTimelineState";
+import { useBuddyAt } from "./buddyMachine";
 
 /** Asked for when the user presses Call; heard by the Buddy's conversation in the same window. */
 export const BUDDY_CALL_EVENT = "grove-buddy-call";
@@ -49,6 +50,7 @@ interface BuddyCallBridge {
 /** A call with a Buddy: the same voice line as a Session's, in front of the Buddy. */
 export function useBuddyCall({ buddy, state, send, stop, respond }: BuddyCallBridge) {
   const snapshot = useMemo(() => buddyCallSnapshot(state), [state]);
+  const at = useBuddyAt();
   const call = useAgentCall({
     projectId: buddy.project_hash,
     taskId: buddy.local_task_id,
@@ -58,7 +60,7 @@ export function useBuddyCall({ buddy, state, send, stop, respond }: BuddyCallBri
     stop,
     answer: (optionId, requestId) => { respond(requestId, optionId); return true; },
     onLog: (log) => {
-      void saveCallLog(log).catch((cause) => console.error("Failed to keep the call transcript", cause));
+      void saveCallLog(log, at).catch((cause) => console.error("Failed to keep the call transcript", cause));
     },
   });
 

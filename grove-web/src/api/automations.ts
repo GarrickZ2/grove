@@ -5,7 +5,7 @@
 // `session_template` are optional and only populated when the corresponding
 // _mode is "new".
 
-import { apiClient } from './client';
+import { apiClient, apiAt } from './client';
 import type { AgentConfigSelection } from './agentConfig';
 
 export type { AgentConfigSelection, ConfigOptionValue } from './agentConfig';
@@ -107,31 +107,31 @@ export interface TriggerResult {
 interface ListResponse { automations: Automation[]; }
 interface RunsResponse { runs: AutomationRun[]; }
 
-export async function listAutomations(projectId: string): Promise<Automation[]> {
-  const data = await apiClient.get<ListResponse>(`/api/v1/projects/${projectId}/automations`);
+export async function listAutomations(projectId: string, at?: string | null): Promise<Automation[]> {
+  const data = await apiAt(at).get<ListResponse>(`/api/v1/projects/${projectId}/automations`);
   return data.automations;
 }
 
-export async function createAutomation(projectId: string, input: AutomationUpsert): Promise<Automation> {
-  return apiClient.post<AutomationUpsert, Automation>(
+export async function createAutomation(projectId: string, input: AutomationUpsert, at?: string | null): Promise<Automation> {
+  return apiAt(at).post<AutomationUpsert, Automation>(
     `/api/v1/projects/${projectId}/automations`,
     input,
   );
 }
 
-export async function updateAutomation(projectId: string, id: string, input: AutomationUpsert): Promise<Automation> {
-  return apiClient.put<AutomationUpsert, Automation>(
+export async function updateAutomation(projectId: string, id: string, input: AutomationUpsert, at?: string | null): Promise<Automation> {
+  return apiAt(at).put<AutomationUpsert, Automation>(
     `/api/v1/projects/${projectId}/automations/${id}`,
     input,
   );
 }
 
-export async function deleteAutomation(projectId: string, id: string): Promise<void> {
-  await apiClient.delete<void>(`/api/v1/projects/${projectId}/automations/${id}`);
+export async function deleteAutomation(projectId: string, id: string, at?: string | null): Promise<void> {
+  await apiAt(at).delete<void>(`/api/v1/projects/${projectId}/automations/${id}`);
 }
 
-export async function triggerAutomation(projectId: string, id: string): Promise<TriggerResult> {
-  return apiClient.post<undefined, TriggerResult>(
+export async function triggerAutomation(projectId: string, id: string, at?: string | null): Promise<TriggerResult> {
+  return apiAt(at).post<undefined, TriggerResult>(
     `/api/v1/projects/${projectId}/automations/${id}/trigger`,
   );
 }

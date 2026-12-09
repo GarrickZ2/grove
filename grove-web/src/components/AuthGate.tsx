@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import {
   extractSkFromUrl, extractPageFromUrl, extractRadioTokenFromUrl,
   getSecretKey, setSecretKey, clearSecretKey, getDeviceId, getDeviceSigningKey, clearDeviceSession,
-  setDeviceSession, restoreRememberedDeviceSession, setPageIntent, setRadioToken, AUTH_CHANGED_EVENT, AUTH_EXPIRED_EVENT, getApiBaseUrl, isAuthTransitionPending, getMachineApiBase, setMachineApiBase } from '../api/client';
+  setDeviceSession, restoreRememberedDeviceSession, setPageIntent, setRadioToken, AUTH_CHANGED_EVENT, AUTH_EXPIRED_EVENT, getApiBaseUrl, isAuthTransitionPending, getMachineApiBase, getMachineName, requestAt, setMachineApiBase } from '../api/client';
 import {
   AuthRequestError, canTrustDevice, canUseTrustedDeviceCookie, getAuthInfo,
   getAuthSession, loginDevice, logoutDevice, subscribeToLogout, type AuthInfo,
@@ -15,6 +15,21 @@ import { GroveIcon } from './Layout/GroveIcon';
 import { GroveSplash } from './Layout/GroveSplash';
 import { OrbitSignIn } from '../orbit/firstrun/OrbitAuthScreens';
 import { useOrbitLook } from '../orbit/ui/interfaceContext';
+
+/** How long another machine gets to answer before the window says it can't reach it. */
+const MACHINE_TIMEOUT_MS = 8000;
+
+/** On another machine, /auth/info may be answered on the way: ask the machine itself. */
+async function reachShownMachine() {
+  const base = getMachineApiBase();
+  if (!base) return;
+  try {
+    await requestAt(base, '/api/v1/config', { signal: AbortSignal.timeout(MACHINE_TIMEOUT_MS) });
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw new Error("It didn't answer in time", { cause: error });
+    throw error;
+  }
+}
 
 /** Orbit: how long "Connected" shows on the green button before loading takes over. */
 const ORBIT_SUCCESS_MS = 650;
@@ -58,6 +73,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (initializing.current) return;
     initializing.current = true;
     if (!checkQuietly.current) setAuthState('loading');
+    // A switch only happens once the machine has answered; otherwise make sure it does.
+    const reached = checkQuietly.current;
     checkQuietly.current = false;
     setError(null);
     try {
@@ -87,7 +104,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setInfo(authInfo);
       if (isIosClient) setTrusted(canTrustDevice(authInfo));
       if (authInfo.remote || authInfo.required) (window as unknown as Record<string, unknown>).__GROVE_REMOTE__ = true;
-      if (!authInfo.required) { setAuthState('authenticated'); return; }
+      if (!authInfo.required) {
+        if (!reached) await reachShownMachine();
+        setAuthState('authenticated');
+        return;
+      }
 
       if (authInfo.device_sessions) {
         const master = offeredSecret.current ?? getSecretKey();
@@ -114,6 +135,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         await legacyLogin(master);
         offeredSecret.current = null;
       }
+      if (!reached) await reachShownMachine();
       setAuthState('authenticated');
     } catch (err) {
       if (err instanceof AuthRequestError && err.status === 401
@@ -122,12 +144,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
         if (err.code === 'AUTH_REVOKED') clearDeviceSession();
         else clearSecretKey();
         setAuthState('needs_auth');
-      } else if (getMachineApiBase()) {
-        // That machine's port is gone, say after a restart. Home always answers.
-        setMachineApiBase(null);
       } else {
+        // Never go back to another machine on its own: say which one is out of reach.
         // Only explicit revocation invalidates an existing device credential.
-        setError('Unable to connect to Grove. Your saved sign-in has been kept.');
+        const detail = err instanceof Error && err.message ? ` ${err.message}.` : '';
+        setError(getMachineApiBase()
+          ? `Couldn't reach ${getMachineName() ?? 'that machine'}.${detail}`
+          : 'Unable to connect to Grove. Your saved sign-in has been kept.');
         setAuthState('connection_error');
       }
     } finally { initializing.current = false; }
@@ -204,6 +227,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     } finally { setVerifying(false); }
   };
 
+  // On another machine, the way back to this one.
+  const leave = authState === 'connection_error' && getMachineApiBase() ? () => setMachineApiBase(null) : undefined;
+
   if (authState === 'loading') return (
     <GroveSplash label="Connecting to Grove…">
       {isIosClient && <a href="/_grove/?pick=1" className="py-3 text-sm text-[var(--color-text-muted)]">Switch server</a>}
@@ -225,6 +251,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       errorTick={errorTick}
       onSubmit={event => { void handleSubmit(event); }}
       onRetry={() => { void initialize(); }}
+      onLeave={leave}
       switchServerHref={isIosClient ? '/_grove/?pick=1' : undefined}
     />
   );
@@ -242,6 +269,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           <div className="space-y-4">
             <p role="alert" className="text-sm text-[var(--color-text-muted)]">{error}</p>
             <button onClick={() => { void initialize(); }} className="w-full py-3 bg-[var(--color-highlight)] hover:opacity-90 text-white rounded-lg text-sm">Retry connection</button>
+            {leave && <button onClick={leave} className="w-full py-3 text-sm text-[var(--color-text-muted)]">Back to this computer</button>}
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">

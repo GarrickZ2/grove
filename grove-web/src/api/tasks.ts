@@ -1,6 +1,6 @@
 // Tasks API client
 
-import { apiClient } from './client';
+import { apiClient, apiAt } from './client';
 import { createStudioFileApi } from './studio-factory';
 import type { StudioFileEntry, StudioWorkDirEntry } from './studio-types';
 
@@ -396,10 +396,11 @@ interface MergeRequest {
 export async function mergeTask(
   projectId: string,
   taskId: string,
-  method?: "squash" | "merge-commit"
+  method?: "squash" | "merge-commit",
+  at?: string | null,
 ): Promise<GitOperationResponse> {
   const body = method ? { method } : undefined;
-  return apiClient.post<MergeRequest | undefined, GitOperationResponse>(
+  return apiAt(at).post<MergeRequest | undefined, GitOperationResponse>(
     `/api/v1/projects/${projectId}/tasks/${taskId}/merge`,
     body
   );
@@ -886,8 +887,9 @@ export async function uploadChatAttachment(
   taskId: string,
   chatId: string,
   payload: UploadChatAttachmentRequest,
+  at?: string | null,
 ): Promise<UploadChatAttachmentResponse> {
-  return apiClient.post<UploadChatAttachmentRequest, UploadChatAttachmentResponse>(
+  return apiAt(at).post<UploadChatAttachmentRequest, UploadChatAttachmentResponse>(
     `/api/v1/projects/${projectId}/tasks/${taskId}/chats/${chatId}/attachments`,
     payload,
   );
@@ -1150,13 +1152,14 @@ export async function getChatHistory(
   chatId: string,
   offset: number = 0,
   options: ChatHistoryOptions = {},
+  at?: string | null,
 ): Promise<ChatHistoryResponse> {
   const query = new URLSearchParams({ offset: String(offset) });
   if (options.recentTurns) query.set('recent_turns', String(options.recentTurns));
   if (options.before !== undefined) query.set('before', String(options.before));
   if (options.includeMedia === false) query.set('include_media', 'false');
   if (options.includeToolDetails === false) query.set('include_tool_details', 'false');
-  return apiClient.get<ChatHistoryResponse>(
+  return apiAt(at).get<ChatHistoryResponse>(
     `/api/v1/projects/${projectId}/tasks/${taskId}/chats/${chatId}/history?${query}`
   );
 }
@@ -1187,8 +1190,9 @@ export async function reconnectChat(
   taskId: string,
   chatId: string,
   signal?: AbortSignal,
+  at?: string | null,
 ): Promise<ReconnectChatResponse> {
-  return apiClient.post<undefined, ReconnectChatResponse>(
+  return apiAt(at).post<undefined, ReconnectChatResponse>(
     `/api/v1/projects/${projectId}/tasks/${taskId}/chats/${chatId}/reconnect`, undefined, signal,
   );
 }

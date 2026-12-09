@@ -10,7 +10,7 @@ import { buddyAgentSelection } from "../buddyAgentSelection";
 import { BuddyMcpServers } from "./BuddyMcpServers";
 
 export function BuddySettings({ buddy, onChanged, onArchive }: { buddy: Buddy; onChanged: (buddy: Buddy) => void; onArchive: () => void }) {
-  const { agents, error: agentsError, loading: agentsLoading, retry: retryAgents } = useBuddyAgents();
+  const { agents, error: agentsError, loading: agentsLoading, retry: retryAgents } = useBuddyAgents(buddy.at ?? undefined);
   const [name, setName] = useState(buddy.name);
   const [role, setRole] = useState(buddy.role);
   const [prompt, setPrompt] = useState(buddy.system_prompt);
@@ -19,14 +19,14 @@ export function BuddySettings({ buddy, onChanged, onArchive }: { buddy: Buddy; o
   const [error, setError] = useState<string | null>(null);
   const save = async (input: UpdateBuddyInput) => {
     if (busy) return; setBusy(true); setError(null);
-    try { onChanged(await updateBuddy(buddy.id, input)); }
+    try { onChanged(await updateBuddy(buddy.id, input, buddy.at)); }
     catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   };
   const switchAgent = async () => {
     if (!pendingAgent || busy || agentsLoading || agentsError || !agents.some((item) => item.id === pendingAgent)) return;
     setBusy(true); setError(null);
-    try { onChanged(await switchBuddyAgent(buddy.id, { agent: pendingAgent })); setPendingAgent(null); }
+    try { onChanged(await switchBuddyAgent(buddy.id, { agent: pendingAgent }, buddy.at)); setPendingAgent(null); }
     catch (reason) { setError(typeof reason === "object" && reason !== null && "status" in reason && reason.status === 409 ? "Stop the current turn to switch Agent" : errorMessage(reason)); }
     finally { setBusy(false); }
   };

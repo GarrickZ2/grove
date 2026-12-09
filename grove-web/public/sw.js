@@ -21,7 +21,7 @@ const ASSETS = `grove-assets-${VERSION}`;
 const STATIC = `grove-static-${VERSION}`;
 const KEEP = new Set([PAGES, ASSETS, STATIC]);
 
-const NAV_TIMEOUT_MS = 3000;
+const NAV_TIMEOUT_MS = 1000;
 // Hashed files from older builds pile up; keep the newest ones only.
 const MAX_ASSETS = 800;
 

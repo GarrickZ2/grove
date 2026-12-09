@@ -121,6 +121,10 @@
 .orbit-status { width: 12px; height: 12px; flex: none; border: 1.5px solid var(--color-text-muted); border-right-color: transparent; border-radius: 50%; animation: orbit-status-spin .9s linear infinite; }
 .orbit-status.is-waiting { width: 7px; height: 7px; border: 0; background: #df9c31; animation: none; }
 .orbit-status.is-completed { width: 7px; height: 7px; border: 0; background: #3b82f6; animation: none; }
+.orbit-status.is-failed { width: 7px; height: 7px; border: 0; background: var(--color-error, #e5484d); animation: none; }
+.orbit-nav-status { margin-left: auto; }
+.orbit-nav-off { margin-left: auto; color: var(--color-text-muted); font-size: 12px; }
+.orbit-nav-row.is-off > span:not(.orbit-nav-off) { color: var(--color-text-muted); }
 @keyframes orbit-status-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .orbit-status { animation: none; } }
 .orbit-project { flex: none; padding-bottom: 5px; }
@@ -317,6 +321,10 @@
 .orbit-sidebar.is-drawer .orbit-session-row.is-pinned:not(:hover):not(:focus-within) .orbit-session-pin { right: 35px; }
 .orbit-sidebar.is-drawer .orbit-task-row .orbit-task-toggle { padding-right: 72px; }
 .orbit-sidebar.is-drawer .orbit-footer { padding: 10px 12px 12px; border-top: 0; }
+/* The navigation and the sessions scroll as one on a phone, so the list gets the whole height. */
+.orbit-scroll { display: contents; }
+.orbit-sidebar.is-drawer .orbit-scroll { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
+.orbit-sidebar.is-drawer .orbit-session-area { flex: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
 .orbit-sidebar.is-drawer .orbit-footer-actions > .orbit-row { flex: none; width: auto; }
 .orbit-drawer-new { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 42px; margin-left: auto; padding: 0 18px 0 14px; border: 0; border-radius: 999px; background: var(--color-text); color: var(--color-bg); font-size: 14px; font-weight: 500; cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
 .orbit-drawer-new:disabled { opacity: .45; cursor: default; }

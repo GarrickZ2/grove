@@ -31,6 +31,7 @@ import type { Plugin } from "../../api/plugins";
 import { PluginIcon } from "../Plugins/PluginIcon";
 import { pluginPageEntries } from "../Plugins/pluginPages";
 import { SidebarResizer } from "./SidebarResizer";
+import { useMemoryNavStatus, type MemoryNavStatus } from "./useMemoryNavStatus";
 import { useShownNewSession } from "../Orbit/newSessionDrafts";
 import { buildSessionTree, descendantsOf, strongestIndicator, type SessionIndicator } from "./orbitSessionTree";
 import "./orbit-sidebar.css";
@@ -293,6 +294,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
     } catch (err) { showError((err as { message?: string })?.message || "Could not delete. Please try again."); setDeleteTarget(null); }
     finally { setActionPending(false); }
   };
+  const memoryStatus = useMemoryNavStatus(projectId, activeItem === "memory");
   const navigation = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     ...(selectedProject?.projectType === "studio" ? [{ id: "resource", label: "Studio", icon: Layers }] : []),
@@ -306,7 +308,15 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
   // Plugin pages (`plugin:<id>`) follow the built-in More pages, each with the plugin's own icon.
   const pluginPages = useMemo(() => pluginPageEntries(plugins), [plugins]);
   const moreOpen = moreExpanded || moreNavigation.some(({ id }) => id === activeItem) || pluginPages.some(({ id }) => id === activeItem);
-  const renderNavRow = ({ id, label, icon: Icon }: (typeof navigation)[number]) => <button type="button" key={id} className={`orbit-row orbit-nav-row${activeItem === id ? " is-selected" : ""}`} onClick={() => onItemClick(id)}><Icon size={16} strokeWidth={1.6} /><span>{label}</span></button>;
+  const memoryBadge: Record<MemoryNavStatus, ReactNode> = {
+    loading: null,
+    on: null,
+    off: <span className="orbit-nav-off">Off</span>,
+    organizing: <span className="orbit-status orbit-nav-status" title="Organizing memory" aria-label="Organizing memory" />,
+    waiting: <span className="orbit-status orbit-nav-status is-waiting" title="Memory organization needs your input" aria-label="Memory organization needs your input" />,
+    failed: <span className="orbit-status orbit-nav-status is-failed" title="Memory organization failed" aria-label="Memory organization failed" />,
+  };
+  const renderNavRow = ({ id, label, icon: Icon }: (typeof navigation)[number]) => <button type="button" key={id} className={`orbit-row orbit-nav-row${activeItem === id ? " is-selected" : ""}${id === "memory" && memoryStatus === "off" ? " is-off" : ""}`} onClick={() => onItemClick(id)}><Icon size={16} strokeWidth={1.6} /><span>{label}</span>{id === "memory" && memoryBadge[memoryStatus]}</button>;
   const drawer = variant === "drawer";
   const hasMacControls = typeof window !== "undefined" && ("__TAURI__" in window || "__TAURI_INTERNALS__" in window) && /Mac/i.test(navigator.platform);
   const togglePinned = async (taskId: string, chat: ChatSessionResponse) => {
@@ -436,6 +446,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
       </header>}
       {!collapsed && <>
         <div className="orbit-project"><OrbitProjectSelector onProjectSwitch={onProjectSwitch} onManageProjects={onManageProjects} onAddProject={onAddProject} /></div>
+        <div className="orbit-scroll">
         <nav className="orbit-navigation" aria-label="Project navigation">
           {!drawer && <button type="button" className={`orbit-row orbit-nav-row${activeItem === "new" ? " is-selected" : ""}`} disabled={!ready} onClick={() => newChat("_local")}><Plus size={16} strokeWidth={1.6} /><span>New</span></button>}
           {navigation.map(renderNavRow)}
@@ -499,6 +510,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
           </div>
           <OrbitSharedSection activeItem={activeItem} onOpen={onItemClick} />
         </section>
+        </div>
         <footer className="orbit-footer has-buddies">
           <OrbitMachineEntry />
           <button type="button" className="orbit-row orbit-nav-row orbit-buddies-entry" onClick={() => onItemClick("buddies")} aria-label="Buddies"><BuddyEntryIcon /><span>Buddies</span><BuddyWaitingCount /><ChevronRight className="orbit-buddies-chevron" size={14} strokeWidth={1.6} /></button>

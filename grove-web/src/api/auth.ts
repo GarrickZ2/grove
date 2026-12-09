@@ -59,7 +59,11 @@ async function rawRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? undefined as T : response.json();
 }
 
-export function getAuthInfo() { return rawRequest<AuthInfo>('/api/v1/auth/info'); }
+/** Signed when it can be: a machine reached through this server is behind its sign-in. */
+export async function getAuthInfo() {
+  const path = '/api/v1/auth/info';
+  return rawRequest<AuthInfo>(path, { headers: await getSignedHeaders('GET', path) });
+}
 
 export async function getAuthSession() {
   const path = `/api/v1/auth/session?browser_id=${browserId()}`;

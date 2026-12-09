@@ -3,7 +3,10 @@ import { AnimatePresence, motion } from "framer-motion";
 import { CommandPaletteProvider, useCommandPalette } from "../../context/CommandPaletteContext";
 import { useProject } from "../../context";
 import { getProject } from "../../api/projects";
-import { BUDDY_NAVIGATE_EVENT, BuddyNavigationContext, type BuddyNavigationTarget } from "./buddyNavigation";
+import { BUDDY_NAVIGATE_EVENT, BuddyNavigationContext, setPendingBuddyNavigation, takePendingBuddyNavigation, type BuddyNavigationTarget } from "./buddyNavigation";
+import { BuddyMachineContext, useBuddyScope } from "./buddyMachine";
+import { getMachines } from "../../api/machines";
+import { switchMachine } from "../../api/machineSwitch";
 import { useBuddies } from "../../hooks/useBuddies";
 import { useRadioEvents } from "../../hooks/useRadioEvents";
 import { buildCommands } from "../../hooks/useCommands";
@@ -38,7 +41,16 @@ export function BuddyOverlay({ open, onOpen, onExit, children }: { open: boolean
   }, [open]);
   const { applySelectedProject } = useProject();
   const interfaceName = "Grove";
+  const scope = useBuddyScope();
   const navigate = async (target: BuddyNavigationTarget) => {
+    if (scope) {
+      // The session is on the Buddy's machine: the window goes there, and says so if it can't.
+      const machine = (await getMachines()).machines.find((entry) => entry.id === scope.machineId);
+      setPendingBuddyNavigation(target);
+      try { await switchMachine(machine ?? { id: scope.machineId, name: "that machine" }); }
+      catch (reason) { setPendingBuddyNavigation(null); throw reason; }
+      return;
+    }
     const project = await getProject(target.projectId);
     applySelectedProject(project);
     // The shell's project list has no Tasks loaded yet, so say here whether the
@@ -47,13 +59,17 @@ export function BuddyOverlay({ open, onOpen, onExit, children }: { open: boolean
     window.dispatchEvent(new CustomEvent(BUDDY_NAVIGATE_EVENT, { detail: { page: "tasks", data: { projectId: target.projectId, taskId: target.taskId, chatId: target.chatId, taskKnown, viewMode: target.review ? "review" : "terminal" } } }));
     onExit();
   };
+  // Arrived from a Buddy on this machine's page: go on to the session it opened.
+  const arrived = useRef(navigate);
+  useEffect(() => { arrived.current = navigate; });
+  useEffect(() => { const target = takePendingBuddyNavigation(); if (target) void arrived.current(target).catch(() => undefined); }, []);
   const [request, setRequest] = useState<{ id?: string; create?: boolean; revision: number }>({ revision: 0 });
   const launch = useCallback((id?: string, create?: boolean) => { if (id) writeBuddyPreference("selected", id); setRequest(previous => ({ id, create, revision: previous.revision + 1 })); onOpen(); }, [onOpen]);
   useRadioEvents({ onConnected: () => { void data.refresh(); }, onChatStatus: () => { void data.refresh(); }, onPromptSent: () => { void data.refresh(); } });
   return <BuddyLaunchContext.Provider value={{ items: data.items, open: launch }}>
     <InteractionContext.Provider value={!open}><div inert={open || undefined} aria-hidden={open || undefined} style={{ height: "100%" }}>{children}</div></InteractionContext.Provider>
     <AnimatePresence initial={false}>{open && <motion.div ref={overlay} tabIndex={-1} role="dialog" aria-label="Buddies" aria-modal="true" className={orbit ? "buddy-overlay orbit-ui" : "buddy-overlay"} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
-      <OrbitInterfaceContext.Provider value={orbit}><DialogLayerContext.Provider value={80}><BuddyNavigationContext.Provider value={{ interfaceName, navigate }}><CommandPaletteProvider><BuddyApp onExit={onExit} request={request} /><BuddyCommands onExit={onExit} open={launch} items={data.items} /></CommandPaletteProvider></BuddyNavigationContext.Provider></DialogLayerContext.Provider></OrbitInterfaceContext.Provider>
+      <OrbitInterfaceContext.Provider value={orbit}><DialogLayerContext.Provider value={80}><BuddyNavigationContext.Provider value={{ interfaceName, navigate }}><CommandPaletteProvider><BuddyMachineContext.Provider value={scope?.at ?? null}><BuddyApp key={scope?.machineId ?? "window"} onExit={onExit} request={request} /></BuddyMachineContext.Provider><BuddyCommands onExit={onExit} open={launch} items={data.items} /></CommandPaletteProvider></BuddyNavigationContext.Provider></DialogLayerContext.Provider></OrbitInterfaceContext.Provider>
     </motion.div>}</AnimatePresence>
   </BuddyLaunchContext.Provider>;
 }

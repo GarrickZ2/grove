@@ -61,7 +61,7 @@ describe("Buddy shell and creation", () => {
     input(name, "Docs Partner");
     act(() => button("drop avatar").click());
     await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    expect(api.createBuddy).toHaveBeenCalledWith(expect.objectContaining({ name: "Docs Partner", agent: "claude-code", avatar: expect.stringContaining('"shape":"drop"') }));
+    expect(api.createBuddy).toHaveBeenCalledWith(expect.objectContaining({ name: "Docs Partner", agent: "claude-code", avatar: expect.stringContaining('"shape":"drop"') }), null);
     expect(host.textContent).toContain("Say hi to Docs Partner");
   });
 
@@ -90,7 +90,7 @@ describe("Buddy shell and creation", () => {
     expect(api.deleteBuddy).not.toHaveBeenCalled();
     expect(host.textContent).toContain("its Routines stop");
     await act(async () => button("Delete").click());
-    expect(api.deleteBuddy).toHaveBeenCalledWith("mock-chief");
+    expect(api.deleteBuddy).toHaveBeenCalledWith("mock-chief", null);
     expect(host.querySelectorAll(".buddy-list-item")).toHaveLength(2);
   });
 
@@ -98,7 +98,7 @@ describe("Buddy shell and creation", () => {
     const release = [...host.querySelectorAll(".buddy-list-item")].find((node) => node.textContent?.includes("Release Captain"))!;
     openMenu(release);
     await act(async () => menuItem("Pin to top").click());
-    expect(api.pinBuddy).toHaveBeenCalledWith("mock-release", true);
+    expect(api.pinBuddy).toHaveBeenCalledWith("mock-release", true, null);
     expect(host.querySelector('[aria-label="Pinned Buddies"] .buddy-pin')?.textContent).toContain("Release Captain");
     expect([...host.querySelectorAll(".buddy-list-item")].some((node) => node.textContent?.includes("Release Captain"))).toBe(false);
     openMenu(host.querySelector(".buddy-pin")!);
@@ -127,7 +127,7 @@ describe("Buddy shell and creation", () => {
     pointer("pointermove", window, 60);
     pointer("pointermove", window, 20);
     await act(async () => { window.dispatchEvent(Object.assign(new MouseEvent("pointerup", { clientX: 10, clientY: 20 }), { pointerId: 1, pointerType: "mouse" })); });
-    expect(api.reorderBuddies).toHaveBeenCalledWith(["mock-inbox", "mock-chief", "mock-release"]);
+    expect(api.reorderBuddies).toHaveBeenCalledWith(["mock-inbox", "mock-chief", "mock-release"], null);
     expect([...host.querySelectorAll(".buddy-list-item")].map((node) => node.textContent?.includes("Inbox"))[0]).toBe(true);
   });
   const atWidth = async (width: number) => {

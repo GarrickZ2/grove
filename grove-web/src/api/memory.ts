@@ -1,4 +1,4 @@
-import { apiClient, type ApiError } from "./client";
+import { apiClient, apiAt, type ApiError } from "./client";
 import type { AgentConfigSelection } from "./automations";
 
 export interface MemoryTag {
@@ -130,18 +130,18 @@ export function updateMemoryConfig(projectId: string, input: MemoryConfigInput) 
   );
 }
 
-export function getMemoryOverview(projectId: string) {
-  return apiClient.get<MemoryOverview>(`/api/v1/projects/${projectId}/memory/overview`);
+export function getMemoryOverview(projectId: string, at?: string | null) {
+  return apiAt(at).get<MemoryOverview>(`/api/v1/projects/${projectId}/memory/overview`);
 }
 
-export function listMemoryEntities(projectId: string, query?: string, cursor?: string, limit = 40) {
-  return apiClient.get<Page<MemoryEntity>>(
+export function listMemoryEntities(projectId: string, query?: string, cursor?: string, limit = 40, at?: string | null) {
+  return apiAt(at).get<Page<MemoryEntity>>(
     listPath(`/api/v1/projects/${projectId}/memory/entities`, query, cursor, limit),
   );
 }
 
-export function getMemoryEntity(projectId: string, entityId: string) {
-  return apiClient.get<MemoryEntityDocument>(
+export function getMemoryEntity(projectId: string, entityId: string, at?: string | null) {
+  return apiAt(at).get<MemoryEntityDocument>(
     `/api/v1/projects/${projectId}/memory/entities/${encodeURIComponent(entityId)}`,
   );
 }
@@ -153,30 +153,30 @@ export function resolveMemoryEntities(projectId: string, entityIds: string[]) {
   );
 }
 
-export function deleteMemoryEntity(projectId: string, entityId: string) {
-  return apiClient.delete<void>(
+export function deleteMemoryEntity(projectId: string, entityId: string, at?: string | null) {
+  return apiAt(at).delete<void>(
     `/api/v1/projects/${projectId}/memory/entities/${encodeURIComponent(entityId)}`,
   );
 }
 
-export function listMemoryLogs(projectId: string, query?: string, cursor?: string) {
-  return apiClient.get<Page<MemoryLog>>(
+export function listMemoryLogs(projectId: string, query?: string, cursor?: string, at?: string | null) {
+  return apiAt(at).get<Page<MemoryLog>>(
     listPath(`/api/v1/projects/${projectId}/memory/logs`, query, cursor),
   );
 }
 
-export function deleteMemoryLogs(projectId: string, ids: string[]) {
-  return apiClient.post<{ ids: string[] }, { deleted: number }>(
+export function deleteMemoryLogs(projectId: string, ids: string[], at?: string | null) {
+  return apiAt(at).post<{ ids: string[] }, { deleted: number }>(
     `/api/v1/projects/${projectId}/memory/logs/delete`,
     { ids },
   );
 }
 
-export function listMemoryRelations(projectId: string, entityId?: string, limit = 40, cursor?: string) {
+export function listMemoryRelations(projectId: string, entityId?: string, limit = 40, cursor?: string, at?: string | null) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (entityId) params.set("entity_id", entityId);
   if (cursor) params.set("cursor", cursor);
-  return apiClient.get<Page<MemoryRelation>>(
+  return apiAt(at).get<Page<MemoryRelation>>(
     `/api/v1/projects/${projectId}/memory/relations?${params.toString()}`,
   );
 }

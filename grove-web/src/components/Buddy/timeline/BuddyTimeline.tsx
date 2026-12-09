@@ -11,7 +11,7 @@ import { ActivityLine } from "./ActivityLine";
 import { QuestionCard } from "./QuestionCard";
 import { DelegationCard } from "./DelegationCard";
 import { BuddyHello } from "./BuddyHello";
-import { quietTurnText, visibleRows } from "./visibleRows";
+import { visibleRows } from "./visibleRows";
 import { useSentPop } from "../../Tasks/TaskView/conversation/sentPop";
 import { useOrbitInterface } from "../../../orbit/ui/interfaceContext";
 import { MessageActions } from "../../Tasks/TaskView/MessageActionsBar";
@@ -60,15 +60,6 @@ function UserBubble({ clientMessageId, children }: { clientMessageId?: string; c
   const ref = useRef<HTMLDivElement | null>(null);
   useSentPop(ref, clientMessageId);
   return <div ref={ref} className="buddy-user-message">{children}</div>;
-}
-
-/** A turn the Buddy kept from the user: one muted line, its words a click away. */
-function QuietTurn({ reason, text }: { reason: string; text: string }) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <TimelineNotice lead="Stayed quiet" name={reason} onClick={text ? () => setOpen(!open) : undefined} label={`${open ? "Hide" : "Show"} what was left unsaid`} />
-    {open && <div className="buddy-assistant-message buddy-quiet-text"><AssistantBubbles content={text} /></div>}
-  </>;
 }
 
 /**
@@ -160,7 +151,6 @@ export function BuddyTimeline({ buddy, state, connected, loading = false, onResp
       }
       if (row.kind === "call") return <CallLogCard key={row.id} message={row.log} projectId={buddy.project_hash} taskId={buddy.local_task_id} openable={callsOpenable} />;
       if (row.kind === "look") return <LookChange key={row.id} buddy={buddy} row={row} onUndo={onLook} onAnother={onSendText ? () => onSendText("Try another look.") : undefined} />;
-      if (row.kind === "quiet") return <QuietTurn key={row.id} reason={row.reason} text={withoutApprovalNotes(quietTurnText(state, row.id))} />;
       if (row.kind === "activity") return <ActivityLine key={row.id} activity={row} buddy={buddy} />;
       if (row.kind === "delegation") return <DelegationCard key={row.id} row={row} delegation={resolved.get(row.id)} onOpen={delegations.show} home={buddy.project_hash} />;
       if (row.kind === "approval") return <ApprovalCard key={`approval-${row.id}`} approval={row} connected={connected} onRespond={onRespond} />;
@@ -175,6 +165,8 @@ export function BuddyTimeline({ buddy, state, connected, loading = false, onResp
         const icon = to ? <BuddyAvatar id={to.avatar_id ?? to.id} avatar={to.avatar} size={14} /> : chat ? <Send size={13} aria-hidden="true" /> : row.id.startsWith("memory-") ? <Bookmark size={13} aria-hidden="true" /> : <Clock size={13} aria-hidden="true" />;
         return <TimelineNotice key={row.id} lead={row.notice.lead} icon={icon} name={to?.name ?? row.notice.name} detail={row.notice.detail} tone={row.notice.tone} />;
       }
+      // visibleRows already leaves quiet turns out.
+      if (row.kind === "quiet") return null;
       const message = state.messages[row.index];
       if (message.type === "user" && message.sender && message.sender !== "connect") {
         const event = promptEvent(message.sender, message.content);

@@ -40,7 +40,7 @@ describe("Buddy side panel", () => {
     act(() => button("Agent · Codex").click()); act(() => button("Claude Code").click());
     expect(switchAgent).not.toHaveBeenCalled(); expect(document.body.textContent).toContain("This starts a new context");
     await act(async () => button("Switch to Claude Code").click());
-    expect(switchAgent).toHaveBeenCalledWith(buddy.id, { agent: "claude-code" });
+    expect(switchAgent).toHaveBeenCalledWith(buddy.id, { agent: "claude-code" }, undefined);
     expect(buddiesMock.get(buddy.id).segments).toHaveLength(2);
   });
   it("shows the busy conflict without losing the current Agent", async () => {

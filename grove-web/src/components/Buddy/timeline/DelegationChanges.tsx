@@ -4,6 +4,7 @@ import { getDiffStats, type DiffStatsResult } from "../../../api/review";
 import { mergeTask } from "../../../api/tasks";
 import { errorMessage } from "../../../utils/errorMessage";
 import { BuddyNavigationContext } from "../buddyNavigation";
+import { useBuddyAt } from "../buddyMachine";
 
 /** Files shown before "+N more". */
 const SHOWN_FILES = 4;
@@ -14,19 +15,20 @@ const SHOWN_FILES = 4;
  */
 export function DelegationChanges({ delegation }: { delegation: BuddyDelegation }) {
   const { navigate } = useContext(BuddyNavigationContext);
+  const at = useBuddyAt();
   const [stats, setStats] = useState<DiffStatsResult | null>(null);
   const [state, setState] = useState<"idle" | "merging" | "merged">("idle");
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    getDiffStats(delegation.target_project, delegation.target_task).then(result => { if (live) setStats(result); }).catch(() => { /* no branch to compare: show nothing */ });
+    getDiffStats(delegation.target_project, delegation.target_task, undefined, undefined, at).then(result => { if (live) setStats(result); }).catch(() => { /* no branch to compare: show nothing */ });
     return () => { live = false; };
-  }, [delegation.target_project, delegation.target_task]);
+  }, [delegation.target_project, delegation.target_task, at]);
   if (!stats?.files.length) return null;
   const name = (path: string) => path.split("/").pop() || path;
   const merge = () => {
     setState("merging"); setError(null);
-    mergeTask(delegation.target_project, delegation.target_task).then(result => {
+    mergeTask(delegation.target_project, delegation.target_task, undefined, at).then(result => {
       if (result.success) setState("merged"); else { setState("idle"); setError(result.message || "Couldn't merge"); }
     }).catch(reason => { setState("idle"); setError(errorMessage(reason)); });
   };

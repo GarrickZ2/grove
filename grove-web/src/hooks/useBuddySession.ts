@@ -37,7 +37,7 @@ export function useBuddySession(buddy: Buddy) {
   const [promptCaps, setPromptCaps] = useState<PromptCapabilities | null>(null);
   const promptCapsRef = useRef(promptCaps);
   useEffect(() => { promptCapsRef.current = promptCaps; }, [promptCaps]);
-  const { id, project_hash, local_task_id, active_session_id } = buddy;
+  const { id, project_hash, local_task_id, active_session_id, at } = buddy;
   // Profile/status refreshes must not reconnect a live socket. Track only the
   // Segment identities/order and closure timestamps needed to restore history.
   const segmentKey = JSON.stringify(buddy.segments.map(({ session_id, seq, ended_at }) => ({ session_id, seq, ended_at })));
@@ -55,7 +55,7 @@ export function useBuddySession(buddy: Buddy) {
   }, [id]);
   useEffect(() => {
     if (BUDDIES_MOCK_ENABLED) { refreshMock(); return; }
-    const key = `buddy:${project_hash}:${local_task_id}:${active_session_id}`;
+    const key = `buddy:${at ?? ""}:${project_hash}:${local_task_id}:${active_session_id}`;
     const parked = reconnecting.current ? null : adoptSession<ParkedBuddy>(key);
     reconnecting.current = false;
     const resumed = parked?.data.segmentKey === segmentKey ? parked : null;
@@ -68,7 +68,7 @@ export function useBuddySession(buddy: Buddy) {
     const live = resumed?.data.loaded ? resumed.socket : null;
     if (parked && !live) parked.socket?.close();
     let hydrated = !!resumed, lastActivity = resumed?.lastActivityAt ?? Date.now();
-    const dispose = connectBuddySession({ project_hash, local_task_id, active_session_id }, {
+    const dispose = connectBuddySession({ project_hash, local_task_id, active_session_id, at }, {
       history: (events, busy, start) => {
         hydrated = true;
         const ended = (JSON.parse(segmentKey) as { session_id: string; seq: number; ended_at: string | null }[])
@@ -93,7 +93,7 @@ export function useBuddySession(buddy: Buddy) {
         onSocketLost: data => { data.loaded = false; },
       });
     };
-  }, [project_hash, local_task_id, active_session_id, segmentKey, revision, refreshMock]);
+  }, [project_hash, local_task_id, active_session_id, at, segmentKey, revision, refreshMock]);
   const loadEarlier = useCallback(async () => {
     if (loadingRef.current || !cursors.current.length) return;
     loadingRef.current = true; setLoadingEarlier(true);
@@ -102,7 +102,7 @@ export function useBuddySession(buddy: Buddy) {
       // Skip empty Segments so one scroll always brings something in.
       while (cursors.current.length && run === generation.current) {
         const cursor = cursors.current[0];
-        const page = await getChatHistory(project_hash, local_task_id, cursor.session, 0, { recentTurns: BUDDY_HISTORY_PAGE_TURNS, before: cursor.before });
+        const page = await getChatHistory(project_hash, local_task_id, cursor.session, 0, { recentTurns: BUDDY_HISTORY_PAGE_TURNS, before: cursor.before }, at);
         if (run !== generation.current) return;
         const start = page.start ?? 0;
         cursors.current = start > 0 ? [{ ...cursor, before: start }, ...cursors.current.slice(1)] : cursors.current.slice(1);
@@ -113,7 +113,7 @@ export function useBuddySession(buddy: Buddy) {
     } finally {
       loadingRef.current = false; setLoadingEarlier(false); setHasEarlier(cursors.current.length > 0);
     }
-  }, [project_hash, local_task_id]);
+  }, [project_hash, local_task_id, at]);
   const reconnect = useCallback(() => { reconnecting.current = true; setError(null); setConnected(false); setLoading(true); setRevision(value => value + 1); }, []);
   useEffect(() => onBuddyAgentRestarted(active_session_id, reconnect), [active_session_id, reconnect]);
   const sendEvent = (event: BuddyEvent) => {

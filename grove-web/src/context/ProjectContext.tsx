@@ -2,6 +2,8 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef } f
 import type { ReactNode } from "react";
 import type { Project, Task } from "../data/types";
 import { readNavigationState } from "../utils/navigationState";
+import { getApiBaseUrl } from "../api/client";
+import { workspaces } from "./workspaceSnapshots";
 import {
   listProjects,
   getProject,
@@ -102,17 +104,23 @@ function convertProjectListItem(item: ProjectListItem): Project {
   };
 }
 
+
 export function ProjectProvider({ children }: { children: ReactNode }) {
+  const [server] = useState(getApiBaseUrl);
+  const [known] = useState(() => workspaces.get(server));
   const [restoredProjectId] = useState(() => readNavigationState()?.projectId ?? null);
-  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [selectedProject, setSelectedProject] = useState<Project | null>(known?.selectedProject ?? null);
+  const [projects, setProjects] = useState<Project[]>(known?.projects ?? []);
+  const [currentProjectId, setCurrentProjectId] = useState<string | null>(known?.currentProjectId ?? null);
+  const [isLoading, setIsLoading] = useState(!known);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isLoading) workspaces.set(server, { projects, currentProjectId, selectedProject });
+  }, [server, isLoading, projects, currentProjectId, selectedProject]);
 
   // Load projects — only shows full-page loading spinner on the initial load.
   // Subsequent refreshes update data silently to avoid unmounting the current page.
-  const initialLoadDone = useRef(false);
+  const initialLoadDone = useRef(!!known);
   const loadProjects = useCallback(async () => {
     const isInitial = !initialLoadDone.current;
     try {
@@ -155,12 +163,14 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Initial load
+  // Initial load. Opened from what was known: refresh it quietly, the open project too.
   useEffect(() => {
     void (async () => {
-      await loadProjects();
+      const shown = known?.selectedProject?.id;
+      const [, fresh] = await Promise.all([loadProjects(), shown ? loadProjectDetails(shown) : null]);
+      if (fresh) setSelectedProject((current) => (current?.id === fresh.id ? fresh : current));
     })();
-  }, [loadProjects]);
+  }, [loadProjects, loadProjectDetails, known]);
 
   // Track selectedProject in a ref so the auto-select effect can read it
   // without re-triggering when it changes (which would cause a loop).

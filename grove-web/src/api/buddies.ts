@@ -1,4 +1,4 @@
-import { apiClient, requestAt } from "./client";
+import { apiAt, requestAt } from "./client";
 import { BUDDIES_MOCK_ENABLED, buddiesMock } from "./buddies.mock";
 import type { AgentConfigSelection } from "./agentConfig";
 
@@ -33,6 +33,8 @@ export interface BuddySummary {
   machine?: string;
   /** Its id on its own machine, which its avatar is drawn from. */
   avatar_id?: string;
+  /** Not from the server: where it was read, for `apiAt`; unset for the machine this window shows. */
+  at?: string | null;
 }
 
 export interface BuddySegment {
@@ -100,29 +102,29 @@ type BuddyWire = Omit<Buddy, "local_task_id" | "running_delegations" | "waiting_
   waiting_delegations?: number;
 };
 
-function summary(wire: BuddyWire): BuddySummary {
-  return { ...wire, running_delegations: wire.running_delegations ?? 0, waiting_delegations: wire.waiting_delegations ?? 0, pinned: wire.pinned ?? false, role: wire.role ?? "" };
+function summary(wire: BuddyWire, at?: string | null): BuddySummary {
+  return { ...wire, ...(at === null || at === undefined ? {} : { at }), running_delegations: wire.running_delegations ?? 0, waiting_delegations: wire.waiting_delegations ?? 0, pinned: wire.pinned ?? false, role: wire.role ?? "" };
 }
-function detail(wire: BuddyWire): Buddy {
-  return { ...wire, ...summary(wire), role: wire.role ?? "", system_prompt: wire.system_prompt ?? "", agent_config: wire.agent_config ?? { source: "default", agent_id: wire.agent },
+function detail(wire: BuddyWire, at?: string | null): Buddy {
+  return { ...wire, ...summary(wire, at), role: wire.role ?? "", system_prompt: wire.system_prompt ?? "", agent_config: wire.agent_config ?? { source: "default", agent_id: wire.agent },
     // Buddy creation uses the existing LOCAL_TASK_ID; no separate task API.
     local_task_id: wire.local_task_id ?? "_local" };
 }
 
-export async function listBuddies(): Promise<BuddySummary[]> {
+export async function listBuddies(at?: string | null): Promise<BuddySummary[]> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.list();
-  return (await apiClient.get<BuddyWire[]>(BASE)).map(summary);
+  return (await apiAt(at).get<BuddyWire[]>(BASE)).map((wire) => summary(wire, at));
 }
 
 /** The Buddies on a machine other than the one this window is pointed at. */
 export async function listBuddiesAt(base: string): Promise<BuddySummary[]> {
-  return (await requestAt<BuddyWire[]>(base, BASE)).map(summary);
+  return (await requestAt<BuddyWire[]>(base, BASE)).map((wire) => summary(wire, base));
 }
 
 /** Buddies on the machines connected to this one, addressed from here. */
-export async function listReachableBuddies(): Promise<BuddySummary[]> {
+export async function listReachableBuddies(at?: string | null): Promise<BuddySummary[]> {
   if (BUDDIES_MOCK_ENABLED) return [];
-  const buddies = await apiClient.get<(Pick<BuddySummary, "id" | "name" | "avatar" | "machine" | "avatar_id" | "status"> & { role?: string | null })[]>(`${BASE}/reachable`);
+  const buddies = await apiAt(at).get<(Pick<BuddySummary, "id" | "name" | "avatar" | "machine" | "avatar_id" | "status"> & { role?: string | null })[]>(`${BASE}/reachable`);
   return buddies.map((buddy) => ({
     ...buddy, role: buddy.role ?? "", project_hash: "", description: "", agent: "", last_message_preview: "", last_activity_at: null,
     active_session_id: "", running_delegations: 0, waiting_delegations: 0, pinned: false,
@@ -134,56 +136,56 @@ export async function createBuddyAt(base: string, input: CreateBuddyInput): Prom
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
-  }));
+  }), base);
 }
 
-export async function getBuddy(id: string): Promise<Buddy> {
+export async function getBuddy(id: string, at?: string | null): Promise<Buddy> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.get(id);
-  return detail(await apiClient.get<BuddyWire>(buddyPath(id)));
+  return detail(await apiAt(at).get<BuddyWire>(buddyPath(id)), at);
 }
 
-export async function createBuddy(input: CreateBuddyInput): Promise<Buddy> {
+export async function createBuddy(input: CreateBuddyInput, at?: string | null): Promise<Buddy> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.create(input);
-  return detail(await apiClient.post<CreateBuddyInput, BuddyWire>(BASE, input));
+  return detail(await apiAt(at).post<CreateBuddyInput, BuddyWire>(BASE, input), at);
 }
 
-export async function updateBuddy(id: string, input: UpdateBuddyInput): Promise<Buddy> {
+export async function updateBuddy(id: string, input: UpdateBuddyInput, at?: string | null): Promise<Buddy> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.update(id, input);
-  return detail(await apiClient.patch<UpdateBuddyInput, BuddyWire>(buddyPath(id), input));
+  return detail(await apiAt(at).patch<UpdateBuddyInput, BuddyWire>(buddyPath(id), input), at);
 }
 
-export async function switchBuddyAgent(id: string, input: SwitchBuddyAgentInput): Promise<Buddy> {
+export async function switchBuddyAgent(id: string, input: SwitchBuddyAgentInput, at?: string | null): Promise<Buddy> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.switchAgent(id, input);
-  return detail(await apiClient.post<SwitchBuddyAgentInput, BuddyWire>(`${buddyPath(id)}/agent`, input));
+  return detail(await apiAt(at).post<SwitchBuddyAgentInput, BuddyWire>(`${buddyPath(id)}/agent`, input), at);
 }
 
-export async function archiveBuddy(id: string): Promise<void> {
+export async function archiveBuddy(id: string, at?: string | null): Promise<void> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.archive(id);
-  await apiClient.delete(buddyPath(id));
+  await apiAt(at).delete(buddyPath(id));
 }
 
 /** Remove a Buddy from the list: it is archived (data kept) and its Routines stop. */
-export async function deleteBuddy(id: string): Promise<void> {
+export async function deleteBuddy(id: string, at?: string | null): Promise<void> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.archive(id);
-  await apiClient.delete(`${buddyPath(id)}?pause_routines=true`);
+  await apiAt(at).delete(`${buddyPath(id)}?pause_routines=true`);
 }
 
-export async function pinBuddy(id: string, pinned: boolean): Promise<BuddySummary> {
+export async function pinBuddy(id: string, pinned: boolean, at?: string | null): Promise<BuddySummary> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.pin(id, pinned);
-  return summary(await apiClient.put<{ pinned: boolean }, BuddyWire>(`${buddyPath(id)}/pin`, { pinned }));
+  return summary(await apiAt(at).put<{ pinned: boolean }, BuddyWire>(`${buddyPath(id)}/pin`, { pinned }), at);
 }
 
-export async function reorderBuddies(buddyIds: string[]): Promise<void> {
+export async function reorderBuddies(buddyIds: string[], at?: string | null): Promise<void> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.reorder(buddyIds);
-  await apiClient.patch<{ ids: string[] }, void>(`${BASE}/order`, { ids: buddyIds });
+  await apiAt(at).patch<{ ids: string[] }, void>(`${BASE}/order`, { ids: buddyIds });
 }
 
-export async function listBuddyDelegations(id: string): Promise<BuddyDelegation[]> {
+export async function listBuddyDelegations(id: string, at?: string | null): Promise<BuddyDelegation[]> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.listDelegations(id);
-  return apiClient.get<BuddyDelegation[]>(`${buddyPath(id)}/delegations`);
+  return apiAt(at).get<BuddyDelegation[]>(`${buddyPath(id)}/delegations`);
 }
 
-export async function cancelBuddyDelegation(id: string, delegationId: string): Promise<void> {
+export async function cancelBuddyDelegation(id: string, delegationId: string, at?: string | null): Promise<void> {
   if (BUDDIES_MOCK_ENABLED) return buddiesMock.cancelDelegation(id, delegationId);
-  await apiClient.post<undefined, BuddyDelegation>(`${buddyPath(id)}/delegations/${encodeURIComponent(delegationId)}/cancel`);
+  await apiAt(at).post<undefined, BuddyDelegation>(`${buddyPath(id)}/delegations/${encodeURIComponent(delegationId)}/cancel`);
 }

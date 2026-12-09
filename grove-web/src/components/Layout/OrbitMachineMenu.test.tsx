@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrbitMachineMenu } from "./OrbitMachineMenu";
 import { homeNote, machineAddress, machineNote, parseHeaders } from "./orbitMachines";
-import { getMachines, openMachine, pairMachine, refreshMachineSession, type MachinesOverview, type PairedMachine } from "../../api/machines";
+import { getMachines, openMachine, pairMachine, refreshMachineSession, updateMachine, type MachinesOverview, type PairedMachine } from "../../api/machines";
 import { signInToMachine } from "../../utils/tauriShell";
 import { setMachineApiBase } from "../../api/client";
 
@@ -49,6 +49,35 @@ describe("Orbit machine menu", () => {
   const button = (label: string | RegExp) => [...document.querySelectorAll("button")].find((b) => (typeof label === "string" ? (b.textContent ?? "").includes(label) || b.getAttribute("aria-label")?.includes(label) : label.test(b.textContent ?? "")));
   const openMenu = async () => { await act(async () => { button("Machine:")!.click(); }); };
 
+  const typeInto = (input: HTMLInputElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const field = (label: string) => [...document.querySelectorAll<HTMLLabelElement>("label")].find((l) => l.textContent?.startsWith(label))?.querySelector("input") as HTMLInputElement | undefined;
+
+  it("edits a paired machine's address and passkey by connecting to it again", async () => {
+    vi.mocked(pairMachine).mockReset().mockResolvedValue(devbox);
+    vi.mocked(updateMachine).mockReset();
+    await render(overview());
+    await openMenu();
+    await act(async () => { button("Edit Dev box")!.click(); });
+    expect(field("Address")!.value).toBe("http://dev:3900");
+    typeInto(field("Address")!, "10.0.0.7:3900");
+    typeInto(field("Passkey")!, "secret");
+    await act(async () => { button("Save")!.click(); });
+    expect(pairMachine).toHaveBeenCalledWith("10.0.0.7:3900", "secret", {}, "dev");
+    // Name, description and icon were left alone.
+    expect(updateMachine).not.toHaveBeenCalled();
+  });
+
+  it("does not offer an address for this machine", async () => {
+    await render(overview());
+    await openMenu();
+    await act(async () => { button("Edit MacBook")!.click(); });
+    expect(field("Name")).toBeDefined();
+    expect(field("Address")).toBeUndefined();
+  });
+
   it("names the machine this window is showing, not the one serving it", async () => {
     await render(overview({ current: "dev" }));
     expect(button("Machine:")!.textContent).toContain("Dev box");
@@ -68,7 +97,7 @@ describe("Orbit machine menu", () => {
     await act(async () => { button(/Dev box/)!.click(); });
     expect(openMachine).toHaveBeenCalledWith("dev");
     expect(probe).toHaveBeenCalledWith("http://localhost:4100/api/v1/config");
-    expect(setMachineApiBase).toHaveBeenCalledWith("http://localhost:4100");
+    expect(setMachineApiBase).toHaveBeenCalledWith("http://localhost:4100", "Dev box");
     expect(assign).not.toHaveBeenCalled();
   });
 
@@ -80,7 +109,7 @@ describe("Orbit machine menu", () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("offline"); }));
     await act(async () => { button(/Dev box/)!.click(); });
     expect(setMachineApiBase).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain("Can't reach Dev box");
+    expect(document.body.textContent).toContain("Couldn't reach Dev box");
   });
 
   it("stays put when the proxy can't reach the machine behind it", async () => {
@@ -91,7 +120,7 @@ describe("Orbit machine menu", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 502 })));
     await act(async () => { button(/Dev box/)!.click(); });
     expect(setMachineApiBase).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain("Can't reach Dev box");
+    expect(document.body.textContent).toContain("Couldn't reach Dev box");
   });
 
   it("doesn't offer an offline machine as a destination", async () => {
@@ -118,7 +147,7 @@ describe("Orbit machine menu", () => {
     await act(async () => { set.call(fields[0], "gpu:3900"); fields[0].dispatchEvent(new Event("input", { bubbles: true })); });
     await act(async () => { set.call(fields[1], "secret12"); fields[1].dispatchEvent(new Event("input", { bubbles: true })); });
     await act(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
-    expect(pairMachine).toHaveBeenCalledWith("gpu:3900", "secret12", {});
+    expect(pairMachine).toHaveBeenCalledWith("gpu:3900", "secret12", {}, undefined);
     expect(document.querySelector<HTMLInputElement>("input.oui-field")!.value).toBe("gpu-01");
   });
 
@@ -141,7 +170,7 @@ describe("Orbit machine menu", () => {
     vi.mocked(signInToMachine).mockResolvedValue("CF_Authorization=jwt");
     await connectTo("grove.example.com", "secret12");
     expect(signInToMachine).toHaveBeenCalledWith("http://grove.example.com");
-    expect(pairMachine).toHaveBeenLastCalledWith("grove.example.com", "secret12", { Cookie: "CF_Authorization=jwt" });
+    expect(pairMachine).toHaveBeenLastCalledWith("grove.example.com", "secret12", { Cookie: "CF_Authorization=jwt" }, undefined);
     expect(document.querySelector<HTMLInputElement>("input.oui-field")!.value).toBe("cloud");
   });
 
@@ -167,6 +196,45 @@ describe("Orbit machine menu", () => {
     expect(signInToMachine).toHaveBeenCalledWith("http://dev:3900");
     expect(refreshMachineSession).toHaveBeenCalledWith("dev", "CF_Authorization=new");
     expect(document.querySelector("form")).toBeNull();
+  });
+
+  it("goes from the sign-in page to the passkey to the machine in one go", async () => {
+    shell.desktop = true;
+    vi.mocked(setMachineApiBase).mockClear();
+    vi.mocked(openMachine).mockResolvedValue("http://localhost:4100");
+    vi.mocked(signInToMachine).mockResolvedValue("CF_Authorization=new");
+    vi.mocked(pairMachine).mockReset().mockResolvedValue(devbox);
+    await render(overview({ machines: [{ ...devbox, status: "needs_login" }] }));
+    // Signed in, it turns out the machine forgot this one: its link now hears 401.
+    vi.mocked(refreshMachineSession).mockImplementation(async () => {
+      vi.mocked(getMachines).mockResolvedValue(overview({ machines: [{ ...devbox, status: "signed_out" }] }));
+    });
+    let paired = false;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: paired ? 200 : 401 })));
+    await openMenu();
+    await act(async () => { button(/Dev box/)!.click(); });
+    // The passkey is asked for at once, with nothing more to click first.
+    const fields = document.querySelectorAll<HTMLInputElement>("input.oui-field");
+    expect(fields[0].value).toBe("http://dev:3900");
+    typeInto(fields[1], "new-key");
+    vi.mocked(pairMachine).mockImplementation(async () => { paired = true; return devbox; });
+    await act(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(pairMachine).toHaveBeenCalledWith("http://dev:3900", "new-key", {}, undefined);
+    // And it arrives there, without a Save step or another trip through the menu.
+    expect(document.querySelector("form")).toBeNull();
+    expect(setMachineApiBase).toHaveBeenCalledWith("http://localhost:4100", "Dev box");
+  });
+
+  it("asks for the passkey when a switch is refused", async () => {
+    vi.mocked(setMachineApiBase).mockClear();
+    vi.mocked(openMachine).mockResolvedValue("http://localhost:4100");
+    await render(overview());
+    vi.mocked(getMachines).mockResolvedValue(overview({ machines: [{ ...devbox, status: "signed_out" }] }));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 401 })));
+    await openMenu();
+    await act(async () => { button(/Dev box/)!.click(); });
+    expect(setMachineApiBase).not.toHaveBeenCalled();
+    expect(document.querySelector<HTMLInputElement>("input.oui-field")!.value).toBe("http://dev:3900");
   });
 
   it("completes an address the way the server does", () => {

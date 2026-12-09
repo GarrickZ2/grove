@@ -3,7 +3,7 @@ import { afterHistory, connectBuddySession } from "./buddySessionConnection";
 import { getChatHistory } from "./tasks";
 import type { Buddy } from "./buddies";
 vi.mock("./tasks", () => ({ getChatHistory: vi.fn() }));
-vi.mock("./client", () => ({ getApiHost: () => "localhost", appendHmacToUrl: async (url: string) => url }));
+vi.mock("./client", () => ({ apiHostAt: () => "localhost", appendHmacToUrl: async (url: string) => url }));
 vi.mock("./chatSockets", () => ({ getChatSocket: () => null, registerChatSocket: vi.fn() }));
 vi.mock("../components/Tasks/TaskView/chatConnectionAttempt", () => ({ withConnectionDeadline: (fn: () => unknown) => fn(), watchChatConnection: () => vi.fn() }));
 afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks(); });
@@ -43,7 +43,7 @@ it("loads only the recent turns of the active Segment and reports where they sta
   await vi.waitFor(() => expect(callbacks.history).toHaveBeenCalledOnce());
   // Ended Segments are paged in later, on demand.
   expect(getChatHistory).toHaveBeenCalledOnce();
-  expect(getChatHistory).toHaveBeenCalledWith("p", "_local", "current", 0, { recentTurns: 20 });
+  expect(getChatHistory).toHaveBeenCalledWith("p", "_local", "current", 0, { recentTurns: 20 }, undefined);
   expect(callbacks.history).toHaveBeenCalledWith([{ type: "message_chunk", text: "Recent" }], false, 31);
   expect(sockets[0].url).toContain("/chats/current/ws");
   sockets[0].dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "message_chunk", text: "Live answer" }) }));

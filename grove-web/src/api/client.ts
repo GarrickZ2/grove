@@ -11,6 +11,7 @@ const API_BASE_URL: string =
   '';
 
 const MACHINE_BASE_KEY = 'grove:machine-api-base';
+const MACHINE_NAME_KEY = 'grove:machine-name';
 const HOME_VIEW = 'home';
 
 function storedMachineBase(): string | null {
@@ -39,6 +40,11 @@ let machineBase = storedMachineBase();
 export function getApiBaseUrl(): string { return machineBase ?? API_BASE_URL; }
 export function getMachineApiBase(): string | null { return machineBase; }
 export function getHomeApiBase(): string { return API_BASE_URL; }
+/** The name of the paired machine this window shows, as it was when opened; null at home. */
+export function getMachineName(): string | null {
+  if (!machineBase) return null;
+  try { return sessionStorage.getItem(MACHINE_NAME_KEY); } catch { return null; }
+}
 
 /**
  * A root-relative path on the selected machine; unchanged at home. For URLs the
@@ -62,7 +68,13 @@ export function subscribeMachineApiBase(listener: () => void): () => void {
  * stays: only the server behind it changes. Listeners rebuild everything that
  * holds that server's data. Survives a reload, not a new session.
  */
-export function setMachineApiBase(base: string | null) {
+export function setMachineApiBase(base: string | null, name?: string) {
+  try {
+    if (base && name) sessionStorage.setItem(MACHINE_NAME_KEY, name);
+    else if (!base) sessionStorage.removeItem(MACHINE_NAME_KEY);
+  } catch {
+    // Only the name in messages is lost.
+  }
   if (base === machineBase) return;
   const leavingHome = machineBase === null;
   swapMachineView(machineBase ?? HOME_VIEW, base ?? HOME_VIEW);
@@ -291,6 +303,7 @@ export function canonicalPath(path: string, excludeKeys: string[] = []): string 
 async function signRequest(
   method: string,
   path: string,
+  base?: string,
 ): Promise<{ timestamp: string; nonce: string; signature: string; deviceId: string | null } | null> {
   const sk = getSigningKey();
   if (!sk) return null;
@@ -300,7 +313,7 @@ async function signRequest(
   // Match fetch's URL serialization before signing: Unicode and spaces are
   // percent-encoded on the wire, while existing escapes remain unchanged.
   // Keep query bytes intact (URLSearchParams would re-encode them).
-  const url = new URL(machineUrl(path), window.location.origin);
+  const url = new URL(base !== undefined ? `${base}${path}` : machineUrl(path), window.location.origin);
   const canonical = canonicalPath(url.pathname + url.search);
   const message = `${timestamp}|${nonce}|${method}|${canonical}`;
   const signature = await hmacSha256Hex(sk, message);
@@ -312,6 +325,8 @@ async function signRequest(
 export async function getSignedHeaders(
   method: string,
   path: string,
+  /** The server it goes to, when not the one this window shows. */
+  base?: string,
 ): Promise<Record<string, string>> {
   await waitForIosTransport();
   const headers: Record<string, string> = {
@@ -325,7 +340,7 @@ export async function getSignedHeaders(
     return headers;
   }
 
-  const sig = await signRequest(method, path);
+  const sig = await signRequest(method, path, base);
   if (sig) {
     headers['X-Timestamp'] = sig.timestamp;
     headers['X-Nonce'] = sig.nonce;
@@ -339,6 +354,7 @@ export async function getSignedHeaders(
 async function getAuthOnlyHeaders(
   method: string,
   path: string,
+  base?: string,
 ): Promise<Record<string, string>> {
   const headers: Record<string, string> = {};
 
@@ -349,7 +365,7 @@ async function getAuthOnlyHeaders(
     return headers;
   }
 
-  const sig = await signRequest(method, path);
+  const sig = await signRequest(method, path, base);
   if (sig) {
     headers['X-Timestamp'] = sig.timestamp;
     headers['X-Nonce'] = sig.nonce;
@@ -449,15 +465,19 @@ export async function extractErrorPayload(response: Response): Promise<ErrorPayl
   return { ...payload, code: typeof code === 'string' ? code : undefined };
 }
 
-class ApiClient {
+export class ApiClient {
+  /** `base`: always this server, whichever one the window shows. */
+  private readonly fixedBase?: string;
+  constructor(fixedBase?: string) { this.fixedBase = fixedBase; }
+
   private get baseUrl(): string {
-    return getApiBaseUrl();
+    return this.fixedBase ?? getApiBaseUrl();
   }
 
   async get<T>(path: string, signal?: AbortSignal): Promise<T> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'GET',
-      headers: await getSignedHeaders('GET', path),
+      headers: await getSignedHeaders('GET', path, this.fixedBase),
       // Grove data is user-specific and changes at any time (MCP writes,
       // other tabs, background sync). We always want the freshest response;
       // never let the browser serve a stale cached copy.
@@ -490,7 +510,7 @@ class ApiClient {
   async head(path: string): Promise<void> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'HEAD',
-      headers: await getSignedHeaders('HEAD', path),
+      headers: await getSignedHeaders('HEAD', path, this.fixedBase),
       cache: 'no-store',
     });
 
@@ -512,7 +532,7 @@ class ApiClient {
   async getText(path: string): Promise<string> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'GET',
-      headers: await getSignedHeaders('GET', path),
+      headers: await getSignedHeaders('GET', path, this.fixedBase),
     });
 
     if (!response.ok) {
@@ -536,7 +556,7 @@ class ApiClient {
   async getResponse(path: string, signal?: AbortSignal): Promise<Response> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'GET',
-      headers: await getSignedHeaders('GET', path),
+      headers: await getSignedHeaders('GET', path, this.fixedBase),
       cache: 'no-store',
       signal,
     });
@@ -550,7 +570,7 @@ class ApiClient {
   async patch<T, R>(path: string, data: T, signal?: AbortSignal): Promise<R> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'PATCH',
-      headers: await getSignedHeaders('PATCH', path),
+      headers: await getSignedHeaders('PATCH', path, this.fixedBase),
       body: JSON.stringify(data),
       signal,
     });
@@ -575,7 +595,7 @@ class ApiClient {
   async post<T, R>(path: string, data?: T, signal?: AbortSignal): Promise<R> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'POST',
-      headers: await getSignedHeaders('POST', path),
+      headers: await getSignedHeaders('POST', path, this.fixedBase),
       body: data ? JSON.stringify(data) : undefined,
       signal,
     });
@@ -604,7 +624,7 @@ class ApiClient {
   async postStream<T>(path: string, data?: T): Promise<Response> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'POST',
-      headers: await getSignedHeaders('POST', path),
+      headers: await getSignedHeaders('POST', path, this.fixedBase),
       body: data ? JSON.stringify(data) : undefined,
     });
     if (!response.ok) {
@@ -621,7 +641,7 @@ class ApiClient {
   async postNoContent(path: string): Promise<void> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'POST',
-      headers: await getSignedHeaders('POST', path),
+      headers: await getSignedHeaders('POST', path, this.fixedBase),
     });
 
     if (!response.ok) {
@@ -637,7 +657,7 @@ class ApiClient {
   async delete<T = void>(path: string): Promise<T> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'DELETE',
-      headers: await getSignedHeaders('DELETE', path),
+      headers: await getSignedHeaders('DELETE', path, this.fixedBase),
     });
 
     if (!response.ok) {
@@ -675,7 +695,7 @@ class ApiClient {
       onProgress(1);
       return result;
     }
-    const headers = await getAuthOnlyHeaders('POST', path);
+    const headers = await getAuthOnlyHeaders('POST', path, this.fixedBase);
     const deviceId = headers['X-Device-Id'] ?? (headers['X-Signature'] ? null : getDeviceId());
     const masterKey = headers['X-Signature'] && !deviceId ? getSecretKey() : null;
     const xhr = new XMLHttpRequest();
@@ -713,7 +733,7 @@ class ApiClient {
   async postFormData<R>(path: string, formData: FormData, signal?: AbortSignal): Promise<R> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'POST',
-      headers: await getAuthOnlyHeaders('POST', path),
+      headers: await getAuthOnlyHeaders('POST', path, this.fixedBase),
       body: formData,
       signal,
     });
@@ -741,7 +761,7 @@ class ApiClient {
     contentType: string,
     signal?: AbortSignal,
   ): Promise<boolean> {
-    const headers = await getAuthOnlyHeaders('POST', path);
+    const headers = await getAuthOnlyHeaders('POST', path, this.fixedBase);
     headers['Content-Type'] = contentType;
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'POST',
@@ -768,7 +788,7 @@ class ApiClient {
   async putKeepalive<T>(path: string, data: T): Promise<void> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'PUT',
-      headers: await getSignedHeaders('PUT', path),
+      headers: await getSignedHeaders('PUT', path, this.fixedBase),
       body: JSON.stringify(data),
       keepalive: true,
     });
@@ -785,7 +805,7 @@ class ApiClient {
   async put<T, R>(path: string, data: T): Promise<R> {
     const response = await fetchWithAuthorization(`${this.baseUrl}${path}`, {
       method: 'PUT',
-      headers: await getSignedHeaders('PUT', path),
+      headers: await getSignedHeaders('PUT', path, this.fixedBase),
       body: JSON.stringify(data),
     });
 
@@ -810,12 +830,24 @@ class ApiClient {
 // Default client instance
 export const apiClient = new ApiClient();
 
+/** WebSocket host for `apiAt(base)`'s server. */
+export const apiHostAt = (base?: string | null) => (base === null || base === undefined ? getApiHost() : getApiHost(base));
+
+const fixedClients = new Map<string, ApiClient>();
+/** The client for one server; null or undefined for the one this window shows. */
+export function apiAt(base?: string | null): ApiClient {
+  if (base === null || base === undefined) return apiClient;
+  let client = fixedClients.get(base);
+  if (!client) { client = new ApiClient(base); fixedClients.set(base, client); }
+  return client;
+}
+
 /// Get the API host for WebSocket connections.
 /// Priority: __GROVE_API_BASE__ > VITE_API_URL > window.location.host
-export function getApiHost(): string {
+export function getApiHost(base: string | null = machineBase): string {
   // With its path: a machine reached through this server sits under one.
-  if (machineBase) {
-    const url = new URL(machineBase);
+  if (base) {
+    const url = new URL(base, window.location.origin);
     return `${url.host}${url.pathname.replace(/\/$/, '')}`;
   }
   // Remote mode: injected by grove web --remote-url

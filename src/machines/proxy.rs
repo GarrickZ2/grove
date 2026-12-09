@@ -423,6 +423,18 @@ pub async fn open(id: &str) -> Result<String> {
     Ok(format!("http://localhost:{port}"))
 }
 
+/// Pick up a machine's new credentials. A port that was open opens again, on
+/// the same number where it can, so a window on that machine keeps working.
+pub async fn reload(id: &str) {
+    let was_open = RUNNING.lock().await.contains_key(id);
+    close(id).await;
+    if was_open {
+        if let Err(error) = open(id).await {
+            eprintln!("[Grove] could not reopen a machine's port: {error}");
+        }
+    }
+}
+
 /// Stop serving a machine: it was unpaired, or its credentials changed.
 pub async fn close(id: &str) {
     VIA.lock().unwrap_or_else(|e| e.into_inner()).remove(id);

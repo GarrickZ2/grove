@@ -1,4 +1,4 @@
-import { apiClient } from './client';
+import { apiClient, apiAt } from './client';
 
 export type ConnectRuntimeState = 'disabled' | 'offline' | 'connecting' | 'online' | 'error';
 
@@ -71,7 +71,7 @@ export interface ConnectRegistration {
   code?: string;
 }
 
-export const listConnects = () => apiClient.get<ConnectItem[]>('/api/v1/connects');
+export const listConnects = (at?: string | null) => apiAt(at).get<ConnectItem[]>('/api/v1/connects');
 export const createConnect = (input: ConnectInput) => apiClient.post<ConnectInput, ConnectItem>('/api/v1/connects', input);
 export const updateConnect = (id: string, input: ConnectInput) => apiClient.put<ConnectInput, ConnectItem>(`/api/v1/connects/${id}`, input);
 export const deleteConnect = (id: string) => apiClient.delete(`/api/v1/connects/${id}`);

@@ -18,6 +18,7 @@ import { HelloBurst } from "../timeline/BuddyHello";
 import { BuddyGroupAvatar } from "./BuddyGroupAvatar";
 import { groupRows, quietText } from "./groupTimeline";
 import "./buddy-group.css";
+import { useBuddyAt } from "../buddyMachine";
 
 export function BuddyGroupHeader({ group, panelOpen, onPanel, onBack, phone = false, leading }: { group: BuddyGroup; panelOpen: boolean; onPanel: () => void; onBack?: () => void; phone?: boolean; leading?: ReactNode }) {
   const working = group.members.filter((member) => member.status === "working").map((member) => member.name);
@@ -66,6 +67,7 @@ function MemberEvent({ text, buddyId, avatar, joined, fresh }: { text: string; b
 
 export function BuddyGroupConversation({ group, buddies, onChanged, arriving = false, compact = false }: { group: BuddyGroup; buddies: BuddySummary[]; onChanged: () => void; arriving?: boolean; compact?: boolean }) {
   const { messages, openedAt, hasEarlier, loadingEarlier, loadEarlier, error, activity, transport } = useBuddyGroupConversation(group, onChanged);
+  const at = useBuddyAt();
   const nameOf = (id: string) => group.members.find((member) => member.buddy_id === id)?.name ?? buddies.find((buddy) => buddy.id === id)?.name ?? "A Buddy";
   const known: MentionedBuddy[] = [...group.members.map((member) => ({ id: member.buddy_id, name: member.name, avatar: member.avatar, role: member.role ?? "" })), { id: EVERYONE_ID, name: "everyone", avatar: null, role: "" }];
   const working = group.members.filter((member) => member.status === "working");
@@ -96,7 +98,7 @@ export function BuddyGroupConversation({ group, buddies, onChanged, arriving = f
             ? <MemberEvent key={row.id} text={row.text} buddyId={row.buddyId} avatar={member(row.buddyId)?.avatar ?? buddies.find((buddy) => buddy.id === row.buddyId)?.avatar ?? null} joined={row.joined} fresh={openedAt !== null && row.seq > openedAt} />
             : <p key={row.id} className="buddy-event">{row.text}</p>;
           if (row.kind === "quiet") return <p key={row.id} className="buddy-group-quiet">{quietText(row)}</p>;
-          if (row.kind === "failed") return <div key={row.id} className="buddy-group-failed" role="status"><span>{row.name} couldn't finish this turn</span>{member(row.buddyId) && <button type="button" className="buddy-button" onClick={() => void askBuddyGroupMember(group.id, row.buddyId)}>Ask again</button>}</div>;
+          if (row.kind === "failed") return <div key={row.id} className="buddy-group-failed" role="status"><span>{row.name} couldn't finish this turn</span>{member(row.buddyId) && <button type="button" className="buddy-button" onClick={() => void askBuddyGroupMember(group.id, row.buddyId, at)}>Ask again</button>}</div>;
           if (row.kind === "user") return <Spoken key={row.id} message={row.message} known={known} />;
           const speaker = member(row.message.sender_id ?? "");
           return <div key={row.id} className="buddy-group-message">

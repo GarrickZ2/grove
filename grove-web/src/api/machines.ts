@@ -1,4 +1,4 @@
-import { apiClient, getHomeApiBase } from "./client";
+import { apiClient, getHomeApiBase, requestAt } from "./client";
 
 export type MachineIcon = "laptop" | "desktop" | "server" | "gpu" | "cloud" | "home";
 export type MachineStatus = "online" | "offline" | "signed_out" | "needs_login";
@@ -31,10 +31,11 @@ export function getMachines(signal?: AbortSignal): Promise<MachinesOverview> {
   return apiClient.get<MachinesOverview>("/api/v1/machines", signal);
 }
 
-export function pairMachine(url: string, passkey: string, headers: Record<string, string>): Promise<MachineProfile> {
-  return apiClient.post<{ url: string; passkey: string; headers: Record<string, string> }, MachineProfile>(
+/** Pair with a machine; `replaces` connects a paired one again, at a new address or passkey. */
+export function pairMachine(url: string, passkey: string, headers: Record<string, string>, replaces?: string): Promise<MachineProfile> {
+  return apiClient.post<{ url: string; passkey: string; headers: Record<string, string>; replaces?: string }, MachineProfile>(
     "/api/v1/machines",
-    { url, passkey, headers },
+    { url, passkey, headers, replaces },
   );
 }
 
@@ -56,7 +57,8 @@ export function removeMachine(id: string): Promise<void> {
 }
 
 export async function openMachine(id: string): Promise<string> {
-  const { url } = await apiClient.post<undefined, { url: string }>(`/api/v1/machines/${encodeURIComponent(id)}/open`);
+  // Always asked at home: the machine in view may not know the others.
+  const { url } = await requestAt<{ url: string }>(getHomeApiBase(), `/api/v1/machines/${encodeURIComponent(id)}/open`, { method: "POST" });
   // A server without a local port answers with a path of its own.
   return url.startsWith("/") ? new URL(url, getHomeApiBase() || window.location.origin).href : url;
 }

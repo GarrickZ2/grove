@@ -3,6 +3,7 @@ import type { Buddy } from "../api/buddies";
 import { BUDDIES_MOCK_ENABLED, buddiesMock } from "../api/buddies.mock";
 import { getChatSocket, sendSessionInput, subscribeChatSockets } from "../api/chatSockets";
 import { uploadChatAttachment } from "../api/tasks";
+import { useBuddyAt } from "../components/Buddy/buddyMachine";
 import type { PromptCapabilities } from "../api/buddySessionConnection";
 import { prepareFileAttachment, readFileAsBase64, type Attachment } from "../components/Tasks/TaskView/chatAttachments";
 import { sentPops } from "../components/Tasks/TaskView/conversation/sentPop";
@@ -16,6 +17,7 @@ function inlineAllowed(type: Attachment["type"], caps: PromptCapabilities | null
 /** What sending needs to know about a conversation. */
 export type ComposerTarget = Pick<Buddy, "id" | "name" | "status" | "project_hash" | "local_task_id" | "active_session_id">;
 export function useBuddyComposer(buddy: ComposerTarget, onSent: () => void, caps?: PromptCapabilities | null) {
+  const at = useBuddyAt();
   const socket = useSyncExternalStore(subscribeChatSockets, () => getChatSocket(buddy.project_hash, buddy.local_task_id, buddy.active_session_id));
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
@@ -36,7 +38,7 @@ export function useBuddyComposer(buddy: ComposerTarget, onSent: () => void, caps
         if (inlineAllowed(prepared.type, caps)) attachments.push({ type: prepared.type, data: prepared.data, mime_type: prepared.mimeType, name: prepared.name });
         else {
           // Every ACP agent reads resource links, so media it can't take inline still arrives as a file it can open.
-          const saved = await uploadChatAttachment(buddy.project_hash, buddy.local_task_id, buddy.active_session_id, { name: file.name, mime_type: file.type || "application/octet-stream", data: await readFileAsBase64(file) });
+          const saved = await uploadChatAttachment(buddy.project_hash, buddy.local_task_id, buddy.active_session_id, { name: file.name, mime_type: file.type || "application/octet-stream", data: await readFileAsBase64(file) }, at);
           attachments.push({ type: "resource_link", uri: saved.uri, name: saved.name, mime_type: saved.mime_type, size: saved.size });
         }
       }

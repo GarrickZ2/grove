@@ -1,6 +1,6 @@
 // Review API client — Full diff data for diff review UI
 
-import { apiClient } from './client';
+import { apiClient, apiAt } from './client';
 import type { ReviewCommentsResponse } from './tasks';
 
 // ============================================================================
@@ -62,13 +62,14 @@ export async function getDiffStats(
   taskId: string,
   fromRef?: string,
   toRef?: string,
+  at?: string | null,
 ): Promise<DiffStatsResult> {
   let url = `/api/v1/projects/${projectId}/tasks/${taskId}/diff`;
   const params: string[] = [];
   if (fromRef) params.push(`from_ref=${encodeURIComponent(fromRef)}`);
   if (toRef) params.push(`to_ref=${encodeURIComponent(toRef)}`);
   if (params.length > 0) url += `?${params.join('&')}`;
-  return apiClient.get<DiffStatsResult>(url);
+  return apiAt(at).get<DiffStatsResult>(url);
 }
 
 export async function getSingleFileDiff(

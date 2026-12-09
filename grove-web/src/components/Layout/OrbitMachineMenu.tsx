@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Check, ChevronsUpDown, Monitor, Pencil, Plus } from "lucide-react";
 import {
-  getMachines, needsMachineLogin, openMachine, pairMachine, refreshMachineSession, removeMachine, updateMachine,
+  getMachines, needsMachineLogin, pairMachine, refreshMachineSession, removeMachine, updateMachine,
   type MachineIcon, type MachineProfile, type MachinesOverview, type PairedMachine,
 } from "../../api/machines";
 import { Button, DialogBody, DialogField, DialogFoot, DialogHead, DialogPanel, HoldButton, OrbitDialogLayer, StatusDot, usePopover, type StatusTone } from "../../orbit/ui";
 import { useConfig } from "../../context";
-import { requestAt, setMachineApiBase } from "../../api/client";
+import { setMachineApiBase } from "../../api/client";
+import { machineSwitchFailure, subscribeMachineSwitchFailures, switchMachine } from "../../api/machineSwitch";
 import { isTauriShell, signInToMachine } from "../../utils/tauriShell";
 import { homeNote, MACHINE_ICONS, machineAddress, machineNote, parseHeaders } from "./orbitMachines";
 import { isIosClient } from "../../utils/platform";
@@ -25,19 +26,24 @@ function MachineGlyph({ icon }: { icon: string }) {
 
 const message = (error: unknown) => (error as { message?: string })?.message || "Something went wrong";
 
-type DialogState = { mode: "connect"; url?: string } | { mode: "edit"; machine: MachineProfile; isThis: boolean };
+/** `url` is where a paired machine is reached; none for this one, or one that connected here. */
+type DialogState = { mode: "connect"; url?: string; open?: boolean } | { mode: "edit"; machine: MachineProfile; url?: string | null; isThis: boolean };
 
-function MachineDialog({ state, onClose, onChanged }: {
+function MachineDialog({ state, onClose, onChanged, onConnected }: {
   state: DialogState;
   onClose: () => void;
   onChanged: () => void;
+  /** It was connected again, or connected from a click on its row: go there. */
+  onConnected: (machine: MachineProfile) => void;
 }) {
   const [step, setStep] = useState(state);
-  const [url, setUrl] = useState(state.mode === "connect" ? state.url ?? "" : "");
+  const [url, setUrl] = useState(state.mode === "connect" ? state.url ?? "" : state.url ?? "");
   const [passkey, setPasskey] = useState("");
   const [headers, setHeaders] = useState("");
   const [showHeaders, setShowHeaders] = useState(false);
   const editing = step.mode === "edit" ? step.machine : null;
+  // The address it was reached at; editing it or the passkey connects again.
+  const reachedAt = step.mode === "edit" && !step.isThis ? step.url ?? null : null;
   const [name, setName] = useState(editing?.name ?? "");
   const [description, setDescription] = useState(editing?.description ?? "");
   const [icon, setIcon] = useState<MachineIcon>(editing?.icon ?? "server");
@@ -50,25 +56,36 @@ function MachineDialog({ state, onClose, onChanged }: {
     try { await work(); } catch (reason) { setError(message(reason)); } finally { setBusy(false); }
   };
 
+  const pair = (replaces?: string) => {
+    const typed = parseHeaders(headers);
+    return pairMachine(url, passkey, typed, replaces).catch(async (reason) => {
+      if (!needsMachineLogin(reason)) throw reason;
+      if (!isTauriShell) {
+        setShowHeaders(true);
+        throw new Error("This machine is behind a sign-in page. Connect from the desktop app, or add the request headers that get past it.");
+      }
+      const cookie = await signInToMachine(machineAddress(url));
+      return pairMachine(url, passkey, { ...typed, Cookie: cookie }, replaces);
+    });
+  };
+
   const connect = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      const typed = parseHeaders(headers);
-      const machine = await pairMachine(url, passkey, typed).catch(async (reason) => {
-        if (!needsMachineLogin(reason)) throw reason;
-        if (!isTauriShell) {
-          setShowHeaders(true);
-          throw new Error("This machine is behind a sign-in page. Connect from the desktop app, or add the request headers that get past it.");
-        }
-        const cookie = await signInToMachine(machineAddress(url));
-        return pairMachine(url, passkey, { ...typed, Cookie: cookie });
-      });
+      const machine = await pair();
       onChanged();
+      // Connecting again to a machine from its row: go there, it is already named.
+      if (state.mode === "connect" && state.open) {
+        onClose();
+        onConnected(machine);
+        return;
+      }
       // Name it right away, while the person knows which machine this is.
       setName(machine.name);
       setDescription(machine.description);
       setIcon(machine.icon);
-      setStep({ mode: "edit", machine, isThis: false });
+      setPasskey("");
+      setStep({ mode: "edit", machine, url, isThis: false });
     });
   };
 
@@ -76,9 +93,26 @@ function MachineDialog({ state, onClose, onChanged }: {
     event.preventDefault();
     if (!editing) return;
     void run(async () => {
-      await updateMachine(editing.id, { name, description, icon });
-      onChanged();
+      const reconnect = reachedAt !== null && (url.trim() !== reachedAt || passkey !== "");
+      const profileChanged = name !== editing.name || description !== editing.description || icon !== editing.icon;
+      if (reconnect) {
+        await pair(editing.id);
+        onChanged();
+      }
+      if (profileChanged) {
+        // Just connected again: the link to it may take a moment to come up.
+        for (let attempt = 0; ; attempt++) {
+          try { await updateMachine(editing.id, { name, description, icon }); break; }
+          catch (reason) {
+            if (!reconnect || attempt >= 5) throw reason;
+            await new Promise((resolve) => window.setTimeout(resolve, 600));
+          }
+        }
+        onChanged();
+      }
       onClose();
+      // Opened by a click on its row, or connected again: the person meant to be there.
+      if (reconnect || (state.mode === "connect" && state.open)) onConnected({ ...editing, name });
     });
   };
 
@@ -129,6 +163,19 @@ function MachineDialog({ state, onClose, onChanged }: {
             <DialogField label="Description">
               <textarea className="oui-dlg-textarea" rows={3} value={description} onChange={(event) => setDescription(event.target.value)} maxLength={500} placeholder="What it's for and what it can do" />
             </DialogField>
+            {reachedAt !== null ? <>
+              <DialogField label="Address">
+                <input className="oui-field" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="192.168.1.20:3001" autoComplete="off" spellCheck={false} />
+              </DialogField>
+              <DialogField label="Passkey">
+                <input className="oui-field" type="password" value={passkey} onChange={(event) => setPasskey(event.target.value)} autoComplete="new-password" />
+              </DialogField>
+              {showHeaders ? (
+                <DialogField label="Request headers" note="One per line, for a service in front of the machine.">
+                  <textarea className="oui-dlg-textarea" rows={3} value={headers} onChange={(event) => setHeaders(event.target.value)} placeholder="Header-Name: value" spellCheck={false} />
+                </DialogField>
+              ) : null}
+            </> : null}
             <DialogField label="Icon" as="div">
               <div className="orbit-machine-icons" role="radiogroup" aria-label="Icon">
                 {MACHINE_ICONS.map(({ id, label, icon: Icon }) => (
@@ -140,7 +187,7 @@ function MachineDialog({ state, onClose, onChanged }: {
           </DialogBody>
           <DialogFoot lead={step.isThis ? undefined : <HoldButton onConfirm={remove} disabled={busy} holdingLabel="Keep holding…">Hold to remove</HoldButton>}>
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button variant="primary" type="submit" disabled={busy || !name.trim()}>Save</Button>
+            <Button variant="primary" type="submit" disabled={busy || !name.trim() || (reachedAt !== null && !url.trim())}>{busy ? "Saving…" : "Save"}</Button>
           </DialogFoot>
         </DialogPanel>
       )}
@@ -259,10 +306,14 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
   const [overview, setOverview] = useState<MachinesOverview | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [switching, setSwitching] = useState<string | null>(null);
+  // A failed switch shows on that machine's row until a later one works.
+  const [, setFailures] = useState(0);
+  useEffect(() => subscribeMachineSwitchFailures(() => setFailures((count) => count + 1)), []);
   const [ios, setIos] = useState<IosServers | null>(null);
   const [reach, setReach] = useState<Record<string, IosReach>>({});
   const [iosDialog, setIosDialog] = useState<IosDialogState | null>(null);
-  const { open, close, toggle, rootRef } = usePopover<HTMLDivElement>();
+  const { open, setOpen, close, toggle, rootRef } = usePopover<HTMLDivElement>();
 
   const refresh = useCallback(() => {
     getMachines().then(setOverview).catch(() => {});
@@ -292,6 +343,7 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
   const atHome = current === home.id;
   const thisServer = ios?.servers.find((server) => server.id === ios.current);
   const shown = atHome ? (thisServer ? { ...home, name: thisServer.name } : home) : machines.find((machine) => machine.id === current) ?? home;
+  const switchingTo = switching ? machines.find((machine) => machine.id === switching) : undefined;
   const shownStatus = atHome ? "online" : machines.find((machine) => machine.id === current)?.status ?? "offline";
   const switchServer = (server: IosServer) => {
     setFailure(null);
@@ -301,15 +353,57 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
   const goHome = () => setMachineApiBase(null);
   const switchTo = async (machine: PairedMachine) => {
     setFailure(null);
+    setSwitching(machine.id);
     try {
-      const url = await openMachine(machine.id);
-      // Stay where we are unless it answers. /config goes all the way to the
-      // machine; /auth/info is answered by the local proxy even when it's down.
-      await requestAt(url, "/api/v1/config").catch(() => { throw new Error(`Can't reach ${machine.name}`); });
+      // Stays where it is unless the machine answers; the reason shows here.
+      await switchMachine(machine);
       close();
-      setMachineApiBase(url);
     } catch (reason) {
+      setSwitching(null);
+      // It wants a sign-in or its passkey: go straight on to that step.
+      if (await nextStep(machine.id, false)) return;
       setFailure(message(reason));
+    } finally {
+      setSwitching(null);
+    }
+  };
+  /** The machine refused: continue with what it asks for, as its link heard it.
+   *  True when that step was taken. Right after a sign-in, a sign-in isn't asked again. */
+  const nextStep = async (id: string, signedIn: boolean): Promise<boolean> => {
+    const fresh = await getMachines().then((all) => { setOverview(all); return all.machines.find((m) => m.id === id); }).catch(() => undefined);
+    if (!fresh) return false;
+    if (fresh.status === "signed_out") {
+      close();
+      setDialog({ mode: "connect", url: fresh.url ?? "", open: true });
+      return true;
+    }
+    if (fresh.status === "needs_login" && isTauriShell && !signedIn) {
+      void signIn(fresh);
+      return true;
+    }
+    return false;
+  };
+  /** Just connected: its link may take a moment to come up before it answers. */
+  const arrive = async (machine: Pick<MachineProfile, "id" | "name">, signedIn = false) => {
+    setFailure(null);
+    setSwitching(machine.id);
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try { await switchMachine(machine); break; }
+        catch (reason) {
+          // Signed in, but it still wants this machine's passkey: ask for it now.
+          if (await nextStep(machine.id, signedIn)) return;
+          if (attempt >= 6) throw reason;
+          await new Promise((resolve) => window.setTimeout(resolve, 700));
+        }
+      }
+    } catch (reason) {
+      // The menu is closed by now: open it so the reason is seen.
+      setFailure(message(reason));
+      setOpen(true);
+    } finally {
+      setSwitching(null);
+      refresh();
     }
   };
   const signIn = async (machine: PairedMachine) => {
@@ -318,15 +412,17 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
     try {
       await refreshMachineSession(machine.id, await signInToMachine(machine.url ?? ""));
       refresh();
+      await arrive(machine, true);
     } catch (reason) {
       setFailure(message(reason));
+      setOpen(true);
     }
   };
   const openRow = (machine: PairedMachine) => {
     if (machine.status === "needs_login" && isTauriShell) void signIn(machine);
     else if (machine.status === "signed_out" || machine.status === "needs_login") {
       close();
-      setDialog({ mode: "connect", url: machine.url ?? "" });
+      setDialog({ mode: "connect", url: machine.url ?? "", open: true });
     } else void switchTo(machine);
   };
 
@@ -352,18 +448,22 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
           }) : (
             <MachineRow machine={home} tone="ok" note={homeNote(home)} current={current === home.id} disabled={current === home.id} onOpen={goHome} onEdit={() => { close(); setDialog({ mode: "edit", machine: home, isThis: true }); }} />
           )}
-          {machines.map((machine) => (
+          {machines.map((machine) => {
+            // Online only says the two servers are linked; a switch that failed says more.
+            const failed = machine.status === "online" ? machineSwitchFailure(machine.id) : null;
+            return (
             <MachineRow
               key={machine.id}
               machine={machine}
-              tone={machine.status === "online" ? "ok" : machine.status === "offline" ? "off" : "warn"}
-              note={machineNote(machine)}
+              tone={failed ? "warn" : machine.status === "online" ? "ok" : machine.status === "offline" ? "off" : "warn"}
+              note={switching === machine.id ? "Switching…" : failed ? `Can't reach · ${failed}` : machineNote(machine)}
               current={current === machine.id}
-              disabled={current === machine.id || machine.status === "offline" || !machine.url}
+              disabled={switching !== null || current === machine.id || machine.status === "offline" || !machine.url}
               onOpen={() => openRow(machine)}
-              onEdit={() => { close(); setDialog({ mode: "edit", machine, isThis: false }); }}
+              onEdit={() => { close(); setDialog({ mode: "edit", machine, url: machine.url, isThis: false }); }}
             />
-          ))}
+            );
+          })}
           {failure ? <p className="orbit-machine-error orbit-machine-failure" role="alert">{failure}</p> : null}
           <div className="orbit-machine-sep" />
           {ios ? (
@@ -375,11 +475,11 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
       ) : null}
       <button type="button" className="orbit-row orbit-nav-row orbit-machine-entry" aria-haspopup="menu" aria-expanded={open} aria-label={`Machine: ${shown.name}`} onClick={toggle}>
         <MachineGlyph icon={shown.icon} />
-        <span>{shown.name}</span>
+        <span>{switchingTo ? `Switching to ${switchingTo.name}…` : shown.name}</span>
         {shownStatus === "online" ? null : <StatusDot tone="warn" size="sm" label="Not connected" />}
         <ChevronsUpDown size={14} strokeWidth={1.6} className="orbit-machine-chevron" />
       </button>
-      {dialog ? <MachineDialog state={dialog} onClose={() => setDialog(null)} onChanged={refresh} /> : null}
+      {dialog ? <MachineDialog state={dialog} onClose={() => setDialog(null)} onChanged={refresh} onConnected={(machine) => { void arrive(machine); }} /> : null}
       {iosDialog ? <IosServerDialog state={iosDialog} onClose={() => setIosDialog(null)} onChanged={refresh} /> : null}
     </div>
   );

@@ -67,6 +67,8 @@ interface OrbitSignInProps {
   errorTick: number;
   onSubmit: (event: FormEvent) => void;
   onRetry: () => void;
+  /** On another machine: go back to this one. */
+  onLeave?: () => void;
   /** iOS shell: link back to the server list. */
   switchServerHref?: string;
 }
@@ -74,7 +76,7 @@ interface OrbitSignInProps {
 /** Orbit presentation of the sign-in page; AuthGate keeps all the logic. */
 export function OrbitSignIn({
   mode, secret, onSecretChange, showTrust, trusted, onTrustedChange, verifying, succeeded,
-  error, errorTick, onSubmit, onRetry, switchServerHref,
+  error, errorTick, onSubmit, onRetry, onLeave, switchServerHref,
 }: OrbitSignInProps) {
   const [reveal, setReveal] = useState(false);
   const rejected = !!error && !verifying && !succeeded;
@@ -99,6 +101,7 @@ export function OrbitSignIn({
           <div className="oas-form">
             <p role="alert" className="oas-msg">{error}</p>
             <button type="button" className="oas-go" onClick={onRetry}>Retry connection</button>
+            {onLeave ? <button type="button" className="oas-go is-secondary" onClick={onLeave}>Back to this computer</button> : null}
           </div>
         ) : (
           <form className="oas-form" onSubmit={onSubmit}>

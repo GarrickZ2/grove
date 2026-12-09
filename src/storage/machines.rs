@@ -72,19 +72,39 @@ fn save(file: &MachinesFile) -> Result<()> {
     }
     let body = toml::to_string_pretty(file)
         .map_err(|e| crate::error::GroveError::storage(format!("machines.toml: {e}")))?;
-    let temporary = path.with_extension("toml.tmp");
-    std::fs::write(&temporary, body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
-    }
-    std::fs::rename(temporary, path)?;
+    // Each process its own temporary file, so two never write into one.
+    let temporary = path.with_extension(format!("toml.{}.tmp", std::process::id()));
+    let write = || -> std::io::Result<()> {
+        std::fs::write(&temporary, body)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
+        }
+        std::fs::rename(&temporary, &path)
+    };
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+    })?;
     Ok(())
+}
+
+/// Held until dropped, across processes: another Grove on this computer may be
+/// changing the file too. `None` where the disk has no file locks.
+fn lock_file() -> Result<Option<std::fs::File>> {
+    let dir = super::grove_dir();
+    std::fs::create_dir_all(&dir)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("machines.lock"))?;
+    Ok(file.lock().is_ok().then_some(file))
 }
 
 fn change<T>(run: impl FnOnce(&mut MachinesFile) -> T) -> Result<T> {
     let _guard = WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock_file()?;
     let mut file = load()?;
     let result = run(&mut file);
     save(&file)?;

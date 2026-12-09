@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createBuddiesMock } from "../../../api/buddies.mock";
 import { BuddyTimeline } from "./BuddyTimeline";
 import { emptyBuddyTimeline, reduceBuddyEvent, type BuddyEvent, type BuddyTimelineState } from "./buddyTimelineState";
-import { quietTurnText, visibleRows } from "./visibleRows";
+import { visibleRows } from "./visibleRows";
 
 vi.mock("../../ui/MarkdownRenderer", () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 
@@ -35,11 +35,10 @@ it("falls back to the final text when the Buddy never used say", () => {
   expect(shown(state)).toEqual(["user:Hi", "assistant:Hello!"]);
 });
 
-it("replays a said message once and opens a quiet turn on what was said", () => {
+it("replays a said message once, and a quiet turn shows none of it", () => {
   const state = run([{ type: "user_message", text: "routine", sender: "automation:r" }, { type: "buddy_say", id: "a", text: "Nothing new." }, { type: "buddy_say", id: "a", text: "Nothing new." }, { type: "message_chunk", text: "notes" }, { type: "quiet_turn", reason: "all green" }, { type: "complete" }]);
   expect(state.rows.filter(row => row.kind === "say")).toHaveLength(1);
-  const quiet = state.rows.find(row => row.kind === "quiet")!;
-  expect(quietTurnText(state, quiet.id)).toBe("Nothing new.");
+  expect(visibleRows(state).map(row => row.kind)).toEqual(["message"]);
 });
 
 let host: HTMLDivElement, root: Root;

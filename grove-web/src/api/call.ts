@@ -1,6 +1,6 @@
 // Agent Call API: settings, the call Agent in ElevenLabs, and starting a call.
 
-import { apiClient } from './client';
+import { apiClient, apiAt } from './client';
 
 export interface CallSettings {
   /** Off: the composer has no call button. */
@@ -72,6 +72,10 @@ export interface CallVoice {
   category: string;
   languages: string[];
   users: number | null;
+  /** Each language the voice is verified in, and the voice model it was verified on. */
+  verified: { language: string; model_id: string }[];
+  /** A library voice only paid ElevenLabs plans can use. */
+  paid_only: boolean;
 }
 
 /** The Agent's settings as ElevenLabs has them. Field names are the server's. */
@@ -160,6 +164,8 @@ export interface CallVoiceFilter {
 
 export interface CallVoicePage {
   voices: CallVoice[];
+  /** The account's ElevenLabs plan, e.g. "free"; empty when unknown. */
+  tier: string;
   total: number | null;
   next: string | null;
 }
@@ -186,8 +192,8 @@ export async function saveCallLog(input: {
   lines: { role: "user" | "agent"; text: string; at: number }[];
   requests: { text: string; at: number; status: string }[];
   conversationId: string;
-}): Promise<void> {
-  await apiClient.post<unknown, unknown>('/api/v1/call/log', {
+}, at?: string | null): Promise<void> {
+  await apiAt(at).post<unknown, unknown>('/api/v1/call/log', {
     project_id: input.projectId,
     task_id: input.taskId,
     chat_id: input.chatId,

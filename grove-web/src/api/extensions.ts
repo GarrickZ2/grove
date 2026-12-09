@@ -1,4 +1,4 @@
-import { apiClient } from "./client";
+import { apiClient, apiAt } from "./client";
 import { notifyPluginsChanged } from "./plugins";
 
 export type ExtensionKind = "skill" | "plugin" | "mcp";
@@ -80,13 +80,13 @@ export const getMcpAuthFlow = (id: string): Promise<McpAuthFlow> => apiClient.ge
 export const cancelMcpAuth = (id: string): Promise<{ ok: boolean }> => apiClient.delete(`/api/v1/extensions/mcp/auth/${encodeURIComponent(id)}`);
 export const finishMcpAuth = (id: string, callback_url: string): Promise<{ ok: boolean }> => apiClient.post(`/api/v1/extensions/mcp/auth/${encodeURIComponent(id)}/callback`, { callback_url });
 export const disconnectMcp = (url: string): Promise<{ ok: boolean; warning: string | null }> => apiClient.post("/api/v1/extensions/mcp/disconnect", { url });
-export const listMcpInstallations = (): Promise<McpInstallation[]> => apiClient.get("/api/v1/extensions/mcp/install");
+export const listMcpInstallations = (at?: string | null): Promise<McpInstallation[]> => apiAt(at).get("/api/v1/extensions/mcp/install");
 
-export async function exploreExtensions(params?: { kind?: string; search?: string }): Promise<ExtensionArtifact[]> {
+export async function exploreExtensions(params?: { kind?: string; search?: string }, at?: string | null): Promise<ExtensionArtifact[]> {
   const query = new URLSearchParams();
   if (params?.kind && params.kind !== "all") query.set("kind", params.kind);
   if (params?.search) query.set("search", params.search);
-  return apiClient.get(`/api/v1/extensions/explore${query.size ? `?${query}` : ""}`);
+  return apiAt(at).get(`/api/v1/extensions/explore${query.size ? `?${query}` : ""}`);
 }
 
 export interface ManagedMcpServer {

@@ -1,4 +1,4 @@
-import { apiClient, requestAt } from "./client";
+import { apiAt, requestAt } from "./client";
 import { BUDDIES_MOCK_ENABLED } from "./buddies.mock";
 import type { BuddyStatus, BuddySummary } from "./buddies";
 
@@ -47,27 +47,27 @@ export type BuddyListEntry = BuddySummary & { group?: BuddyGroup };
 const BASE = "/api/v1/buddy-groups";
 const groupPath = (id: string) => `${BASE}/${encodeURIComponent(id)}`;
 
-export const listBuddyGroups = async (): Promise<BuddyGroup[]> => BUDDIES_MOCK_ENABLED ? [] : apiClient.get<BuddyGroup[]>(BASE);
+export const listBuddyGroups = async (at?: string | null): Promise<BuddyGroup[]> => BUDDIES_MOCK_ENABLED ? [] : apiAt(at).get<BuddyGroup[]>(BASE);
 export const listBuddyGroupsAt = (base: string) => requestAt<BuddyGroup[]>(base, BASE);
 export const createBuddyGroupAt = (base: string, input: { name?: string; buddy_ids: string[] }) => requestAt<BuddyGroup>(base, BASE, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(input),
 });
-export const getBuddyGroup = (id: string) => apiClient.get<BuddyGroup>(groupPath(id));
-export const createBuddyGroup = (input: { name?: string; buddy_ids: string[] }) => apiClient.post<typeof input, BuddyGroup>(BASE, input);
-export const renameBuddyGroup = (id: string, name: string) => apiClient.patch<{ name: string }, BuddyGroup>(groupPath(id), { name });
-export const disbandBuddyGroup = async (id: string) => { await apiClient.delete(groupPath(id)); };
-export const pinBuddyGroup = (id: string, pinned: boolean) => apiClient.put<{ pinned: boolean }, BuddyGroup>(`${groupPath(id)}/pin`, { pinned });
-export const stopBuddyGroup = async (id: string) => { await apiClient.post<undefined, void>(`${groupPath(id)}/stop`); };
-export const addBuddyGroupMember = (id: string, buddyId: string) => apiClient.post<{ buddy_id: string }, BuddyGroup>(`${groupPath(id)}/members`, { buddy_id: buddyId });
-export const removeBuddyGroupMember = (id: string, buddyId: string) => apiClient.delete<BuddyGroup>(`${groupPath(id)}/members/${encodeURIComponent(buddyId)}`);
-export const askBuddyGroupMember = async (id: string, buddyId: string) => { await apiClient.post<undefined, void>(`${groupPath(id)}/members/${encodeURIComponent(buddyId)}/ask`); };
-export function listBuddyGroupMessages(id: string, before?: number): Promise<BuddyGroupMessagePage> {
-  return apiClient.get<BuddyGroupMessagePage>(`${groupPath(id)}/messages${before ? `?before_seq=${before}` : ""}`);
+export const getBuddyGroup = (id: string, at?: string | null) => apiAt(at).get<BuddyGroup>(groupPath(id));
+export const createBuddyGroup = (input: { name?: string; buddy_ids: string[] }, at?: string | null) => apiAt(at).post<typeof input, BuddyGroup>(BASE, input);
+export const renameBuddyGroup = (id: string, name: string, at?: string | null) => apiAt(at).patch<{ name: string }, BuddyGroup>(groupPath(id), { name });
+export const disbandBuddyGroup = async (id: string, at?: string | null) => { await apiAt(at).delete(groupPath(id)); };
+export const pinBuddyGroup = (id: string, pinned: boolean, at?: string | null) => apiAt(at).put<{ pinned: boolean }, BuddyGroup>(`${groupPath(id)}/pin`, { pinned });
+export const stopBuddyGroup = async (id: string, at?: string | null) => { await apiAt(at).post<undefined, void>(`${groupPath(id)}/stop`); };
+export const addBuddyGroupMember = (id: string, buddyId: string, at?: string | null) => apiAt(at).post<{ buddy_id: string }, BuddyGroup>(`${groupPath(id)}/members`, { buddy_id: buddyId });
+export const removeBuddyGroupMember = (id: string, buddyId: string, at?: string | null) => apiAt(at).delete<BuddyGroup>(`${groupPath(id)}/members/${encodeURIComponent(buddyId)}`);
+export const askBuddyGroupMember = async (id: string, buddyId: string, at?: string | null) => { await apiAt(at).post<undefined, void>(`${groupPath(id)}/members/${encodeURIComponent(buddyId)}/ask`); };
+export function listBuddyGroupMessages(id: string, before?: number, at?: string | null): Promise<BuddyGroupMessagePage> {
+  return apiAt(at).get<BuddyGroupMessagePage>(`${groupPath(id)}/messages${before ? `?before_seq=${before}` : ""}`);
 }
-export const sendBuddyGroupMessage = (id: string, text: string, attachments: OutgoingGroupFile[]) =>
-  apiClient.post<{ text: string; attachments: OutgoingGroupFile[] }, BuddyGroupMessage>(`${groupPath(id)}/messages`, { text, attachments });
+export const sendBuddyGroupMessage = (id: string, text: string, attachments: OutgoingGroupFile[], at?: string | null) =>
+  apiAt(at).post<{ text: string; attachments: OutgoingGroupFile[] }, BuddyGroupMessage>(`${groupPath(id)}/messages`, { text, attachments });
 
 /** A group as a list row. The prefix also marks a group wherever only an id travels (the mini window). */
 export const GROUP_REF_PREFIX = "group:";

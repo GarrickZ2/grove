@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectProvider, useProject } from "./ProjectContext";
+import { workspaces } from "./workspaceSnapshots";
 import { getProject, listProjects } from "../api";
 import { writeNavigationState } from "../utils/navigationState";
 
@@ -28,7 +29,7 @@ describe("project selection on reload", () => {
       removeItem: (key: string) => { saved.delete(key); },
       clear: () => saved.clear(),
     });
-    sessionStorage.clear(); localStorage.clear();
+    sessionStorage.clear(); localStorage.clear(); workspaces.clear();
     container = document.createElement("div"); document.body.appendChild(container);
     root = createRoot(container);
     vi.mocked(listProjects).mockResolvedValue({

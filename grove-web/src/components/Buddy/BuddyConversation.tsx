@@ -84,7 +84,7 @@ export function BuddyConversation({ buddy, onChanged, arriving = false, others =
     {session.error && <div role="alert" className="buddy-alert"><AlertCircle size={14} aria-hidden="true" /><span>{session.error}</span><button type="button" onClick={session.reconnect}>Reconnect</button></div>}
     <BuddyTimeline others={everyone} arriving={arriving} hasEarlier={session.hasEarlier} loadingEarlier={session.loadingEarlier} onLoadEarlier={() => { void session.loadEarlier(); }} buddy={current} state={session.state} connected={session.connected} loading={session.loading}
       onRespond={handlers.respond} onAnswer={handlers.answer} onSkip={handlers.skip} onOpenQuestion={handlers.open} onSendText={text => { void composer.send(text, []); }}
-      onLook={async avatar => { await updateBuddy(buddy.id, { avatar }); onChanged(); }}
+      onLook={async avatar => { await updateBuddy(buddy.id, { avatar }, buddy.at); onChanged(); }}
       onReact={(messageId, emoji) => { try { session.sendEvent({ type: "react", message_id: messageId, emoji }); } catch { /* the alert above already says the session is away */ } }} onReply={setQuote} callsOpenable={callPanel} />
     {session.state.auth && <AuthRequiredPanel message={session.state.auth} index={0} agentLabel={buddy.name} projectId={buddy.project_hash} taskId={LOCAL_TASK_ID} chatId={buddy.active_session_id ?? undefined}
       onAuthLogin={(_, methodId) => {

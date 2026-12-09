@@ -11,9 +11,9 @@ interface BuddyMcpServer { key: string; name: string; source: string }
 
 /** Servers this Buddy receives on its next connection: Buddy-bound ones, plus
  *  All-projects ones bound to its current Agent. */
-async function loadServers(buddy: Pick<Buddy, "id" | "agent">): Promise<BuddyMcpServer[]> {
+async function loadServers(buddy: Pick<Buddy, "id" | "agent" | "at">): Promise<BuddyMcpServer[]> {
   if (BUDDIES_MOCK_ENABLED) return [];
-  const [installations, artifacts] = await Promise.all([listMcpInstallations(), exploreExtensions({ kind: "mcp" })]);
+  const [installations, artifacts] = await Promise.all([listMcpInstallations(buddy.at), exploreExtensions({ kind: "mcp" }, buddy.at)]);
   const servers = new Map<string, BuddyMcpServer>();
   for (const item of installations) {
     const source = item.scope === "buddy" && item.agent_id === `buddy:${buddy.id}` ? "Only this Buddy"
@@ -27,9 +27,9 @@ async function loadServers(buddy: Pick<Buddy, "id" | "agent">): Promise<BuddyMcp
 }
 
 export function BuddyMcpServers({ buddy }: { buddy: Buddy }) {
-  const { id, agent } = buddy;
+  const { id, agent, at } = buddy;
   // Status refreshes replace the Buddy object; reload only when bindings can differ.
-  const load = useCallback(() => loadServers({ id, agent }), [id, agent]);
+  const load = useCallback(() => loadServers({ id, agent, at }), [id, agent, at]);
   const { data, error } = useBuddyResource(load);
   const [restarting, setRestarting] = useState(false);
   const [restarted, setRestarted] = useState(false);
