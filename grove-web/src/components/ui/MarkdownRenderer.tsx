@@ -4,6 +4,7 @@ import { renderD2 } from "../../api";
 import type { RenderD2Error } from "../../api";
 import ReactMarkdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkCjkFriendly from "remark-cjk-friendly";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkMath from "remark-math";
@@ -52,7 +53,8 @@ const markdownSanitizeSchema = {
 };
 // KaTeX runs after the sanitizer: its own markup is trusted, and with
 // `trust` off it renders no links or raw HTML from the formula.
-const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkMath, remarkMathRules];
+// CJK-friendly emphasis: `均分**`0.5596`**（` is bold, as a writer means it.
+const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly, remarkMath, remarkMathRules];
 const MARKDOWN_REHYPE_PLUGINS = [
   rehypeRaw,
   [rehypeSanitize, markdownSanitizeSchema],

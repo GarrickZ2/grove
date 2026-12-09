@@ -13,6 +13,7 @@ import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkMath from "remark-math";
 import { convertLatexDelimiters } from "./markdownMath";
 import type { Root, RootContent } from "mdast";
@@ -168,7 +169,7 @@ interface ParseResult {
 function parseContent(content: string): ParseResult {
   let tree: Root;
   try {
-    tree = unified().use(remarkParse).use(remarkGfm).use(remarkMath).parse(content) as Root;
+    tree = unified().use(remarkParse).use(remarkGfm).use(remarkCjkFriendly).use(remarkMath).parse(content) as Root;
   } catch {
     // Malformed markdown — degrade to a single block so we still render
     // *something* rather than crashing the preview pane.

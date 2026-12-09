@@ -125,7 +125,8 @@ describe("MarkdownRenderer emphasis", () => {
 
     expect(html).toContain("<strong");
     expect(html).toContain("商家上下文分散：</strong>集成方案");
-    expect(html).not.toContain("**商家上下文分散");
+    // The source attribute keeps the markdown as written; the text must not.
+    expect(html.replace(/data-grove-markdown-source="[^"]*"/g, "")).not.toContain("**商家上下文分散");
   });
 });
 
