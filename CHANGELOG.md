@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.4] - 2026-12-08
+
+### Added
+
+- **Open any file from a chat link** — A file link in chat opens the file even when it lives outside the task, in a File panel beside the chat (Buddy shows it in its side panel).
+- **Markdown frontmatter** — The frontmatter at the top of a Markdown file is shown as a table in previews.
+- **One automation editor** — Orbit edits Automations inline, and Buddy routines use the same editor as the Workbench dialog.
+- **Edit a paired machine** — A paired machine can be connected again at a new address or with a new passkey, keeping its record.
+
+### Changed
+
+- **ACP 5.7** — Agent quota is read through the protocol where the agent reports it.
+- **Buddies on other machines** — Buddies, their groups, delegations and resources are reached on the machine they live on, from whichever machine the window shows.
+- **Call voices** — The voice library shows which languages each voice speaks and which voices need a paid plan; picking a language picks a voice model ElevenLabs accepts for it, and unsynced edits are kept while Grove is open.
+- **Agent graph** — Agents connected both ways get two bent arrows instead of one overlapping line, and opening a child keeps a folded stack folded.
+
+### Fixed
+
+- **"Other" answers to agent questions** — A free-text answer to Claude's multiple-choice questions is sent in the field the agent reads.
+- **Paired machines after a new passkey** — A window on that machine keeps working instead of losing its connection, and radio events over a paired machine are signed correctly.
+- **Bold in Chinese text** — Bold next to Chinese text and punctuation, or wrapped around inline code, now renders as bold instead of showing `**`.
+- **Sidebar row menus** — The "…" and pin buttons line up with the row's text, and the open "…" button stays inside its row on touch screens.
+- **Copy and download in image previews** — Right-click an image in a preview to copy it (as PNG, SVG included) or download it; the webview's own image menu did nothing in the desktop app.
+- **Live Activity on iPhone Duo** — The upright Dynamic Island in the side column shows the Grove mark and a status symbol instead of cut-off text.
+
 ## [0.16.3] - 2026-12-03
 
 ### Added
