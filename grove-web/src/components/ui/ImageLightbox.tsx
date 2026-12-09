@@ -1,10 +1,13 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { X, Minimize2 } from "lucide-react";
+import { X, Minimize2, Copy, Download } from "lucide-react";
 import { useEscapeScope } from "../../keyboard/useEscapeScope";
 import { wheelZoomFactor } from "./wheelZoom";
 import { usePinchZoom } from "../../hooks/usePinchZoom";
+import { ContextMenu } from "./ContextMenu";
+import { copyImage, imageBlob, imageFileName, type ImageSource } from "./imageExport";
+import { saveBlobAsFile } from "./filePreview";
 
 interface ImageLightboxProps {
   imageUrl?: string | null;
@@ -24,6 +27,9 @@ export function ImageLightbox({ imageUrl, svgContent, onClose }: ImageLightboxPr
   const panMovedRef = useRef(false);
   const panStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  // The webview's own image menu does nothing here: this one copies and saves.
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   // Keep zoom in a ref so the wheel handler (registered imperatively) always reads the latest value
   const zoomRef = useRef(zoom);
   useEffect(() => { zoomRef.current = zoom; }, [zoom]);
@@ -34,6 +40,7 @@ export function ImageLightbox({ imageUrl, svgContent, onClose }: ImageLightboxPr
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setIsPanning(false);
+    setMenuAt(null);
     /* eslint-enable react-hooks/set-state-in-effect */
     panningRef.current = false;
     panMovedRef.current = false;
@@ -86,6 +93,25 @@ export function ImageLightbox({ imageUrl, svgContent, onClose }: ImageLightboxPr
       return true;
     },
   }, lightboxOpen);
+
+  const source: ImageSource | null = imageUrl ? { url: imageUrl } : svgContent ? { svg: svgContent } : null;
+  // The size it is shown at, before zoom: an SVG is drawn from it.
+  const shownSize = () => {
+    const el = contentRef.current?.querySelector("img, svg");
+    if (!el) return undefined;
+    const rect = el.getBoundingClientRect();
+    return { width: rect.width / zoom, height: rect.height / zoom };
+  };
+  const menuItems = source ? [
+    { id: "copy", label: "Copy image", icon: Copy, onClick: () => {
+      copyImage(source, shownSize()).catch((err) => console.error("[ImageLightbox] Copy failed:", err));
+    } },
+    { id: "download", label: "Download image", icon: Download, onClick: () => {
+      void imageBlob(source)
+        .then((blob) => saveBlobAsFile(blob, imageFileName(source, blob)))
+        .catch((err) => console.error("[ImageLightbox] Download failed:", err));
+    } },
+  ] : [];
 
   const lightbox = (
     <AnimatePresence>
@@ -148,6 +174,12 @@ export function ImageLightbox({ imageUrl, svgContent, onClose }: ImageLightboxPr
 
           {/* Content */}
           <div
+            ref={contentRef}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMenuAt({ x: e.clientX, y: e.clientY });
+            }}
             style={{
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
               transition: easing ? "transform 0.15s ease-out" : "none",
@@ -186,5 +218,9 @@ export function ImageLightbox({ imageUrl, svgContent, onClose }: ImageLightboxPr
 
   // Render outside page-level stacking contexts so the lightbox always sits
   // above fixed navigation such as the app sidebar.
-  return typeof document !== "undefined" ? createPortal(lightbox, document.body) : null;
+  // The menu sits beside the lightbox, not in it: its clicks must not close or pan it.
+  return typeof document !== "undefined" ? createPortal(<>
+    {lightbox}
+    {lightboxOpen && menuAt && <ContextMenu items={menuItems} position={menuAt} onClose={() => setMenuAt(null)} />}
+  </>, document.body) : null;
 }
