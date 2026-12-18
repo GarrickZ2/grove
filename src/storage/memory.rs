@@ -1706,10 +1706,10 @@ pub fn get_overview(project_id: &str, automation_id: &str) -> Result<MemoryOverv
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     let mut stmt = conn.prepare(
-        "SELECT COALESCE(u.cost_currency, 'unknown'), COALESCE(SUM(u.cost_amount), 0.0)
+        "SELECT COALESCE(u.cost_currency, 'unknown'), COALESCE(SUM(u.turn_cost), 0.0)
          FROM chat_token_usage u
          JOIN automation_runs r ON r.id = u.automation_run_id
-         WHERE r.automation_id = ?1 AND u.cost_amount IS NOT NULL
+         WHERE r.automation_id = ?1 AND u.turn_cost IS NOT NULL
          GROUP BY COALESCE(u.cost_currency, 'unknown')",
     )?;
     let cost_by_currency = stmt
@@ -1751,9 +1751,9 @@ pub fn get_run_usage(run_id: &str) -> Result<MemoryUsageTotals> {
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     let mut stmt = conn.prepare(
-        "SELECT COALESCE(cost_currency, 'unknown'), COALESCE(SUM(cost_amount), 0.0)
+        "SELECT COALESCE(cost_currency, 'unknown'), COALESCE(SUM(turn_cost), 0.0)
          FROM chat_token_usage
-         WHERE automation_run_id = ?1 AND cost_amount IS NOT NULL
+         WHERE automation_run_id = ?1 AND turn_cost IS NOT NULL
          GROUP BY COALESCE(cost_currency, 'unknown')",
     )?;
     let cost_by_currency = stmt
@@ -2254,6 +2254,36 @@ mod tests {
         )
         .is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), invalid);
+        crate::storage::set_grove_dir_override(None);
+    }
+
+    #[test]
+    fn run_usage_sums_each_turns_own_cost() {
+        let _lock = database::test_lock().blocking_lock();
+        let temp = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(temp.path().to_path_buf()));
+        {
+            let conn = database::connection();
+            // cost_amount is the session's running total; turn_cost is each
+            // turn's own part. A row from before turn_cost existed has none.
+            for (cumulative, turn) in [
+                (Some(1.0), Some(1.0)),
+                (Some(3.0), Some(2.0)),
+                (Some(4.0), None),
+            ] {
+                conn.execute(
+                    "INSERT INTO chat_token_usage
+                     (project_key, automation_run_id, agent, input_tokens, output_tokens,
+                      total_tokens, start_ts, end_ts, cost_amount, cost_currency, turn_cost)
+                     VALUES ('usage-test', 'run-usage-test', 'codex', 1, 1, 2, 0, 0, ?1, 'USD', ?2)",
+                    params![cumulative, turn],
+                )
+                .unwrap();
+            }
+        }
+        let usage = get_run_usage("run-usage-test").unwrap();
+        assert_eq!(usage.total_tokens, 6);
+        assert_eq!(usage.cost_by_currency.get("USD"), Some(&3.0));
         crate::storage::set_grove_dir_override(None);
     }
 
