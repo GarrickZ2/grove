@@ -329,6 +329,12 @@ fn main() -> io::Result<()> {
         }
     };
 
+    // "Restart to update" starts this mode again, even when it was picked in
+    // the launcher or replayed rather than named on the command line.
+    if let Some(args) = command.relaunch_args() {
+        update::set_relaunch_args(args);
+    }
+
     // 如果是新的启动模式命令（非重放），保存到配置
     if !from_replay {
         if let Some(last_launch) = command.to_last_launch() {

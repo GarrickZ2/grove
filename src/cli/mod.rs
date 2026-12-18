@@ -229,6 +229,74 @@ impl Commands {
         )
     }
 
+    /// The command line that starts this mode again after a restart to
+    /// update (`None` for commands that serve no window). The page that asked
+    /// for the restart reloads itself, so no new browser tab is opened.
+    pub fn relaunch_args(&self) -> Option<Vec<String>> {
+        let mut args = Vec::new();
+        match self {
+            Commands::Web {
+                port,
+                dev,
+                remote_url,
+                ..
+            } => {
+                args.extend(["web".into(), "--port".into(), port.to_string()]);
+                args.push("--no-open".into());
+                if *dev {
+                    args.push("--dev".into());
+                }
+                if let Some(url) = remote_url {
+                    args.extend(["--remote-url".into(), url.clone()]);
+                }
+            }
+            Commands::Gui { port, remote_url } => {
+                args.extend(["gui".into(), "--port".into(), port.to_string()]);
+                if let Some(url) = remote_url {
+                    args.extend(["--remote-url".into(), url.clone()]);
+                }
+            }
+            Commands::Serve { port } => {
+                args.extend(["serve".into(), "--port".into(), port.to_string()]);
+            }
+            Commands::Mobile {
+                port,
+                tls,
+                cert,
+                key,
+                host,
+                public,
+                private,
+                passkey_file,
+                ..
+            } => {
+                args.extend(["remote".into(), "--port".into(), port.to_string()]);
+                args.push("--no-open".into());
+                if *tls {
+                    args.push("--tls".into());
+                }
+                for (flag, value) in [
+                    ("--cert", cert),
+                    ("--key", key),
+                    ("--host", host),
+                    ("--passkey-file", passkey_file),
+                ] {
+                    if let Some(value) = value {
+                        args.extend([flag.into(), value.clone()]);
+                    }
+                }
+                if *public {
+                    args.push("--public".into());
+                }
+                if *private {
+                    args.push("--private".into());
+                }
+            }
+            _ => return None,
+        }
+        Some(args)
+    }
+
     /// 将启动模式命令转换为 `LastLaunch`（非启动模式命令返回 None）
     pub fn to_last_launch(&self) -> Option<LastLaunch> {
         match self {
@@ -382,4 +450,49 @@ pub enum McpAction {
     /// Serve Grove MCP to the app that started this (Claude Code, Codex,
     /// Cursor, …). Needs Grove running on this computer.
     Serve,
+}
+
+#[cfg(test)]
+mod relaunch_tests {
+    use super::*;
+    use clap::Parser;
+
+    fn relaunch(line: &[&str]) -> Option<Vec<String>> {
+        let cli = Cli::try_parse_from(std::iter::once("grove").chain(line.iter().copied()))
+            .expect("parses");
+        cli.command.expect("a command").relaunch_args()
+    }
+
+    #[test]
+    fn relaunch_args_start_the_same_mode_again() {
+        for line in [
+            &["web", "--port", "3002", "--no-open"][..],
+            &["web", "--port", "3001", "--no-open", "--dev"][..],
+            &["gui", "--port", "3005"][..],
+            &["gui", "--port", "3001", "--remote-url", "http://box:3001"][..],
+            &["serve", "--port", "3009"][..],
+            &[
+                "remote",
+                "--port",
+                "3001",
+                "--no-open",
+                "--tls",
+                "--private",
+            ][..],
+        ] {
+            let args = relaunch(line).unwrap();
+            assert_eq!(args, line, "{line:?}");
+            // And what they say parses back to the same thing.
+            assert_eq!(
+                relaunch(&args.iter().map(String::as_str).collect::<Vec<_>>()),
+                Some(args)
+            );
+        }
+        // A plain `grove web` does not open a second tab when it comes back.
+        assert_eq!(
+            relaunch(&["web"]).unwrap(),
+            ["web", "--port", &web::DEFAULT_PORT.to_string(), "--no-open"]
+        );
+        assert_eq!(relaunch(&["tui"]), None);
+    }
 }

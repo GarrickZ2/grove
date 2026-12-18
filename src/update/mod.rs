@@ -632,6 +632,22 @@ fn clear_failure() {
     }
 }
 
+/// How the running mode is started again, as resolved at startup: a plain
+/// `grove` (the launcher, or a replay of the last mode) has no arguments of
+/// its own to repeat.
+static RELAUNCH_ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+pub fn set_relaunch_args(args: Vec<String>) {
+    let _ = RELAUNCH_ARGS.set(args);
+}
+
+fn relaunch_args() -> Vec<String> {
+    match RELAUNCH_ARGS.get() {
+        Some(args) if !args.is_empty() => args.clone(),
+        _ => env::args().skip(1).collect(),
+    }
+}
+
 /// Start the helper that waits for this process to exit, updates Grove through
 /// its channel, rebuilds the app and reopens Grove. The caller exits next.
 ///
@@ -672,7 +688,7 @@ pub fn spawn_restart_helper() -> Result<(), String> {
         command.arg("--reopen-app");
     } else {
         // Start again the way this process was started.
-        command.arg("--").args(env::args().skip(1));
+        command.arg("--").args(relaunch_args());
     }
     command
         .stdin(std::process::Stdio::null())
