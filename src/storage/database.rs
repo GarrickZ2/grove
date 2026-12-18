@@ -1437,21 +1437,37 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
 /// and agent, or the whole value where the total dropped (a new agent
 /// session). Statistics read `turn_cost` only.
 fn add_turn_cost_column(conn: &Connection) -> Result<()> {
-    let exists: bool = conn
-        .query_row(
+    let exists = |conn: &Connection| {
+        conn.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('chat_token_usage') WHERE name = 'turn_cost'",
             [],
             |row| row.get::<_, i64>(0),
         )
         .unwrap_or(0)
-        > 0;
-    if exists {
+            > 0
+    };
+    if exists(conn) {
         return Ok(());
     }
-    conn.execute_batch(
-        "BEGIN;
-         ALTER TABLE chat_token_usage ADD COLUMN turn_cost REAL;
-         WITH ordered AS (
+    // The column and its backfill land together. Two Grove processes starting
+    // at once both get here: the write lock is taken up front and the check
+    // repeated, so the second sees the first one's work. Any error drops the
+    // transaction, which rolls it back instead of leaving it open.
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    if exists(&tx) {
+        return Ok(());
+    }
+    match tx.execute_batch("ALTER TABLE chat_token_usage ADD COLUMN turn_cost REAL;") {
+        Ok(()) => {}
+        Err(rusqlite::Error::SqliteFailure(_, Some(msg)))
+            if msg.to_lowercase().contains("duplicate column") =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    }
+    tx.execute_batch(
+        "WITH ordered AS (
              SELECT id,
                     cost_amount AS cur,
                     LAG(cost_amount) OVER (
@@ -1467,9 +1483,9 @@ fn add_turn_cost_column(conn: &Connection) -> Result<()> {
              ELSE ordered.cur - ordered.prev
          END
          FROM ordered
-         WHERE ordered.id = chat_token_usage.id;
-         COMMIT;",
+         WHERE ordered.id = chat_token_usage.id;",
     )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -3209,6 +3225,24 @@ mod tests {
             costs,
             vec![Some(1.0), Some(0.5), Some(2.5), Some(0.5), None]
         );
+    }
+
+    /// A failed migration must not leave the connection inside a transaction.
+    #[test]
+    fn turn_cost_migration_failure_rolls_back() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE chat_token_usage (id INTEGER PRIMARY KEY);")
+            .unwrap();
+        assert!(super::add_turn_cost_column(&conn).is_err());
+        assert!(conn.is_autocommit());
+        let columns: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('chat_token_usage') WHERE name = 'turn_cost'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, 0);
     }
 
     #[test]
