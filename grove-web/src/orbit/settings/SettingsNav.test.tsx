@@ -57,7 +57,7 @@ describe("SettingsNav", () => {
       "Agents", "Permissions", "Chat",
       "General", "Appearance", "Notifications", "Keyboard Shortcuts",
       "Workspace",
-      "AI providers", "Voice input", "Call",
+      "AI providers", "Voice input", "Call", "Agent voice",
       "Grove MCP",
       "System",
     ]);
@@ -65,7 +65,7 @@ describe("SettingsNav", () => {
       sep.previousElementSibling?.classList.contains("ost-subs")
         ? sep.previousElementSibling.previousElementSibling?.textContent
         : sep.previousElementSibling?.textContent);
-    expect(separatorsAfter).toEqual(["Chat", "Keyboard Shortcuts", "Workspace", "Call"]);
+    expect(separatorsAfter).toEqual(["Chat", "Keyboard Shortcuts", "Workspace", "Agent voice"]);
     expect(container.querySelector('[aria-current="page"]')?.textContent).toContain("Agents");
   });
 

@@ -1,6 +1,6 @@
-import { AudioLines, Cpu, Phone, type LucideIcon } from "lucide-react";
+import { AudioLines, Cpu, Phone, Volume2, type LucideIcon } from "lucide-react";
 
-export type VoicePageId = "voice" | "call" | "providers";
+export type VoicePageId = "voice" | "call" | "avoice" | "providers";
 
 export interface VoicePageMeta {
   title: string;
@@ -27,7 +27,13 @@ export const VOICE_PAGE_META: Record<VoicePageId, VoicePageMeta> = {
     title: "Call",
     icon: Phone,
     subs: [],
-    keywords: ["voice call", "talk", "agent voice", "speak", "elevenlabs", "voices", "realtime", "conversation"],
+    keywords: ["voice call", "talk", "speak", "elevenlabs", "voices", "realtime", "conversation"],
+  },
+  avoice: {
+    title: "Agent voice",
+    icon: Volume2,
+    subs: [{ id: "profiles", label: "Speaking profiles" }],
+    keywords: ["agent voice", "speaking profiles", "tts", "text to speech", "read aloud", "elevenlabs", "voices", "preview", "sessions"],
   },
   providers: {
     title: "AI providers",

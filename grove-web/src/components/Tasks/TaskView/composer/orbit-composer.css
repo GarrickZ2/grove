@@ -160,8 +160,14 @@
 .oc-tag.is-shell { color: var(--oc-amber); background: color-mix(in oklab, var(--oc-amber) 11%, transparent); }
 .oc-hint { margin-left: 6px; overflow: hidden; color: var(--oc-faint); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; animation: oc-fade 200ms var(--oc-ease) both; }
 @keyframes oc-fade { from { opacity: 0; } }
-/* The Agent Voice control reuses Workbench's markup; quiet its fill. */
-.oc-tools .agent-voice-menu-root > div:first-child { background: transparent; }
+/* Agent voice is speaking: the wave pulses; hover turns it into Stop. */
+.oc-voice-stop { color: var(--o-accent, var(--color-highlight)); }
+.oc-voice-stop .oc-voice-wave { animation: oc-voice-pulse 1.2s ease-in-out infinite; }
+.oc-voice-stop .oc-voice-square { display: none; width: 11px; height: 11px; fill: currentColor; }
+.oc-voice-stop.is-playing:hover .oc-voice-wave { display: none; }
+.oc-voice-stop.is-playing:hover .oc-voice-square { display: block; }
+@keyframes oc-voice-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .oc-voice-stop .oc-voice-wave { animation: none; } }
 
 /* Setup chip */
 .oc-setup, .oc-ring-root { position: relative; display: inline-flex; min-width: 0; }
@@ -454,8 +460,6 @@ button.oc-plan-uri { display: block; max-width: 100%; text-align: left; }
 .oc-shell.is-phone .oc-orb { width: 40px; height: 40px; margin: 2px; }
 .oc-shell.is-phone .oc-orb-ic svg { width: 17px; height: 17px; }
 .oc-shell.is-phone .oc-orb-ic.is-stop svg { width: 12px; height: 12px; }
-.oc-shell.is-phone .oc-tools .agent-voice-menu-root > div:first-child { height: 44px; }
-.oc-shell.is-phone .oc-tools .agent-voice-menu-root > div:first-child > button { min-width: 44px; }
 .oc-shell.is-phone .oc-hint { display: none; }
 
 /* Sheets (trays, setup, usage) */

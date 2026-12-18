@@ -47,6 +47,7 @@ vi.mock("./pages/SystemPage", () => ({ SystemPage: () => <div>system body</div> 
 vi.mock("./pages/voice", () => ({
   VoiceInputPage: () => <div>voice input</div>,
   CallPage: () => <div>call</div>,
+  AgentVoicePage: () => <div>agent voice</div>,
   AIProvidersPage: () => <div>ai providers</div>,
 }));
 vi.mock("../../api", () => ({

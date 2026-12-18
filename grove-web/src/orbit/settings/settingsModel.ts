@@ -21,6 +21,7 @@ export type SettingsPageId =
   | "worktrees"
   | "voice"
   | "call"
+  | "avoice"
   | "providers"
   | "general"
   | "appearance"
@@ -177,6 +178,15 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
     keywords: VOICE_PAGE_META.call.keywords,
   },
   {
+    id: "avoice",
+    title: VOICE_PAGE_META.avoice.title,
+    icon: VOICE_PAGE_META.avoice.icon,
+    hue: VOICE_HUE,
+    group: 3,
+    subs: VOICE_PAGE_META.avoice.subs,
+    keywords: VOICE_PAGE_META.avoice.keywords,
+  },
+  {
     id: "mcp",
     title: "Grove MCP",
     icon: Plug,
@@ -220,8 +230,6 @@ const LEGACY_SETTINGS_TARGETS: Record<string, { pageId: SettingsPageId; subId?: 
   browser: { pageId: "permissions", subId: "browser" },
   // Voice control was removed; its old links land on Voice input.
   vcontrol: { pageId: "voice" },
-  // Agent voice gave way to Call.
-  avoice: { pageId: "call" },
 };
 
 /** A settings link target (`#settings-<id>`): a page id, or an older section

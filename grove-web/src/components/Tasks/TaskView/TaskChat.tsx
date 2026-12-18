@@ -99,6 +99,8 @@ import {
   ArchiveRestore,
   Pin,
   PinOff,
+  AudioWaveform,
+  Square,
 } from "lucide-react";
 import {
   Button,
@@ -145,6 +147,7 @@ import {
 import type { MentionItem } from "../../../utils/fileMention";
 import { getMentionCandidates, listSpeakingProfiles } from "../../../api";
 import type { SpeakingProfile } from "../../AI/types";
+import { VoiceIdentityIcon } from "../../AI/components/VoiceIdentityIcon";
 import {
   cancelAgentVoiceForSession,
   clearPendingAgentVoiceInstruction,
@@ -154,9 +157,11 @@ import {
   markAgentVoiceInstructionPending,
   saveAgentVoiceState,
   shouldPlayAgentVoiceAudio,
+  subscribeAgentVoicePlayback,
   unlockAgentVoiceAudio,
   type AgentVoiceAudioEvent,
   type AgentVoiceErrorEvent,
+  type AgentVoicePlaybackStatus,
   type AgentVoiceSessionState,
 } from "../../../utils/agentVoice";
 import type { SessionConfigOption } from "../../../api/tasks";
@@ -323,6 +328,16 @@ import type { CallSnapshot } from "./call/callSignals";
 // expects it to stick everywhere, matching the product decision.
 
 type QueueSendMode = "separate" | "compact";
+
+/** The Agent voice setting's "Off" value (Speaking profile ids are UUIDs). */
+const AGENT_VOICE_OFF = "__off";
+
+/** Settings › Agent voice, where Speaking profiles are made. */
+function openAgentVoiceSettings() {
+  window.sessionStorage.setItem("grove:ai-settings-tab", "agent_voice");
+  window.dispatchEvent(new Event("grove:open-ai-settings"));
+}
+
 const QUEUE_MODE_STORAGE_KEY = "grove:queue-mode";
 
 function loadQueueMode(): QueueSendMode {
@@ -3518,6 +3533,13 @@ export function TaskChat({
     setAgentVoiceState(loadAgentVoiceState(projectId, taskId, activeChatId));
   }, [activeChatId, projectId, taskId]);
 
+  // Whether this session's reply is being prepared or read aloud, for the composer's stop button.
+  const [agentVoicePlayback, setAgentVoicePlayback] = useState<AgentVoicePlaybackStatus>("idle");
+  useEffect(() => {
+    if (!activeChatId) return;
+    return subscribeAgentVoicePlayback(activeChatId, setAgentVoicePlayback);
+  }, [activeChatId]);
+
   const sendAgentVoiceState = useCallback((
     chatId: string,
     state: AgentVoiceSessionState,
@@ -3874,8 +3896,29 @@ export function TaskChat({
         });
       }
     }
+    // Agent voice (Grove's own, after the agent's options): read short replies aloud
+    // with a Speaking profile, per session.
+    fields.push({
+      id: "__agent_voice",
+      kind: "voice",
+      label: "Agent voice",
+      options: [
+        { value: AGENT_VOICE_OFF, label: "Off" },
+        ...speakingProfiles.map((profile) => ({
+          value: profile.id,
+          label: profile.name,
+          description: `Up to ${profile.maxCharacters} characters`,
+          icon: <VoiceIdentityIcon kind="profile" id={profile.id} size="xs" />,
+        })),
+      ],
+      value: agentVoiceState.enabled && activeSpeakingProfile ? activeSpeakingProfile.id : AGENT_VOICE_OFF,
+      onSelect: (value) => updateAgentVoiceState(value === AGENT_VOICE_OFF
+        ? { enabled: false, speakingProfileId: agentVoiceState.speakingProfileId }
+        : { enabled: true, speakingProfileId: value }),
+      action: { label: speakingProfiles.length > 0 ? "Manage speaking profiles…" : "Set up a speaking profile…", onSelect: openAgentVoiceSettings },
+    });
     return { fields, toggles };
-  }, [modelOptions, modeOptions, thoughtLevelOptions, thoughtLevelConfigId, matchedSessionConfig, selectedModel, permissionLevel, thoughtLevel, pendingConfigIds, additionalSessionConfigOptions, selectOrbitModel, selectOrbitMode, selectOrbitThinking, requestConfigOptionChange]);
+  }, [modelOptions, modeOptions, thoughtLevelOptions, thoughtLevelConfigId, matchedSessionConfig, selectedModel, permissionLevel, thoughtLevel, pendingConfigIds, additionalSessionConfigOptions, selectOrbitModel, selectOrbitMode, selectOrbitThinking, requestConfigOptionChange, speakingProfiles, agentVoiceState.enabled, agentVoiceState.speakingProfileId, activeSpeakingProfile, updateAgentVoiceState]);
 
   // When a permission message appears, force the permission panel open and
   // close any rival panels. When it goes away, close the panel. Done via
@@ -11337,6 +11380,17 @@ export function TaskChat({
       >
         {isInputExpanded ? <Minimize2 /> : <Maximize2 />}
       </button>}
+      {agentVoicePlayback !== "idle" && activeChatId && (
+        <button
+          type="button"
+          className={`oc-tool oc-voice-stop is-${agentVoicePlayback}`}
+          onClick={() => cancelAgentVoiceForSession(activeChatId)}
+          title={agentVoicePlayback === "queued" ? "Preparing voice… (click to cancel)" : "Stop speaking"}
+          aria-label={agentVoicePlayback === "queued" ? "Cancel Agent voice" : "Stop speaking"}
+        >
+          {agentVoicePlayback === "queued" ? <Loader2 className="oui-spin" /> : <><AudioWaveform className="oc-voice-wave" /><Square className="oc-voice-square" /></>}
+        </button>
+      )}
       {isTerminalMode && <span className="oc-tag is-shell"><Terminal className="h-3 w-3" />Shell</span>}
     </>
   );

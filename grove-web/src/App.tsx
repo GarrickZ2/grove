@@ -185,7 +185,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   const openAISettings = useCallback(() => {
     const tab = window.sessionStorage.getItem("grove:ai-settings-tab");
     window.sessionStorage.removeItem("grove:ai-settings-tab");
-    const page = tab === "agent_voice" ? "call" : tab === "providers" ? "providers" : "voice";
+    const page = tab === "agent_voice" ? "avoice" : tab === "providers" ? "providers" : "voice";
     setActiveItem("settings");
     // OrbitSettingsPage opens the page named by #settings-<id>.
     setTimeout(() => {

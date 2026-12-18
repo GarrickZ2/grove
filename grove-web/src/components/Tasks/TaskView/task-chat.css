@@ -194,27 +194,6 @@
     border-radius: 22px !important;
     padding: 4px;
   }
-
-  [data-agent-voice-menu] {
-    position: fixed !important;
-    left: 12px !important;
-    right: 12px !important;
-    bottom: max(12px, var(--grove-kb-inset, 0px), var(--grove-safe-bottom,env(safe-area-inset-bottom))) !important;
-    width: auto !important;
-    max-height: min(62dvh, 440px);
-    margin: 0 !important;
-    z-index: 1000 !important;
-    border-radius: 22px !important;
-    box-shadow: 0 22px 70px rgba(0, 0, 0, 0.24) !important;
-  }
-
-  [data-agent-voice-menu] > :first-child {
-    padding: 14px 16px 12px;
-  }
-
-  [data-agent-voice-menu] button {
-    min-height: 44px;
-  }
 }
 
 /* ============================================================================

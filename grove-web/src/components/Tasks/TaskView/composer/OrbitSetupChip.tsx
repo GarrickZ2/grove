@@ -1,5 +1,5 @@
 import { createElement, Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, Box, Brain, Check, ChevronDown, ChevronRight, Loader2, Search, ShieldCheck, SlidersHorizontal, Sparkle, UserRound, Zap } from "lucide-react";
+import { ArrowLeft, AudioWaveform, Box, Brain, Check, ChevronDown, ChevronRight, Loader2, Search, ShieldCheck, SlidersHorizontal, Sparkle, UserRound, Zap } from "lucide-react";
 import { OrbitComposerSheet } from "./OrbitSheet";
 import { useEscapeScope } from "../../../../keyboard/useEscapeScope";
 import { Toggle } from "../../../../orbit/ui/Toggle";
@@ -14,10 +14,10 @@ export interface SetupFieldOption {
   icon?: ReactNode;
 }
 
-/** One select-style setting in the setup menu (Agent, Model, Mode, Effort, other options). */
+/** One select-style setting in the setup menu (Agent, Model, Mode, Effort, other options, Agent voice). */
 export interface SetupField {
   id: string;
-  kind: "agent" | "model" | "mode" | "thinking" | "speed" | "option";
+  kind: "agent" | "model" | "mode" | "thinking" | "speed" | "option" | "voice";
   label: string;
   options: SetupFieldOption[];
   value: string;
@@ -53,7 +53,7 @@ interface OrbitSetupChipProps {
   sheet?: boolean;
 }
 
-const FIELD_ICON = { agent: UserRound, model: Box, mode: ShieldCheck, thinking: Brain, speed: Zap, option: SlidersHorizontal } as const;
+const FIELD_ICON = { agent: UserRound, model: Box, mode: ShieldCheck, thinking: Brain, speed: Zap, option: SlidersHorizontal, voice: AudioWaveform } as const;
 /** Whether a speed setting is faster than the slowest value; ACP lists values from slowest to fastest. */
 const isFast = (fields: SetupField[], toggles: SetupToggle[]) =>
   toggles.some((toggle) => toggle.kind === "speed" && toggle.value)
@@ -238,7 +238,8 @@ export const OrbitSetupChip = memo(function OrbitSetupChip({ agentLabel, agentIc
         <OrbitComposerSheet open={open} onClose={() => close(false)} onEscape={() => (sub ? setSub(null) : close(true))} label="Session setup">
           <SheetMenu fields={fields} toggles={toggles} disabled={disabled} emptyNote={emptyNote} subId={sub?.id ?? null}
             onOpen={(id) => setSub({ id, focus: false })} onBack={() => setSub(null)}
-            onPick={(field, value) => { if (value !== field.value) field.onSelect(value); close(false); }} />
+            onPick={(field, value) => { if (value !== field.value) field.onSelect(value); close(false); }}
+            onAction={(field) => { close(false); field.action?.onSelect(); }} />
         </OrbitComposerSheet>
       )}
       {open && !sheet && (
@@ -430,7 +431,7 @@ function SubMenu({ field, menuRef, takeFocus, onBack, onPick, onAction, onEnter 
 }
 
 /** Phone setup sheet: level 1 lists the settings; a setting's options slide in with a back button. */
-function SheetMenu({ fields, toggles, disabled, emptyNote, subId, onOpen, onBack, onPick }: {
+function SheetMenu({ fields, toggles, disabled, emptyNote, subId, onOpen, onBack, onPick, onAction }: {
   fields: SetupField[];
   toggles: SetupToggle[];
   disabled: boolean;
@@ -439,6 +440,7 @@ function SheetMenu({ fields, toggles, disabled, emptyNote, subId, onOpen, onBack
   onOpen: (id: string) => void;
   onBack: () => void;
   onPick: (field: SetupField, value: string) => void;
+  onAction: (field: SetupField) => void;
 }) {
   const field = subId ? fields.find((candidate) => candidate.id === subId) ?? null : null;
   const [query, setQuery] = useState("");
@@ -477,6 +479,11 @@ function SheetMenu({ fields, toggles, disabled, emptyNote, subId, onOpen, onBack
             </div>
           ))}
           {visible.length === 0 && <p className="oc-menu-note">No matches</p>}
+          {field.action && (
+            <button type="button" role="menuitem" className="oc-sub-item oc-sheet-item" onClick={() => onAction(field)}>
+              <span className="oc-sub-copy"><span className="oc-sub-name">{field.action.label}</span></span>
+            </button>
+          )}
         </div>
       </div>
     );

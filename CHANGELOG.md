@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Agent voice in Orbit** — Settings › Agent voice is back for making Speaking profiles, and the composer's session setup menu has an Agent voice row that turns read-aloud on for a session with a profile, or off. While a reply is being read, a button beside the composer stops it.
+
 ### Removed
 
 - **Workbench** — Orbit is now Grove's only interface. The Workbench UI (the Zen task list, Blitz, the Dynamic Island sidebar and the Workbench settings pages) and the Settings → General → Interface choice are gone, along with the `web.interface` setting and the task group HTTP routes only Blitz used. Plugins: `grove.theme.getInterface()`, `data-grove-interface` and the `interface` field of `host.getInfo` / the theme payload are removed; run **Update SDK** to pick up the new SDK.
