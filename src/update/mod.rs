@@ -495,21 +495,45 @@ fn execute_and_verify_update(
     latest: &str,
     exe: &Path,
 ) -> Result<(), String> {
-    execute_update_command(command)?;
+    execute_update_command(command, &update_env(method, exe))?;
     verify_update_result(method, latest, exe)
 }
 
-fn execute_update_command(command: &str) -> Result<(), String> {
+/// Environment for the update command. install.sh picks its own folder
+/// (~/.local/bin when it is on PATH, else /usr/local/bin), which need not be
+/// where this Grove lives: name the folder of the binary being replaced, or
+/// a second copy lands elsewhere and the old one stays.
+fn update_env(method: InstallMethod, binary: &Path) -> Vec<(&'static str, std::ffi::OsString)> {
+    if method != InstallMethod::GitHubRelease || cfg!(windows) {
+        return Vec::new();
+    }
+    match binary.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => {
+            vec![("INSTALL_DIR", dir.as_os_str().to_owned())]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn execute_update_command(
+    command: &str,
+    env: &[(&'static str, std::ffi::OsString)],
+) -> Result<(), String> {
     use std::process::Command;
 
-    let status = if cfg!(windows) {
-        Command::new("powershell")
-            .args(["-Command", command])
-            .status()
+    let mut process = if cfg!(windows) {
+        let mut process = Command::new("powershell");
+        process.args(["-Command", command]);
+        process
     } else {
-        Command::new("sh").args(["-c", command]).status()
-    }
-    .map_err(|error| format!("could not execute update command: {error}"))?;
+        let mut process = Command::new("sh");
+        process.args(["-c", command]);
+        process
+    };
+    let status = process
+        .envs(env.iter().map(|(key, value)| (key, value)))
+        .status()
+        .map_err(|error| format!("could not execute update command: {error}"))?;
 
     if status.success() {
         Ok(())
@@ -775,6 +799,28 @@ mod tests {
             "class Grove < Formula\n  desc \"x\"\n  version \"0.16.7\"\n  license \"MIT\"\n";
         assert_eq!(parse_formula_version(formula).as_deref(), Some("0.16.7"));
         assert_eq!(parse_formula_version("class Grove < Formula\nend\n"), None);
+    }
+
+    #[test]
+    fn install_script_replaces_the_binary_where_it_is() {
+        let env = update_env(
+            InstallMethod::GitHubRelease,
+            Path::new("/usr/local/bin/grove"),
+        );
+        if cfg!(windows) {
+            assert!(env.is_empty());
+        } else {
+            assert_eq!(
+                env,
+                vec![("INSTALL_DIR", std::ffi::OsString::from("/usr/local/bin"))]
+            );
+        }
+        assert!(update_env(
+            InstallMethod::Homebrew,
+            Path::new("/opt/homebrew/bin/grove")
+        )
+        .is_empty());
+        assert!(update_env(InstallMethod::GitHubRelease, Path::new("grove")).is_empty());
     }
 
     #[test]
