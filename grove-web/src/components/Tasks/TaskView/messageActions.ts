@@ -38,7 +38,9 @@ export function reduceForkPoint(messages: ChatMessage[], event: { type: string; 
     if (i !== index || message.type !== "user") return message;
     const forkCursor = fork ? cursor : message.forkCursor === cursor ? undefined : message.forkCursor;
     const rewindCursor = rewind ? cursor : message.rewindCursor === cursor ? undefined : message.rewindCursor;
-    return { ...message, forkCursor, rewindCursor };
+    const known = message.placedCursors ?? [];
+    const placedCursors = (fork || rewind) && !known.includes(cursor) ? [...known, cursor] : message.placedCursors;
+    return { ...message, forkCursor, rewindCursor, placedCursors };
   });
 }
 
@@ -46,11 +48,15 @@ export const REWIND_UNPLACED_NOTICE = "The Agent rewound this session to a point
 
 /**
  * Apply a `session_rewound` event: the Agent removed the user message its
- * cursor lies before and everything after it.
+ * cursor lies before and everything after it. `placed`: the server cut the
+ * history at the first message the cursor was placed before, withdrawn or
+ * not, and the Chat drops the same; otherwise nothing is cut.
  */
-export function reduceSessionRewound(messages: ChatMessage[], event: { type: string; cursor_id?: unknown }): ChatMessage[] {
+export function reduceSessionRewound(messages: ChatMessage[], event: { type: string; cursor_id?: unknown; placed?: unknown }): ChatMessage[] {
   const cursor = typeof event.cursor_id === "string" ? event.cursor_id : undefined;
-  const index = cursor ? messages.findIndex((message) => message.type === "user" && (message.forkCursor === cursor || message.rewindCursor === cursor)) : -1;
+  const index = cursor && event.placed !== false
+    ? messages.findIndex((message) => message.type === "user" && (message.placedCursors?.includes(cursor) || message.forkCursor === cursor || message.rewindCursor === cursor))
+    : -1;
   if (index >= 0) return messages.slice(0, index);
   return [...messages, { type: "system", content: REWIND_UNPLACED_NOTICE }];
 }

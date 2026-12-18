@@ -570,6 +570,8 @@ export type ChatMessage =
       forkCursor?: string;
       /** Session cursor right before this message: the Agent can rewind to here. */
       rewindCursor?: string;
+      /** Every cursor placed right before this message, withdrawn ones too: the Agent may still rewind to them. */
+      placedCursors?: string[];
       v2EchoPending?: boolean;
       v2OriginalAttachments?: Attachment[];
       v2EchoAttachments?: Attachment[];

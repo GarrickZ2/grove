@@ -652,13 +652,14 @@ fn fork_position(events: &[AcpUpdate], cursor: &str, purpose: CursorUse) -> Opti
         if let AcpUpdate::ForkPoint {
             cursor_id,
             available,
-            ..
+            rewind,
         } = event
         {
             if cursor_id == cursor {
                 point = match purpose {
                     CursorUse::Fork => available.then_some(index),
-                    CursorUse::Rewound => point.or(Some(index)),
+                    // A withdrawal names no place of its own.
+                    CursorUse::Rewound => point.or((*available || *rewind).then_some(index)),
                 };
             }
         }
@@ -1171,6 +1172,17 @@ mod tests {
         assert_eq!(fork_position(&events(), "c2", CursorUse::Rewound), Some(2));
         assert_eq!(fork_position(&events(), "c2", CursorUse::Fork), None);
         assert_eq!(fork_position(&events(), "other", CursorUse::Rewound), None);
+        // A withdrawal of a cursor that was never placed is no place to cut.
+        let withdrawn_only = history(serde_json::json!([
+            {"type": "user_message", "text": "one"},
+            {"type": "fork_point", "cursor_id": "w", "available": false, "rewind": false},
+            {"type": "user_message", "text": "two"},
+            {"type": "fork_point", "cursor_id": "w", "available": false, "rewind": true},
+        ]));
+        assert_eq!(
+            fork_position(&withdrawn_only, "w", CursorUse::Rewound),
+            Some(2)
+        );
         // Histories written before rewind points existed still read.
         assert!(matches!(
             history(

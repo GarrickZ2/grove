@@ -59,6 +59,18 @@ describe("rewind to a user message", () => {
     const messages = reduceForkPoint([user("one"), assistant("first"), user("two")], point("c2", false, true));
     expect(reduceSessionRewound([...messages, assistant("second")], { type: "session_rewound", cursor_id: "c2" })).toEqual(messages.slice(0, 2));
   });
+  it("cuts where a cursor was first placed, even once withdrawn, as the server does", () => {
+    let messages = reduceForkPoint([user("one"), assistant("first"), user("two")], point("c2", false, true));
+    messages = reduceForkPoint(messages, point("c2", false, false));
+    messages = [...messages, assistant("second"), user("three")];
+    expect(reduceSessionRewound(messages, { type: "session_rewound", cursor_id: "c2", placed: true })).toEqual(messages.slice(0, 2));
+  });
+  it("cuts nothing when the server did not place the cursor", () => {
+    const messages = reduceForkPoint([user("one"), assistant("first"), user("two")], point("c2", false, true));
+    const rewound = reduceSessionRewound(messages, { type: "session_rewound", cursor_id: "c2", placed: false });
+    expect(rewound.slice(0, 3)).toEqual(messages);
+    expect(rewound.at(-1)).toEqual({ type: "system", content: REWIND_UNPLACED_NOTICE });
+  });
   it("says so when the point is not in view", () => {
     const rewound = reduceSessionRewound([user("one")], { type: "session_rewound", cursor_id: "x" });
     expect(rewound.at(-1)).toEqual({ type: "system", content: REWIND_UNPLACED_NOTICE });
