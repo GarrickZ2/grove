@@ -133,6 +133,18 @@ fn ends_path(c: char) -> bool {
 /// An agent reads `/Users/me/other-repo/src/a.rs` with a tool, then writes
 /// `src/a.rs` in its reply; the tool call still has the whole path.
 fn find_suffix_in(text: &str, relative: &str) -> Option<PathBuf> {
+    // Windows paths (`C:\Users\me\a.rs`, doubled when JSON-escaped)
+    // are read with forward slashes, which Windows accepts too.
+    let normalized;
+    let (text, relative) = if cfg!(windows) {
+        normalized = (
+            text.replace("\\\\", "/").replace('\\', "/"),
+            relative.replace('\\', "/"),
+        );
+        (normalized.0.as_str(), normalized.1.as_str())
+    } else {
+        (text, relative)
+    };
     let needle = format!("/{}", relative.trim_start_matches("./"));
     for (at, _) in text.rmatch_indices(&needle) {
         let end = at + needle.len();
@@ -150,7 +162,7 @@ fn find_suffix_in(text: &str, relative: &str) -> Option<PathBuf> {
             .map(|(i, c)| i + c.len_utf8())
             .unwrap_or(0);
         let candidate = &text[start..end];
-        if !candidate.starts_with('/') {
+        if !candidate.starts_with('/') && !Path::new(candidate).is_absolute() {
             continue;
         }
         let path = PathBuf::from(candidate);
