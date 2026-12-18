@@ -21,6 +21,8 @@ const BUNDLE_NAME: &str = "Grove.app";
 const ORIGIN_KEY: &str = "GroveOrigin";
 const ORIGIN_BINARY_KEY: &str = "GroveOriginBinary";
 
+const NO_GUI: &str = "this Grove was built without the desktop window, so it cannot make Grove.app. Install a build with it (`cargo install grove-rs --features gui`, Homebrew or install.sh) and run `grove app install` from that";
+
 /// Where the CLI behind an app came from.
 #[derive(Debug, Clone)]
 pub struct Origin {
@@ -166,6 +168,11 @@ pub enum InstallMode {
 /// `SyncOnly` found no app to rebuild.
 #[cfg(target_os = "macos")]
 pub fn install(mode: InstallMode, at: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    // The app runs `grove gui`; a CLI without the desktop window would make
+    // an app that quits as soon as it opens.
+    if !cfg!(feature = "gui") {
+        return Err(NO_GUI.into());
+    }
     let origin = origin_of_current_exe()?;
     let Some(target) = install_target(mode, at)? else {
         return Ok(None);
@@ -611,6 +618,18 @@ mod tests {
             .map(std::ffi::OsString::from)
             .to_vec()
         );
+    }
+
+    #[cfg(all(target_os = "macos", not(feature = "gui")))]
+    #[test]
+    fn a_cli_without_the_window_makes_no_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("Grove.app");
+        assert_eq!(
+            install(InstallMode::Install, Some(&target)),
+            Err(NO_GUI.to_string())
+        );
+        assert!(!target.exists());
     }
 
     #[cfg(target_os = "macos")]
