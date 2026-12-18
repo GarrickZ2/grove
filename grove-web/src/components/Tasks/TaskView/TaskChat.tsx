@@ -4161,7 +4161,7 @@ export function TaskChat({
   // Agent identity belongs to the persisted ChatSession, not the transient
   // per-chat UI cache. Resolve known chat agents synchronously so an async
   // config response from the previously selected chat cannot overwrite the
-  // current label/icon (for example, Claude Code replacing TraeX).
+  // current label/icon (for example, Claude Code replacing Trae).
   useEffect(() => {
     const resolve = (cmd: string, customAgents?: CustomAgentServer[]) => {
       // Check Custom Agents (personas) first — their id starts with "ca-"

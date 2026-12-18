@@ -631,7 +631,7 @@ mod tests {
         ]);
         let names = HashMap::from([
             ("codex-acp".into(), "Codex".into()),
-            ("traex".into(), "TraeX".into()),
+            ("traecli".into(), "Trae".into()),
         ]);
         let a = session_label(&owner, Some("chat-a"), None, &sessions, &names).unwrap();
         assert_eq!(a.agent, "Codex");
@@ -648,7 +648,7 @@ mod tests {
             session_label(&owner, Some("chat-a"), Some("traex"), &sessions, &names)
                 .unwrap()
                 .agent,
-            "TraeX"
+            "Trae"
         );
         let mut first = process(2, None, owner.clone());
         first.name = "node".into();

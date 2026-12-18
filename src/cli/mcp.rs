@@ -1012,15 +1012,15 @@ struct ReplyReviewResult {
 /// Normalize raw agent name from session.json to a display-friendly name.
 ///
 /// Tokenizes the raw input on whitespace + `- _ . / @` and looks up each
-/// token against the registry catalog (cached doc + synthetic Trae/TraeX).
+/// token against the registry catalog (cached doc + synthetic entries).
 /// The longest matching agent id wins so multi-word ids like
 /// `github-copilot-cli` beat the shorter `copilot`. Returns the matched
 /// `RegistryAgent.name` on hit, or the raw input verbatim on miss.
 ///
 /// Reads `agent_registry::get()` which loads the cached doc from disk
-/// — cheap, no network. Synthetic Trae/TraeX entries are always present
-/// so token=`trae` / `traex` resolve correctly even before the user has
-/// the binary on PATH.
+/// — cheap, no network. Synthetic entries (Trae's `traecli` included)
+/// are always present, so they resolve even before the user has the
+/// binary on PATH.
 fn normalize_agent_name(raw: &str) -> String {
     let lower = raw.to_lowercase();
     let tokens: Vec<&str> = lower

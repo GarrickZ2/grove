@@ -77,7 +77,7 @@ export interface MarketplaceAgent {
   id: string;
   name: string;
   description: string;
-  /** Latest version from registry; null for synthetic Trae/TraeX. */
+  /** Latest version from registry; null for synthetic Trae. */
   version: string | null;
   repository: string | null;
   website: string | null;

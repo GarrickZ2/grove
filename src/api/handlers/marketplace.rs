@@ -1,9 +1,9 @@
 //! Marketplace HTTP handlers.
 //!
 //! Single source of truth for the agent UX:
-//!   * Catalog (Explore) = registry CDN + two synthetic entries (`traecli`,
-//!     `traex`) injected by `agent_registry::get()`; those two are listed
-//!     only when their CLI is installed.
+//!   * Catalog (Explore) = registry CDN + synthetic entries injected by
+//!     `agent_registry::get()`; Trae (`traecli`) is listed only when one of
+//!     its CLIs (`traecli` or `traex`) is installed.
 //!   * Installed = rows in the `installed_agents` SQLite table, kept in sync
 //!     by `installed_agents::auto_scan_path_binaries()` which walks every
 //!     registry agent and registers / deregisters External installations
@@ -40,7 +40,7 @@ pub struct MarketplaceAgent {
     pub website: Option<String>,
     pub authors: Vec<String>,
     pub license: Option<String>,
-    /// Icon URL from the registry CDN. None for synthetic Trae/TraeX (the
+    /// Icon URL from the registry CDN. None for synthetic Trae (the
     /// frontend renders a placeholder when no URL is present — we'll wire
     /// grove-served Trae assets in a follow-up).
     pub icon_url: Option<String>,
@@ -269,10 +269,15 @@ fn listed_in_marketplace(
     installed: Option<&InstalledAgent>,
     on_path: impl Fn(&str) -> bool,
 ) -> bool {
-    if reg.id != installed_agents::TRAE_ID && reg.id != installed_agents::TRAEX_ID {
+    if reg.id != installed_agents::TRAE_ID {
         return true;
     }
-    installed.is_some() || reg.distribution.binary.values().any(|b| on_path(&b.cmd))
+    installed.is_some()
+        || reg
+            .distribution
+            .binary
+            .values()
+            .any(|b| b.cmds().any(&on_path))
 }
 
 fn build_marketplace_agent(
@@ -351,7 +356,7 @@ fn available_methods_for(reg: &RegistryAgent) -> Vec<InstallMethod> {
     if !reg.distribution.binary.is_empty() {
         let platform = crate::storage::agent_install::current_platform_key();
         if let Some(target) = reg.distribution.binary.get(platform) {
-            // Synthetic Trae/TraeX entries carry an empty archive — they
+            // Synthetic Trae entries carry an empty archive — they
             // aren't installable, so don't surface Binary as a choice for
             // them.
             if !target.archive.is_empty() {
@@ -369,7 +374,7 @@ fn available_methods_for(reg: &RegistryAgent) -> Vec<InstallMethod> {
 /// the `installed_agents` row is the entire story.
 ///
 ///   - row exists, status=Installed, method != External → grove-installed
-///   - row exists, status=Installed, method == External → auto-detected (Trae/TraeX)
+///   - row exists, status=Installed, method == External → auto-detected (Trae)
 ///   - row exists, status=Installing                    → installing
 ///   - row exists, status=Failed                        → install-failed
 ///   - no row                                            → not-installed
@@ -548,7 +553,7 @@ async fn install_binary(reg: &RegistryAgent) -> Result<Json<InstallResponse>, Ma
         })?;
 
     if target.archive.is_empty() {
-        // Synthetic Trae/TraeX have empty archive — they aren't installable
+        // Synthetic Trae has empty archive — they aren't installable
         // through grove's installer.
         return Err(MarketplaceError::BadRequest(format!(
             "{} is PATH-detected only and can't be installed via the marketplace",
@@ -786,19 +791,24 @@ mod tests {
     }
 
     #[test]
-    fn trae_and_traex_listed_only_when_installed() {
+    fn trae_listed_only_when_either_cli_is_installed() {
         let registry = agent_registry::get();
-        for id in [installed_agents::TRAE_ID, installed_agents::TRAEX_ID] {
-            let reg = registry.agents.iter().find(|a| a.id == id).unwrap();
-            assert!(!listed_in_marketplace(reg, None, |_| false));
-            assert!(listed_in_marketplace(reg, None, |_| true));
-            let mut installed = agent_with(
-                vec![external_install("/usr/local/bin/x")],
-                InstallMethod::External,
-            );
-            installed.id = id.into();
-            assert!(listed_in_marketplace(reg, Some(&installed), |_| false));
+        assert!(!registry.agents.iter().any(|a| a.id == "traex"));
+        let reg = registry
+            .agents
+            .iter()
+            .find(|a| a.id == installed_agents::TRAE_ID)
+            .unwrap();
+        assert!(!listed_in_marketplace(reg, None, |_| false));
+        for cli in ["traecli", "traex"] {
+            assert!(listed_in_marketplace(reg, None, |cmd| cmd == cli));
         }
+        let mut installed = agent_with(
+            vec![external_install("/usr/local/bin/x")],
+            InstallMethod::External,
+        );
+        installed.id = installed_agents::TRAE_ID.into();
+        assert!(listed_in_marketplace(reg, Some(&installed), |_| false));
         let hermes = registry.agents.iter().find(|a| a.id == "hermes").unwrap();
         assert!(listed_in_marketplace(hermes, None, |_| false));
     }

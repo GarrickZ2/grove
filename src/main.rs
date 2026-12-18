@@ -60,6 +60,9 @@ fn ensure_storage_version() {
     if version == Some(CURRENT_STORAGE_VERSION) {
         // Up to date — just ensure DB is initialized
         let _ = storage::database::connection();
+        // A no-op unless the default agent was given an old id (TraeX's
+        // `traex`, now Trae's `traecli`).
+        storage::database::migrate_config_agent_command_ids();
         storage::database::run_agent_graph_startup_maintenance();
         if let Err(e) = storage::curated_agents::ensure_curated_file() {
             eprintln!("[startup] failed to update curated agents file: {}", e);

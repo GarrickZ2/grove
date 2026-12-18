@@ -13,7 +13,7 @@
 //! Auto-detect: `auto_scan_path_binaries` walks every registry agent, probes
 //! the user's PATH for matching binaries, and upserts an `External`
 //! installation channel when found. Channels disappear automatically when the
-//! binary leaves PATH. This is uniform across agents — Trae/TraeX get the
+//! binary leaves PATH. This is uniform across agents — Trae gets the
 //! same treatment as Claude/Codex/Opencode, with no special-case logic.
 //! The user CANNOT uninstall an External row through grove (no UI button);
 //! removing the binary from PATH is the only way to deregister.
@@ -94,7 +94,7 @@ pub struct Installation {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstalledAgent {
-    /// Canonical id (e.g. `claude-acp`, `trae`, `traex`).
+    /// Canonical id (e.g. `claude-acp`, `traecli`).
     pub id: String,
     /// All install channels grove has materialized for this agent. Never empty
     /// for a row that exists (a row with zero installations should be deleted).
@@ -451,7 +451,7 @@ pub fn drop_terminal_launch_channels() -> Result<()> {
 /// Patch user-controlled fields. Creates a minimal External row if the agent
 /// isn't tracked yet — this is the single entry point for the marketplace
 /// per-agent settings sheet so it works uniformly across grove-installed
-/// agents, Trae/TraeX path-detected agents, and anything else.
+/// agents, Trae and other path-detected agents, and anything else.
 pub fn patch_or_create(
     id: &str,
     selected_install_method: Option<InstallMethod>,
@@ -699,21 +699,21 @@ pub fn canonicalize_agent_id(id: &str) -> String {
         "cursor-agent" => "cursor".to_string(),
         "gh-copilot" | "copilot" => "github-copilot-cli".to_string(),
         "qwen" => "qwen-code".to_string(),
+        "traex" => TRAE_ID.to_string(),
         other => other.to_string(),
     }
 }
 
-/// IDs for the two synthetic ByteDance agents. These match the synthetic
-/// registry entries in `agent_registry::inject_trae_and_traex_entries`.
+/// Id of the synthetic Trae agent (`agent_registry::inject_synthetic_entries`).
 ///
 /// `traecli` is the historical id grove has used for Trae since the
 /// pre-marketplace era — production users already have rows / chat
 /// sessions referencing it, so we keep the id rather than rename to a
-/// cleaner "trae" (which would require a migration). The PATH binary
-/// is also named `traecli`. TraeX is the newer second product, with
-/// id and binary both `traex`.
+/// cleaner "trae". The one agent runs either CLI, `traecli` or `traex`;
+/// TraeX used to be an agent of its own with id `traex`, which
+/// `canonicalize_agent_id` and `database::merge_traex_into_trae` fold into
+/// this one.
 pub const TRAE_ID: &str = "traecli";
-pub const TRAEX_ID: &str = "traex";
 
 /// Walk every registry agent, probe PATH for matching binaries, and keep
 /// `installed_agents.installations[External]` in sync:
@@ -721,7 +721,7 @@ pub const TRAEX_ID: &str = "traex";
 ///   - PATH match found → upsert an External installation pointing at the
 ///     resolved absolute path (+ version).
 ///   - PATH match disappeared → remove the External channel (uniform across
-///     all agents; no special-case for Trae/TraeX). The whole row is dropped
+///     all agents; no special-case for Trae). The whole row is dropped
 ///     when External was the only channel.
 ///
 /// User-installed channels (Npx / Binary / Uvx) are NEVER touched — only
@@ -980,7 +980,7 @@ fn warn_selection_drift_once(id: &str, selected: InstallMethod, fallback: Instal
 /// `@google/gemini-cli` would otherwise hijack the External slot).
 ///
 ///   1. `distribution.binary.<platform>.cmd` — explicit binary
-///      distribution's executable name. Covers Trae/TraeX (synthetic
+///      distribution's executable name, then its `alt_cmds`. Covers Trae (synthetic
 ///      entries with binary.cmd set).
 ///   2. `distribution.npx.package` basename — covers users who ran
 ///      `npm install -g <pkg>`. By npm convention the bin has the same
@@ -1001,7 +1001,9 @@ pub fn probe_registry_agent(
     };
 
     if let Some(target) = reg.distribution.binary.get(platform) {
-        push(target.cmd.trim_start_matches("./").to_string());
+        for cmd in target.cmds() {
+            push(cmd.to_string());
+        }
     }
     if let Some(npx) = reg.distribution.npx.as_ref() {
         push(package_to_binary_name(&npx.package));
@@ -1075,7 +1077,7 @@ fn external_args_for(
 
     let platform = crate::storage::agent_install::current_platform_key();
     if let Some(target) = reg.distribution.binary.get(platform) {
-        if target.cmd.trim_start_matches("./") == bin_name {
+        if target.cmds().any(|cmd| cmd == bin_name) {
             return target.args.clone();
         }
     }
@@ -1102,7 +1104,7 @@ fn external_env_for(
         .unwrap_or(install_path);
     let platform = crate::storage::agent_install::current_platform_key();
     if let Some(target) = reg.distribution.binary.get(platform) {
-        if target.cmd.trim_start_matches("./") == bin_name {
+        if target.cmds().any(|cmd| cmd == bin_name) {
             return target.env.clone();
         }
     }
@@ -1795,6 +1797,35 @@ mod tests {
 
         drop(stmt);
         drop(conn);
+        crate::storage::set_grove_dir_override(None);
+    }
+
+    /// Trae is one agent for both CLIs: a PATH with only `traex` registers
+    /// it under `traecli` and launches `traex acp serve`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn trae_runs_traex_when_traecli_is_absent() {
+        let _l = crate::storage::database::test_lock().lock().await;
+        let temp = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(temp.path().to_path_buf()));
+
+        assert_eq!(canonicalize_agent_id("traex"), TRAE_ID);
+        let registry = crate::storage::agent_registry::get();
+        let trae = registry.agents.iter().find(|a| a.id == TRAE_ID).unwrap();
+
+        let bin = tempfile::tempdir().unwrap();
+        let traex = bin.path().join("traex");
+        make_executable(&traex);
+        {
+            let _path = PathGuard::set(bin.path());
+            refresh_path_installations(&registry).unwrap();
+        }
+        let rec = get(TRAE_ID).unwrap().unwrap();
+        assert!(get("traex").unwrap().is_none());
+        let (cmd, args) = spawn_for(&rec, Some(trae)).unwrap();
+        assert_eq!(cmd, traex.to_str().unwrap());
+        assert_eq!(args, vec!["acp".to_string(), "serve".to_string()]);
+
         crate::storage::set_grove_dir_override(None);
     }
 

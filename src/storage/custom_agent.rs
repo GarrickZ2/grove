@@ -162,7 +162,7 @@ pub fn try_get_persona(agent: &str) -> Result<Option<CustomAgent>> {
 }
 
 /// Is this id a recognized base agent for persona creation? Three sources:
-///   - the live ACP registry (incl. synthetic Trae/TraeX entries),
+///   - the live ACP registry (incl. the synthetic Trae entry),
 ///   - the user's installed_agents table (anything they've installed),
 ///   - the user's `config.acp.custom_agents` (any user-defined agent).
 ///

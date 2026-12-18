@@ -1190,7 +1190,7 @@ function AgentBadge({
         <Icon size={Math.round(size * 0.62)} />
       ) : agent ? (
         // Fall back to the unified util when the static catalog row is
-        // absent (e.g. traex, openclaw, synthetic marketplace agents).
+        // absent (e.g. openclaw, synthetic marketplace agents).
         // createElement avoids `react-hooks/static-components` flagging
         // the dynamically-resolved component; agentIconComponent returns
         // stable refs (bundled icons + per-url-cached image wrappers).

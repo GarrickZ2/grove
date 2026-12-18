@@ -41,7 +41,7 @@ fn bundled() -> RegistryDocument {
 }
 
 fn with_grove_entries(mut doc: RegistryDocument) -> RegistryDocument {
-    inject_trae_and_traex_entries(&mut doc);
+    inject_synthetic_entries(&mut doc);
     inject_grove_supplements(&mut doc);
     doc
 }
@@ -121,10 +121,23 @@ pub struct UvxDistribution {
 pub struct BinaryTarget {
     pub archive: String,
     pub cmd: String,
+    /// Other executable names that run this same target with the same
+    /// args and env, probed on PATH after `cmd`, in order. Grove-only (the
+    /// upstream registry never sets it): Trae ships as `traecli` and `traex`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alt_cmds: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub env: std::collections::HashMap<String, String>,
+}
+
+impl BinaryTarget {
+    /// Every executable name this target answers to, `cmd` first.
+    pub fn cmds(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.cmd.trim_start_matches("./"))
+            .chain(self.alt_cmds.iter().map(String::as_str))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -242,20 +255,18 @@ pub async fn refresh() -> Result<RegistryDocument> {
     Ok(doc)
 }
 
-/// Returns the cached registry document with grove's two synthetic
-/// entries (`trae`, `traex`) always appended. The synthetics make the
-/// two internal ByteDance binaries first-class citizens of the
-/// Marketplace catalog regardless of whether they are on the user's
-/// PATH — install state is tracked by
-/// `installed_agents::auto_scan_path_binaries()`, which walks every
-/// registry agent (Trae/TraeX included) and writes / removes External
+/// Returns the cached registry document with grove's synthetic entries
+/// (Trae and the PATH-only ACP agents) always appended. The synthetics
+/// make those binaries first-class citizens of the Marketplace catalog
+/// regardless of whether they are on the user's PATH — install state is
+/// tracked by `installed_agents::auto_scan_path_binaries()`, which walks
+/// every registry agent (Trae included) and writes / removes External
 /// `installed_agents` channels based on PATH presence.
 ///
-/// This is THE only place trae / traex specific data lives in the
-/// catalog — the launch command (`traecli` / `traex`) and ACP argv
-/// (`["acp", "serve"]`) ride on `RegistryAgent.distribution.binary`,
-/// and the rest of the codebase treats them as ordinary registry
-/// entries.
+/// This is THE only place Trae specific data lives in the catalog — the
+/// launch commands (`traecli`, or `traex`) and ACP argv (`["acp",
+/// "serve"]`) ride on `RegistryAgent.distribution.binary`, and the rest
+/// of the codebase treats it as an ordinary registry entry.
 pub fn get() -> RegistryDocument {
     with_grove_entries(load_cached().ok().flatten().unwrap_or_else(bundled))
 }
@@ -367,6 +378,7 @@ fn inject_grove_supplements(doc: &mut RegistryDocument) {
             BinaryTarget {
                 archive: String::new(),
                 cmd: bin_name.to_string(),
+                alt_cmds: Vec::new(),
                 args,
                 env: std::collections::HashMap::new(),
             },
@@ -374,17 +386,20 @@ fn inject_grove_supplements(doc: &mut RegistryDocument) {
     }
 }
 
-/// Always-on synthetic entries for Trae and TraeX. No PATH probing here
-/// — the entries appear in the catalog unconditionally; install state
-/// is layered in by the marketplace handler via `installed_agents`.
+/// Always-on synthetic entries: agents the public ACP registry doesn't
+/// carry. No PATH probing here — the entries appear in the catalog
+/// unconditionally; install state is layered in by the marketplace handler
+/// via `installed_agents`.
 ///
 /// Each entry uses `binary.<platform>` with an empty `archive` (so the
-/// install handler short-circuits — they aren't downloadable) and the
-/// canonical `acp serve` argv that the Trae CLIs document.
-fn inject_trae_and_traex_entries(doc: &mut RegistryDocument) {
+/// install handler short-circuits — they aren't downloadable).
+fn inject_synthetic_entries(doc: &mut RegistryDocument) {
     let platform = crate::storage::agent_install::current_platform_key();
 
-    // ByteDance internal — `<bin> acp serve` argv contract.
+    // ByteDance internal — `<bin> acp serve` argv contract. `traecli` and
+    // `traex` are two names for the same binary, so one agent: whichever is
+    // on PATH (`traecli` first). TraeX used to be listed as an agent of its
+    // own; its id is migrated onto Trae's.
     // Description intentionally empty — these are internal CLIs, the
     // public Marketplace doesn't need a tagline.
     inject_one_synthetic(
@@ -392,21 +407,11 @@ fn inject_trae_and_traex_entries(doc: &mut RegistryDocument) {
         SyntheticAgent {
             id: crate::storage::installed_agents::TRAE_ID,
             name: "Trae",
-            binary_cmd: "traecli",
-            binary_args: &["acp", "serve"],
-            description: "",
-            repository: Some("https://www.trae.ai/"),
-            authors: &["ByteDance"],
-        },
-        platform,
-    );
-    inject_one_synthetic(
-        doc,
-        SyntheticAgent {
-            id: crate::storage::installed_agents::TRAEX_ID,
-            name: "TraeX",
-            binary_cmd: "traex",
-            binary_args: &["acp", "serve"],
+            launch: Launch::Path {
+                cmd: "traecli",
+                alt_cmds: &["traex"],
+                args: &["acp", "serve"],
+            },
             description: "",
             repository: Some("https://www.trae.ai/"),
             authors: &["ByteDance"],
@@ -421,8 +426,11 @@ fn inject_trae_and_traex_entries(doc: &mut RegistryDocument) {
         SyntheticAgent {
             id: "hermes",
             name: "Hermes",
-            binary_cmd: "hermes",
-            binary_args: &["acp"],
+            launch: Launch::Path {
+                cmd: "hermes",
+                alt_cmds: &[],
+                args: &["acp"],
+            },
             description: "Hermes — Nous Research's open-source agentic CLI.",
             repository: Some("https://github.com/NousResearch/hermes-cli"),
             authors: &["Nous Research"],
@@ -434,8 +442,11 @@ fn inject_trae_and_traex_entries(doc: &mut RegistryDocument) {
         SyntheticAgent {
             id: "kiro",
             name: "Kiro",
-            binary_cmd: "kiro-cli",
-            binary_args: &["acp"],
+            launch: Launch::Path {
+                cmd: "kiro-cli",
+                alt_cmds: &[],
+                args: &["acp"],
+            },
             description: "Kiro — AWS's agentic coding CLI.",
             repository: Some("https://kiro.dev/"),
             authors: &["Amazon Web Services"],
@@ -447,8 +458,11 @@ fn inject_trae_and_traex_entries(doc: &mut RegistryDocument) {
         SyntheticAgent {
             id: "openclaw",
             name: "OpenClaw",
-            binary_cmd: "openclaw",
-            binary_args: &["acp"],
+            launch: Launch::Path {
+                cmd: "openclaw",
+                alt_cmds: &[],
+                args: &["acp"],
+            },
             description: "OpenClaw — open-source ACP coding agent.",
             repository: None,
             authors: &[],
@@ -462,11 +476,21 @@ fn inject_trae_and_traex_entries(doc: &mut RegistryDocument) {
 struct SyntheticAgent {
     id: &'static str,
     name: &'static str,
-    binary_cmd: &'static str,
-    binary_args: &'static [&'static str],
+    launch: Launch,
     description: &'static str,
     repository: Option<&'static str>,
     authors: &'static [&'static str],
+}
+
+/// How a synthetic agent is started.
+enum Launch {
+    /// A CLI the user installs themselves; Grove finds it on PATH. Not
+    /// installable from the Marketplace.
+    Path {
+        cmd: &'static str,
+        alt_cmds: &'static [&'static str],
+        args: &'static [&'static str],
+    },
 }
 
 fn inject_one_synthetic(doc: &mut RegistryDocument, a: SyntheticAgent, platform: &str) {
@@ -477,19 +501,29 @@ fn inject_one_synthetic(doc: &mut RegistryDocument, a: SyntheticAgent, platform:
     if doc.agents.iter().any(|x| x.id == a.id) {
         return;
     }
+    let strings = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let mut binary = std::collections::HashMap::new();
-    binary.insert(
-        platform.to_string(),
-        BinaryTarget {
-            // Empty archive → not downloadable. The install handler
-            // rejects install attempts with a clear "not installable"
-            // error so a user can't accidentally poison the table.
-            archive: String::new(),
-            cmd: a.binary_cmd.to_string(),
-            args: a.binary_args.iter().map(|s| s.to_string()).collect(),
-            env: std::collections::HashMap::new(),
-        },
-    );
+    match a.launch {
+        Launch::Path {
+            cmd,
+            alt_cmds,
+            args,
+        } => {
+            binary.insert(
+                platform.to_string(),
+                BinaryTarget {
+                    // Empty archive → not downloadable. The install handler
+                    // rejects install attempts with a clear "not installable"
+                    // error so a user can't accidentally poison the table.
+                    archive: String::new(),
+                    cmd: cmd.to_string(),
+                    alt_cmds: strings(alt_cmds),
+                    args: strings(args),
+                    env: std::collections::HashMap::new(),
+                },
+            );
+        }
+    }
     doc.agents.push(RegistryAgent {
         id: a.id.to_string(),
         name: a.name.to_string(),

@@ -18,7 +18,7 @@ import {
   Gemini,
   Copilot,
   Cursor,
-  Trae,
+  TraeX,
   Qwen,
   Kimi,
   OpenAI,
@@ -51,5 +51,5 @@ export const agentOptions: AgentOption[] = [
   { id: "openclaw", label: "OpenClaw", value: "openclaw", icon: OpenClaw.Color },
   { id: "opencode", label: "OpenCode", value: "opencode", icon: OpenCode },
   { id: "qwen-code", label: "Qwen", value: "qwen-code", icon: Qwen.Color },
-  { id: "traecli", label: "Trae", value: "traecli", icon: Trae.Color },
+  { id: "traecli", label: "Trae", value: "traecli", icon: TraeX },
 ];

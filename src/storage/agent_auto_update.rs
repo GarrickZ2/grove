@@ -158,6 +158,7 @@ mod tests {
         BinaryTarget {
             archive: archive.to_string(),
             cmd: "./bin/agent".to_string(),
+            alt_cmds: Vec::new(),
             args: Vec::new(),
             env: HashMap::new(),
         }

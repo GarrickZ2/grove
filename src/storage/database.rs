@@ -1209,6 +1209,9 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
     let _ = conn
         .execute_batch("ALTER TABLE custom_agent ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;");
     migrate_automation_agent_config(conn)?;
+    if let Err(error) = merge_traex_into_trae(conn) {
+        eprintln!("[migrate] merging TraeX into Trae failed: {error}");
+    }
     let _ = conn.execute_batch("ALTER TABLE automation_runs ADD COLUMN trigger_payload_json TEXT;");
     let _ = conn.execute_batch(
         "ALTER TABLE automation_runs ADD COLUMN agent_config_snapshot_json TEXT NOT NULL DEFAULT '{\"source\":\"default\"}';",
@@ -1516,6 +1519,55 @@ fn migrate_automation_agent_config(conn: &Connection) -> Result<()> {
             params![serde_json::to_string(&config)?, id],
         )?;
     }
+    Ok(())
+}
+
+/// TraeX was an agent of its own (`traex`); it is now the same agent as Trae
+/// (`traecli`), which runs either CLI. Move every stored `traex` id onto
+/// `traecli`, so chats, Custom Agents, Buddies, Automations and Stats carry
+/// on under the one agent. Where both had an install record, Trae's is kept:
+/// External channels are rediscovered from PATH anyway. Runs at every open;
+/// once nothing says `traex` it changes nothing.
+fn merge_traex_into_trae(conn: &Connection) -> Result<()> {
+    const OLD: &str = "traex";
+    const NEW: &str = super::installed_agents::TRAE_ID;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM installed_agents WHERE id = ?1
+           AND EXISTS (SELECT 1 FROM installed_agents WHERE id = ?2)",
+        params![OLD, NEW],
+    )?;
+    tx.execute(
+        "UPDATE installed_agents SET id = ?2 WHERE id = ?1",
+        params![OLD, NEW],
+    )?;
+    for (table, column) in [
+        ("session", "agent"),
+        ("custom_agent", "base_agent"),
+        ("buddy_segments", "agent"),
+        ("buddy_group_members", "agent"),
+        ("chat_token_usage", "agent"),
+        ("memory_logs", "agent"),
+    ] {
+        tx.execute(
+            &format!("UPDATE {table} SET {column} = ?2 WHERE {column} = ?1"),
+            params![OLD, NEW],
+        )?;
+    }
+    for (table, column, path) in [
+        ("automations", "agent_config_json", "$.agent_id"),
+        ("automations", "session_template", "$.agent"),
+        ("custom_agent", "agent_config_json", "$.agent_id"),
+    ] {
+        tx.execute(
+            &format!(
+                "UPDATE {table} SET {column} = json_set({column}, '{path}', ?2)
+                 WHERE json_valid({column}) AND json_extract({column}, '{path}') = ?1"
+            ),
+            params![OLD, NEW],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -3296,6 +3348,61 @@ mod tests {
                 )
                 .unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn traex_ids_move_onto_trae() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("grove.db");
+        let conn = super::open_at(&path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO installed_agents (id, installations, selected_install_method, created_at, updated_at)
+             VALUES ('traex', '[]', 'external', 't', 't');
+             INSERT INTO session (session_id, project, task_id, title, agent, created_at)
+             VALUES ('chat', 'project', 'task', 'Title', 'traex', 't');
+             INSERT INTO custom_agent (id, name, base_agent, agent_config_json, created_at, updated_at)
+             VALUES ('persona', 'P', 'traex', '{\"source\":\"config\",\"agent_id\":\"traex\"}', 't', 't');",
+        )
+        .unwrap();
+        drop(conn);
+
+        let conn = super::open_at(&path).unwrap();
+        let ids: Vec<String> = conn
+            .prepare("SELECT id FROM installed_agents")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        assert_eq!(ids, vec!["traecli".to_string()]);
+        let one = |sql: &str| {
+            conn.query_row(sql, [], |row| row.get::<_, String>(0))
+                .unwrap()
+        };
+        assert_eq!(one("SELECT agent FROM session"), "traecli");
+        assert_eq!(one("SELECT base_agent FROM custom_agent"), "traecli");
+        assert_eq!(
+            one("SELECT json_extract(agent_config_json, '$.agent_id') FROM custom_agent"),
+            "traecli"
+        );
+
+        // Both installed: Trae's record stays, TraeX's goes.
+        conn.execute_batch(
+            "INSERT INTO installed_agents (id, installations, selected_install_method, created_at, updated_at)
+             VALUES ('traex', '[]', 'npx', 't', 't');",
+        )
+        .unwrap();
+        drop(conn);
+        let conn = super::open_at(&path).unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT group_concat(id || ':' || selected_install_method) FROM installed_agents",
+                [],
+                |row| row.get::<_, String>(0)
+            )
+            .unwrap(),
+            "traecli:external"
         );
     }
 

@@ -26,7 +26,6 @@ import {
   Gemini,
   Copilot,
   Cursor,
-  Trae,
   TraeX,
   Qwen,
   Kimi,
@@ -159,19 +158,12 @@ const AGENT_TABLE: AgentRow[] = [
     aliases: ["qwen-color", "qwen-code"],
   },
   {
+    // One agent for both CLIs (`traecli`, `traex`), drawn with the TraeX mark.
     key: "traecli",
     label: "Trae",
-    staticFile: "trae-color.svg",
-    Component: Trae.Color,
-    aliases: ["trae", "trae-color"],
-  },
-  {
-    // TraeX — distinct monochrome icon (traex.svg) and label.
-    // Own row so `resolveAgentIcon("traex").label` returns "TraeX".
-    key: "traex",
-    label: "TraeX",
     staticFile: "traex.svg",
     Component: TraeX,
+    aliases: ["trae", "traex", "trae-color"],
   },
   {
     key: "windsurf",
@@ -217,7 +209,7 @@ const BRAND_MATCHERS: Array<{ needle: string; key: string }> = [
   { needle: "qwen", key: "qwen" },
   { needle: "kimi", key: "kimi" },
   { needle: "kiro", key: "kiro" },
-  { needle: "traex", key: "traex" },
+  { needle: "traex", key: "traecli" },
   { needle: "trae", key: "traecli" },
 ];
 
