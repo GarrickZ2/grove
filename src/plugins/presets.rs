@@ -5,7 +5,10 @@
 //! `get`), read-only: they cannot be changed, hidden or deleted, only
 //! duplicated into a preset of the user's own. Their ids are
 //! `ca-plugin-<plugin name>-<id>`, so chats that use one keep finding it
-//! across plugin updates.
+//! across plugin updates. A plugin name without ASCII letters or digits is
+//! written as a hash of it, and a preset whose id another plugin's preset
+//! already has gets a hash of its plugin's id added, instead of being
+//! dropped.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -40,9 +43,34 @@ fn slug(text: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-/// The id Grove gives preset `id` of plugin `plugin_name`.
+/// A short, stable hash of `text`, for ids a name can't give.
+fn short_hash(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .take(4)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The id Grove gives preset `id` of plugin `plugin_name`:
+/// `ca-plugin-<plugin name>-<id>`. A name with no ASCII letters or digits
+/// (e.g. one in Chinese) is written as `h` and a hash of it, so it still
+/// tells plugins apart. Two plugins whose names and ids join the same way
+/// are told apart in `contributed`.
 pub fn preset_id(plugin_name: &str, id: &str) -> String {
-    format!("{ID_PREFIX}{}-{}", slug(plugin_name), id)
+    let mut name = slug(plugin_name);
+    if name.is_empty() {
+        name = format!("h{}", short_hash(plugin_name.trim()));
+    }
+    format!("{ID_PREFIX}{name}-{id}")
+}
+
+/// The id of a preset whose usual id another plugin's preset already has:
+/// the usual id with a hash of its plugin's id, which stays the same for as
+/// long as the plugin is installed.
+fn disambiguated_id(id: &str, plugin_id: &str) -> String {
+    format!("{id}-{}", short_hash(plugin_id))
 }
 
 /// Whether `id` names a plugin's preset.
@@ -242,8 +270,16 @@ pub fn contributed() -> Vec<Contributed> {
             continue;
         };
         for mut preset in declared(&manifest, Path::new(&plugin.local_path), &plugin.name) {
-            if items.iter().any(|c| c.preset.id == preset.id) {
-                continue;
+            if let Some(other) = items.iter().find(|c| c.preset.id == preset.id) {
+                let id = disambiguated_id(&preset.id, &plugin.id);
+                eprintln!(
+                    "[plugins] presets of {} and {} would both be {}; {}'s is {id}",
+                    other.plugin_name, plugin.name, preset.id, plugin.name
+                );
+                if items.iter().any(|c| c.preset.id == id) {
+                    continue;
+                }
+                preset.id = id;
             }
             preset.created_at = plugin.created_at;
             preset.updated_at = plugin.updated_at;
@@ -295,6 +331,62 @@ mod tests {
                 assert_eq!(values.len(), 2);
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn ids_tell_plugins_apart() {
+        assert_eq!(preset_id("Ferry Agents", "qa"), "ca-plugin-ferry-agents-qa");
+        let chinese = preset_id("代码助手", "qa");
+        let japanese = preset_id("コード", "qa");
+        assert!(chinese.starts_with("ca-plugin-h"), "{chinese}");
+        assert_ne!(chinese, japanese);
+        assert_ne!(chinese, "ca-plugin--qa");
+        assert_eq!(chinese, preset_id("代码助手", "qa"), "stable");
+        // `a-b` + `c` and `a` + `b-c` join the same way; the later plugin's
+        // preset is told apart by its plugin id, not dropped.
+        assert_eq!(preset_id("a-b", "c"), preset_id("a", "b-c"));
+        let other = disambiguated_id(&preset_id("a", "b-c"), "plugin-2");
+        assert_ne!(other, preset_id("a-b", "c"));
+        assert_eq!(other, disambiguated_id(&preset_id("a", "b-c"), "plugin-2"));
+        assert!(is_plugin_preset(&other));
+    }
+
+    #[tokio::test]
+    async fn colliding_presets_are_both_kept() {
+        use crate::storage::plugins;
+        let _lock = crate::storage::database::test_lock().lock().await;
+        let _store = crate::storage::buddies::test_support::Store::new();
+        let mut dirs = Vec::new();
+        for (name, id) in [("a-b", "c"), ("a", "b-c")] {
+            let dir = tempfile::tempdir().unwrap();
+            let manifest = json!({ "name": name, "version": "1.0.0", "contributes": {
+                "presets": [{ "id": id, "name": format!("{name} {id}"), "baseAgent": "claude-acp" }] } });
+            std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+            let path = dir.path().canonicalize().unwrap().display().to_string();
+            let plugin = plugins::upsert(
+                &plugins::new_id(),
+                name,
+                "1.0.0",
+                "local",
+                &path,
+                None,
+                None,
+            )
+            .unwrap();
+            let digest = super::super::approval::current_digest(&plugin);
+            plugins::set_approved_digest(&plugin.id, digest.as_deref()).unwrap();
+            dirs.push(dir);
+        }
+        forget();
+        let presets = contributed();
+        forget();
+        let ids: Vec<_> = presets.iter().map(|c| c.preset.id.clone()).collect();
+        assert_eq!(presets.len(), 2, "{ids:?}");
+        assert_ne!(ids[0], ids[1]);
+        assert!(ids.contains(&"ca-plugin-a-b-c".to_string()));
+        for id in &ids {
+            assert!(find(id).is_some());
         }
     }
 

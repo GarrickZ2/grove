@@ -982,7 +982,10 @@ registerAgentConnect(async ({ agent, url }) => {
   the Agent's settings by id: string choices or `true`/`false`.
 
 The user can't change or delete a plugin's preset; they can duplicate it into
-one of their own. Its id in Grove is `ca-plugin-<plugin name>-<id>`.
+one of their own. Its id in Grove is `ca-plugin-<plugin name>-<id>` (a plugin
+name with no ASCII letters or digits is written as `h` and a hash of it). If
+another plugin's preset already has that id, yours gets a short hash of your
+plugin's install added rather than being left out.
 
 Both stay with your plugin: when it is turned off, paused or removed they
 leave every menu. Chats already open keep going. The install review lists each
