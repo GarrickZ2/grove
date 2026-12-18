@@ -1787,7 +1787,7 @@ async fn a_plugin_adds_custom_agents_and_read_only_presets() {
     });
     servers.push(stripped);
     let patch: config_api::ConfigPatchRequest =
-        serde_json::from_value(json!({ "acp": { "custom_agents": servers } })).unwrap();
+        serde_json::from_value(json!({ "acp": { "custom_agents": servers.clone() } })).unwrap();
     config_api::patch_config(axum::Json(patch)).await.unwrap();
     let saved: Vec<String> = crate::storage::config::load_config()
         .acp
@@ -1796,6 +1796,29 @@ async fn a_plugin_adds_custom_agents_and_read_only_presets() {
         .map(|a| a.id)
         .collect();
     assert_eq!(saved, ["mine"]);
+
+    // A user's own Agent under a plugin Agent's id is kept, and wins.
+    servers.push(config_api::CustomAgentDto {
+        id: "e2e-local".into(),
+        name: "My Local".into(),
+        agent_type: "local".into(),
+        command: Some("/usr/bin/true".into()),
+        args: vec![],
+        url: None,
+        auth_header: None,
+        acp_protocol_version: None,
+        hidden: false,
+        plugin: None,
+        description: None,
+    });
+    let patch: config_api::ConfigPatchRequest =
+        serde_json::from_value(json!({ "acp": { "custom_agents": servers } })).unwrap();
+    config_api::patch_config(axum::Json(patch)).await.unwrap();
+    let saved = crate::storage::config::load_config().acp.custom_agents;
+    let ids: Vec<&str> = saved.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["mine", "e2e-local"]);
+    forget();
+    assert!(super::custom_agents::find("e2e-local").is_none());
 
     // The preset joins the user's, based on the plugin's remote Agent, read-only.
     let preset = crate::storage::custom_agent::get("ca-plugin-e2e-qa")

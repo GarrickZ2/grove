@@ -563,22 +563,27 @@ pub async fn patch_config(
         }
         if let Some(custom_agents) = acp_patch.custom_agents {
             // Plugins' Custom Agents come back with the list the client
-            // read; they belong to the plugin, not to config.toml.
-            let from_plugins: Vec<String> =
+            // read; they belong to the plugin, not to config.toml. One sent
+            // back without its `plugin` tag is still the plugin's when it is
+            // exactly what the plugin adds; anything else under that id is
+            // the user's own, which wins over the plugin's.
+            let from_plugins: Vec<CustomAgentServer> =
                 crate::plugins::custom_agents::available(&config.acp.custom_agents)
                     .into_iter()
-                    .map(|c| c.server.id)
+                    .map(|c| c.server)
                     .collect();
-            let saved: Vec<String> = config
-                .acp
-                .custom_agents
-                .iter()
-                .map(|a| a.id.clone())
-                .collect();
             config.acp.custom_agents = custom_agents
                 .into_iter()
                 .filter(|a| {
-                    a.plugin.is_none() && (saved.contains(&a.id) || !from_plugins.contains(&a.id))
+                    a.plugin.is_none()
+                        && !from_plugins.iter().any(|p| {
+                            p.id == a.id
+                                && p.name == a.name
+                                && p.agent_type == a.agent_type
+                                && p.command == a.command
+                                && p.args == a.args
+                                && p.url == a.url
+                        })
                 })
                 .map(|a| CustomAgentServer {
                     id: a.id,
