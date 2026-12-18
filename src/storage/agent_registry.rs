@@ -626,9 +626,98 @@ pub async fn refresh_if_stale() {
     }
 }
 
+/// Node.js versions an agent's npm package needs (its `engines.node`), for
+/// agents that refuse to start on older ones. Each range is a minimum
+/// version and, if bounded, the first major it no longer covers.
+struct NodeRequirement {
+    agent: &'static str,
+    name: &'static str,
+    /// As the package states it, for the message.
+    text: &'static str,
+    ranges: &'static [((u32, u32, u32), Option<u32>)],
+}
+
+const NODE_REQUIREMENTS: &[NodeRequirement] = &[NodeRequirement {
+    agent: "dsh-acp",
+    name: "DeepSeek Harness",
+    text: "^24.22.3 || >=26.13.1",
+    ranges: &[((24, 22, 3), Some(25)), ((26, 13, 1), None)],
+}];
+
+/// `v24.1.0` → (24, 1, 0).
+fn parse_node_version(raw: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = raw.trim().trim_start_matches('v').split('.');
+    let mut next = || -> Option<u32> {
+        let part = parts.next()?;
+        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    };
+    Some((next()?, next().unwrap_or(0), next().unwrap_or(0)))
+}
+
+/// Why `found` (the output of `node --version`, `None` when there is no
+/// node) cannot run this agent, or `None` when it can or the agent states
+/// no Node requirement.
+fn node_requirement_problem(agent_id: &str, found: Option<&str>) -> Option<String> {
+    let req = NODE_REQUIREMENTS.iter().find(|r| r.agent == agent_id)?;
+    let Some(raw) = found else {
+        return Some(format!(
+            "{} needs Node.js {}, and no `node` was found on PATH.",
+            req.name, req.text
+        ));
+    };
+    let version = parse_node_version(raw)?;
+    let ok = req
+        .ranges
+        .iter()
+        .any(|(min, below)| version >= *min && below.is_none_or(|major| version.0 < major));
+    (!ok).then(|| {
+        format!(
+            "{} needs Node.js {}, but `node --version` reports {}. Install a supported Node.js and reconnect.",
+            req.name,
+            req.text,
+            raw.trim()
+        )
+    })
+}
+
+/// For an agent that failed to start or dropped: a note when the Node.js on
+/// PATH is one the agent's package refuses, which it otherwise reports only
+/// as a broken connection.
+pub fn node_requirement_hint(agent_id: &str) -> Option<String> {
+    if !NODE_REQUIREMENTS.iter().any(|r| r.agent == agent_id) {
+        return None;
+    }
+    let found = std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+    node_requirement_problem(agent_id, found.as_deref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deepseek_harness_node_requirement() {
+        let problem = |v: Option<&str>| node_requirement_problem("dsh-acp", v);
+        assert!(problem(Some("v24.22.3\n")).is_none());
+        assert!(problem(Some("v24.30.0")).is_none());
+        assert!(problem(Some("v26.13.1")).is_none());
+        assert!(problem(Some("v27.0.0")).is_none());
+        assert!(problem(Some("v24.22.2"))
+            .unwrap()
+            .contains("^24.22.3 || >=26.13.1"));
+        assert!(problem(Some("v25.9.0")).unwrap().contains("v25.9.0"));
+        assert!(problem(Some("v26.13.0")).is_some());
+        assert!(problem(Some("v22.11.0")).is_some());
+        assert!(problem(None).unwrap().contains("no `node`"));
+        assert!(node_requirement_problem("claude-acp", Some("v18.0.0")).is_none());
+        assert!(node_requirement_hint("claude-acp").is_none());
+    }
 
     #[test]
     fn deepseek_harness_runs_through_npx() {

@@ -5785,6 +5785,14 @@ stop_requested: std::sync::atomic::AtomicBool::new(false),
                         crate::error::GroveError::Session(message) => message.clone(),
                         other => other.to_string(),
                     };
+                    // An Agent whose package refuses this Node.js only shows
+                    // up as a broken connection; say why.
+                    let message = match crate::storage::agent_registry::node_requirement_hint(
+                        &session_agent_name,
+                    ) {
+                        Some(hint) => format!("{message}\n\n{hint}"),
+                        None => message,
+                    };
                     // This is a live lifecycle failure, never replayed output.
                     handle.emit_unsuppressed(AcpUpdate::Error { message });
                 }
