@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Plugins** — A plugin can't take over an Agent you installed elsewhere and gets its own Agents back when reinstalled; plugin preset ids no longer collide; a missing plugin Agent or preset names its plugin; your Custom Agent wins over a plugin's with the same id; a remote Custom Agent's headers never go over plain `ws://`.
 - **Arguments with spaces and Windows paths** — Kept whole in Agent and preset settings.
 - **Database migration** — Safe when two Grove processes start at once.
+- **Windows file links** — A file an Agent names by its relative path opens on Windows too.
 
 ## [0.16.6] - 2026-12-17
 
