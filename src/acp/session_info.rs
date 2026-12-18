@@ -32,19 +32,13 @@ impl AcpSessionHandle {
             MaybeUndefined::Null => Some(""),
             MaybeUndefined::Undefined => None,
         };
-        let updated_at = match &update.updated_at {
-            MaybeUndefined::Value(value) => DateTime::parse_from_rfc3339(value)
-                .ok()
-                .map(|value| Some(value.with_timezone(&Utc))),
-            MaybeUndefined::Null => Some(None),
-            MaybeUndefined::Undefined => None,
-        };
+        // The Agent's `updatedAt` is ignored: a Session's place in the list
+        // moves only when the user sends it a message.
         let changed = crate::storage::tasks::update_chat_session_info(
             &self.project_key,
             &self.task_id,
             chat_id,
             title,
-            updated_at,
         )
         .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         if changed {
@@ -196,15 +190,14 @@ mod tests {
             json!({"sessionUpdate":"session_info_update", "updatedAt":"2026-10-27T08:00:00Z"}),
         )
         .await;
-        assert_eq!(title(), "Agent title");
-        assert_eq!(timestamp().as_deref(), Some("2026-10-27T08:00:00+00:00"));
+        assert_eq!(timestamp(), original_time);
         notify(
             &state,
             "root",
-            json!({"sessionUpdate":"session_info_update", "updatedAt":"invalid"}),
+            json!({"sessionUpdate":"session_info_update", "updatedAt":null}),
         )
         .await;
-        assert_eq!(timestamp().as_deref(), Some("2026-10-27T08:00:00+00:00"));
+        assert_eq!(timestamp(), original_time);
         notify(
             &state,
             "root",
@@ -212,14 +205,6 @@ mod tests {
         )
         .await;
         assert_eq!(title(), "");
-        assert_eq!(timestamp().as_deref(), Some("2026-10-27T08:00:00+00:00"));
-        notify(
-            &state,
-            "root",
-            json!({"sessionUpdate":"session_info_update", "updatedAt":null}),
-        )
-        .await;
-        assert_eq!(timestamp(), None);
         assert!(tasks::archive_chat_session(&project, "task", "chat").unwrap());
         notify(
             &state,

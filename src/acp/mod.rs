@@ -10076,15 +10076,14 @@ impl AcpSessionHandle {
                     chat_id,
                     &update,
                 );
-                if matches!(
-                    &update,
-                    AcpUpdate::UserMessage { .. } | AcpUpdate::Complete { .. }
-                ) && crate::storage::tasks::touch_chat_session(
-                    &self.project_key,
-                    &self.task_id,
-                    chat_id,
-                )
-                .unwrap_or(false)
+                // Only a message the user sends moves a Session up the list.
+                if matches!(&update, AcpUpdate::UserMessage { .. })
+                    && crate::storage::tasks::touch_chat_session(
+                        &self.project_key,
+                        &self.task_id,
+                        chat_id,
+                    )
+                    .unwrap_or(false)
                 {
                     use crate::radio::{publish as broadcast_radio_event, RadioEvent};
                     broadcast_radio_event(RadioEvent::ChatListChanged {

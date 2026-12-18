@@ -1170,34 +1170,26 @@ pub fn update_chat_title_if_unchanged(
     )? > 0)
 }
 
-/// Apply Agent metadata without treating a rename as new conversation activity.
-/// `None` leaves a field alone; an empty title or `Some(None)` clears it.
+/// Apply the Agent's title without treating a rename as new conversation activity.
+/// `None` leaves it alone; an empty title clears it.
 pub fn update_chat_session_info(
     project: &str,
     task_id: &str,
     chat_id: &str,
     title: Option<&str>,
-    updated_at: Option<Option<DateTime<Utc>>>,
 ) -> Result<bool> {
-    let timestamp = updated_at
-        .as_ref()
-        .and_then(|value| value.map(|dt| dt.to_rfc3339()));
+    let Some(title) = title else {
+        return Ok(false);
+    };
     let conn = crate::storage::database::connection();
     // The Agent's title replaces Grove's and the `set_title` tool's, never the
     // user's (TitleSource).
     let changed = conn.execute(
-        "UPDATE session SET
-            title = CASE WHEN ?1 AND title_source <= ?8 THEN ?2 ELSE title END,
-            title_source = CASE WHEN ?1 AND title_source <= ?8 THEN ?8 ELSE title_source END,
-            updated_at = CASE WHEN ?3 THEN ?4 ELSE updated_at END
-         WHERE project = ?5 AND task_id = ?6 AND session_id = ?7
-           AND ((?1 AND title_source <= ?8 AND (title IS NOT ?2 OR title_source < ?8))
-                OR (?3 AND updated_at IS NOT ?4))",
+        "UPDATE session SET title = ?1, title_source = ?5
+         WHERE project = ?2 AND task_id = ?3 AND session_id = ?4
+           AND title_source <= ?5 AND (title IS NOT ?1 OR title_source < ?5)",
         params![
-            title.is_some(),
             title,
-            updated_at.is_some(),
-            timestamp,
             project,
             task_id,
             chat_id,
@@ -1812,9 +1804,7 @@ mod tests {
             "Prompt again"
         )
         .unwrap());
-        assert!(
-            update_chat_session_info(&project, task, "chat", Some("From agent"), None).unwrap()
-        );
+        assert!(update_chat_session_info(&project, task, "chat", Some("From agent")).unwrap());
         assert!(
             !update_chat_title(&project, task, "chat", "Tool again", TitleSource::AgentTool)
                 .unwrap()
@@ -1823,9 +1813,7 @@ mod tests {
 
         // The user's name stands against everything else.
         assert!(update_chat_title(&project, task, "chat", "Mine", TitleSource::User).unwrap());
-        assert!(
-            !update_chat_session_info(&project, task, "chat", Some("Agent again"), None).unwrap()
-        );
+        assert!(!update_chat_session_info(&project, task, "chat", Some("Agent again")).unwrap());
         assert!(
             !update_chat_title(&project, task, "chat", "Tool again", TitleSource::AgentTool)
                 .unwrap()
