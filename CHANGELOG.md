@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.6] - 2026-12-17
+
+### Added
+
+- **Model list from plugins** — A plugin can change how an Agent's models are listed (`contributes.modelMiddleware`, permission `agent:models`): rename and describe them, add badges and a meter (for rates or load), style rows, names and descriptions with allowlisted CSS, and hide, disable or reorder them. It applies to the composer's model menu and the terminal app's model picker, refreshes while the menu is open, and never changes which model the Agent runs.
+- **Agent environment from plugins** — A plugin can set declared environment variables when Grove starts a local Agent (`contributes.agentEnv`, permission `agent:env`), for example to route its model traffic through a local proxy.
+- **Usage ring on the New page and in Buddies** — The New page shows the chosen Agent's quota for the model it will start on. A Buddy's composer shows its context fill, with Compact when the Agent offers it, and its Agent's quota.
+- **Copy plugin commands** — Add plugin shows its commands in full with a copy button.
+
+### Fixed
+
+- **Quota per model** — Quota plugins get the session's model for every Agent, and the first request waits until the session reports it, so a plugin is never asked without a model.
+- **Plugin icons** — An image icon fills its slot instead of sitting in a frame.
+- **Plugin attention action** — The button reads Review, Update or Fix instead of Open.
+
 ## [0.16.5] - 2026-12-17
 
 ### Added
