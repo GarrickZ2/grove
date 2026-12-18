@@ -653,7 +653,10 @@ fn run_app_command(action: Option<cli::AppAction>) -> Result<(), String> {
                 InstallMode::Install
             };
             match app::install(mode, path.as_deref())? {
-                Some(path) if sync => println!("Updated {}", path.display()),
+                Some(path) if sync => {
+                    println!("Updated {}", path.display());
+                    println!("{}", app::PERMISSIONS_NOTE);
+                }
                 Some(path) => {
                     println!("Grove.app is ready: {}", path.display());
                     println!(

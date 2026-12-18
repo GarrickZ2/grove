@@ -18,6 +18,14 @@ use semver::Version;
 use super::InstallMethod;
 
 const BUNDLE_NAME: &str = "Grove.app";
+/// Not `com.grove.app`: that is the DMG build's, and the notification helper's
+/// in ~/.grove. Sharing it, macOS would mix their permissions and could open
+/// one for the other. `grove://` links reach whichever claims the scheme.
+pub const BUNDLE_ID: &str = "com.grove.app.local";
+
+/// Each rebuild is signed anew (ad hoc: no developer identity on this Mac),
+/// and macOS ties the permissions it granted to the old signature.
+pub const PERMISSIONS_NOTE: &str = "macOS may ask again for what it allowed Grove.app before (Accessibility, Screen Recording, folder access): each rebuilt app has a new signature. Re-allow them in System Settings > Privacy & Security if a feature stops working.";
 const ORIGIN_KEY: &str = "GroveOrigin";
 const ORIGIN_BINARY_KEY: &str = "GroveOriginBinary";
 
@@ -293,7 +301,7 @@ fn build_bundle(origin: &Origin, target: &Path) -> Result<(), String> {
     // Ad-hoc signature: Apple silicon runs nothing unsigned. Nothing here was
     // downloaded by a browser, so Gatekeeper does not look at it.
     let signed = std::process::Command::new("codesign")
-        .args(["--force", "--deep", "-s", "-"])
+        .args(["--force", "--deep", "-s", "-", "--identifier", BUNDLE_ID])
         .arg(&staging)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -347,7 +355,7 @@ fn info_plist(origin: &Origin) -> plist::Value {
     let mut set = |key: &str, value: Value| {
         dict.insert(key.to_string(), value);
     };
-    set("CFBundleIdentifier", "com.grove.app".into());
+    set("CFBundleIdentifier", BUNDLE_ID.into());
     set("CFBundleName", "Grove".into());
     set("CFBundleDisplayName", "Grove".into());
     set("CFBundleExecutable", "grove".into());
@@ -363,7 +371,7 @@ fn info_plist(origin: &Origin) -> plist::Value {
     );
     set("NSHighResolutionCapable", true.into());
     let mut scheme = Dictionary::new();
-    scheme.insert("CFBundleURLName".into(), "com.grove.app".into());
+    scheme.insert("CFBundleURLName".into(), BUNDLE_ID.into());
     scheme.insert(
         "CFBundleURLSchemes".into(),
         Value::Array(vec!["grove".into()]),
@@ -716,6 +724,14 @@ mod tests {
             .unwrap();
         let bundle = read_bundle(&app).unwrap();
         assert_eq!(bundle.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        let plist = plist::Value::from_file(app.join("Contents/Info.plist")).unwrap();
+        assert_eq!(
+            plist
+                .as_dictionary()
+                .and_then(|dict| dict.get("CFBundleIdentifier"))
+                .and_then(|value| value.as_string()),
+            Some(BUNDLE_ID)
+        );
         let read = bundle.origin.unwrap();
         assert_eq!(read.method, InstallMethod::Homebrew);
         assert_eq!(read.binary, PathBuf::from("/opt/homebrew/bin/grove"));
