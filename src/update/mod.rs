@@ -215,19 +215,30 @@ fn dir_writable(file: &Path) -> bool {
 
 /// Detect how Grove was installed based on executable path
 pub fn detect_install_method() -> InstallMethod {
+    use crate::platform::CanonicalPath;
+
     let Ok(exe_path) = env::current_exe() else {
         return InstallMethod::Unknown;
     };
+    // macOS reports the path Grove was started by, so Intel Homebrew's
+    // /usr/local/bin/grove (a link into /usr/local/Cellar) needs resolving.
+    let resolved = exe_path.canonical().ok();
+    classify_install_path(&exe_path, resolved.as_deref())
+}
 
-    let path_str = exe_path.to_string_lossy();
+/// The install method for an executable at `exe`, which resolves to
+/// `resolved` once links are followed.
+fn classify_install_path(exe: &Path, resolved: Option<&Path>) -> InstallMethod {
+    let path_str = exe.to_string_lossy();
 
     // Check for macOS .app bundle (highest priority on macOS)
     if path_str.contains(".app/Contents/MacOS/") {
         return InstallMethod::AppBundle;
     }
 
-    // Check for Homebrew (macOS)
-    if path_str.contains("/homebrew/") || path_str.contains("/Cellar/") {
+    // Check for Homebrew (macOS, Linuxbrew)
+    let homebrew = |path: &str| path.contains("/homebrew/") || path.contains("/Cellar/");
+    if homebrew(&path_str) || resolved.is_some_and(|path| homebrew(&path.to_string_lossy())) {
         return InstallMethod::Homebrew;
     }
 
@@ -837,6 +848,43 @@ mod tests {
         )
         .is_empty());
         assert!(update_env(InstallMethod::GitHubRelease, Path::new("grove")).is_empty());
+    }
+
+    #[test]
+    fn install_method_follows_links_into_the_cellar() {
+        let intel = Path::new("/usr/local/bin/grove");
+        assert_eq!(
+            classify_install_path(
+                intel,
+                Some(Path::new("/usr/local/Cellar/grove/0.16.7/bin/grove"))
+            ),
+            InstallMethod::Homebrew
+        );
+        // Not a link: install.sh put it there.
+        assert_eq!(
+            classify_install_path(intel, Some(intel)),
+            InstallMethod::GitHubRelease
+        );
+        assert_eq!(
+            classify_install_path(Path::new("/opt/homebrew/bin/grove"), None),
+            InstallMethod::Homebrew
+        );
+        assert_eq!(
+            classify_install_path(
+                Path::new("/Applications/Grove.app/Contents/MacOS/grove"),
+                None
+            ),
+            InstallMethod::AppBundle
+        );
+        assert_eq!(
+            classify_install_path(Path::new("/home/me/.cargo/bin/grove"), None),
+            InstallMethod::CargoInstall
+        );
+        // The binary to replace stays the stable linked path.
+        assert_eq!(
+            app::stable_binary(InstallMethod::Homebrew, intel),
+            intel.to_path_buf()
+        );
     }
 
     #[test]
