@@ -111,13 +111,15 @@ pub async fn user_spawn_node(
         }
     };
 
-    let env_vars = crate::api::handlers::acp::build_grove_env(
+    let mut env_vars = crate::api::handlers::acp::build_grove_env(
         project_key,
         &project.path,
         &project.name,
         &task,
         Some(&new_chat_id),
     );
+    let mut resolved = resolved;
+    crate::api::handlers::acp::apply_agent_launch(&effective_agent, &mut resolved, &mut env_vars);
     let session_key = format!("{}:{}:{}", project_key, task_id, new_chat_id);
     let config = AcpStartConfig {
         agent_command: resolved.command,

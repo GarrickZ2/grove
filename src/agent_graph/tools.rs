@@ -657,13 +657,15 @@ pub async fn grove_agent_spawn(
     };
 
     // 启动 ACP 子进程
-    let env_vars = crate::api::handlers::acp::build_grove_env(
+    let mut env_vars = crate::api::handlers::acp::build_grove_env(
         &project_key,
         &project.path,
         &project.name,
         &task,
         Some(&new_chat_id),
     );
+    let mut resolved = resolved;
+    crate::api::handlers::acp::apply_agent_launch(&effective_agent, &mut resolved, &mut env_vars);
     let working_dir = std::path::PathBuf::from(&task.worktree_path);
     let session_key = format!("{}:{}:{}", project_key, task_id, new_chat_id);
     let config = AcpStartConfig {
@@ -1124,13 +1126,15 @@ async fn find_or_start_target_handle(
         };
     let resolved = acp::resolve_agent(&effective_agent).ok_or(AgentGraphError::AgentSpawnFailed)?;
 
-    let env_vars = crate::api::handlers::acp::build_grove_env(
+    let mut env_vars = crate::api::handlers::acp::build_grove_env(
         project_key,
         &project.path,
         &project.name,
         &task,
         Some(target_chat_id),
     );
+    let mut resolved = resolved;
+    crate::api::handlers::acp::apply_agent_launch(&effective_agent, &mut resolved, &mut env_vars);
     let working_dir = std::path::PathBuf::from(&task.worktree_path);
     let config = AcpStartConfig {
         agent_command: resolved.command,

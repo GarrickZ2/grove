@@ -2174,6 +2174,42 @@ impl ChatSessionResponse {
     }
 }
 
+/// Apply what the user installed for this Agent to a session about to start:
+/// `GROVE_AGENT_ID` (which selects the extension MCP servers), the launch
+/// environment, and the command and arguments `spawn_for` picks (pinned
+/// npx/uvx version, binary install path, `args_override`). Every path that
+/// starts a TaskChat session goes through here so it starts the same Agent
+/// with the same MCP servers as opening the chat in the app.
+pub(crate) fn apply_agent_launch(
+    agent_id: &str,
+    resolved: &mut acp::ResolvedAgent,
+    env_vars: &mut HashMap<String, String>,
+) {
+    env_vars.insert("GROVE_AGENT_ID".to_string(), agent_id.to_string());
+    let Some(record) = crate::storage::installed_agents::get(agent_id)
+        .ok()
+        .flatten()
+    else {
+        return;
+    };
+    let registry_agent = crate::storage::agent_registry::get()
+        .agents
+        .into_iter()
+        .find(|a| a.id == agent_id);
+    if let Some(registry) = registry_agent.as_ref() {
+        env_vars.extend(crate::storage::installed_agents::launch_env_for(
+            &record, registry,
+        ));
+    }
+    if let Some((command, args)) =
+        crate::storage::installed_agents::spawn_for(&record, registry_agent.as_ref())
+    {
+        resolved.command = command;
+        resolved.args = args;
+    }
+    resolved.args.extend(record.args_override.iter().cloned());
+}
+
 /// 构建 GROVE_* 环境变量，注入 task 上下文给 ACP agent
 pub(crate) fn build_grove_env(
     project_key: &str,
@@ -3042,47 +3078,13 @@ pub async fn chat_ws_handler(
         }
     }
 
-    // Per-agent overrides from the marketplace settings sheet. Look up by
-    // canonical id so legacy chat.agent values (claude → claude-acp) hit
-    // the right row. `spawn_for` decides the actual command + args based
-    // on install_method (pins npx/uvx version, uses binary install_path,
-    // gracefully falls back when the row is External or the binary has
-    // been deleted off disk).
-    // Post-v2.6, `effective_agent` is canonical. Direct lookup.
-    let canonical_id = effective_agent.clone();
-    env_vars.insert("GROVE_AGENT_ID".to_string(), canonical_id.clone());
-    let installed_record = crate::storage::installed_agents::get(&canonical_id)
-        .ok()
-        .flatten();
-
-    // Pull the effective registry + user override env for the channel that's
-    // actually going to spawn. `launch_env_for` also identifies which
-    // distribution produced an auto-detected External path.
-    let registry_agent = crate::storage::agent_registry::get()
-        .agents
-        .into_iter()
-        .find(|a| a.id == canonical_id);
-    if let (Some(reg), Some(rec)) = (registry_agent.as_ref(), installed_record.as_ref()) {
-        for (k, v) in crate::storage::installed_agents::launch_env_for(rec, reg) {
-            env_vars.insert(k, v);
-        }
-    }
-
-    let (final_command, final_args) = if let Some(ref rec) = installed_record {
-        let (cmd, base_args) =
-            crate::storage::installed_agents::spawn_for(rec, registry_agent.as_ref())
-                .unwrap_or_else(|| (resolved.command.clone(), resolved.args.clone()));
-        let mut args = base_args;
-        args.extend(rec.args_override.iter().cloned());
-        (cmd, args)
-    } else {
-        (resolved.command, resolved.args)
-    };
+    let mut resolved = resolved;
+    apply_agent_launch(&effective_agent, &mut resolved, &mut env_vars);
 
     let config = AcpStartConfig {
-        agent_command: final_command,
+        agent_command: resolved.command,
         agent_name: resolved.agent_name,
-        agent_args: final_args,
+        agent_args: resolved.args,
         working_dir,
         env_vars,
         project_key,
