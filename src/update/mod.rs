@@ -367,8 +367,10 @@ pub fn upgrade_target(target: &UpdateTarget) -> Result<(), String> {
         clear_failure();
     }
     // The CLI may be newer than the app even when it needed no update.
-    if target.method != InstallMethod::AppBundle && target.app.is_some() {
-        app::sync_from(&target.binary)?;
+    if target.method != InstallMethod::AppBundle {
+        if let Some(app_path) = &target.app {
+            app::sync_from(&target.binary, app_path)?;
+        }
     }
     result
 }
@@ -561,8 +563,8 @@ pub fn prompt_and_execute_update(update_info: &UpdateInfo) {
                 &target.binary,
             ) {
                 Ok(()) => {
-                    if target.app.is_some() {
-                        if let Err(error) = app::sync_from(&target.binary) {
+                    if let Some(app_path) = &target.app {
+                        if let Err(error) = app::sync_from(&target.binary, app_path) {
                             eprintln!("Could not update Grove.app: {error}");
                         }
                     }

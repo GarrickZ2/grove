@@ -160,12 +160,40 @@ pub enum InstallMode {
     SyncOnly,
 }
 
-/// Make or rebuild the app from this CLI. `Ok(None)` when `SyncOnly` found
-/// no app to rebuild.
+/// Make or rebuild the app from this CLI. `at` names the app to rebuild
+/// (`--sync --path`, given by the app or the update helper so the very bundle
+/// that runs is the one rebuilt, wherever it lives). `Ok(None)` when
+/// `SyncOnly` found no app to rebuild.
 #[cfg(target_os = "macos")]
-pub fn install(mode: InstallMode) -> Result<Option<PathBuf>, String> {
+pub fn install(mode: InstallMode, at: Option<&Path>) -> Result<Option<PathBuf>, String> {
     let origin = origin_of_current_exe()?;
-    let target = match find_installed() {
+    let Some(target) = install_target(mode, at)? else {
+        return Ok(None);
+    };
+    build_bundle(&origin, &target)?;
+    Ok(Some(target))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn install(_mode: InstallMode, _at: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    Err("`grove app` is only available on macOS for now".into())
+}
+
+/// Where `install` builds: `Ok(None)` when `SyncOnly` has nothing to rebuild.
+#[cfg(target_os = "macos")]
+fn install_target(mode: InstallMode, at: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    if let Some(path) = at {
+        return match read_bundle(path) {
+            Some(bundle) if bundle.origin.is_some() => Ok(Some(bundle.path)),
+            _ if mode == InstallMode::SyncOnly => Ok(None),
+            Some(_) if mode != InstallMode::Force => Err(format!(
+                "{} was not made by `grove app install`. Remove it, or run `grove app install --force` to replace it",
+                path.display()
+            )),
+            _ => Ok(Some(path.to_path_buf())),
+        };
+    }
+    Ok(Some(match find_installed() {
         Some(ours) => ours.path,
         None if mode == InstallMode::SyncOnly => return Ok(None),
         None => {
@@ -181,14 +209,7 @@ pub fn install(mode: InstallMode) -> Result<Option<PathBuf>, String> {
                 None => default_target()?,
             }
         }
-    };
-    build_bundle(&origin, &target)?;
-    Ok(Some(target))
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn install(_mode: InstallMode) -> Result<Option<PathBuf>, String> {
-    Err("`grove app` is only available on macOS for now".into())
+    }))
 }
 
 /// /Applications when this user can write there, else ~/Applications.
@@ -374,16 +395,20 @@ pub fn sync_if_stale() {
     if !same_file(&exe, &origin.binary) {
         return;
     }
-    if let Err(error) = install(InstallMode::SyncOnly) {
-        eprintln!("Could not update {}: {error}", bundle.path.display());
+    match install(InstallMode::SyncOnly, Some(&bundle.path)) {
+        Ok(Some(_)) => {}
+        Ok(None) => eprintln!("Could not update {}", bundle.path.display()),
+        Err(error) => eprintln!("Could not update {}: {error}", bundle.path.display()),
     }
 }
 
-/// Rebuild our app with the CLI at `binary` (a new version, run as its own
-/// process so the app gets that version's executable).
-pub fn sync_from(binary: &Path) -> Result<(), String> {
+/// Rebuild the app at `app` with the CLI at `binary` (a new version, run as
+/// its own process so the app gets that version's executable). The path is
+/// passed on, so the CLI rebuilds this very bundle even outside Applications
+/// or beside a second copy; a CLI that rebuilt nothing exits non-zero.
+pub fn sync_from(binary: &Path, app: &Path) -> Result<(), String> {
     let status = std::process::Command::new(binary)
-        .args(["app", "install", "--sync"])
+        .args(sync_args(app))
         .status()
         .map_err(|e| format!("could not run {}: {e}", binary.display()))?;
     if status.success() {
@@ -391,6 +416,21 @@ pub fn sync_from(binary: &Path) -> Result<(), String> {
     } else {
         Err(format!("`grove app install --sync` exited with {status}"))
     }
+}
+
+fn sync_args(app: &Path) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = ["app", "install", "--sync", "--path"]
+        .map(Into::into)
+        .into();
+    args.push(app.as_os_str().to_owned());
+    args
+}
+
+/// The version the app at `app` holds now.
+pub fn bundle_version(app: &Path) -> Option<Version> {
+    read_bundle(app)?
+        .version
+        .and_then(|version| Version::parse(&version).ok())
 }
 
 /// Open the app; `args` reach it only when it is not already running.
@@ -463,8 +503,18 @@ pub fn relaunch_if_superseded() -> bool {
     if cli_version <= own_version() {
         return false;
     }
-    if let Err(error) = sync_from(&origin.binary) {
+    if let Err(error) = sync_from(&origin.binary, &bundle.path) {
         eprintln!("[app] could not update the app to {cli_version}: {error}");
+        return false;
+    }
+    // Reopen only an app that moved on: reopening the same version would
+    // land right back here, over and over.
+    if !bundle_version(&bundle.path).is_some_and(|version| version > own_version()) {
+        eprintln!(
+            "[app] {} still holds Grove {}; keeping this one open",
+            bundle.path.display(),
+            env!("CARGO_PKG_VERSION")
+        );
         return false;
     }
     reopen_after_exit(&bundle.path).is_ok()
@@ -544,6 +594,65 @@ mod tests {
             .filter(|name| name != "Grove.app")
             .collect();
         assert!(leftovers.is_empty(), "left behind: {leftovers:?}");
+    }
+
+    #[test]
+    fn sync_names_the_bundle_to_rebuild() {
+        let args = sync_args(Path::new("/Users/me/Desktop/Grove.app"));
+        assert_eq!(
+            args,
+            [
+                "app",
+                "install",
+                "--sync",
+                "--path",
+                "/Users/me/Desktop/Grove.app"
+            ]
+            .map(std::ffi::OsString::from)
+            .to_vec()
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sync_target_is_the_named_bundle_wherever_it_lives() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = dir.path().join("Dev/Grove.app");
+        let origin = Origin {
+            method: InstallMethod::Homebrew,
+            binary: PathBuf::from("/opt/homebrew/bin/grove"),
+        };
+        std::fs::create_dir_all(ours.parent().unwrap()).unwrap();
+        build_bundle(&origin, &ours).unwrap();
+        assert_eq!(
+            install_target(InstallMode::SyncOnly, Some(&ours)).unwrap(),
+            Some(ours.clone())
+        );
+        assert_eq!(
+            bundle_version(&ours),
+            Some(Version::parse(env!("CARGO_PKG_VERSION")).unwrap())
+        );
+
+        // Nothing there, or not ours: a sync rebuilds nothing.
+        let missing = dir.path().join("Missing/Grove.app");
+        assert_eq!(
+            install_target(InstallMode::SyncOnly, Some(&missing)).unwrap(),
+            None
+        );
+        let foreign = dir.path().join("Foreign/Grove.app");
+        std::fs::create_dir_all(foreign.join("Contents")).unwrap();
+        plist::Value::Dictionary(plist::Dictionary::new())
+            .to_file_xml(foreign.join("Contents/Info.plist"))
+            .unwrap();
+        assert_eq!(
+            install_target(InstallMode::SyncOnly, Some(&foreign)).unwrap(),
+            None
+        );
+        assert!(install_target(InstallMode::Install, Some(&foreign)).is_err());
+        assert_eq!(
+            install_target(InstallMode::Force, Some(&foreign)).unwrap(),
+            Some(foreign)
+        );
     }
 
     #[cfg(target_os = "macos")]

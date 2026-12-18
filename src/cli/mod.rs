@@ -334,6 +334,9 @@ pub enum AppAction {
         /// Only rebuild an app made this way; make none
         #[arg(long, hide = true)]
         sync: bool,
+        /// The app to rebuild with `--sync` (default: the one in Applications)
+        #[arg(long, hide = true, requires = "sync")]
+        path: Option<std::path::PathBuf>,
     },
     /// Remove the Grove.app made by `grove app install`
     Uninstall,

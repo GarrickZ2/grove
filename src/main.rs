@@ -629,8 +629,8 @@ fn run_app_command(action: Option<cli::AppAction>) -> Result<(), String> {
                     bundle.path
                 }
                 None => {
-                    let path =
-                        app::install(InstallMode::Install)?.ok_or("could not make Grove.app")?;
+                    let path = app::install(InstallMode::Install, None)?
+                        .ok_or("could not make Grove.app")?;
                     println!("Made {} (it updates with this tool)", path.display());
                     path
                 }
@@ -638,7 +638,7 @@ fn run_app_command(action: Option<cli::AppAction>) -> Result<(), String> {
             app::open(&bundle, &[])?;
             println!("Opening {}", bundle.display());
         }
-        Some(cli::AppAction::Install { force, sync }) => {
+        Some(cli::AppAction::Install { force, sync, path }) => {
             let mode = if sync {
                 InstallMode::SyncOnly
             } else if force {
@@ -646,7 +646,7 @@ fn run_app_command(action: Option<cli::AppAction>) -> Result<(), String> {
             } else {
                 InstallMode::Install
             };
-            match app::install(mode)? {
+            match app::install(mode, path.as_deref())? {
                 Some(path) if sync => println!("Updated {}", path.display()),
                 Some(path) => {
                     println!("Grove.app is ready: {}", path.display());
@@ -654,7 +654,18 @@ fn run_app_command(action: Option<cli::AppAction>) -> Result<(), String> {
                         "Open it from Launchpad or Spotlight, or with `grove app`. `grove upgrade` updates both."
                     );
                 }
-                None => {}
+                // The caller relies on the app being rebuilt (it reopens it
+                // next), so rebuilding nothing is a failure.
+                None => return Err(match path {
+                    Some(path) => format!(
+                        "{} is not a Grove.app made by `grove app install`; nothing was updated",
+                        path.display()
+                    ),
+                    None => {
+                        "no Grove.app made by `grove app install` was found; nothing was updated"
+                            .into()
+                    }
+                }),
             }
         }
         Some(cli::AppAction::Uninstall) => match app::uninstall()? {
