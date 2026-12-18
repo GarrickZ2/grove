@@ -20,8 +20,10 @@ import { useBuddyCall } from "./useBuddyCall";
 import { CallBar } from "../Tasks/TaskView/call/CallBar";
 import { CallConnect } from "../Tasks/TaskView/call/CallConnect";
 import { openCalls } from "../Tasks/TaskView/call/callStore";
+import { BuddyUsageRing } from "./BuddyUsageRing";
 
 const LOCAL_TASK_ID = "_local";
+
 
 /** The latest error the session reported, if nothing has happened since. */
 function lastFailure(state: BuddyTimelineState): string | null {
@@ -66,6 +68,8 @@ export function BuddyConversation({ buddy, onChanged, arriving = false, others =
     window.addEventListener(BUDDY_SEND_EVENT, ask);
     return () => window.removeEventListener(BUDDY_SEND_EVENT, ask);
   }, [buddy.id]);
+  // The ring's Compact: `/compact` goes like any Buddy message, stopping a running turn first (as in a Session).
+  const compact = () => { if (composer.connected) void composer.send("/compact", []).then(sent, (reason) => console.error("Couldn't compact the Buddy's context", reason)); };
   const handlers = requestHandlers({ sendEvent: session.sendEvent, dispatch: session.dispatch, sendText: text => composer.send(text, []) });
   const call = useBuddyCall({
     buddy: current,
@@ -96,6 +100,7 @@ export function BuddyConversation({ buddy, onChanged, arriving = false, others =
       ? <div className="buddy-composer-wrap buddy-call"><div className="oc-shell"><CallBar call={call.call} busy={session.state.busy} activity={call.snapshot.activity} permissionPending={!!call.snapshot.permission} transcriptOpen={call.transcriptShown}
           onTranscript={callPanel ? () => openCalls(buddy.project_hash, buddy.local_task_id, { kind: "live" }) : undefined}
           onStopAgent={() => { try { composer.stop(); } catch { /* the alert above already says the session is away */ } }} onToggleMute={call.toggleMute} onSay={call.say} onHangUp={call.end} /></div></div>
-      : <BuddyComposer buddy={current} onSent={sent} promptCaps={session.promptCaps} mentionable={everyone} quote={quote} onClearQuote={() => setQuote(null)} />}
+      : <BuddyComposer buddy={current} onSent={sent} promptCaps={session.promptCaps} mentionable={everyone} quote={quote} onClearQuote={() => setQuote(null)}
+          usage={<BuddyUsageRing buddy={buddy} sessionModel={session.state.model} context={session.state.context ?? null} onCompact={session.state.canCompact ? compact : undefined} ready={session.connected && !session.loading} busy={session.state.busy} open={open} />} />}
   </div></SentPopContext.Provider>;
 }

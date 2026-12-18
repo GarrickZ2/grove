@@ -407,6 +407,7 @@
 .buddy-oc-hint{margin-left:6px;overflow:hidden;color:var(--boc-faint);font-size:11.5px;text-overflow:ellipsis;white-space:nowrap;animation:buddy-oc-fade 200ms var(--boc-ease) both}
 @keyframes buddy-oc-fade{from{opacity:0}}
 .buddy-oc-orb{position:relative;display:inline-flex;width:30px;height:30px;flex:none;align-items:center;justify-content:center;border:0;border-radius:999px;background:var(--o-ink,var(--color-text));color:var(--o-on-ink,var(--color-bg));cursor:pointer;transition:transform 160ms var(--boc-pop),background-color 220ms var(--boc-ease),color 220ms var(--boc-ease)}
+.buddy-oc-usage{display:inline-flex;flex:none;align-items:center;margin-right:4px}
 .buddy-oc-orb:hover:not(:disabled){background:color-mix(in oklab,var(--o-ink,var(--color-text)) 86%,var(--color-bg))}
 .buddy-oc-orb:active:not(:disabled){transform:scale(.92)}
 .buddy-app .buddy-oc-orb:disabled{opacity:1;cursor:default;background:var(--o-selected,var(--boc-fill2));color:var(--boc-faint)}

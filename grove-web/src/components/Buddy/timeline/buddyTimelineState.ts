@@ -4,6 +4,9 @@ import { reduceMessageChunk } from "../../Tasks/TaskView/messageChunks";
 import { reduceV2Message } from "../../Tasks/TaskView/v2Messages";
 import type { AskFormDefinition, AcpElicitationSnapshot } from "../../Tasks/TaskView/formPillTypes";
 import { callLogFromEvent, type CallLogMessage } from "../../Tasks/TaskView/call/callLogs";
+import { quickConfigOptions } from "../../Tasks/TaskView/sessionConfigOptions";
+import type { SessionConfigOption } from "../../../api/tasks";
+import type { ContextUsageData } from "../../Tasks/TaskView/contextUsage";
 
 export type BuddyEvent = { type: string; [key: string]: unknown };
 export interface Approval { kind: "approval"; id: string; title: string; detail: string; options: { option_id: string; name: string; kind: string }[]; resolved?: string }
@@ -32,7 +35,26 @@ export interface BuddyTimelineState { auth?: AuthRequiredState | null; messages:
   /** `change_look` calls that finished: the Buddy changed how it looks. */
   looksChanged?: string[];
   /** Tool calls that are `change_look`; their later updates carry no name. */
-  lookCalls?: string[] }
+  lookCalls?: string[];
+  /** The model the session runs, as its Agent last reported it. */
+  model?: string;
+  /** How full the session's context is, as its Agent last reported it. */
+  context?: ContextUsageData;
+  /** The Agent offers `/compact`. */
+  canCompact?: boolean }
+function reportedUsage(value: unknown): ContextUsageData | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const usage = value as { used?: unknown; size?: unknown; cost?: { amount?: unknown; currency?: unknown } | null };
+  return { used: Number(usage.used) || 0, size: Number(usage.size) || 0, cost: usage.cost ? { amount: Number(usage.cost.amount) || 0, currency: String(usage.cost.currency ?? "") } : null };
+}
+const offersCompact = (commands: unknown) => Array.isArray(commands) && commands.some((command) => (command as { name?: unknown })?.name === "compact");
+/** The current model a session report carries: its model setting, else `current_model_id`. */
+function reportedModel(event: BuddyEvent): string | undefined {
+  const options = Array.isArray(event.config_options) ? event.config_options as SessionConfigOption[] : [];
+  const option = quickConfigOptions(options).model;
+  const value = option ? option.currentValue : event.current_model_id;
+  return typeof value === "string" && value ? value : undefined;
+}
 /** `say` as the Agent names it: bare, or prefixed by its MCP server. */
 const isSayCall = (name: string) => /(?:^|__|[\s:.])say$/i.test(name.trim());
 export const emptyBuddyTimeline = (): BuddyTimelineState => ({ messages: [], rows: [], busy: false, activity: null, started: 0, hidden: [], pending: {}, dispatched: [] });
@@ -287,6 +309,17 @@ export function reduceBuddyEvent(state: BuddyTimelineState, event: BuddyEvent, n
       return target < 0 ? state : { ...state, messages: state.messages.map((m, i) => i === target && m.type === "user" ? { ...m, sentAt } : m) };
     }
     case "error": case "session_notice": return { ...state, rows: [...state.rows, { kind: "event", id: `event-${state.rows.length}`, text: string(event.message) || string(event.text), ...(event.type === "error" ? { failed: true } : {}) }] };
+    // `session_snapshot` is the stored session report, for a socket whose session_ready came before this view.
+    case "session_ready": case "session_snapshot": case "config_options_update": {
+      const model = reportedModel(event);
+      const context = reportedUsage(event.current_usage);
+      const commands = Array.isArray(event.available_commands) ? offersCompact(event.available_commands) : undefined;
+      if (!model && !context && commands === undefined) return state;
+      return { ...state, ...(model ? { model } : {}), ...(context ? { context } : {}), ...(commands !== undefined ? { canCompact: commands } : {}) };
+    }
+    case "usage_update": return { ...state, context: reportedUsage(event) };
+    case "available_commands": return { ...state, canCompact: offersCompact(event.commands) };
+    case "model_changed": { const model = string(event.model_id); return model ? { ...state, model } : state; }
     default: return state;
   }
 }

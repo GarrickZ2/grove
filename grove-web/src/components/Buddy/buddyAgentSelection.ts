@@ -14,3 +14,11 @@ export function buddyAgentSelection(buddy: Buddy, agent?: InstalledAgentConfig) 
   }
   return selection;
 }
+
+/** The model the Buddy is set to: its own field, or its Agent's model setting (ACP ids it `model`). */
+export function buddyModel(buddy: Pick<Buddy, "model" | "agent_config">): string | undefined {
+  if (buddy.model) return buddy.model;
+  if (buddy.agent_config.source !== "config_options") return undefined;
+  const value = buddy.agent_config.values.model;
+  return typeof value === "string" && value ? value : undefined;
+}

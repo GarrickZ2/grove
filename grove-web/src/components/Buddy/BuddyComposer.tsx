@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { ArrowUp, File as FileIcon, Loader2, Paperclip, Reply, Square, X } from "lucide-react";
 import { withReply, type QuotedMessage } from "./buddyReplies";
 import type { BuddySummary } from "../../api/buddies";
@@ -39,7 +39,9 @@ function alignMirror(source: HTMLTextAreaElement, mirror: HTMLElement | null) {
   mirror.scrollTop = source.scrollTop;
 }
 
-export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, mentionable = [], transport, quote = null, onClearQuote }: { buddy: ComposerTarget; onSent: () => void; initialText?: string; promptCaps?: PromptCapabilities | null;
+export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, mentionable = [], transport, quote = null, onClearQuote, usage }: { buddy: ComposerTarget; onSent: () => void; initialText?: string; promptCaps?: PromptCapabilities | null;
+  /** Beside the send orb: the Agent's quota ring. */
+  usage?: ReactNode;
   /** The Buddy message being replied to; it goes ahead of the text. */
   quote?: QuotedMessage | null; onClearQuote?: () => void;
   /** Other Buddies the user can @-mention; the message then tells this Buddy who they are. */
@@ -162,6 +164,7 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
           <button type="button" className="buddy-oc-tool" aria-label="Add attachment" title="Add attachment" disabled={sending} onClick={() => fileInput.current?.click()}><Paperclip /></button>
           {focused && text.trim() && <span className="buddy-oc-hint" aria-live="polite">{"\u23CE send \u00b7 \u21E7\u23CE newline"}</span>}
         </div>
+        {usage && <span className="oc-tokens buddy-oc-usage">{usage}</span>}
         <button type={showStop ? "button" : "submit"} className="buddy-oc-orb" data-icon={sending ? "spin" : showStop ? "stop" : "arrow"} aria-label={showStop ? "Stop response" : "Send message"} title={showStop ? "Stop response" : "Send (Enter)"} disabled={showStop ? sending || !connected : sending || !connected || !hasContent} onClick={showStop ? () => void cancel() : undefined}>
           <span className="buddy-oc-orb-ic is-arrow"><ArrowUp /></span>
           <span className="buddy-oc-orb-ic is-stop"><Square /></span>

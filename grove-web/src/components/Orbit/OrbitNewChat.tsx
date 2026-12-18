@@ -6,6 +6,7 @@ import { listInstalledAgentConfigs, type InstalledAgentConfig } from "../../api/
 import type { SessionConfigOption } from "../../api/tasks";
 import { useProject, useTheme } from "../../context";
 import { useIsMobile } from "../../hooks";
+import { useAgentQuota } from "../../hooks/useAgentQuota";
 import { useLaptopFold } from "../../hooks/useBookFold";
 import { useAgentCatalogRevision } from "../../hooks/useAgentCatalogRevision";
 import { MarketplaceModal } from "../Config/MarketplaceModal";
@@ -36,11 +37,13 @@ import { CallOrb } from "../Tasks/TaskView/call/CallBar";
 import { CallConnect } from "../Tasks/TaskView/call/CallConnect";
 import { useCallSettings } from "../../hooks/useCallSettings";
 import { OrbitSetupChip, type SetupField, type SetupToggle } from "../Tasks/TaskView/composer/OrbitSetupChip";
+import { OrbitUsageRing } from "../Tasks/TaskView/composer/OrbitUsageRing";
 import { MentionEditable, type MentionEditableHandle } from "../Tasks/TaskView/composer/MentionEditable";
 import { useMentionSources } from "../Tasks/TaskView/composer/useMentionSources";
 import "./orbit-new-chat.css";
 
 const LAST_AGENT_KEY = "grove-orbit-new-agent";
+const noop = () => {};
 /** Composer slide-down before the Session view takes over. */
 const HANDOFF_MS = 320;
 /** Phone: recent Sessions listed above the composer as quick ways back in. */
@@ -359,6 +362,12 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
     value: selection.source === "config_options" && option.id in selection.values ? !!selection.values[option.id] : !!option.currentValue,
     onToggle: (value) => setOption(option, value),
   }));
+  // The chosen Agent's quota before any session starts: a Custom Agent
+  // persona counts against its base Agent, and the model it will start on goes
+  // along so a quota plugin can answer per model.
+  const quotaAgent = persona?.base_agent ?? (agentId || null);
+  const quotaModel = quick.model ? valueOf(quick.model) || undefined : undefined;
+  const { usage: agentQuota, refreshing: quotaRefreshing, refresh: refreshAgentQuota } = useAgentQuota(quotaAgent, false, quotaModel);
 
   const projectReady = !!selectedProject && selectedProject.taskCount === undefined && !!selectedProject.localTask;
   const tasks = useMemo(() => selectedProject?.tasks.filter((task) => task.status !== "archived") ?? [], [selectedProject]);
@@ -557,6 +566,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
                   <Plus size={12} aria-hidden="true" /><span className="oc-setup-name">Add an agent</span>
                 </button>
               ) : <OrbitSetupChip agentLabel={agentLabel || (acpAvailabilityLoaded ? "Choose agent" : "Loading\u2026")} agentIcon={agentIcon} fields={setupFields} toggles={setupToggles} emptyNote={agent && !snapshot ? `${agent.name} hasn't connected yet, so it starts with its defaults.` : undefined} sheet={phone} />}
+              usage={<OrbitUsageRing contextUsage={null} quota={agentQuota} quotaRefreshing={quotaRefreshing} onRefreshQuota={refreshAgentQuota} hasCompactCommand={false} onCompact={noop} sheet={phone} />}
               orb={callEnabled && !text.trim() && attachments.length === 0
                 ? <CallOrb disabled={!canCall} onStart={() => startCall()} />
                 : <OrbitSendOrb action={text.trim() || attachments.length > 0 ? "send" : "idle"} disabled={!canSend} busy={sending} onSend={() => void send()} sendTitle="Send (Enter)" />}

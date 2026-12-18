@@ -76,6 +76,7 @@ export function connectBuddySession(buddy: SessionIdentity, callbacks: { history
       const snapshot = promptCapabilities(history.session?.prompt_capabilities);
       if (snapshot && !buffered.some(event => event.type === "session_ready")) callbacks.capabilities?.(snapshot);
       callbacks.history(history.events as BuddyEvent[], history.runtime?.busy ?? false, history.start ?? 0);
+      if (history.session && !buffered.some(event => event.type === "session_ready")) callbacks.event({ ...history.session, type: "session_snapshot" });
       if (owned) callbacks.event({ type: "buddy_reconcile" });
       for (const event of afterHistory(history.events as BuddyEvent[], buffered)) callbacks.event(event);
       hydrated = true;
