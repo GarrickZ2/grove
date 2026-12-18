@@ -7344,6 +7344,8 @@ async fn drive_session(
         supports_session_options,
         persisted_session_metadata.as_ref(),
     );
+    // Compared with the opened ID below: a different one is a brand-new session.
+    let saved_session_id = saved_id.clone();
     let session_id = 'restore: {
         // Ask whether the Agent still has the saved session before resuming
         // it. Only a definite "unknown session" (-32002) skips the resume;
@@ -7762,8 +7764,14 @@ async fn drive_session(
         if let Some(existing) = read_session_metadata(&handle.project_key, &handle.task_id, chat_id)
         {
             if let Some(usage) = existing.current_usage {
-                // The restored total was recorded by earlier turns already.
-                *handle.cost_recorded.lock().unwrap() = usage.cost.as_ref().map(|c| c.amount);
+                // A continued session's total was recorded by earlier turns
+                // already. A brand-new one (load failed, or no saved ID, as
+                // after a Buddy switches Agent) starts from nothing, so its
+                // first total counts fully.
+                let continued = saved_session_id.as_deref() == Some(session_id.as_str());
+                *handle.cost_recorded.lock().unwrap() = continued
+                    .then(|| usage.cost.as_ref().map(|c| c.amount))
+                    .flatten();
                 *handle.current_usage.lock().unwrap() = Some(usage);
             }
         }

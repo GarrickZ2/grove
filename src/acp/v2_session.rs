@@ -365,6 +365,24 @@ async fn drive(
     state.handle.set_session_restore_capabilities(false, true);
     *state.handle.current_config_options.lock().unwrap() =
         super::v2_config::options(&opened.config_options);
+    // A continued session's cumulative cost was recorded by earlier turns;
+    // a brand-new one starts from nothing, so its first total counts fully.
+    let restored_usage = saved_id
+        .as_ref()
+        .and_then(|_| persisted.as_ref())
+        .and_then(|persisted| persisted.current_usage.clone());
+    *state.handle.cost_recorded.lock().unwrap() = restored_usage
+        .as_ref()
+        .and_then(|usage| usage.cost.as_ref().map(|cost| cost.amount));
+    if let Some(usage) = restored_usage {
+        // Keep a usage_update the Agent already sent while opening.
+        state
+            .handle
+            .current_usage
+            .lock()
+            .unwrap()
+            .get_or_insert(usage);
+    }
     if saved_id.is_some() {
         restore_settings(&connection, &state, &opened.id, persisted.as_ref()).await;
     } else {
