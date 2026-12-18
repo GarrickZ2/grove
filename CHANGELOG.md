@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.7] - 2026-12-18
+
+### Added
+
+- **Agents and presets from plugins** — A plugin can add Agents to the Marketplace (`contributes.agents`), Custom Agents (`contributes.customAgents`) and read-only presets (`contributes.presets`). The install review shows what each one runs, its environment variables and any id it can't take because an installed Agent already has it.
+- **Preset launch settings** — A preset can add launch arguments and environment variables to its base Agent and pick the ACP protocol version. Arguments are edited like a shell line; `GROVE_*` variables are kept for Grove.
+- **Grove.app from the CLI** — `grove app install` makes a Grove.app from the Grove you installed with Homebrew, install.sh or cargo, signed with a certificate made once per Mac so macOS keeps its permissions across updates. Updates go through the CLI's own channel and rebuild the app; "Restart to update" reopens Grove in the mode it was running.
+- **Update entry in the sidebar** — The Orbit sidebar shows when an update is ready, also when collapsed, and a web page reloads itself once Grove is back.
+- **`grove ext`** — Extensions from the terminal: Sources, Skills, MCP servers and Plugins, plus the plugin developer loop (`plugin new | link | sdk update | restart`).
+- **Rewind a session** — Go back to before one of your messages in Agents that support it.
+- **DeepSeek Harness** — Added to the Agents, with a clear message when Node.js is too old for it.
+- **Quota links** — A quota pool links to the page its Agent names.
+
+### Changed
+
+- **TraeX is part of Trae** — Chats, presets and settings that used TraeX move to Trae, keeping their launch settings.
+- **ACP 5.9.0** — Updated agent-client-protocol.
+- **Bundled Agent list** — Refreshed from the ACP registry.
+
+### Fixed
+
+- **Cost stats** — Each turn counts its own cost, in Stats, Memory and automations alike; a resumed session no longer counts its earlier cost again, a new one counts in full, and a rewind doesn't double it.
+- **Rewind** — Shows right after a Chat is reopened, is refused while the Agent works, keeps rewind and fork buttons on later messages, cuts the same messages in the page as on disk, and never loses events written meanwhile.
+- **Long Chats** — Tidying a long Chat's history no longer holds up the rest of Grove.
+- **Updates** — An app outside /Applications no longer relaunches over and over; install.sh updates Grove where it is; Intel Homebrew installs are recognized; a CLI without the window can't make an app; `grove gui` from a dev build runs itself; double-clicking Restart starts one update; old update errors clear.
+- **Plugins** — A plugin can't take over an Agent you installed elsewhere and gets its own Agents back when reinstalled; plugin preset ids no longer collide; a missing plugin Agent or preset names its plugin; your Custom Agent wins over a plugin's with the same id; a remote Custom Agent's headers never go over plain `ws://`.
+- **Arguments with spaces and Windows paths** — Kept whole in Agent and preset settings.
+- **Database migration** — Safe when two Grove processes start at once.
+
 ## [0.16.6] - 2026-12-17
 
 ### Added
