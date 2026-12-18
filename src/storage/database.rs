@@ -1414,6 +1414,52 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
         "TEXT NOT NULL DEFAULT 'acp'",
     )?;
 
+    add_turn_cost_column(conn)?;
+
+    Ok(())
+}
+
+/// `chat_token_usage.cost_amount` is the agent's cumulative session cost when
+/// the turn ended (ACP `usage_update.cost` is a session total), so adding it
+/// up over turns counts every earlier turn again. `turn_cost` is the turn's
+/// own cost. Rows from before the column existed are backfilled once: each
+/// is its cumulative value minus the previous reported one of the same chat
+/// and agent, or the whole value where the total dropped (a new agent
+/// session). Statistics read `turn_cost` only.
+fn add_turn_cost_column(conn: &Connection) -> Result<()> {
+    let exists: bool = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('chat_token_usage') WHERE name = 'turn_cost'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        > 0;
+    if exists {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "BEGIN;
+         ALTER TABLE chat_token_usage ADD COLUMN turn_cost REAL;
+         WITH ordered AS (
+             SELECT id,
+                    cost_amount AS cur,
+                    LAG(cost_amount) OVER (
+                        PARTITION BY COALESCE(chat_id, automation_run_id), agent
+                        ORDER BY end_ts, id
+                    ) AS prev
+             FROM chat_token_usage
+             WHERE cost_amount IS NOT NULL
+         )
+         UPDATE chat_token_usage
+         SET turn_cost = CASE
+             WHEN ordered.prev IS NULL OR ordered.cur < ordered.prev THEN ordered.cur
+             ELSE ordered.cur - ordered.prev
+         END
+         FROM ordered
+         WHERE ordered.id = chat_token_usage.id;
+         COMMIT;",
+    )?;
     Ok(())
 }
 
@@ -3067,6 +3113,45 @@ pub fn migrate_v20_fix_empty_slots() -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Old rows held the session's running cost; each turn gets its own part.
+    #[test]
+    fn turn_cost_backfill_splits_cumulative_session_cost() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        super::create_schema(&conn).unwrap();
+        conn.execute_batch("ALTER TABLE chat_token_usage DROP COLUMN turn_cost;")
+            .unwrap();
+        // chat-a: 1.0 → 1.5 → 4.0, then a new agent session restarts at 0.5.
+        // chat-b reports nothing.
+        for (chat, end_ts, cost) in [
+            ("chat-a", 10, Some(1.0)),
+            ("chat-a", 20, Some(1.5)),
+            ("chat-a", 30, Some(4.0)),
+            ("chat-a", 40, Some(0.5)),
+            ("chat-b", 15, None),
+        ] {
+            conn.execute(
+                "INSERT INTO chat_token_usage (project_key, task_id, chat_id, agent,
+                     input_tokens, output_tokens, total_tokens, start_ts, end_ts, cost_amount)
+                 VALUES ('p', 't', ?1, 'claude', 1, 1, 2, ?2, ?2, ?3)",
+                rusqlite::params![chat, end_ts, cost],
+            )
+            .unwrap();
+        }
+        super::add_turn_cost_column(&conn).unwrap();
+        super::add_turn_cost_column(&conn).unwrap();
+        let costs: Vec<Option<f64>> = conn
+            .prepare("SELECT turn_cost FROM chat_token_usage ORDER BY chat_id, end_ts")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        assert_eq!(
+            costs,
+            vec![Some(1.0), Some(0.5), Some(2.5), Some(0.5), None]
+        );
+    }
+
     #[test]
     fn buddy_schema_is_idempotent_on_fresh_database() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();

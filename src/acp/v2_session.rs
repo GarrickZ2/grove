@@ -1370,6 +1370,7 @@ fn finish_turn(state: &AcpClientState, config: &AcpStartConfig, turn: Turn) {
             end_ts,
             cost_amount: cost.as_ref().map(|cost| cost.amount),
             cost_currency: cost.as_ref().map(|cost| cost.currency.as_str()),
+            turn_cost: state.handle.take_turn_cost(cost.as_ref()),
         };
         if let Err(error) = crate::storage::token_usage::insert(&record) {
             eprintln!("[token_usage] insert failed: {error}");

@@ -25,8 +25,12 @@ pub struct TokenUsageRecord<'a> {
     pub total_tokens: u64,
     pub start_ts: i64,
     pub end_ts: i64,
+    /// The agent's cumulative session cost when the turn ended.
     pub cost_amount: Option<f64>,
     pub cost_currency: Option<&'a str>,
+    /// This turn's own cost: `cost_amount` minus what earlier turns of the
+    /// session already recorded. Statistics sum this one.
+    pub turn_cost: Option<f64>,
 }
 
 /// Insert a per-turn token usage row. Best-effort — errors are logged at
@@ -37,8 +41,8 @@ pub fn insert(rec: &TokenUsageRecord<'_>) -> Result<()> {
         "INSERT INTO chat_token_usage (
             project_key, task_id, chat_id, automation_run_id, agent, model,
             input_tokens, cached_read_tokens, output_tokens, total_tokens,
-            start_ts, end_ts, cost_amount, cost_currency
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            start_ts, end_ts, cost_amount, cost_currency, turn_cost
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         rusqlite::params![
             rec.project_key,
             rec.task_id,
@@ -54,6 +58,7 @@ pub fn insert(rec: &TokenUsageRecord<'_>) -> Result<()> {
             rec.end_ts,
             rec.cost_amount,
             rec.cost_currency,
+            rec.turn_cost,
         ],
     )?;
     Ok(())

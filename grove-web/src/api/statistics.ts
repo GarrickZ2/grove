@@ -4,6 +4,17 @@ import { apiClient } from "./client";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
+/**
+ * Tokens of turns whose agent reported no cost; the page prices them. A
+ * row's `cost` / `cost_total` is only what agents reported. Missing from
+ * servers older than this field, whose costs were session running totals.
+ */
+export interface Unpriced {
+  input: number;
+  cached: number;
+  output: number;
+}
+
 export interface KpiData {
   turns: number;
   tokens_total: number;
@@ -15,6 +26,7 @@ export interface KpiData {
   avg_duration_secs: number;
   p50_duration_secs: number;
   cost_total: number;
+  unpriced?: Unpriced;
 }
 
 export interface AgentBucket {
@@ -22,6 +34,7 @@ export interface AgentBucket {
   tokens: number;
   turns: number;
   cost: number;
+  unpriced?: Unpriced;
 }
 
 export interface TimeseriesBucket {
@@ -32,6 +45,7 @@ export interface TimeseriesBucket {
   tokens_out: number;
   per_agent: AgentBucket[];
   cost_total: number;
+  unpriced?: Unpriced;
 }
 
 export interface AgentShareItem {
@@ -40,6 +54,7 @@ export interface AgentShareItem {
   tokens: number;
   percent: number;
   cost: number;
+  unpriced?: Unpriced;
 }
 
 export interface ModelItem {
@@ -51,6 +66,7 @@ export interface ModelItem {
   output_tokens: number;
   turns: number;
   cost: number;
+  unpriced?: Unpriced;
 }
 
 export interface TopItem {
@@ -63,6 +79,7 @@ export interface TopItem {
   output_tokens: number;
   agent_split: AgentBucket[];
   cost: number;
+  unpriced?: Unpriced;
 }
 
 export interface HeatmapCell {

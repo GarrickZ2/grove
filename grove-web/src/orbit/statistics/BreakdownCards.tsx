@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import type { AgentShareItem, ModelItem, TopItem } from "../../api/statistics";
 import type { AverageRates } from "../../components/Stats/components/pricing";
 import { formatCost, formatNumber, formatTokens } from "../../components/Stats/formatters";
-import { valueModels, valueTop, type MetricType, type Unit, type ValuedRow } from "../../components/Stats/statsModel";
+import { agentCost, valueModels, valueTop, type MetricType, type Unit, type ValuedRow } from "../../components/Stats/statsModel";
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { Card } from "../ui";
 import { chartAgentColor, topRowTarget, type TopTarget } from "./statisticsView";
@@ -28,8 +28,8 @@ interface AgentsCardProps {
 /** Agent share of the period, then each model the agents ran. */
 export function AgentsCard({ agents, models, metric, unit, averageRates, dark }: AgentsCardProps) {
   const fmt = fmtFor(unit);
-  // Same weighting as Workbench: reported cost, else tokens at the average rate.
-  const valueFor = (item: AgentShareItem) => (unit === "cost" ? (item.cost > 0 ? item.cost : item.tokens * averageRates.total) : item.tokens);
+  // Reported cost plus unreported turns at the average rates: the agents add up to the models.
+  const valueFor = (item: AgentShareItem) => (unit === "cost" ? agentCost(item, averageRates) : item.tokens);
   const rows = agents.map((item) => ({ item, value: valueFor(item) })).filter((row) => row.value > 0).sort((a, b) => b.value - a.value);
   const total = rows.reduce((sum, row) => sum + row.value, 0);
   const modelRows = valueModels(models, metric, unit).filter((row) => row.displayValue > 0 || row.turns > 0);

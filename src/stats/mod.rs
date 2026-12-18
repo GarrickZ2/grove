@@ -54,6 +54,7 @@ pub struct KpiData {
     pub avg_duration_secs: f64,
     pub p50_duration_secs: f64,
     pub cost_total: f64,
+    pub unpriced: Unpriced,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -66,6 +67,7 @@ pub struct TimeseriesBucket {
     pub tokens_out: u64,
     pub per_agent: Vec<AgentBucket>,
     pub cost_total: f64,
+    pub unpriced: Unpriced,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -74,6 +76,7 @@ pub struct AgentBucket {
     pub tokens: u64,
     pub turns: u64,
     pub cost: f64,
+    pub unpriced: Unpriced,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -83,6 +86,7 @@ pub struct AgentShareItem {
     pub tokens: u64,
     pub percent: f64,
     pub cost: f64,
+    pub unpriced: Unpriced,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -95,6 +99,7 @@ pub struct ModelItem {
     pub output_tokens: u64,
     pub turns: u64,
     pub cost: f64,
+    pub unpriced: Unpriced,
 }
 
 /// Top entity in the period — projects (Global scope), tasks (Project scope)
@@ -111,6 +116,44 @@ pub struct TopItem {
     pub output_tokens: u64,
     pub agent_split: Vec<AgentBucket>,
     pub cost: f64,
+    pub unpriced: Unpriced,
+}
+
+/// Tokens of turns whose agent reported no cost, for the page to price.
+/// Every `cost` here is the sum of what agents reported (`turn_cost`), so a
+/// row's whole cost is `cost` plus these tokens at their rates. Summed over
+/// any grouping they add up to the same as over the models.
+#[derive(Debug, Serialize, Default, Clone, Copy, PartialEq)]
+pub struct Unpriced {
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+}
+
+impl std::ops::AddAssign for Unpriced {
+    fn add_assign(&mut self, other: Self) {
+        self.input += other.input;
+        self.cached += other.cached;
+        self.output += other.output;
+    }
+}
+
+/// Reported cost, then the `Unpriced` tokens: four columns, read by `cost_at`.
+const COST_COLUMNS: &str = "COALESCE(SUM(turn_cost), 0.0),
+                COALESCE(SUM(CASE WHEN turn_cost IS NULL THEN input_tokens END), 0),
+                COALESCE(SUM(CASE WHEN turn_cost IS NULL THEN cached_read_tokens END), 0),
+                COALESCE(SUM(CASE WHEN turn_cost IS NULL THEN output_tokens END), 0)";
+
+/// The `COST_COLUMNS` starting at column `at`.
+fn cost_at(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<(f64, Unpriced)> {
+    Ok((
+        r.get(at)?,
+        Unpriced {
+            input: r.get::<_, i64>(at + 1)?.max(0) as u64,
+            cached: r.get::<_, i64>(at + 2)?.max(0) as u64,
+            output: r.get::<_, i64>(at + 3)?.max(0) as u64,
+        },
+    ))
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -234,7 +277,7 @@ fn kpi_only(scope: &Scope, from_ts: i64, to_ts: i64) -> KpiData {
     // `query_durations` re-acquires it. Holding two nested guards on the
     // same process-wide Mutex deadlocks every other API request.
     let where_scope = scope_clause(scope);
-    let row: (i64, i64, i64, i64, i64, i64, f64) = {
+    let row: (i64, i64, i64, i64, i64, i64, (f64, Unpriced)) = {
         let conn = database::connection();
         let sql = format!(
             "SELECT
@@ -244,7 +287,7 @@ fn kpi_only(scope: &Scope, from_ts: i64, to_ts: i64) -> KpiData {
                 COALESCE(SUM(cached_read_tokens), 0),
                 COALESCE(SUM(total_tokens), 0),
                 COALESCE(SUM(end_ts - start_ts), 0),
-                COALESCE(SUM(cost_amount), 0.0)
+                {COST_COLUMNS}
              FROM chat_token_usage
              WHERE end_ts BETWEEN ?1 AND ?2 AND {where_scope}",
         );
@@ -259,14 +302,14 @@ fn kpi_only(scope: &Scope, from_ts: i64, to_ts: i64) -> KpiData {
                     r.get(3)?,
                     r.get(4)?,
                     r.get(5)?,
-                    r.get(6)?,
+                    cost_at(r, 6)?,
                 ))
             },
         )
-        .unwrap_or((0, 0, 0, 0, 0, 0, 0.0))
+        .unwrap_or_default()
     };
 
-    let (turns, tin, tout, tcached, ttotal, tcompute, tcost) = row;
+    let (turns, tin, tout, tcached, ttotal, tcompute, (tcost, unpriced)) = row;
     let turns = turns as u64;
 
     // Pull all turn durations to compute p50 in memory (small N — single user).
@@ -289,6 +332,7 @@ fn kpi_only(scope: &Scope, from_ts: i64, to_ts: i64) -> KpiData {
         avg_duration_secs: avg_dur,
         p50_duration_secs: p50,
         cost_total: tcost,
+        unpriced,
     }
 }
 
@@ -375,7 +419,7 @@ fn query_timeseries(
                 COALESCE(SUM(input_tokens), 0),
                 COALESCE(SUM(cached_read_tokens), 0),
                 COALESCE(SUM(output_tokens), 0),
-                COALESCE(SUM(cost_amount), 0.0)
+                {COST_COLUMNS}
              FROM chat_token_usage
              WHERE end_ts BETWEEN ?1 AND ?2 AND {where_scope}
              GROUP BY bk
@@ -409,6 +453,7 @@ fn query_timeseries(
 }
 
 fn map_timeseries_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimeseriesBucket> {
+    let (cost_total, unpriced) = cost_at(r, 6)?;
     Ok(TimeseriesBucket {
         bucket_start: r.get(1)?,
         turns: r.get::<_, i64>(2)? as u64,
@@ -416,7 +461,8 @@ fn map_timeseries_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimeseriesBucke
         tokens_cached: r.get::<_, i64>(4)? as u64,
         tokens_out: r.get::<_, i64>(5)? as u64,
         per_agent: Vec::new(),
-        cost_total: r.get::<_, f64>(6)?,
+        cost_total,
+        unpriced,
     })
 }
 
@@ -447,7 +493,7 @@ fn query_timeseries_per_agent(
             agent,
             COUNT(*),
             COALESCE(SUM(total_tokens), 0),
-            COALESCE(SUM(cost_amount), 0.0)
+            {COST_COLUMNS}
          FROM chat_token_usage
          WHERE end_ts BETWEEN ?1 AND ?2 AND {where_scope}
          GROUP BY bk, agent",
@@ -459,26 +505,25 @@ fn query_timeseries_per_agent(
         Ok(s) => s,
         Err(_) => return out,
     };
-    let collected: Vec<(String, String, i64, i64, f64)> =
+    let collected: Vec<(String, AgentBucket)> =
         match stmt.query_map(params_from_iter(scope_args(scope, from_ts, to_ts)), |r| {
+            let (cost, unpriced) = cost_at(r, 4)?;
             Ok((
                 r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, f64>(4)?,
+                AgentBucket {
+                    agent: r.get(1)?,
+                    turns: r.get::<_, i64>(2)? as u64,
+                    tokens: r.get::<_, i64>(3)? as u64,
+                    cost,
+                    unpriced,
+                },
             ))
         }) {
             Ok(it) => it.flatten().collect(),
             Err(_) => return out,
         };
-    for (key, agent, turns, tokens, cost) in collected {
-        out.entry(key).or_default().push(AgentBucket {
-            agent,
-            tokens: tokens as u64,
-            turns: turns as u64,
-            cost,
-        });
+    for (key, agent) in collected {
+        out.entry(key).or_default().push(agent);
     }
     out
 }
@@ -488,7 +533,7 @@ fn query_timeseries_per_agent(
 fn query_agent_share(scope: &Scope, from_ts: i64, to_ts: i64) -> Vec<AgentShareItem> {
     let conn = database::connection();
     let sql = format!(
-        "SELECT agent, COUNT(*), COALESCE(SUM(total_tokens), 0), COALESCE(SUM(cost_amount), 0.0)
+        "SELECT agent, COUNT(*), COALESCE(SUM(total_tokens), 0), {COST_COLUMNS}
          FROM chat_token_usage
          WHERE end_ts BETWEEN ?1 AND ?2 AND {}
          GROUP BY agent
@@ -499,13 +544,13 @@ fn query_agent_share(scope: &Scope, from_ts: i64, to_ts: i64) -> Vec<AgentShareI
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
-    let collected: Vec<(String, i64, i64, f64)> =
+    let collected: Vec<(String, i64, i64, (f64, Unpriced))> =
         match stmt.query_map(params_from_iter(scope_args(scope, from_ts, to_ts)), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, i64>(1)?,
                 r.get::<_, i64>(2)?,
-                r.get::<_, f64>(3)?,
+                cost_at(r, 3)?,
             ))
         }) {
             Ok(it) => it.flatten().collect(),
@@ -514,7 +559,7 @@ fn query_agent_share(scope: &Scope, from_ts: i64, to_ts: i64) -> Vec<AgentShareI
     let total_turns: i64 = collected.iter().map(|x| x.1).sum();
     collected
         .into_iter()
-        .map(|(agent, turns, tokens, cost)| AgentShareItem {
+        .map(|(agent, turns, tokens, (cost, unpriced))| AgentShareItem {
             agent,
             turns: turns as u64,
             tokens: tokens as u64,
@@ -524,6 +569,7 @@ fn query_agent_share(scope: &Scope, from_ts: i64, to_ts: i64) -> Vec<AgentShareI
                 0.0
             },
             cost,
+            unpriced,
         })
         .collect()
 }
@@ -534,19 +580,18 @@ fn query_models(scope: &Scope, from_ts: i64, to_ts: i64) -> Vec<ModelItem> {
     let conn = database::connection();
     let sql = format!(
         "SELECT
-            COALESCE(model, '') AS m,
+            COALESCE(MAX(model), '') AS m,
             agent,
             COALESCE(SUM(total_tokens), 0),
             COALESCE(SUM(input_tokens), 0),
             COALESCE(SUM(cached_read_tokens), 0),
             COALESCE(SUM(output_tokens), 0),
             COUNT(*),
-            COALESCE(SUM(cost_amount), 0.0)
+            {COST_COLUMNS}
          FROM chat_token_usage
          WHERE end_ts BETWEEN ?1 AND ?2 AND {}
-         GROUP BY m, agent
-         ORDER BY 3 DESC
-         LIMIT 50",
+         GROUP BY LOWER(COALESCE(model, '')), agent
+         ORDER BY 3 DESC",
         scope_clause(scope),
     );
     let mut stmt = match conn.prepare(&sql) {
@@ -564,6 +609,7 @@ fn query_models(scope: &Scope, from_ts: i64, to_ts: i64) -> Vec<ModelItem> {
 }
 
 fn map_model_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ModelItem> {
+    let (cost, unpriced) = cost_at(r, 7)?;
     Ok(ModelItem {
         model: r.get(0)?,
         agent: r.get(1)?,
@@ -572,7 +618,8 @@ fn map_model_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ModelItem> {
         cached_tokens: r.get::<_, i64>(4)? as u64,
         output_tokens: r.get::<_, i64>(5)? as u64,
         turns: r.get::<_, i64>(6)? as u64,
-        cost: r.get::<_, f64>(7)?,
+        cost,
+        unpriced,
     })
 }
 
@@ -595,20 +642,22 @@ fn query_top_projects(from_ts: i64, to_ts: i64) -> Vec<TopItem> {
     // Mutex; nesting calls (e.g. `workspace::load_projects()` while still
     // holding `conn`) deadlocks the entire API since every other handler
     // queues behind the same mutex.
-    let raw: Vec<(String, i64, i64, i64, i64, i64, f64)> = {
+    let raw: Vec<TopRow> = {
         let conn = database::connection();
-        let sql = "SELECT project_key, COUNT(*),
+        let sql = format!(
+            "SELECT project_key, COUNT(*),
                           COALESCE(SUM(total_tokens), 0),
                           COALESCE(SUM(input_tokens), 0),
                           COALESCE(SUM(cached_read_tokens), 0),
                           COALESCE(SUM(output_tokens), 0),
-                          COALESCE(SUM(cost_amount), 0.0)
+                          {COST_COLUMNS}
                    FROM chat_token_usage
                    WHERE end_ts BETWEEN ?1 AND ?2
                    GROUP BY project_key
                    ORDER BY 3 DESC
-                   LIMIT 10";
-        let mut stmt = match conn.prepare(sql) {
+                   LIMIT 10"
+        );
+        let mut stmt = match conn.prepare(&sql) {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -620,7 +669,7 @@ fn query_top_projects(from_ts: i64, to_ts: i64) -> Vec<TopItem> {
                 r.get::<_, i64>(3)?,
                 r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?,
-                r.get::<_, f64>(6)?,
+                cost_at(r, 6)?,
             ))
         });
         match rows {
@@ -630,46 +679,51 @@ fn query_top_projects(from_ts: i64, to_ts: i64) -> Vec<TopItem> {
     };
 
     raw.into_iter()
-        .map(|(key, turns, tokens, input, cached, output, cost)| {
-            let name = crate::storage::workspace::load_project_by_hash(&key)
-                .ok()
-                .flatten()
-                .map(|p| p.name)
-                .unwrap_or_else(|| key.chars().take(8).collect());
-            let agent_split = query_agent_split_for_project(&key, from_ts, to_ts);
-            TopItem {
-                id: key,
-                name,
-                turns: turns as u64,
-                tokens: tokens as u64,
-                input_tokens: input as u64,
-                cached_tokens: cached as u64,
-                output_tokens: output as u64,
-                agent_split,
-                cost,
-            }
-        })
+        .map(
+            |(key, turns, tokens, input, cached, output, (cost, unpriced))| {
+                let name = crate::storage::workspace::load_project_by_hash(&key)
+                    .ok()
+                    .flatten()
+                    .map(|p| p.name)
+                    .unwrap_or_else(|| key.chars().take(8).collect());
+                let agent_split = query_agent_split_for_project(&key, from_ts, to_ts);
+                TopItem {
+                    id: key,
+                    name,
+                    turns: turns as u64,
+                    tokens: tokens as u64,
+                    input_tokens: input as u64,
+                    cached_tokens: cached as u64,
+                    output_tokens: output as u64,
+                    agent_split,
+                    cost,
+                    unpriced,
+                }
+            },
+        )
         .collect()
 }
 
 fn query_top_tasks(project_key: &str, from_ts: i64, to_ts: i64) -> Vec<TopItem> {
     // Drop the DB guard before calling load_tasks — see `query_top_projects`
     // for the deadlock rationale.
-    let raw: Vec<(String, i64, i64, i64, i64, i64, f64)> = {
+    let raw: Vec<TopRow> = {
         let conn = database::connection();
-        let sql = "SELECT task_id, COUNT(*),
+        let sql = format!(
+            "SELECT task_id, COUNT(*),
                           COALESCE(SUM(total_tokens), 0),
                           COALESCE(SUM(input_tokens), 0),
                           COALESCE(SUM(cached_read_tokens), 0),
                           COALESCE(SUM(output_tokens), 0),
-                          COALESCE(SUM(cost_amount), 0.0)
+                          {COST_COLUMNS}
                    FROM chat_token_usage
                    WHERE end_ts BETWEEN ?1 AND ?2 AND project_key = ?3
                      AND automation_run_id IS NULL
                    GROUP BY task_id
                    ORDER BY 3 DESC
-                   LIMIT 10";
-        let mut stmt = match conn.prepare(sql) {
+                   LIMIT 10"
+        );
+        let mut stmt = match conn.prepare(&sql) {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -681,7 +735,7 @@ fn query_top_tasks(project_key: &str, from_ts: i64, to_ts: i64) -> Vec<TopItem> 
                 r.get::<_, i64>(3)?,
                 r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?,
-                r.get::<_, f64>(6)?,
+                cost_at(r, 6)?,
             ))
         });
         match rows {
@@ -695,46 +749,54 @@ fn query_top_tasks(project_key: &str, from_ts: i64, to_ts: i64) -> Vec<TopItem> 
         tasks.into_iter().map(|t| (t.id.clone(), t.name)).collect();
 
     raw.into_iter()
-        .map(|(task_id, turns, tokens, input, cached, output, cost)| {
-            let name = task_names
-                .get(&task_id)
-                .cloned()
-                .unwrap_or_else(|| task_id.chars().take(8).collect());
-            let agent_split = query_agent_split_for_task(project_key, &task_id, from_ts, to_ts);
-            TopItem {
-                id: task_id,
-                name,
-                turns: turns as u64,
-                tokens: tokens as u64,
-                input_tokens: input as u64,
-                cached_tokens: cached as u64,
-                output_tokens: output as u64,
-                agent_split,
-                cost,
-            }
-        })
+        .map(
+            |(task_id, turns, tokens, input, cached, output, (cost, unpriced))| {
+                let name = task_names
+                    .get(&task_id)
+                    .cloned()
+                    .unwrap_or_else(|| task_id.chars().take(8).collect());
+                let agent_split = query_agent_split_for_task(project_key, &task_id, from_ts, to_ts);
+                TopItem {
+                    id: task_id,
+                    name,
+                    turns: turns as u64,
+                    tokens: tokens as u64,
+                    input_tokens: input as u64,
+                    cached_tokens: cached as u64,
+                    output_tokens: output as u64,
+                    agent_split,
+                    cost,
+                    unpriced,
+                }
+            },
+        )
         .collect()
 }
 
+/// id, turns, total, input, cached, output, cost
+type TopRow = (String, i64, i64, i64, i64, i64, (f64, Unpriced));
+
 /// chat_id, agent, turns, total, input, cached, output, cost
-type SessionAgentRow = (String, String, i64, i64, i64, i64, i64, f64);
+type SessionAgentRow = (String, String, i64, i64, i64, i64, i64, (f64, Unpriced));
 
 fn query_top_sessions(project_key: &str, task_id: &str, from_ts: i64, to_ts: i64) -> Vec<TopItem> {
     // One row per (session, agent): a Buddy session can change agents.
     // Drop the DB guard before loading titles — see `query_top_projects`.
     let raw: Vec<SessionAgentRow> = {
         let conn = database::connection();
-        let sql = "SELECT chat_id, agent, COUNT(*),
+        let sql = format!(
+            "SELECT chat_id, agent, COUNT(*),
                           COALESCE(SUM(total_tokens), 0),
                           COALESCE(SUM(input_tokens), 0),
                           COALESCE(SUM(cached_read_tokens), 0),
                           COALESCE(SUM(output_tokens), 0),
-                          COALESCE(SUM(cost_amount), 0.0)
+                          {COST_COLUMNS}
                    FROM chat_token_usage
                    WHERE end_ts BETWEEN ?1 AND ?2 AND project_key = ?3 AND task_id = ?4
                      AND automation_run_id IS NULL
-                   GROUP BY chat_id, agent";
-        let mut stmt = match conn.prepare(sql) {
+                   GROUP BY chat_id, agent"
+        );
+        let mut stmt = match conn.prepare(&sql) {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -747,7 +809,7 @@ fn query_top_sessions(project_key: &str, task_id: &str, from_ts: i64, to_ts: i64
                 r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?,
                 r.get::<_, i64>(6)?,
-                r.get::<_, f64>(7)?,
+                cost_at(r, 7)?,
             ))
         });
         match rows {
@@ -764,7 +826,7 @@ fn query_top_sessions(project_key: &str, task_id: &str, from_ts: i64, to_ts: i64
             .collect();
 
     let mut items: Vec<TopItem> = Vec::new();
-    for (chat_id, agent, turns, tokens, input, cached, output, cost) in raw {
+    for (chat_id, agent, turns, tokens, input, cached, output, (cost, unpriced)) in raw {
         let item = match items.iter_mut().find(|item| item.id == chat_id) {
             Some(item) => item,
             None => {
@@ -782,6 +844,7 @@ fn query_top_sessions(project_key: &str, task_id: &str, from_ts: i64, to_ts: i64
                     output_tokens: 0,
                     agent_split: Vec::new(),
                     cost: 0.0,
+                    unpriced: Unpriced::default(),
                 });
                 items.last_mut().expect("just pushed")
             }
@@ -792,11 +855,13 @@ fn query_top_sessions(project_key: &str, task_id: &str, from_ts: i64, to_ts: i64
         item.cached_tokens += cached as u64;
         item.output_tokens += output as u64;
         item.cost += cost;
+        item.unpriced += unpriced;
         item.agent_split.push(AgentBucket {
             agent,
             tokens: tokens as u64,
             turns: turns as u64,
             cost,
+            unpriced,
         });
     }
     for item in &mut items {
@@ -809,22 +874,25 @@ fn query_top_sessions(project_key: &str, task_id: &str, from_ts: i64, to_ts: i64
 
 fn query_agent_split_for_project(key: &str, from_ts: i64, to_ts: i64) -> Vec<AgentBucket> {
     let conn = database::connection();
-    let sql =
-        "SELECT agent, COUNT(*), COALESCE(SUM(total_tokens), 0), COALESCE(SUM(cost_amount), 0.0)
+    let sql = format!(
+        "SELECT agent, COUNT(*), COALESCE(SUM(total_tokens), 0), {COST_COLUMNS}
                FROM chat_token_usage
                WHERE end_ts BETWEEN ?1 AND ?2 AND project_key = ?3
                GROUP BY agent
-               ORDER BY 3 DESC";
-    let mut stmt = match conn.prepare(sql) {
+               ORDER BY 3 DESC"
+    );
+    let mut stmt = match conn.prepare(&sql) {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
     let rows = stmt.query_map(params![from_ts, to_ts, key], |r| {
+        let (cost, unpriced) = cost_at(r, 3)?;
         Ok(AgentBucket {
             agent: r.get(0)?,
             turns: r.get::<_, i64>(1)? as u64,
             tokens: r.get::<_, i64>(2)? as u64,
-            cost: r.get::<_, f64>(3)?,
+            cost,
+            unpriced,
         })
     });
     match rows {
@@ -840,23 +908,26 @@ fn query_agent_split_for_task(
     to_ts: i64,
 ) -> Vec<AgentBucket> {
     let conn = database::connection();
-    let sql =
-        "SELECT agent, COUNT(*), COALESCE(SUM(total_tokens), 0), COALESCE(SUM(cost_amount), 0.0)
+    let sql = format!(
+        "SELECT agent, COUNT(*), COALESCE(SUM(total_tokens), 0), {COST_COLUMNS}
                FROM chat_token_usage
                WHERE end_ts BETWEEN ?1 AND ?2 AND project_key = ?3 AND task_id = ?4
                  AND automation_run_id IS NULL
                GROUP BY agent
-               ORDER BY 3 DESC";
-    let mut stmt = match conn.prepare(sql) {
+               ORDER BY 3 DESC"
+    );
+    let mut stmt = match conn.prepare(&sql) {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
     let rows = stmt.query_map(params![from_ts, to_ts, project_key, task_id], |r| {
+        let (cost, unpriced) = cost_at(r, 3)?;
         Ok(AgentBucket {
             agent: r.get(0)?,
             turns: r.get::<_, i64>(1)? as u64,
             tokens: r.get::<_, i64>(2)? as u64,
-            cost: r.get::<_, f64>(3)?,
+            cost,
+            unpriced,
         })
     });
     match rows {
@@ -937,6 +1008,17 @@ mod tests {
     use crate::storage::token_usage::{self, TokenUsageRecord};
 
     fn turn(task: &str, chat: &str, agent: &str, tokens: u64, end_ts: i64) {
+        priced_turn(task, chat, agent, tokens, end_ts, Some(0.5));
+    }
+
+    fn priced_turn(
+        task: &str,
+        chat: &str,
+        agent: &str,
+        tokens: u64,
+        end_ts: i64,
+        cost: Option<f64>,
+    ) {
         token_usage::insert(&TokenUsageRecord {
             project_key: "proj",
             task_id: Some(task),
@@ -950,8 +1032,9 @@ mod tests {
             total_tokens: tokens,
             start_ts: end_ts - 10,
             end_ts,
-            cost_amount: Some(0.5),
-            cost_currency: Some("USD"),
+            cost_amount: cost,
+            cost_currency: cost.map(|_| "USD"),
+            turn_cost: cost,
         })
         .unwrap();
     }
@@ -984,6 +1067,80 @@ mod tests {
 
         let project = aggregate(&Scope::Project("proj".into()), 0, 2_000, Bucket::Daily);
         assert_eq!(project.current.kpi.tokens_total, 9_550);
+
+        crate::storage::set_grove_dir_override(None);
+    }
+
+    /// Every grouping carries the reported cost and, apart, the tokens of the
+    /// turns that had none, so the page can price those the same everywhere.
+    #[test]
+    fn unreported_turns_are_kept_apart_from_reported_cost() {
+        let _lock = database::test_lock().blocking_lock();
+        let temp = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(temp.path().to_path_buf()));
+
+        priced_turn("t1", "chat-a", "claude", 100, 1_000, Some(0.25));
+        priced_turn("t1", "chat-b", "traex", 700, 1_100, None);
+        priced_turn("t2", "chat-c", "traex", 200, 1_200, None);
+
+        let period = aggregate(&Scope::Project("proj".into()), 0, 2_000, Bucket::Daily).current;
+        let unpriced = |input| Unpriced {
+            input,
+            cached: 0,
+            output: 0,
+        };
+        assert_eq!(period.kpi.cost_total, 0.25);
+        assert_eq!(period.kpi.unpriced, unpriced(900));
+
+        let agents: Vec<_> = period
+            .agent_share
+            .iter()
+            .map(|a| (a.agent.as_str(), a.cost, a.unpriced.input))
+            .collect();
+        assert!(agents.contains(&("claude", 0.25, 0)));
+        assert!(agents.contains(&("traex", 0.0, 900)));
+
+        let model_unpriced: u64 = period.models.iter().map(|m| m.unpriced.input).sum();
+        let top_unpriced: u64 = period.top.iter().map(|t| t.unpriced.input).sum();
+        let series_unpriced: u64 = period.timeseries.iter().map(|b| b.unpriced.input).sum();
+        assert_eq!(
+            (model_unpriced, top_unpriced, series_unpriced),
+            (900, 900, 900)
+        );
+
+        crate::storage::set_grove_dir_override(None);
+    }
+
+    /// Models that differ only in case are one model.
+    #[test]
+    fn models_group_case_insensitively() {
+        let _lock = database::test_lock().blocking_lock();
+        let temp = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(temp.path().to_path_buf()));
+
+        for (model, ts) in [("GPT-5.6-Sol", 1_000), ("gpt-5.6-sol", 1_100)] {
+            token_usage::insert(&TokenUsageRecord {
+                project_key: "proj",
+                task_id: Some("t1"),
+                chat_id: Some("chat-a"),
+                automation_run_id: None,
+                agent: "traex",
+                model: Some(model),
+                input_tokens: 10,
+                cached_read_tokens: None,
+                output_tokens: 0,
+                total_tokens: 10,
+                start_ts: ts - 10,
+                end_ts: ts,
+                cost_amount: None,
+                cost_currency: None,
+                turn_cost: None,
+            })
+            .unwrap();
+        }
+        let period = aggregate(&Scope::Global, 0, 2_000, Bucket::Daily).current;
+        assert_eq!(period.models.len(), 1);
+        assert_eq!(period.models[0].turns, 2);
 
         crate::storage::set_grove_dir_override(None);
     }

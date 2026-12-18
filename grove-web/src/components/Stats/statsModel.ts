@@ -3,8 +3,8 @@
  * Statistics page: range/bucket presets and the token-or-cost value of
  * each API row under a metric. Everything here is pure.
  *
- * Cost: agents that report `cost_amount` are used as-is; everything else
- * is estimated from the pricing table (see ./components/pricing.ts).
+ * Cost: what agents reported, plus the turns they reported none for,
+ * estimated from the pricing table (see ./components/pricing.ts).
  */
 
 import type {
@@ -13,6 +13,7 @@ import type {
   ModelItem,
   TimeseriesBucket,
   TopItem,
+  Unpriced,
 } from "../../api/statistics";
 import { getModelRates, type AverageRates } from "./components/pricing";
 
@@ -72,8 +73,66 @@ export const DEFAULT_BUCKET: Record<RangeId, Bucket> = {
 };
 
 // ── Values ──────────────────────────────────────────────────────────────
+//
+// One rule for cost everywhere: what the agents reported, plus the tokens of
+// turns that came without a cost, priced at the rates. The page prices those
+// tokens at the period's average rates (taken from the models), so the
+// models, the agents, the tasks, the chart and the total all add up to the
+// same amount.
 
-/** A period's KPI value for the metric, in tokens or (estimated) cost. */
+type Rates = { input: number; cached: number; output: number };
+type Split = { input: number; cached: number; output: number };
+
+const ZERO: Split = { input: 0, cached: 0, output: 0 };
+
+/**
+ * The tokens left to price. Older servers send no `unpriced`: there a row
+ * with a reported cost counts as priced and one without as not.
+ */
+function unpricedOf(cost: number, unpriced: Unpriced | undefined, tokens: Split): Split {
+  return unpriced ?? (cost > 0 ? ZERO : tokens);
+}
+
+/** Cost of `tokens` at `rates`, per token type. */
+function priceOf(tokens: Split, rates: Rates): Split {
+  return { input: tokens.input * rates.input, cached: tokens.cached * rates.cached, output: tokens.output * rates.output };
+}
+
+/**
+ * A row's cost by token type: its unpriced tokens at `rates`, plus the
+ * reported cost spread over the rest of its tokens by what they would cost.
+ */
+export function costSplit(tokens: Split, cost: number, unpriced: Unpriced | undefined, rates: Rates): Split {
+  const open = unpricedOf(cost, unpriced, tokens);
+  const out = priceOf(open, rates);
+  if (cost > 0) {
+    const priced = priceOf({
+      input: Math.max(0, tokens.input - open.input),
+      cached: Math.max(0, tokens.cached - open.cached),
+      output: Math.max(0, tokens.output - open.output),
+    }, rates);
+    const weight = priced.input + priced.cached + priced.output;
+    out.input += weight > 0 ? (cost * priced.input) / weight : cost / 3;
+    out.cached += weight > 0 ? (cost * priced.cached) / weight : cost / 3;
+    out.output += weight > 0 ? (cost * priced.output) / weight : cost / 3;
+  }
+  return out;
+}
+
+/** Whole cost of a row that has no token split (an agent's share). */
+export function agentCost(row: { cost: number; tokens: number; unpriced?: Unpriced }, rates: AverageRates): number {
+  if (row.unpriced) {
+    const open = priceOf(row.unpriced, rates);
+    return row.cost + open.input + open.cached + open.output;
+  }
+  return row.cost > 0 ? row.cost : row.tokens * rates.total;
+}
+
+function pick(split: Split, metricType: MetricType): number {
+  return metricType === "total" ? split.input + split.cached + split.output : split[metricType];
+}
+
+/** A period's KPI value for the metric, in tokens or cost. */
 export function kpiValue(
   k: KpiData | undefined,
   metricType: MetricType,
@@ -81,136 +140,24 @@ export function kpiValue(
   averageRates: AverageRates,
 ): number {
   if (!k) return 0;
-  if (unit === "cost") {
-    const cost_in_est = k.tokens_in * averageRates.input;
-    const cost_cached_est = k.tokens_cached * averageRates.cached;
-    const cost_out_est = k.tokens_out * averageRates.output;
-    const cost_total_est = cost_in_est + cost_cached_est + cost_out_est;
-    const actual_cost = k.cost_total > 0 ? k.cost_total : cost_total_est;
-
-    if (metricType === "total") return actual_cost;
-
-    // Distribute actual_cost proportionally if we have it
-    if (k.cost_total > 0 && cost_total_est > 0) {
-      const ratio = k.cost_total / cost_total_est;
-      switch (metricType) {
-        case "input": return cost_in_est * ratio;
-        case "cached": return cost_cached_est * ratio;
-        case "output": return cost_out_est * ratio;
-      }
-    } else if (k.cost_total > 0) {
-      // cost_total > 0 but no token-derived split — match TokenSplitBar's
-      // three-way fallback so the KPI card sums to cost_total instead of
-      // showing all components as $0.
-      const third = k.cost_total / 3;
-      switch (metricType) {
-        case "input":
-        case "cached":
-        case "output": return third;
-      }
-    } else {
-      switch (metricType) {
-        case "input": return cost_in_est;
-        case "cached": return cost_cached_est;
-        case "output": return cost_out_est;
-      }
-    }
-    return 0;
-  } else {
-    switch (metricType) {
-      case "total": return k.tokens_total;
-      case "input": return k.tokens_in;
-      case "cached": return k.tokens_cached;
-      case "output": return k.tokens_out;
-    }
-    return 0;
-  }
+  if (unit === "cost") return pick(kpiSplit(k, unit, averageRates), metricType);
+  return metricType === "total" ? k.tokens_total : pick({ input: k.tokens_in, cached: k.tokens_cached, output: k.tokens_out }, metricType);
 }
 
-/** Input / cached / output parts of a period, in tokens or (estimated) cost. */
+/** Input / cached / output parts of a period, in tokens or cost. */
 export function kpiSplit(
   kpi: KpiData,
   unit: Unit,
   averageRates: AverageRates,
 ): { input: number; cached: number; output: number } {
-  let cost_in = kpi.tokens_in * averageRates.input;
-  let cost_cached = kpi.tokens_cached * averageRates.cached;
-  let cost_out = kpi.tokens_out * averageRates.output;
-
-  if (unit === "cost" && kpi.cost_total > 0) {
-    const est_total = cost_in + cost_cached + cost_out;
-    if (est_total > 0) {
-      const ratio = kpi.cost_total / est_total;
-      cost_in *= ratio;
-      cost_cached *= ratio;
-      cost_out *= ratio;
-    } else {
-      // No token-derived split available — distribute evenly across the three
-      // segments so the bar doesn't render 100% "input" color. Matches
-      // bucketValue's fallback for the same shape.
-      const third = kpi.cost_total / 3;
-      cost_in = third;
-      cost_cached = third;
-      cost_out = third;
-    }
-  }
-
-  return {
-    input: unit === "cost" ? cost_in : kpi.tokens_in,
-    cached: unit === "cost" ? cost_cached : kpi.tokens_cached,
-    output: unit === "cost" ? cost_out : kpi.tokens_out,
-  };
+  const tokens = { input: kpi.tokens_in, cached: kpi.tokens_cached, output: kpi.tokens_out };
+  return unit === "cost" ? costSplit(tokens, kpi.cost_total, kpi.unpriced, averageRates) : tokens;
 }
 
 /** A timeseries bucket's value for the metric (single layer, all agents). */
 export function bucketValue(b: TimeseriesBucket, m: MetricType, u: Unit, r: AverageRates): number {
-  let cost_in = b.tokens_in * r.input;
-  let cost_cached = b.tokens_cached * r.cached;
-  let cost_out = b.tokens_out * r.output;
-
-  if (u === "cost" && b.cost_total > 0) {
-    const est_total = cost_in + cost_cached + cost_out;
-    if (est_total > 0) {
-      const ratio = b.cost_total / est_total;
-      cost_in *= ratio;
-      cost_cached *= ratio;
-      cost_out *= ratio;
-    } else {
-      // No token-derived split available — distribute evenly across the three
-      // segments so input/cached/output charts don't show the whole cost as
-      // "input only" (which was visually misleading).
-      const third = b.cost_total / 3;
-      cost_in = third;
-      cost_cached = third;
-      cost_out = third;
-    }
-  }
-
-  if (u === "cost") {
-    switch (m) {
-      case "total":
-        return b.cost_total > 0 ? b.cost_total : cost_in + cost_cached + cost_out;
-      case "input":
-        return cost_in;
-      case "cached":
-        return cost_cached;
-      case "output":
-        return cost_out;
-    }
-    return 0;
-  } else {
-    switch (m) {
-      case "total":
-        return b.tokens_in + b.tokens_cached + b.tokens_out;
-      case "input":
-        return b.tokens_in;
-      case "cached":
-        return b.tokens_cached;
-      case "output":
-        return b.tokens_out;
-    }
-    return 0;
-  }
+  const tokens = { input: b.tokens_in, cached: b.tokens_cached, output: b.tokens_out };
+  return pick(u === "cost" ? costSplit(tokens, b.cost_total, b.unpriced, r) : tokens, m);
 }
 
 /** Agents ordered by total tokens across the series, heaviest first. */
@@ -234,38 +181,10 @@ export function agentStackValues(
   averageRates: AverageRates,
 ): number[] {
   const map = new Map(b.per_agent.map((a) => [a.agent, a]));
-
-  // For cost mode, build avg_cost_per_token from ONLY the non-reporting
-  // agents' subset of total cost & tokens. Otherwise reporting agents'
-  // cost gets double-counted: their own cost shows directly AND their
-  // tokens contribute to the shared avg that non-reporting agents
-  // inherit, causing the stack to overshoot bucket.cost_total.
-  const reportingCost = b.per_agent
-    .filter((a) => (a.cost ?? 0) > 0)
-    .reduce((s, a) => s + (a.cost ?? 0), 0);
-  // Sum tokens DIRECTLY from the non-reporting subset rather than
-  // deriving via (bucket_total - reporting). The two domains don't
-  // necessarily share a denominator (backend can produce per_agent
-  // totals that drift from bucket.tokens_in/cached/out), and the
-  // subtraction-based approach mis-allocates avg_cost_per_token when
-  // they diverge.
-  const nonReportingTokens = b.per_agent
-    .filter((a) => (a.cost ?? 0) === 0)
-    .reduce((s, a) => s + a.tokens, 0);
-  const cost_in = b.tokens_in * averageRates.input;
-  const cost_cached = b.tokens_cached * averageRates.cached;
-  const cost_out = b.tokens_out * averageRates.output;
-  const total_cost = b.cost_total > 0 ? b.cost_total : cost_in + cost_cached + cost_out;
-  const nonReportingCost = Math.max(0, total_cost - reportingCost);
-  const avg_cost_per_token = nonReportingTokens > 0 ? nonReportingCost / nonReportingTokens : 0;
-
   return agentOrder.map((agent) => {
-    const agentBucket = map.get(agent);
-    const agentTokens = agentBucket?.tokens ?? 0;
-    const agentCost = agentBucket?.cost ?? 0;
-    return unit === "cost"
-      ? (agentCost > 0 ? agentCost : agentTokens * avg_cost_per_token)
-      : agentTokens;
+    const row = map.get(agent);
+    if (!row) return 0;
+    return unit === "cost" ? agentCost(row, averageRates) : row.tokens;
   });
 }
 
@@ -279,39 +198,16 @@ export interface ValuedRow {
 }
 
 function valued(
-  tokens: { tokens: number; input_tokens: number; cached_tokens: number; output_tokens: number; cost: number },
-  rates: { input: number; cached: number; output: number },
+  row: { tokens: number; input_tokens: number; cached_tokens: number; output_tokens: number; cost: number; unpriced?: Unpriced },
+  rates: Rates,
   metricType: MetricType,
   unit: Unit,
 ): ValuedRow {
-  let cost_in = tokens.input_tokens * rates.input;
-  let cost_cached = tokens.cached_tokens * rates.cached;
-  let cost_out = tokens.output_tokens * rates.output;
-  const cost_total = tokens.cost > 0 ? tokens.cost : cost_in + cost_cached + cost_out;
-
-  if (tokens.cost > 0) {
-    const est_total = cost_in + cost_cached + cost_out;
-    if (est_total > 0) {
-      const ratio = tokens.cost / est_total;
-      cost_in *= ratio;
-      cost_cached *= ratio;
-      cost_out *= ratio;
-    } else {
-      cost_in = tokens.cost;
-    }
-  }
-
-  const v_total = unit === "cost" ? cost_total : tokens.tokens;
-  const v_in = unit === "cost" ? cost_in : tokens.input_tokens;
-  const v_cached = unit === "cost" ? cost_cached : tokens.cached_tokens;
-  const v_out = unit === "cost" ? cost_out : tokens.output_tokens;
-
-  let displayValue = v_total;
-  if (metricType === "input") displayValue = v_in;
-  else if (metricType === "cached") displayValue = v_cached;
-  else if (metricType === "output") displayValue = v_out;
-
-  return { v_total, v_in, v_cached, v_out, displayValue };
+  const tokens = { input: row.input_tokens, cached: row.cached_tokens, output: row.output_tokens };
+  const split = unit === "cost" ? costSplit(tokens, row.cost, row.unpriced, rates) : tokens;
+  const v_total = unit === "cost" ? split.input + split.cached + split.output : row.tokens;
+  const displayValue = metricType === "total" ? v_total : split[metricType];
+  return { v_total, v_in: split.input, v_cached: split.cached, v_out: split.output, displayValue };
 }
 
 /** Models valued at their own rates, largest first. */

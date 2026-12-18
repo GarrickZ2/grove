@@ -189,6 +189,9 @@ pub struct AcpSessionHandle {
     /// `session.json`,attach 时也通过 status 接口下发,前端据此渲染 context pill。
     /// `None` 表示该 chat 还没收到过 usage_update（pill 隐藏）。
     pub current_usage: Mutex<Option<UsageSnapshot>>,
+    /// The cumulative session cost already written to `chat_token_usage`,
+    /// so each turn records only its own part (see `take_turn_cost`).
+    cost_recorded: Mutex<Option<f64>>,
     /// 当前 thought-level value id（用于 QueuedConfig 快照）
     current_thought_level_id: Mutex<Option<String>>,
     /// Config option id for thought-level（agent 自定义，例如 "effort_level"）。
@@ -5570,6 +5573,7 @@ pub async fn get_or_start_session(
                     current_mode_id: Mutex::new(None),
                     current_model_id: Mutex::new(None),
                     current_usage: Mutex::new(None),
+                    cost_recorded: Mutex::new(None),
                     current_thought_level_id: Mutex::new(None),
                     thought_level_config_id: Mutex::new(None),
                     model_config_id: Mutex::new(None),
@@ -7684,6 +7688,8 @@ async fn drive_session(
         if let Some(existing) = read_session_metadata(&handle.project_key, &handle.task_id, chat_id)
         {
             if let Some(usage) = existing.current_usage {
+                // The restored total was recorded by earlier turns already.
+                *handle.cost_recorded.lock().unwrap() = usage.cost.as_ref().map(|c| c.amount);
                 *handle.current_usage.lock().unwrap() = Some(usage);
             }
         }
@@ -8434,6 +8440,7 @@ async fn drive_session(
                                 end_ts: turn_end_ts,
                                 cost_amount: cost_owned.as_ref().map(|c| c.amount),
                                 cost_currency: cost_owned.as_ref().map(|c| c.currency.as_str()),
+                                turn_cost: handle.take_turn_cost(cost_owned.as_ref()),
                             };
                             if let Err(e) = crate::storage::token_usage::insert(&rec) {
                                 eprintln!("[token_usage] insert failed: {}", e);
@@ -9108,6 +9115,21 @@ fn turn_form_values(
 // === 公开 API ===
 
 impl AcpSessionHandle {
+    /// This turn's cost from the session's cumulative cost at its end: the
+    /// part not yet recorded by earlier turns. A total lower than what was
+    /// recorded means the agent started a new session, so all of it is new.
+    pub(crate) fn take_turn_cost(&self, cumulative: Option<&UsageCost>) -> Option<f64> {
+        let total = cumulative?.amount;
+        let mut recorded = self.cost_recorded.lock().unwrap_or_else(|e| e.into_inner());
+        let before = recorded.unwrap_or(0.0);
+        *recorded = Some(total);
+        Some(if total >= before {
+            total - before
+        } else {
+            total
+        })
+    }
+
     pub(crate) async fn wait_until_ready(
         &self,
         timeout: std::time::Duration,
@@ -12021,6 +12043,7 @@ pub fn new_handle_for_test(
         current_mode_id: Mutex::new(None),
         current_model_id: Mutex::new(None),
         current_usage: Mutex::new(None),
+        cost_recorded: Mutex::new(None),
         current_thought_level_id: Mutex::new(None),
         thought_level_config_id: Mutex::new(None),
         model_config_id: Mutex::new(None),

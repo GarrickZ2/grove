@@ -86,56 +86,33 @@ export interface AverageRates {
   total: number;
 }
 
+/**
+ * The period's rates per token type: each model's tokens that came without a
+ * reported cost, at that model's rates, averaged. Pricing every other row's
+ * unpriced tokens at these makes the rows add up to the models' total.
+ */
 export function computeAverageRates(models: ModelItem[]): AverageRates {
-  if (models.length === 0) {
-    return {
-      input: DEFAULT_RATES.input,
-      cached: DEFAULT_RATES.cached,
-      output: DEFAULT_RATES.output,
-      // Mean of the three component rates — better than picking just `input`,
-      // since AgentShare uses `tokens * averageRates.total` for the cost
-      // estimate of agents that didn't report a cost.
-      total: (DEFAULT_RATES.input + DEFAULT_RATES.cached + DEFAULT_RATES.output) / 3,
-    };
-  }
-
-  let total_cost = 0;
-  let total_tokens = 0;
-
-  let total_input_tokens = 0;
-  let total_input_cost = 0;
-
-  let total_cached_tokens = 0;
-  let total_cached_cost = 0;
-
-  let total_output_tokens = 0;
-  let total_output_cost = 0;
-
+  const fallbackTotal = (DEFAULT_RATES.input + DEFAULT_RATES.cached + DEFAULT_RATES.output) / 3;
+  const sums = { input: [0, 0], cached: [0, 0], output: [0, 0] } as Record<"input" | "cached" | "output", [number, number]>;
+  // Without any unpriced tokens (every agent reports cost) the rates only
+  // shape how reported cost splits by type, so weigh all tokens instead.
+  const anyUnpriced = models.some((m) => (m.unpriced ? m.unpriced.input + m.unpriced.cached + m.unpriced.output > 0 : m.cost <= 0));
   for (const m of models) {
     const rates = getModelRates(m.model || m.agent);
-    const cost_in = m.input_tokens * rates.input;
-    const cost_cached = m.cached_tokens * rates.cached;
-    const cost_out = m.output_tokens * rates.output;
-
-    total_input_tokens += m.input_tokens;
-    total_input_cost += cost_in;
-
-    total_cached_tokens += m.cached_tokens;
-    total_cached_cost += cost_cached;
-
-    total_output_tokens += m.output_tokens;
-    total_output_cost += cost_out;
-
-    total_cost += cost_in + cost_cached + cost_out;
-    total_tokens += m.input_tokens + m.cached_tokens + m.output_tokens;
+    const all = { input: m.input_tokens, cached: m.cached_tokens, output: m.output_tokens };
+    const open = !anyUnpriced ? all : m.unpriced ?? (m.cost > 0 ? { input: 0, cached: 0, output: 0 } : all);
+    for (const kind of ["input", "cached", "output"] as const) {
+      sums[kind][0] += open[kind];
+      sums[kind][1] += open[kind] * rates[kind];
+    }
   }
-
+  const rate = (kind: "input" | "cached" | "output") => (sums[kind][0] > 0 ? sums[kind][1] / sums[kind][0] : DEFAULT_RATES[kind]);
+  const tokens = sums.input[0] + sums.cached[0] + sums.output[0];
+  const cost = sums.input[1] + sums.cached[1] + sums.output[1];
   return {
-    input: total_input_tokens > 0 ? total_input_cost / total_input_tokens : DEFAULT_RATES.input,
-    cached: total_cached_tokens > 0 ? total_cached_cost / total_cached_tokens : DEFAULT_RATES.cached,
-    output: total_output_tokens > 0 ? total_output_cost / total_output_tokens : DEFAULT_RATES.output,
-    total: total_tokens > 0
-      ? total_cost / total_tokens
-      : (DEFAULT_RATES.input + DEFAULT_RATES.cached + DEFAULT_RATES.output) / 3,
+    input: rate("input"),
+    cached: rate("cached"),
+    output: rate("output"),
+    total: tokens > 0 ? cost / tokens : fallbackTotal,
   };
 }
