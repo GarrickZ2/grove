@@ -849,6 +849,22 @@ export async function forkChat(
   );
 }
 
+/**
+ * Rewind a chat with ACP `session/rewind`: the Agent drops the user message
+ * that `cursorId` lies before and everything after it. Files are not restored.
+ */
+export async function rewindChat(
+  projectId: string,
+  taskId: string,
+  chatId: string,
+  cursorId: string,
+): Promise<void> {
+  await apiClient.post<{ cursor_id: string }, void>(
+    `/api/v1/projects/${projectId}/tasks/${taskId}/chats/${chatId}/rewind`,
+    { cursor_id: cursorId },
+  );
+}
+
 export function listImportSessions(projectId: string, taskId: string, chatId: string, cursor?: string) {
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
   return apiClient.get<ImportSessionsPage>(

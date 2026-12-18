@@ -424,6 +424,7 @@ pub async fn execute(agent: String, cwd: String) {
                     AcpUpdate::SubagentUpdate { .. }
                     | AcpUpdate::BackgroundWork { .. }
                     | AcpUpdate::ForkPoint { .. }
+                    | AcpUpdate::SessionRewound { .. }
                     | AcpUpdate::PromptSuggestions { .. }
                     | AcpUpdate::SubagentEvent { .. }
                     | AcpUpdate::SessionMessage { .. }

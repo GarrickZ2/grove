@@ -1011,6 +1011,28 @@ async fn handle_command(
                 });
             let _ = reply.send(result);
         }
+        AcpCommand::RewindSession { cursor_id, reply } => {
+            let result = connection
+                .send_request(v2::RewindSessionRequest::new(
+                    session_id.clone(),
+                    cursor_id.clone(),
+                ))
+                .block_task()
+                .await;
+            let result = match result {
+                Ok(_) => {
+                    state.handle.rewind_confirmed(cursor_id);
+                    Ok(())
+                }
+                Err(error) => {
+                    state
+                        .handle
+                        .drop_rejected_cursor(Some(cursor_id), i32::from(error.code));
+                    Err(error.to_string())
+                }
+            };
+            let _ = reply.send(result);
+        }
         AcpCommand::Logout { reply } => {
             if !state
                 .handle
@@ -1198,6 +1220,9 @@ async fn await_start_auth(
                 });
             }
             AcpCommand::ForkSession { reply, .. } => {
+                let _ = reply.send(Err("Authentication required".into()));
+            }
+            AcpCommand::RewindSession { reply, .. } => {
                 let _ = reply.send(Err("Authentication required".into()));
             }
             AcpCommand::DeleteSession { reply }
@@ -1738,6 +1763,9 @@ fn handle_update(
                 state.handle.apply_cursor_update(&update);
             }
         }
+        SessionUpdate::SessionRewound(rewound) => {
+            state.handle.session_rewound(rewound.cursor_id.to_string());
+        }
         SessionUpdate::PromptSuggestionsUpdate(update) => {
             if let Ok(update) = serde_json::to_value(update)
                 .and_then(serde_json::from_value::<acp::PromptSuggestionsUpdate>)
@@ -1831,6 +1859,7 @@ fn handle_child_update(
         }
         // Grove forks whole Chats, and takes prompts for the main session only.
         v2::SessionUpdate::CursorUpdate(_)
+        | v2::SessionUpdate::SessionRewound(_)
         | v2::SessionUpdate::PromptSuggestionsUpdate(_)
         | v2::SessionUpdate::ReplayComplete(_) => {}
         v2::SessionUpdate::CompactionUpdate(update) => {

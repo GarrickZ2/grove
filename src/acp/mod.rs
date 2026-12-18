@@ -393,6 +393,12 @@ enum AcpCommand {
         cwd: PathBuf,
         reply: tokio::sync::oneshot::Sender<std::result::Result<String, String>>,
     },
+    /// Call ACP `session/rewind` (`unstable_session_rewind`): the Agent drops
+    /// the session's history after `cursor_id`. Files are not restored.
+    RewindSession {
+        cursor_id: String,
+        reply: tokio::sync::oneshot::Sender<std::result::Result<(), String>>,
+    },
     /// 调用 ACP v1 `session/delete`,要求 agent 删掉
     /// 当前 session(handle 自己的 session_id)。reply 回传成功/失败。
     DeleteSession {
@@ -863,6 +869,16 @@ pub enum AcpUpdate {
     ForkPoint {
         cursor_id: String,
         available: bool,
+        /// The Agent can also rewind the session to this point.
+        #[serde(default)]
+        rewind: bool,
+    },
+    /// The Agent removed the session's history after `cursor_id` (the user
+    /// message the cursor lies before and all that follows). `placed`: Grove
+    /// knew where that is and cut its own history there. Transient.
+    SessionRewound {
+        cursor_id: String,
+        placed: bool,
     },
     /// Prompts the Agent suggests sending next; empty withdraws them. Transient.
     PromptSuggestions {
@@ -3489,6 +3505,9 @@ async fn handle_session_notification(
     );
     match args.update {
         acp::SessionUpdate::CursorUpdate(update) => state.handle.apply_cursor_update(&update),
+        acp::SessionUpdate::SessionRewound(rewound) => {
+            state.handle.session_rewound(rewound.cursor_id.to_string())
+        }
         acp::SessionUpdate::PromptSuggestionsUpdate(update) => {
             state.handle.apply_prompt_suggestions(update)
         }
@@ -5043,6 +5062,7 @@ fn grove_client_capabilities_for_transport(local: bool) -> acp::ClientCapabiliti
                 .notices(acp::NoticeCapabilities::new())
                 .compaction(acp::CompactionCapabilities::new())
                 .cursors(acp::SessionCursorsCapabilities::new())
+                .rewind(acp::SessionRewindCapabilities::new())
                 .prompt_suggestions(acp::PromptSuggestionsCapabilities::new())
                 .config_options(
                     acp::SessionConfigOptionsCapabilities::new()
@@ -6867,6 +6887,11 @@ async fn drive_session(
                                     "Cannot fork while authentication is required".to_string(),
                                 ));
                             }
+                            Some(AcpCommand::RewindSession { reply, .. }) => {
+                                let _ = reply.send(Err(
+                                    "Cannot rewind until the Agent is signed in".to_string(),
+                                ));
+                            }
                             Some(AcpCommand::DeleteSession { reply }) => {
                                 let _ = reply.send(Err(
                                     "Cannot delete the Agent session while authentication is required"
@@ -6959,6 +6984,11 @@ async fn drive_session(
                             Some(AcpCommand::ForkSession { reply, .. }) => {
                                 let _ = reply.send(Err(
                                     "Cannot fork while authentication is in progress".to_string(),
+                                ));
+                            }
+                            Some(AcpCommand::RewindSession { reply, .. }) => {
+                                let _ = reply.send(Err(
+                                    "Cannot rewind until the Agent is signed in".to_string(),
                                 ));
                             }
                             Some(AcpCommand::DeleteSession { reply }) => {
@@ -8267,6 +8297,11 @@ async fn drive_session(
                                         "Cannot fork while agent is busy".to_string(),
                                     ));
                                 }
+                                AcpCommand::RewindSession { reply, .. } => {
+                                    let _ = reply.send(Err(
+                                        "Cannot rewind while agent is busy".to_string(),
+                                    ));
+                                }
                                 AcpCommand::DeleteSession { reply } => {
                                     // 同 fork:busy 期间拒绝。上层收到 Err 后保留
                                     // Grove Chat，不把 Agent deletion 降级成本地删除。
@@ -8679,7 +8714,12 @@ async fn drive_session(
                                             .to_string(),
                                     ));
                                 }
-                                Some(AcpCommand::DeleteSession { reply }) => {
+                                Some(AcpCommand::RewindSession { reply, .. }) => {
+                                let _ = reply.send(Err(
+                                    "Cannot rewind until the Agent is signed in".to_string(),
+                                ));
+                            }
+                            Some(AcpCommand::DeleteSession { reply }) => {
                                     let _ = reply.send(Err(
                                         "Cannot delete the Agent session while authentication is in progress"
                                             .to_string(),
@@ -8812,6 +8852,26 @@ async fn drive_session(
                         }
                         Err(e) => Err(format!("session/fork MCP setup failed: {}", e)),
                     },
+                };
+                let _ = reply.send(outcome);
+            }
+            AcpCommand::RewindSession { cursor_id, reply } => {
+                let outcome = match conn
+                    .send_request(acp::RewindSessionRequest::new(
+                        session_id_arc.clone(),
+                        cursor_id.clone(),
+                    ))
+                    .block_task()
+                    .await
+                {
+                    Ok(_) => {
+                        handle.rewind_confirmed(cursor_id);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        handle.drop_rejected_cursor(Some(cursor_id), i32::from(e.code));
+                        Err(format!("session/rewind failed: {}", e))
+                    }
                 };
                 let _ = reply.send(outcome);
             }
@@ -11018,6 +11078,26 @@ impl AcpSessionHandle {
             Ok(Err(msg)) => Err(crate::error::GroveError::Session(msg)),
             Err(_) => Err(crate::error::GroveError::Session(
                 "Fork request was dropped by ACP loop".to_string(),
+            )),
+        }
+    }
+
+    /// Rewind the session to `cursor_id` with ACP `session/rewind`. The
+    /// session keeps its ID; files are not restored.
+    pub async fn rewind_session(&self, cursor_id: String) -> crate::error::Result<()> {
+        let _activity = self.begin_activity()?;
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(AcpCommand::RewindSession {
+                cursor_id,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| crate::error::GroveError::Session("ACP session closed".to_string()))?;
+        match reply_rx.await {
+            Ok(result) => result.map_err(crate::error::GroveError::Session),
+            Err(_) => Err(crate::error::GroveError::Session(
+                "Rewind request was dropped by ACP loop".to_string(),
             )),
         }
     }
@@ -15301,6 +15381,7 @@ mod tests {
 
         assert_eq!(capabilities["terminal"], true);
         assert!(capabilities["session"]["notices"].is_object());
+        assert!(capabilities["session"]["rewind"].is_object());
         assert!(capabilities["session"]["configOptions"]["boolean"].is_object());
         assert!(capabilities["elicitation"]["form"].is_object());
         assert!(capabilities["elicitation"]["url"].is_object());

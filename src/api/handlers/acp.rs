@@ -172,6 +172,11 @@ enum ServerMessage {
     ForkPoint {
         cursor_id: String,
         available: bool,
+        rewind: bool,
+    },
+    SessionRewound {
+        cursor_id: String,
+        placed: bool,
     },
     PromptSuggestions {
         suggestions: Vec<String>,
@@ -632,10 +637,15 @@ impl From<AcpUpdate> for ServerMessage {
             AcpUpdate::ForkPoint {
                 cursor_id,
                 available,
+                rewind,
             } => Self::ForkPoint {
                 cursor_id,
                 available,
+                rewind,
             },
+            AcpUpdate::SessionRewound { cursor_id, placed } => {
+                Self::SessionRewound { cursor_id, placed }
+            }
             AcpUpdate::PromptSuggestions { suggestions } => Self::PromptSuggestions { suggestions },
             AcpUpdate::SubagentEvent { session_id, event } => Self::SubagentEvent {
                 session_id,
@@ -2885,6 +2895,34 @@ pub async fn fork_chat(
         &task_id,
         &new_chat,
     )))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RewindChatRequest {
+    /// The session cursor right before the user message to rewind to.
+    cursor_id: String,
+}
+
+/// Rewind a chat with ACP `session/rewind`: the Agent drops the session's
+/// history from the user message `cursor_id` lies before, and Grove cuts the
+/// chat's own history there when the Agent reports `session_rewound`. The
+/// session keeps its ID. Files are not restored.
+pub async fn rewind_chat(
+    Path((project_id, task_id, chat_id)): Path<(String, String, String)>,
+    Json(request): Json<RewindChatRequest>,
+) -> Result<StatusCode, AcpError> {
+    let (project_key, _, _) = resolve_project_key(&project_id)?;
+    require_chat_namespace(&project_key, &task_id)?;
+    crate::storage::buddies::ensure_session_writable(&chat_id)
+        .map_err(|e| AcpError::BadRequest(e.to_string()))?;
+    let session_key = format!("{}:{}:{}", project_key, task_id, chat_id);
+    let handle = acp::get_session_handle(&session_key)
+        .ok_or(AcpError::NotFound("ACP session not running".to_string()))?;
+    handle
+        .rewind_session(request.cursor_id)
+        .await
+        .map_err(|e| AcpError::Internal(e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Store a non-image/audio chat attachment on disk and return an ACP resource_link payload.

@@ -74,7 +74,8 @@ pub async fn initialize(
     );
     capabilities = capabilities.session(
         v2::ClientSessionCapabilities::new()
-            .prompt_suggestions(v2::PromptSuggestionsCapabilities::new()),
+            .prompt_suggestions(v2::PromptSuggestionsCapabilities::new())
+            .rewind(v2::SessionRewindCapabilities::new()),
     );
     if local {
         capabilities = capabilities

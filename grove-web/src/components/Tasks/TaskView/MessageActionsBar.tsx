@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { Check, Copy, GitFork } from "lucide-react";
+import { Check, Copy, GitFork, Undo2 } from "lucide-react";
 import { formatDuration, formatTokens } from "../../Stats/formatters";
 
 /** Hover row under a chat message: relative time, token usage, turn duration (seconds) and copy. Shared by TaskChat and Buddy. */
-export function MessageActions({ text, timestamp, usage, startTs, endTs, now, alignRight = false, onFork }: {
+export function MessageActions({ text, timestamp, usage, startTs, endTs, now, alignRight = false, onFork, onRewind }: {
   text: string; timestamp?: number; usage?: { inputTokens: number; outputTokens: number; totalTokens: number }; startTs?: number; endTs?: number; now: number; alignRight?: boolean;
   /** Fork the session at the end of this message. */
   onFork?: () => void;
+  /** Rewind the session to before this message. */
+  onRewind?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const date = timestamp == null ? undefined : new Date(timestamp);
@@ -36,5 +38,6 @@ export function MessageActions({ text, timestamp, usage, startTs, endTs, now, al
     {duration && <span>{duration}</span>}
     <button type="button" title={copied ? "Copied" : "Copy message"} aria-label={copied ? "Copied" : "Copy message"} className="rounded p-1 hover:text-[var(--color-text)] focus-visible:opacity-100" onClick={() => void copy()}>{copied ? <Check size={14} /> : <Copy size={14} />}</button>
     {onFork && <button type="button" title="Fork from here" aria-label="Fork from here" className="rounded p-1 hover:text-[var(--color-text)] focus-visible:opacity-100" onClick={onFork}><GitFork size={14} /></button>}
+    {onRewind && <button type="button" title="Rewind to before this message" aria-label="Rewind to before this message" className="rounded p-1 hover:text-[var(--color-text)] focus-visible:opacity-100" onClick={onRewind}><Undo2 size={14} /></button>}
   </div>;
 }

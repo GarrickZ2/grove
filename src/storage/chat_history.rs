@@ -283,6 +283,8 @@ pub fn should_persist(update: &AcpUpdate) -> bool {
             // as user content); the form definition itself should not write
             // to history — on refresh the FormPill cleanly disappears.
             | AcpUpdate::AskForm { .. }
+            // A rewind rewrites the history file itself.
+            | AcpUpdate::SessionRewound { .. }
             | AcpUpdate::ElicitationRequest { .. }
             | AcpUpdate::ElicitationResolved { .. }
             | AcpUpdate::ElicitationValidationError { .. }
@@ -613,24 +615,51 @@ pub fn history_for_fork(
 
 fn cut_for_fork(mut events: Vec<AcpUpdate>, cursor_id: Option<&str>) -> Option<Vec<AcpUpdate>> {
     if let Some(cursor_id) = cursor_id {
-        let cut = fork_position(&events, cursor_id)?;
+        let cut = fork_position(&events, cursor_id, CursorUse::Fork)?;
         events.truncate(cut);
     }
     events.retain(|event| !matches!(event, AcpUpdate::ForkPoint { .. }));
     Some(events)
 }
 
+/// Cut the Chat's history where the Agent rewound its session: right before
+/// the user message that `cursor_id` lies before. `false` when Grove never
+/// placed that cursor, and the history is left as it is.
+pub fn rewind_history(project: &str, task_id: &str, chat_id: &str, cursor_id: &str) -> bool {
+    let path = history_file_path(project, task_id, chat_id);
+    let mut events = load_history_from_path(&path, None);
+    let Some(cut) = fork_position(&events, cursor_id, CursorUse::Rewound) else {
+        return false;
+    };
+    events.truncate(cut);
+    write_history(project, task_id, chat_id, &events);
+    true
+}
+
+/// What a cursor is looked up for.
+#[derive(Clone, Copy, PartialEq)]
+enum CursorUse {
+    /// A fork, which the cursor must still offer.
+    Fork,
+    /// A rewind the Agent made: where the cursor was placed is enough.
+    Rewound,
+}
+
 /// Index of the user message that the cursor lies before.
-fn fork_position(events: &[AcpUpdate], cursor: &str) -> Option<usize> {
+fn fork_position(events: &[AcpUpdate], cursor: &str, purpose: CursorUse) -> Option<usize> {
     let mut point = None;
     for (index, event) in events.iter().enumerate() {
         if let AcpUpdate::ForkPoint {
             cursor_id,
             available,
+            ..
         } = event
         {
             if cursor_id == cursor {
-                point = available.then_some(index);
+                point = match purpose {
+                    CursorUse::Fork => available.then_some(index),
+                    CursorUse::Rewound => point.or(Some(index)),
+                };
             }
         }
     }
@@ -1124,6 +1153,31 @@ mod tests {
         assert!(!whole
             .iter()
             .any(|event| matches!(event, AcpUpdate::ForkPoint { .. })));
+    }
+
+    #[test]
+    fn a_rewind_cuts_at_where_its_cursor_was_placed() {
+        let events = || {
+            history(serde_json::json!([
+                {"type": "user_message", "text": "one"},
+                {"type": "message_chunk", "text": "first"},
+                {"type": "user_message", "text": "two"},
+                {"type": "fork_point", "cursor_id": "c2", "available": false, "rewind": true},
+                {"type": "message_chunk", "text": "second"},
+                {"type": "fork_point", "cursor_id": "c2", "available": false, "rewind": false},
+            ]))
+        };
+        // Withdrawn later, but the Agent may still rewind there on its own.
+        assert_eq!(fork_position(&events(), "c2", CursorUse::Rewound), Some(2));
+        assert_eq!(fork_position(&events(), "c2", CursorUse::Fork), None);
+        assert_eq!(fork_position(&events(), "other", CursorUse::Rewound), None);
+        // Histories written before rewind points existed still read.
+        assert!(matches!(
+            history(
+                serde_json::json!([{"type": "fork_point", "cursor_id": "c", "available": true}])
+            )[0],
+            AcpUpdate::ForkPoint { rewind: false, .. }
+        ));
     }
 
     #[test]

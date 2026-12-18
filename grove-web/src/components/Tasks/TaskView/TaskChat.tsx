@@ -211,7 +211,7 @@ import { useInitialChatLoad } from "./useInitialChatLoad";
 import { useActiveChatId } from "./useActiveChatId";
 import { useLiveSessionMessages } from "./useLiveSessionMessages";
 import { useTypewriter } from "./useTypewriter";
-import { forkTarget, reduceForkPoint, showMessageActions } from "./messageActions";
+import { forkTarget, reduceForkPoint, reduceSessionRewound, showMessageActions } from "./messageActions";
 import { MessageActions } from "./MessageActionsBar";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { CHAT_HISTORY_PREFERENCES_CHANGED, CHAT_HISTORY_PREFERENCES_KEY, loadChatHistoryPreferences } from "./chatHistoryPreferences";
@@ -281,6 +281,7 @@ import {
   updateChatTitle,
   deleteChat,
   forkChat,
+  rewindChat,
   listImportSessions,
   importSession,
   uploadChatAttachment,
@@ -567,6 +568,8 @@ export type ChatMessage =
       messageId?: string;
       /** Session cursor right before this message: the Agent can fork here. */
       forkCursor?: string;
+      /** Session cursor right before this message: the Agent can rewind to here. */
+      rewindCursor?: string;
       v2EchoPending?: boolean;
       v2OriginalAttachments?: Attachment[];
       v2EchoAttachments?: Attachment[];
@@ -1287,6 +1290,7 @@ function reduceChatEventForCache(
     case "user_message":
     case "user_message_time":
     case "fork_point":
+    case "session_rewound":
     case "turn_interrupted":
     case "terminal_execute":
     case "terminal_chunk":
@@ -2394,6 +2398,8 @@ function reduceHistoryMessages(
       return reduceUserMessage(messages, msg, msg.attachments?.map(attachmentFromContent) ?? []);
     case "fork_point":
       return reduceForkPoint(messages, msg);
+    case "session_rewound":
+      return reduceSessionRewound(messages, msg);
     case "user_message_time": {
       let index = messages.length - 1;
       while (index >= 0) {
@@ -3366,6 +3372,10 @@ export function TaskChat({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [reconnectConfirmOpen, setReconnectConfirmOpen] = useState(false);
   const [deleteConfirmChatId, setDeleteConfirmChatId] = useState<string | null>(null);
+  /** The user message the user asked to rewind to, while they confirm. */
+  const [rewindTarget, setRewindTarget] = useState<Extract<ChatMessage, { type: "user" }> | null>(null);
+  const [isRewinding, setIsRewinding] = useState(false);
+  const [rewindError, setRewindError] = useState<string | null>(null);
   const [deleteConfirmTargetCapable, setDeleteConfirmTargetCapable] = useState(false);
   const [isDeletingChat, setIsDeletingChat] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -6801,6 +6811,7 @@ export function TaskChat({
         }
         case "user_message_time":
         case "fork_point":
+        case "session_rewound":
         case "turn_interrupted":
           setMessages((prev) => reduceHistoryMessages(prev, msg));
           break;
@@ -7479,6 +7490,7 @@ export function TaskChat({
     [activeChatId, handleForkChat],
   );
   const canForkAtMessage = forkCapable && canManageSessions && isConnected && !isBusy && !isReadOnlyHistory && !isRemoteSession;
+  const canRewindAtMessage = canManageSessions && isConnected && !isBusy && !isReadOnlyHistory && !isRemoteSession;
 
   const loadImportSessions = useCallback(async (cursor?: string) => {
     if (!activeChatId || importLoading) return;
@@ -8277,6 +8289,51 @@ export function TaskChat({
       selection.collapseToEnd();
     }
   }, [activeChatId, isPhoneLayout, updatePendingInputs, updateLocalInputPlacements]);
+
+  /** Rewind the session to before `rewindTarget`, and put that message back in the composer to edit. */
+  const performRewind = useCallback(async () => {
+    const target = rewindTarget;
+    const chatId = activeChatId;
+    if (!target?.rewindCursor || !chatId || isRewinding) return;
+    setIsRewinding(true);
+    setRewindError(null);
+    try {
+      await rewindChat(projectId, taskId, chatId, target.rewindCursor);
+    } catch (err) {
+      setRewindError(apiErrorMessage(err));
+      setIsRewinding(false);
+      return;
+    }
+    setIsRewinding(false);
+    setRewindTarget(null);
+    const el = editableRef.current;
+    if (!el || getActiveChatId() !== chatId) return;
+    const draft = document.createElement("div");
+    setPromptInEditable(draft, target.content);
+    if (getPromptFromEditable(el) && draft.hasChildNodes()) el.appendChild(document.createElement("br"));
+    el.append(...Array.from(draft.childNodes));
+    // Media whose bytes were not kept can't be sent again.
+    const restored = (target.attachments ?? []).filter((attachment) => attachment.data || attachment.uri);
+    const nextAttachments = [...attachmentsRef.current, ...restored];
+    attachmentsRef.current = nextAttachments;
+    setAttachments(nextAttachments);
+    for (const attachment of restored) {
+      const number = Number(attachment.label.match(/#(\d+)$/)?.[1] ?? 0);
+      attachCountersRef.current[attachment.type] = Math.max(attachCountersRef.current[attachment.type], number);
+    }
+    setHasContent(!!getPromptFromEditable(el) || nextAttachments.length > 0);
+    saveChatDraft(chatId, el.innerHTML);
+    if (isPhoneLayout) flushSync(() => {
+      setMobileDetails(null);
+      setMobileComposerOpen(true);
+    });
+    el.focus({ preventScroll: true });
+    const selection = window.getSelection();
+    if (selection) {
+      selection.selectAllChildren(el);
+      selection.collapseToEnd();
+    }
+  }, [activeChatId, getActiveChatId, isPhoneLayout, isRewinding, projectId, rewindTarget, taskId]);
 
   const cancelPendingInput = useCallback((id: string) => {
     if (!activeChatId) return;
@@ -10541,6 +10598,7 @@ export function TaskChat({
             showActions={showMessageActions(messageTimeline.messages, item.index, isBusy)}
             onFork={canForkAtMessage ? handleForkAt : undefined}
             forkCursor={canForkAtMessage ? forkTarget(messages, item.sourceIndex ?? item.index) : undefined}
+            onRewind={canRewindAtMessage && item.message.type === "user" && item.message.rewindCursor ? setRewindTarget : undefined}
             isBusy={isBusy}
             agentLabel={agentLabel}
             projectId={projectId}
@@ -12519,6 +12577,26 @@ export function TaskChat({
         }}
       />
       <ConfirmDialog
+        isOpen={rewindTarget !== null}
+        title="Rewind Session"
+        message={
+          <div className="space-y-2">
+            <p>The Agent forgets this message and everything after it, and the message goes back in the composer to edit. Files the Agent changed are not restored.</p>
+            {rewindError && <p className="text-[var(--color-error)]">{rewindError}</p>}
+          </div>
+        }
+        confirmLabel={isRewinding ? "Rewinding…" : "Rewind"}
+        actionsDisabled={isRewinding}
+        variant="warning"
+        onConfirm={() => void performRewind()}
+        onCancel={() => {
+          if (!isRewinding) {
+            setRewindTarget(null);
+            setRewindError(null);
+          }
+        }}
+      />
+      <ConfirmDialog
         isOpen={reconnectConfirmOpen}
         title="Reconnect Session"
         message={
@@ -13027,9 +13105,12 @@ const MessageItem = memo(function MessageItem({
   showActions = true,
   onFork,
   forkCursor,
+  onRewind,
   callMark,
 }: {
   message: ChatMessage;
+  /** Rewind the session to before this user message. */
+  onRewind?: (message: Extract<ChatMessage, { type: "user" }>) => void;
   /** The call that sent this message, and which of its requests it was. */
   callMark?: CallMark;
   onFork?: (cursorId: string | null) => void;
@@ -13296,7 +13377,7 @@ const MessageItem = memo(function MessageItem({
                 {deliveryError}
               </div>
             )}
-            <MessageActions text={readableConversationText(message.content)} timestamp={message.sentAt} now={hoverTime} alignRight />
+            <MessageActions text={readableConversationText(message.content)} timestamp={message.sentAt} now={hoverTime} alignRight onRewind={onRewind ? () => onRewind(message) : undefined} />
           </div>
         </div>
       );

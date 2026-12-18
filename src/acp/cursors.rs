@@ -4,7 +4,7 @@
 //! ignored, never guessed.
 use super::{acp, AcpSessionHandle, AcpUpdate};
 use agent_client_protocol::schema::MaybeUndefined;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// An entity of the session's timeline: its type and ID.
 type Entity = (&'static str, String);
@@ -20,13 +20,18 @@ pub(crate) struct CursorTracker {
     seen_user_messages: HashSet<String>,
     /// The prompt Grove sent has no output yet, so an unshown user message is its echo.
     awaiting_echo: bool,
-    /// Cursors already offered on this connection.
-    placed: HashSet<String>,
+    /// Cursors already offered on this connection, with what each offers:
+    /// (fork, rewind). Both `false` once withdrawn.
+    placed: HashMap<String, (bool, bool)>,
+    /// The cursor of the rewind Grove already followed since the last prompt.
+    rewound: Option<String>,
 }
 
 impl CursorTracker {
     /// Grove showed and is sending the user's prompt.
     pub(super) fn prompt_started(&mut self) {
+        // The Agent may name the same cursor again for a later rewind.
+        self.rewound = None;
         self.before_user = self.last.clone();
         self.user_message = None;
         self.awaiting_echo = true;
@@ -112,24 +117,54 @@ impl CursorTracker {
         }
     }
 
-    /// The history event for `update`, when it changes where the Chat can be forked.
+    /// The history event for `update`, when it changes where the Chat can be
+    /// forked or rewound.
     pub(super) fn apply(&mut self, update: &acp::CursorUpdate) -> Option<AcpUpdate> {
         let cursor_id = update.cursor_id.to_string();
-        let available = match &update.capabilities {
+        let (available, rewind) = match &update.capabilities {
             MaybeUndefined::Undefined => return None,
-            MaybeUndefined::Null => false,
-            MaybeUndefined::Value(capabilities) => capabilities.fork.is_some(),
-        };
-        if available {
-            let anchor = update.anchor.as_ref()?;
-            if !self.before_latest_user_message(anchor) || !self.placed.insert(cursor_id.clone()) {
-                return None;
+            MaybeUndefined::Null => (false, false),
+            MaybeUndefined::Value(capabilities) => {
+                (capabilities.fork.is_some(), capabilities.rewind.is_some())
             }
+        };
+        if available || rewind {
+            match self.placed.get(&cursor_id) {
+                // Unchanged, or withdrawn for good: nothing to tell.
+                Some(&offer) if offer == (available, rewind) || offer == (false, false) => {
+                    return None;
+                }
+                // What a placed cursor offers changed: update it where it is.
+                Some(_) => {}
+                None => {
+                    let anchor = update.anchor.as_ref()?;
+                    if !self.before_latest_user_message(anchor) {
+                        return None;
+                    }
+                }
+            }
+            self.placed.insert(cursor_id.clone(), (available, rewind));
+        } else if let Some(offer) = self.placed.get_mut(&cursor_id) {
+            *offer = (false, false);
         }
         Some(AcpUpdate::ForkPoint {
             cursor_id,
             available,
+            rewind,
         })
+    }
+
+    /// The Agent removed everything after `cursor_id`. What Grove followed of
+    /// the timeline no longer holds, so nothing is placed until a new prompt
+    /// or replay. Returns whether this rewind was already reported.
+    fn rewind(&mut self, cursor_id: &str) -> bool {
+        self.last = None;
+        self.before_user = None;
+        self.user_message = None;
+        self.awaiting_echo = false;
+        let repeated = self.rewound.as_deref() == Some(cursor_id);
+        self.rewound = Some(cursor_id.to_owned());
+        repeated
     }
 }
 
@@ -156,7 +191,37 @@ impl AcpSessionHandle {
             self.emit(AcpUpdate::ForkPoint {
                 cursor_id,
                 available: false,
+                rewind: false,
             });
+        }
+    }
+
+    /// The Agent reported `session_rewound`: cut the Chat's history right
+    /// before the user message the cursor lies before, and tell the clients.
+    pub(super) fn session_rewound(&self, cursor_id: String) {
+        if self.cursors.lock().unwrap().rewind(&cursor_id) {
+            return;
+        }
+        let placed = self.chat_id.as_deref().is_some_and(|chat_id| {
+            crate::storage::chat_history::rewind_history(
+                &self.project_key,
+                &self.task_id,
+                chat_id,
+                &cursor_id,
+            )
+        });
+        if let Ok(mut usage) = self.current_usage.lock() {
+            *usage = None;
+        }
+        self.emit(AcpUpdate::SessionRewound { cursor_id, placed });
+    }
+
+    /// `session/rewind` succeeded. An Agent sends `session_rewound` before it
+    /// answers; one that did not still rewound, so Grove follows.
+    pub(super) fn rewind_confirmed(&self, cursor_id: String) {
+        let reported = self.cursors.lock().unwrap().rewound.as_deref() == Some(cursor_id.as_str());
+        if !reported {
+            self.session_rewound(cursor_id);
         }
     }
 
@@ -223,6 +288,7 @@ mod tests {
             Some(AcpUpdate::ForkPoint {
                 cursor_id,
                 available,
+                ..
             }) => Some((cursor_id, available)),
             None => None,
             _ => panic!("expected a fork point"),
@@ -285,6 +351,42 @@ mod tests {
             offered(tracker.apply(&cursor("c2", fork, before("u2")))),
             Some(("c2".into(), true))
         );
+    }
+
+    #[test]
+    fn a_rewind_cursor_is_placed_and_says_so() {
+        let mut tracker = CursorTracker::default();
+        tracker.prompt_started();
+        observe(&mut tracker, message("agent_message_chunk", "a1"), false);
+        tracker.prompt_started();
+        match tracker.apply(&cursor("c1", json!({"rewind": {}}), after_agent("a1"))) {
+            Some(AcpUpdate::ForkPoint {
+                available, rewind, ..
+            }) => assert!(!available && rewind),
+            _ => panic!("expected a rewind point"),
+        }
+        // A change to what a placed cursor offers is passed on, once.
+        let both = json!({"fork": {}, "rewind": {}});
+        assert!(matches!(
+            tracker.apply(&cursor("c1", both.clone(), after_agent("a1"))),
+            Some(AcpUpdate::ForkPoint {
+                available: true,
+                rewind: true,
+                ..
+            })
+        ));
+        assert!(tracker
+            .apply(&cursor("c1", both, after_agent("a1")))
+            .is_none());
+        // A rewind forgets where the latest user message was.
+        assert!(!tracker.rewind("c1"));
+        assert!(tracker.rewind("c1"));
+        assert!(tracker
+            .apply(&cursor("c2", json!({"rewind": {}}), after_agent("a1")))
+            .is_none());
+        // After a new prompt the same cursor can be rewound to again.
+        tracker.prompt_started();
+        assert!(!tracker.rewind("c1"));
     }
 
     #[test]

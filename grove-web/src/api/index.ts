@@ -81,6 +81,7 @@ export {
   getMentionCandidates,
   deleteChat,
   forkChat,
+  rewindChat,
   listImportSessions,
   importSession,
   uploadChatAttachment,

@@ -614,6 +614,11 @@ pub fn create_api_router() -> Router {
             "/projects/{id}/tasks/{taskId}/chats/{chatId}/fork",
             post(handlers::acp::fork_chat),
         )
+        // Rewind chat (ACP session/rewind)
+        .route(
+            "/projects/{id}/tasks/{taskId}/chats/{chatId}/rewind",
+            post(handlers::acp::rewind_chat),
+        )
         // Projects API
         .route("/projects", get(handlers::projects::list_projects))
         .route("/projects", post(handlers::projects::add_project))

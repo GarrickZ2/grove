@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatMessage } from "./TaskChat";
-import { forkTarget, reduceForkPoint, showMessageActions } from "./messageActions";
+import { forkTarget, reduceForkPoint, reduceSessionRewound, REWIND_UNPLACED_NOTICE, showMessageActions } from "./messageActions";
 
 const user = (content: string): ChatMessage => ({ type: "user", content });
 const assistant = (content: string): ChatMessage => ({ type: "assistant", content, complete: true });
@@ -36,5 +36,31 @@ describe("fork from a reply", () => {
   it("stops offering a withdrawn cursor", () => {
     const messages = reduceForkPoint([user("one"), assistant("first"), user("two")], point("c2"));
     expect(forkTarget(reduceForkPoint(messages, point("c2", false)), 1)).toBeUndefined();
+  });
+});
+
+describe("rewind to a user message", () => {
+  const point = (cursor_id: string, available: boolean, rewind: boolean) => ({ type: "fork_point", cursor_id, available, rewind });
+  it("marks the latest user message, and updates it where it is", () => {
+    let messages = reduceForkPoint([user("one"), assistant("first"), user("two")], point("c2", false, true));
+    expect(messages[2]).toMatchObject({ rewindCursor: "c2", forkCursor: undefined });
+    messages = [...messages, assistant("second"), user("three")];
+    messages = reduceForkPoint(messages, point("c2", true, true));
+    expect(messages[2]).toMatchObject({ rewindCursor: "c2", forkCursor: "c2" });
+    expect(messages[4]).not.toHaveProperty("rewindCursor");
+    messages = reduceForkPoint(messages, point("c2", false, false));
+    expect(messages[2]).toMatchObject({ rewindCursor: undefined, forkCursor: undefined });
+  });
+  it("ignores a cursor that offers nothing and was never placed", () => {
+    const messages = [user("one")];
+    expect(reduceForkPoint(messages, point("c", false, false))).toBe(messages);
+  });
+  it("removes the user message and all after it", () => {
+    const messages = reduceForkPoint([user("one"), assistant("first"), user("two")], point("c2", false, true));
+    expect(reduceSessionRewound([...messages, assistant("second")], { type: "session_rewound", cursor_id: "c2" })).toEqual(messages.slice(0, 2));
+  });
+  it("says so when the point is not in view", () => {
+    const rewound = reduceSessionRewound([user("one")], { type: "session_rewound", cursor_id: "x" });
+    expect(rewound.at(-1)).toEqual({ type: "system", content: REWIND_UNPLACED_NOTICE });
   });
 });
