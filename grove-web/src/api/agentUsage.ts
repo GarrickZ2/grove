@@ -18,12 +18,19 @@ export interface ExtraInfo {
   value: string;
 }
 
+/** A page where the user can see their usage or manage their limits. */
+export interface UsageLink {
+  label: string;
+  url: string;
+}
+
 export interface AgentUsage {
   agent: string;
   plan: string | null;
   percentage_remaining: number;
   windows: UsageWindow[];
   extras?: ExtraInfo[];
+  links?: UsageLink[];
   outdated: boolean;
   fetched_at: string | null;
   source: "fresh_cache" | "live" | "last_success_fallback";

@@ -14,7 +14,9 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use super::{clamp_percent, iso_to_seconds_remaining, AgentUsage, ExtraInfo, UsageWindow};
+use super::{
+    clamp_percent, iso_to_seconds_remaining, AgentUsage, ExtraInfo, UsageLink, UsageWindow,
+};
 
 #[derive(Clone, Default)]
 struct Entry {
@@ -127,8 +129,23 @@ struct Pool {
     pool_id: String,
     #[serde(default)]
     label: Option<String>,
+    /// A page where the user can see the pool's usage or manage its limits.
+    #[serde(default, deserialize_with = "web_url")]
+    url: Option<String>,
     #[serde(default)]
     meters: Vec<Meter>,
+}
+
+/// An `http(s)` URL, or `None` for anything else: an Agent's link is opened
+/// in the user's browser, so no other scheme is kept, and a malformed one
+/// does not cost the rest of the snapshot.
+fn web_url<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .and_then(|url| url::Url::parse(url).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map(String::from))
 }
 
 #[derive(Clone, Deserialize)]
@@ -181,6 +198,16 @@ fn to_usage(agent: &str, pools: &[Pool]) -> Option<AgentUsage> {
     let several_pools = pools.len() > 1;
     for pool in pools {
         let pool_label = pool.label.clone().unwrap_or_else(|| pool.pool_id.clone());
+        if let Some(url) = &pool.url {
+            usage.links.push(UsageLink {
+                label: if several_pools {
+                    format!("{pool_label} usage")
+                } else {
+                    "Usage & limits".to_string()
+                },
+                url: url.clone(),
+            });
+        }
         for meter in &pool.meters {
             let meter_label = meter
                 .label
@@ -257,6 +284,24 @@ fn duration_seconds(duration: &str) -> Option<i64> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pool_links() {
+        let meter = json!({ "meterId": "5h", "usedPercent": 40 });
+        let pools: Vec<Pool> = serde_json::from_value(json!([
+            { "poolId": "a", "label": "Pro", "url": "https://provider.example/usage", "meters": [meter] },
+            { "poolId": "b", "url": "javascript:alert(1)", "meters": [meter] },
+            { "poolId": "c", "url": 7, "meters": [meter] },
+        ]))
+        .unwrap();
+        let usage = to_usage("agent", &pools).unwrap();
+        assert_eq!(usage.links.len(), 1);
+        assert_eq!(usage.links[0].label, "Pro usage");
+        assert_eq!(usage.links[0].url, "https://provider.example/usage");
+
+        let usage = to_usage("agent", &pools[..1]).unwrap();
+        assert_eq!(usage.links[0].label, "Usage & limits");
+    }
 
     #[test]
     fn durations() {

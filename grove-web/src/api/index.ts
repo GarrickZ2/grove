@@ -160,7 +160,7 @@ export { getVersion, checkUpdate, startAppUpdate, getAppUpdateProgress, installA
 export type { UpdateCheckResponse, AppUpdateProgress } from './version';
 
 export { getAgentUsage } from './agentUsage';
-export type { AgentUsage, UsageWindow, ExtraInfo } from './agentUsage';
+export type { AgentUsage, UsageWindow, ExtraInfo, UsageLink } from './agentUsage';
 
 export {
   listProviders,

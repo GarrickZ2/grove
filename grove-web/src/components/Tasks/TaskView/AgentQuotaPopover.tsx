@@ -9,10 +9,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw } from "lucide-react";
 
 import type { AgentUsage, UsageWindow } from "../../../api";
 import { quotaHealthColor } from "./quotaColors";
+import { openExternalUrl } from "../../../utils/openExternal";
 import { useDefineCommand, useKeyboardScope } from "../../../keyboard";
 
 interface AgentQuotaPopoverProps {
@@ -484,6 +485,24 @@ export function AgentQuotaCard({
                 footer's border. */}
             <div className="h-1" />
           </>
+        )}
+
+        {/* Pages the Agent links to for usage and limits */}
+        {usage.links && usage.links.length > 0 && (
+          <div className="mt-2 mb-1 flex flex-wrap gap-x-3 gap-y-1">
+            {usage.links.map((link, idx) => (
+              <button
+                key={`${link.url}-${idx}`}
+                type="button"
+                onClick={() => openExternalUrl(link.url)}
+                title={link.url}
+                className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--color-highlight)] hover:underline"
+              >
+                {link.label}
+                <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
         )}
       </div>
 

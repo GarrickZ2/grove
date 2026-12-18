@@ -80,6 +80,13 @@ pub struct ExtraInfo {
     pub value: String,
 }
 
+/// A page where the user can see their usage or manage their limits.
+#[derive(Debug, Clone, Serialize)]
+pub struct UsageLink {
+    pub label: String,
+    pub url: String,
+}
+
 /// Unified agent usage payload returned to the frontend.
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentUsage {
@@ -101,6 +108,9 @@ pub struct AgentUsage {
     /// Additional informational rows for the tooltip (credits, email, etc.).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extras: Vec<ExtraInfo>,
+    /// Pages for the tooltip where the user can see usage or manage limits.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<UsageLink>,
     /// True when the response is serving the last successful value because a
     /// fresh upstream fetch failed.
     pub outdated: bool,
@@ -152,6 +162,7 @@ impl AgentUsage {
             percentage_remaining: 100.0,
             windows: Vec::new(),
             extras: Vec::new(),
+            links: Vec::new(),
             outdated: false,
             fetched_at: None,
             source: "live".to_string(),
