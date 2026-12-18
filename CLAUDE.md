@@ -271,6 +271,7 @@ Reset the histogram before measuring an isolated operation; otherwise the cold-s
 - `grove` — Launcher panel: Recent / Web / App / CLI (each local or another machine) / Remote; replays the last mode when not run in a terminal
 - `grove tui` — Terminal app: sidebar (projects › tasks › sessions, Buddies) + chat, backed by the Grove server
 - `grove cli ls | new | send | log | agents` — Non-interactive session commands for scripts and agents (`--remote` to reach another machine)
+- `grove ext ls | source | skill | mcp | plugin …` — Extensions from the terminal, for people and agents (`src/cli/ext/`): add Sources, install Skills and MCP servers, install / update / run Plugins, and the plugin developer loop (`plugin new | link | sdk update | restart`). A REST client like `grove cli` (`--remote`, `--json`); every command's `--help` is its documentation. `plugin approve` and `plugin update --apply` only work for a person at a terminal, never inside a Task
 - `grove web` — Browser IDE on `http://localhost:3001`
 - `grove gui` — Native desktop window (requires `--features gui` build)
 - `grove remote` (formerly `grove mobile`) — Let phones and other machines connect (LAN, HMAC-signed requests); `--private` for localhost-only, `--passkey-file <path>` (owner-only file) for a fixed passkey

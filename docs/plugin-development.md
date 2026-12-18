@@ -9,8 +9,9 @@ for completion in your editor. An agent working on a plugin starts at `AGENTS.md
 
 ## Quick start
 
-**Extensions → Add → Plugin → Create new** → name it → pick a folder. Grove
-scaffolds a vite + TypeScript project and registers it as a *dev* plugin. Then:
+**Extensions → Add → Plugin → Create new** → name it → pick a folder, or from
+a terminal `grove ext plugin new <name>`. Grove scaffolds a vite + TypeScript
+project and registers it as a *dev* plugin. Then:
 
 ```
 npm install      # install dev deps
@@ -22,7 +23,8 @@ npm run publish  # build + verify + package <name>-<version>.zip, ready to ship
 `npm run publish` (or `make publish`) is the last step before distribution: it
 checks every declared entry is built, then zips the install-only files
 (`plugin.json` + `dist/` + `skills/` + `docs/`) into `<name>-<version>.zip` —
-drop that into Grove → Extensions → Add → Plugin → Local package. For a git install,
+drop that into Grove → Extensions → Add → Plugin → Local package (or
+`grove ext plugin install <name>-<version>.zip`). For a git install,
 just commit `dist/`. The panel entry is `dist/index.html`.
 
 > **Node 24+ required for backends.** A plugin that ships an MCP server or a
@@ -30,6 +32,12 @@ just commit `dist/`. The panel entry is `dist/index.html`.
 > Node's Permission Model (stable in node 24); `exec` grants full machine trust.
 > Grove **refuses to launch** such a process on older node. Pure-panel plugins
 > have no node requirement (they run in the browser).
+
+From the plugin folder, `grove ext plugin …` covers the rest of the loop:
+`restart` picks up a rebuilt backend or MCP server, `status` shows whether it
+runs with its recent log, `sdk update` refreshes `src/grove-sdk/`, and `approve`
+lets it take effect (it asks you to confirm, so run it yourself rather than
+from an agent). `grove ext plugin --help` lists every command.
 
 ## Anatomy
 

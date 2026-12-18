@@ -540,6 +540,7 @@ fn main() -> io::Result<()> {
                 std::process::exit(1);
             }
         }
+        Commands::Ext(args) => cli::ext::execute(*args),
         Commands::Cli(args) => {
             tokio::runtime::Runtime::new()
                 .expect("Failed to create tokio runtime")

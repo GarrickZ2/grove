@@ -265,6 +265,68 @@ impl Conn {
         self.send(method, path, Some(body)).await.map(|_| ())
     }
 
+    /// Any request, answered as JSON. An empty body (204) reads as `null`.
+    pub async fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let text = self.send(method, path, body).await?.text().await?;
+        if text.trim().is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        serde_json::from_str(&text).map_err(|e| ConnError::Other(e.to_string()))
+    }
+
+    /// Upload one file as the multipart field `file`.
+    pub async fn upload(
+        &self,
+        path: &str,
+        file_name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<serde_json::Value> {
+        let boundary = format!("grove-{}", random_hex());
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\nContent-Type: application/octet-stream\r\n\r\n",
+            file_name.replace('"', "")
+        )
+        .into_bytes();
+        body.extend_from_slice(&bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let mut request = self
+            .http
+            .post(format!("{}{}", self.base_url, path))
+            .timeout(Duration::from_secs(120))
+            .header(
+                "Content-Type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body);
+        for (name, value) in self.auth_headers("POST", path) {
+            request = request.header(name, value);
+        }
+        let response = request.send().await?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(ConnError::Unauthorized);
+        }
+        let status = response.status();
+        let value: serde_json::Value = response.json().await.unwrap_or_default();
+        if !status.is_success() {
+            let message = value
+                .get("message")
+                .or_else(|| value.get("error"))
+                .and_then(|m| m.as_str())
+                .unwrap_or_default()
+                .to_string();
+            return Err(ConnError::Status {
+                status: status.as_u16(),
+                message,
+            });
+        }
+        Ok(value)
+    }
+
     /// Open a chat WebSocket. Signs the upgrade with headers, which the
     /// server accepts the same way as for plain requests.
     pub async fn websocket(

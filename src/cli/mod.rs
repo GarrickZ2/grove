@@ -3,6 +3,7 @@
 pub mod acp;
 pub mod chat;
 pub mod diff;
+pub mod ext;
 #[cfg(not(windows))]
 pub mod fp;
 pub mod hooks;
@@ -141,6 +142,9 @@ pub enum Commands {
     },
     /// Talk to agents from the terminal: sessions, targets, agents, streaming
     Cli(chat::CliArgs),
+    /// Manage Extensions (Sources, Skills, MCP servers, Plugins) and develop
+    /// plugins
+    Ext(Box<ext::ExtArgs>),
     /// Run the Grove server headless (no browser). `grove cli` starts this in
     /// the background when no server is running.
     #[command(hide = true)]
