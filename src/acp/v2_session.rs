@@ -369,7 +369,7 @@ async fn drive(
     // a brand-new one starts from nothing, so its first total counts fully.
     let restored_usage = saved_id
         .as_ref()
-        .and_then(|_| persisted.as_ref())
+        .and(persisted.as_ref())
         .and_then(|persisted| persisted.current_usage.clone());
     *state.handle.cost_recorded.lock().unwrap() = restored_usage
         .as_ref()

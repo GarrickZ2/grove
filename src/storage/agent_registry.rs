@@ -629,12 +629,15 @@ pub async fn refresh_if_stale() {
 /// Node.js versions an agent's npm package needs (its `engines.node`), for
 /// agents that refuse to start on older ones. Each range is a minimum
 /// version and, if bounded, the first major it no longer covers.
+/// A minimum (major, minor, patch) and, if bounded, the first major past it.
+type NodeRange = ((u32, u32, u32), Option<u32>);
+
 struct NodeRequirement {
     agent: &'static str,
     name: &'static str,
     /// As the package states it, for the message.
     text: &'static str,
-    ranges: &'static [((u32, u32, u32), Option<u32>)],
+    ranges: &'static [NodeRange],
 }
 
 const NODE_REQUIREMENTS: &[NodeRequirement] = &[NodeRequirement {
