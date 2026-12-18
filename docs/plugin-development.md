@@ -953,8 +953,11 @@ Settings › Agents and every Agent menu while your plugin is active:
   runs outside any sandbox with the user's permissions, so the install review
   lists it under full access to the computer. Keep it executable in the
   package.
-- `remote` — `url` is `ws://` or `wss://`. `headers` names the headers it
-  needs. Grove asks your backend for their values each time it connects,
+- `remote` — `url` is `wss://`, or `ws://` for a server on this computer
+  (`localhost`, `127.0.0.1`, `::1`). An entry with `headers` and a `ws://`
+  url to another host is refused, since the headers (a token, say) would
+  cross the network unencrypted; the install review flags any other `ws://`
+  url as unencrypted. `headers` names the headers it needs. Grove asks your backend for their values each time it connects,
   through `agent.connect`; no secret goes in the manifest. Answer with values
   for declared names only, or `null` to send none. If you throw, or don't
   answer within `timeoutMs` (default 5000, at most 15000), Grove doesn't

@@ -79,7 +79,7 @@ export interface PluginReview {
   /** Agents it adds to the Agent Marketplace, with what installing each one runs. */
   agents?: PluginReviewAgent[];
   /** Custom Agents it adds: a program in the plugin folder, or a WebSocket URL with headers its backend supplies. */
-  custom_agents?: { id: string; name: string; type: 'local' | 'remote'; command: string | null; args: string[]; url: string | null; headers: string[] }[];
+  custom_agents?: { id: string; name: string; type: 'local' | 'remote'; command: string | null; args: string[]; url: string | null; headers: string[]; unencrypted?: boolean }[];
   /** Presets it adds, with the full instructions they inject. */
   presets?: { name: string; base_agent: string; model: string | null; mode: string | null; effort: string | null; config: Record<string, string | boolean>; system_prompt: string }[];
   /** Keeps a process running while Grove is open. */

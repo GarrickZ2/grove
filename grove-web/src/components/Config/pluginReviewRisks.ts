@@ -181,7 +181,7 @@ export function reviewRisks(review: Review): Risk[] {
       details: [
         ...(review.custom_agents ?? []).map((agent) => agent.type === "local"
           ? `${agent.name} (${agent.id}): runs ${[agent.command, ...agent.args].join(" ")} from the plugin, outside any sandbox`
-          : `${agent.name} (${agent.id}): connects to ${agent.url}${agent.headers.length ? `, signing in with ${agent.headers.join(", ")} from the plugin` : ""}`),
+          : `${agent.name} (${agent.id}): connects to ${agent.url}${agent.headers.length ? `, signing in with ${agent.headers.join(", ")} from the plugin` : ""}${agent.unencrypted ? ", unencrypted: anyone on the network can read what you send" : ""}`),
         "Everything you send these Agents, your code included, goes where they run.",
       ],
     },

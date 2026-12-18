@@ -131,12 +131,14 @@ describe("reviewRisks", () => {
       custom_agents: [
         { id: "ferry-local", name: "Ferry", type: "local", command: "bin/ferry", args: ["acp"], url: null, headers: [] },
         { id: "ferry-cloud", name: "Ferry Cloud", type: "remote", command: null, args: [], url: "wss://ferry.example/acp", headers: ["Authorization"] },
+        { id: "ferry-lan", name: "Ferry LAN", type: "remote", command: null, args: [], url: "ws://10.0.0.2/acp", headers: [], unencrypted: true },
       ],
       presets: [{ name: "QA", base_agent: "claude-acp", model: "opus", mode: null, effort: null, config: { thinking: true }, system_prompt: "Review." }],
     });
     expect(risks.map((risk) => risk.id)).toEqual(["customAgents", "presets"]);
     expect(risks[0].details[0]).toBe("Ferry (ferry-local): runs bin/ferry acp from the plugin, outside any sandbox");
     expect(risks[0].details[1]).toBe("Ferry Cloud (ferry-cloud): connects to wss://ferry.example/acp, signing in with Authorization from the plugin");
+    expect(risks[0].details[2]).toBe("Ferry LAN (ferry-lan): connects to ws://10.0.0.2/acp, unencrypted: anyone on the network can read what you send");
     expect(risks[1].details[0]).toBe("QA, on claude-acp (model opus, thinking true)");
     expect(risks[1].details[1]).toBe("QA instructions: Review.");
   });

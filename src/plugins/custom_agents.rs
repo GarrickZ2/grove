@@ -73,6 +73,20 @@ pub fn header_problem(name: &str) -> Option<&'static str> {
     None
 }
 
+/// Whether `url` reaches this computer only (`localhost`, `127.0.0.0/8`,
+/// `::1`), where an unencrypted connection doesn't leave it.
+pub fn is_loopback_url(url: &str) -> bool {
+    match url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host().map(|h| h.to_owned()))
+    {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 fn strings(value: Option<&Value>, what: &str) -> Result<Vec<String>, String> {
     match value {
         None | Some(Value::Null) => Ok(Vec::new()),
@@ -163,6 +177,12 @@ pub fn parse(item: &Value, dir: &Path, has_backend: bool) -> Result<Contributed,
             if !headers.is_empty() && !has_backend {
                 return Err(
                     "declares headers, which need contributes.backend to supply them".into(),
+                );
+            }
+            if !headers.is_empty() && url.starts_with("ws://") && !is_loopback_url(&url) {
+                return Err(
+                    "sends headers over ws://, unencrypted; use wss:// (ws:// is only for this computer)"
+                        .into(),
                 );
             }
             (None, Some(url))
@@ -268,6 +288,11 @@ pub fn review(manifest: &Value, dir: &Path) -> Vec<Value> {
                 "args": agent.server.args,
                 "url": agent.server.url,
                 "headers": agent.headers,
+                "unencrypted": agent
+                    .server
+                    .url
+                    .as_deref()
+                    .is_some_and(|url| url.starts_with("ws://") && !is_loopback_url(url)),
             })
         })
         .collect()
@@ -442,6 +467,32 @@ mod tests {
         std::fs::create_dir(dir.path().join("bin")).unwrap();
         std::fs::write(dir.path().join("bin/ferry"), "#!/bin/sh\n").unwrap();
         dir
+    }
+
+    #[test]
+    fn headers_never_cross_the_network_unencrypted() {
+        let dir = plugin_dir();
+        let remote = |url: &str, headers: Value| {
+            parse(
+                &json!({ "id": "x", "name": "X", "type": "remote", "url": url, "headers": headers }),
+                dir.path(),
+                true,
+            )
+        };
+        let refused = remote("ws://agents.example/acp", json!(["Authorization"])).unwrap_err();
+        assert!(refused.contains("wss://"), "{refused}");
+        assert!(remote("ws://10.0.0.2:8080", json!(["X-Token"])).is_err());
+        assert!(remote("wss://agents.example/acp", json!(["Authorization"])).is_ok());
+        for local in [
+            "ws://localhost:9000",
+            "ws://127.0.0.1:1/acp",
+            "ws://[::1]:9000",
+        ] {
+            assert!(remote(local, json!(["Authorization"])).is_ok(), "{local}");
+        }
+        assert!(remote("ws://agents.example/acp", json!([])).is_ok());
+        assert!(!is_loopback_url("ws://localhost.evil.example"));
+        assert!(!is_loopback_url("ws://127.0.0.1.evil.example"));
     }
 
     #[test]
