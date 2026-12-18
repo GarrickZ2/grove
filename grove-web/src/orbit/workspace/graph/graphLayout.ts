@@ -246,31 +246,236 @@ export function chooseLayout(ids: string[], edges: Pair[], width: number, height
 }
 
 /**
- * Arrow between two circles of radius `r`: a straight line, or a gentle bend
- * when `curved` (two agents connected both ways, so the arrows stay apart).
- * It is trimmed to leave a gap at both ends and room for the arrowhead; an end
- * that leaves downward also clears the `below`-tall name label under its
- * circle. `label` is the line's midpoint, where the task pill sits.
+ * Arrow between two circles of radius `r`, shaped by where the two agents sit
+ * rather than one fixed bend for every edge:
+ * - mostly up/down: an S that leaves the bottom of the source (below its
+ *   `below`-tall name label) and drops into the top of the target, so a
+ *   parent's children fan out to each side and a straight drop stays straight;
+ * - mostly sideways: the same S turned on its side, between the circles' sides;
+ * - `curved` (two agents connected both ways): a bow, each direction to its
+ *   own side, so the two arrows stay apart;
+ * - any other agent in `obstacles` the arrow would run through pushes it aside,
+ *   away from that agent.
+ * `label` is the curve's midpoint, where the task pill sits. Every path is
+ * one cubic segment, so moving between shapes animates smoothly.
  */
-export function edgeGeometry(from: Point, to: Point, r: number = METRICS.regular.r, below = 0, curved = false): { d: string; label: Point } {
+export interface EdgeGeometry {
+  /** SVG path. */
+  d: string;
+  /** Midpoint of the curve: the task pill's default place. */
+  label: Point;
+  /** Point a fraction `u` (0 to 1) along the curve. */
+  along: (u: number) => Point;
+}
+
+export interface EdgeShape {
+  /** The two agents are connected both ways. */
+  curved?: boolean;
+  /** Every agent's center; the arrow steers around those it would cross. */
+  obstacles?: Iterable<Point>;
+  /** Sideways place of each end among the arrows sharing that side of its agent, -1 to 1. */
+  startSlot?: number;
+  endSlot?: number;
+}
+
+export function edgeGeometry(
+  from: Point,
+  to: Point,
+  r: number = METRICS.regular.r,
+  below = 0,
+  { curved = false, obstacles = [], startSlot, endSlot }: EdgeShape = {},
+): EdgeGeometry {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const len = Math.hypot(dx, dy) || 1;
   const ux = dx / len;
   const uy = dy / len;
-  // Steeper downward ends skip more of the label, never more than half the edge.
-  const clear = (down: number) => (down > 0.35 ? Math.min(below * down, len * 0.25) : 0);
-  const gapS = r + 6 + clear(uy);
-  const gapT = r + 9 + clear(-uy);
-  const sx = from.x + ux * gapS, sy = from.y + uy * gapS;
-  const tx = to.x - ux * gapT, ty = to.y - uy * gapT;
-  const bend = curved ? Math.min(28, len * 0.1) : 0;
-  const cx = (sx + tx) / 2 - uy * bend, cy = (sy + ty) / 2 + ux * bend;
-  const f = (n: number) => Math.round(n * 10) / 10;
-  return {
-    d: `M ${f(sx)} ${f(sy)} Q ${f(cx)} ${f(cy)} ${f(tx)} ${f(ty)}`,
-    label: { x: f(0.25 * sx + 0.5 * cx + 0.25 * tx), y: f(0.25 * sy + 0.5 * cy + 0.25 * ty) },
+  let s: Point, c1: Point, c2: Point, t: Point;
+  // Direction the arrow is pushed when it has to clear another agent.
+  let side: Point;
+
+  const vertical = Math.abs(dy) >= Math.abs(dx) * 0.6;
+  const vs = Math.sign(dy) || 1;
+  const hs = Math.sign(dx) || 1;
+  // Ends of the S, spread along the side of the circle they share with other
+  // arrows, and the room left between them along its main axis.
+  const lean = clamp(dx / Math.abs(dy || 1), -1, 1);
+  const vOut = (startSlot ?? lean) * r * 0.55;
+  const vIn = (endSlot ?? -lean) * r * 0.55;
+  const vStart = { x: from.x + vOut, y: from.y + vs * (r + 6 + (vs > 0 ? below : 0)) };
+  const vEnd = { x: to.x + vIn, y: to.y - vs * (vs < 0 ? r + 9 + below : Math.sqrt((r + 9) ** 2 - vIn ** 2)) };
+  const hOut = (startSlot ?? 0) * r * 0.55;
+  const hIn = (endSlot ?? 0) * r * 0.55;
+  const hStart = { x: from.x + hs * Math.sqrt((r + 6) ** 2 - hOut ** 2), y: from.y + hOut };
+  const hEnd = { x: to.x - hs * Math.sqrt((r + 9) ** 2 - hIn ** 2), y: to.y + hIn };
+  const vRoom = (vEnd.y - vStart.y) * vs;
+  const hRoom = (hEnd.x - hStart.x) * hs;
+
+  if (!curved && vertical && vRoom > 24) {
+    s = vStart; t = vEnd;
+    const k = (t.y - s.y) * 0.5;
+    c1 = { x: s.x, y: s.y + k };
+    c2 = { x: t.x, y: t.y - k };
+    side = { x: 1, y: 0 };
+  } else if (!curved && !vertical && hRoom > 24) {
+    s = hStart; t = hEnd;
+    const k = (t.x - s.x) * 0.5;
+    c1 = { x: s.x + k, y: s.y };
+    c2 = { x: t.x - k, y: t.y };
+    side = { x: 0, y: 1 };
+  } else {
+    // Bow (or, when too close for anything else, a straight line), trimmed
+    // along the line between the centers.
+    const clear = (down: number) => (down > 0.35 ? Math.min(below * down, len * 0.25) : 0);
+    const gapS = r + 6 + clear(uy);
+    const gapT = r + 9 + clear(-uy);
+    s = { x: from.x + ux * gapS, y: from.y + uy * gapS };
+    t = { x: to.x - ux * gapT, y: to.y - uy * gapT };
+    const bend = curved ? Math.min(32, len * 0.12) : 0;
+    const q = { x: (s.x + t.x) / 2 - uy * bend, y: (s.y + t.y) / 2 + ux * bend };
+    c1 = { x: s.x + (2 / 3) * (q.x - s.x), y: s.y + (2 / 3) * (q.y - s.y) };
+    c2 = { x: t.x + (2 / 3) * (q.x - t.x), y: t.y + (2 / 3) * (q.y - t.y) };
+    side = { x: -uy, y: ux };
+  }
+
+  // Clear other agents: a circle plus the top of the name under it.
+  const others = [...obstacles].filter((p) => !(p.x === from.x && p.y === from.y) && !(p.x === to.x && p.y === to.y));
+  const reach = r + 14;
+  const at = (u: number): Point => {
+    const v = 1 - u;
+    return {
+      x: v * v * v * s.x + 3 * v * v * u * c1.x + 3 * v * u * u * c2.x + u * u * u * t.x,
+      y: v * v * v * s.y + 3 * v * v * u * c1.y + 3 * v * u * u * c2.y + u * u * u * t.y,
+    };
   };
+  for (let pass = 0; pass < 4 && others.length; pass++) {
+    let push = 0;
+    for (const p of others) {
+      for (let i = 1; i < 12; i++) {
+        const u = i / 12;
+        const q = at(u);
+        // Distance to the obstacle's circle-and-label capsule.
+        const py = clamp(q.y, p.y, p.y + below * 0.5);
+        const ox = q.x - p.x, oy = q.y - py;
+        const dist = Math.hypot(ox, oy);
+        if (dist >= reach) continue;
+        // Push away from the obstacle; dead on it, away from the line's own lean.
+        const along = ox * side.x + oy * side.y;
+        const dir = Math.abs(along) > 1 ? Math.sign(along) : (Math.sign(dx * side.x + dy * side.y) || 1);
+        // Moving both handles by h moves the curve by 3u(1-u)h at u.
+        const need = ((reach - dist) * dir) / Math.max(0.3, 3 * u * (1 - u));
+        if (Math.abs(need) > Math.abs(push)) push = need;
+      }
+    }
+    if (!push) break;
+    c1 = { x: c1.x + side.x * push, y: c1.y + side.y * push };
+    c2 = { x: c2.x + side.x * push, y: c2.y + side.y * push };
+  }
+
+  const f = (n: number) => Math.round(n * 10) / 10;
+  const mid = at(0.5);
+  return {
+    d: `M ${f(s.x)} ${f(s.y)} C ${f(c1.x)} ${f(c1.y)} ${f(c2.x)} ${f(c2.y)} ${f(t.x)} ${f(t.y)}`,
+    label: { x: f(mid.x), y: f(mid.y) },
+    along: (u) => { const q = at(u); return { x: f(q.x), y: f(q.y) }; },
+  };
+}
+
+/**
+ * Shapes for every edge of the graph at once: arrows sharing a side of an
+ * agent take their own place along it (in the order of the agents at their
+ * other ends, so they don't cross there), and every arrow steers around the
+ * agents it would otherwise cross.
+ */
+export function routeEdges(
+  edges: Pair[],
+  positions: Map<string, Point>,
+  r: number = METRICS.regular.r,
+  below = 0,
+): (EdgeGeometry | null)[] {
+  const twoWay = new Set(edges.map((e) => `${e.from}>${e.to}`));
+  const obstacles = [...positions.values()];
+  // Which side of each agent an arrow uses: "b"ottom / "t"op / "l"eft / "r"ight.
+  const sideOf = (a: Point, b: Point, leaving: boolean): string => {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    if (Math.abs(dy) >= Math.abs(dx) * 0.6) return (dy > 0) === leaving ? "b" : "t";
+    return (dx > 0) === leaving ? "r" : "l";
+  };
+  type End = { edge: number; key: number; lean: number };
+  const groups = new Map<string, End[]>();
+  const add = (k: string, end: End) => groups.set(k, [...(groups.get(k) ?? []), end]);
+  edges.forEach((e, i) => {
+    const a = positions.get(e.from), b = positions.get(e.to);
+    if (!a || !b || twoWay.has(`${e.to}>${e.from}`)) return;
+    const out = sideOf(a, b, true), inn = sideOf(b, a, false);
+    // How far the far end sits to the side, -1 to 1, as seen from this end.
+    const lean = (p: Point, q: Point, vert: boolean) =>
+      clamp(vert ? (q.x - p.x) / Math.abs(q.y - p.y || 1) : (q.y - p.y) / Math.abs(q.x - p.x || 1), -1, 1);
+    const vOut = out === "b" || out === "t", vIn = inn === "b" || inn === "t";
+    add(`${e.from}|${out}|s`, { edge: i, key: vOut ? b.x : b.y, lean: lean(a, b, vOut) });
+    add(`${e.to}|${inn}|e`, { edge: i, key: vIn ? a.x : a.y, lean: lean(b, a, vIn) });
+  });
+  const startSlot = new Map<number, number>(), endSlot = new Map<number, number>();
+  for (const [k, ends] of groups) {
+    if (ends.length < 2) continue;
+    ends.sort((p, q) => p.key - q.key || p.edge - q.edge);
+    const n = ends.length;
+    // Their order keeps them apart; their own lean keeps a straight drop straight.
+    ends.forEach((end, j) => (k.endsWith("|s") ? startSlot : endSlot).set(end.edge, 0.6 * ((2 * j) / (n - 1) - 1) + 0.4 * end.lean));
+  }
+  return edges.map((e, i) => {
+    const a = positions.get(e.from), b = positions.get(e.to);
+    if (!a || !b) return null;
+    return edgeGeometry(a, b, r, below, {
+      curved: twoWay.has(`${e.to}>${e.from}`), obstacles, startSlot: startSlot.get(i), endSlot: endSlot.get(i),
+    });
+  });
+}
+
+/** Task pill size, matching `.ogr-elabel > span`: 11px text, 8px side padding, at most 140px wide. */
+export function edgeLabelSize(text: string): { w: number; h: number } {
+  let w = 16;
+  for (const ch of text) w += /[\u2e80-\uffff]/.test(ch) ? 11 : 6.4;
+  return { w: Math.min(140, Math.ceil(w)), h: 19 };
+}
+
+/**
+ * Places each task pill on its edge so no two overlap: the midpoint when it
+ * is free, else the nearest spot along the edge (toward either end, where
+ * edges from one agent have spread apart) that clears the others. A few
+ * passes let an earlier pill step aside too, so two pills on short,
+ * neighbouring edges split up and down; if nothing clears, the spot that
+ * overlaps least.
+ */
+export function placeEdgeLabels(labels: { edge: EdgeGeometry; text: string }[]): Point[] {
+  const SPOTS = [0.5, 0.6, 0.4, 0.68, 0.32, 0.75, 0.25];
+  const GAP = 4;
+  type Box = { x: number; y: number; w: number; h: number };
+  const overlap = (a: Box, b: Box) =>
+    Math.max(0, (a.w + b.w) / 2 + GAP - Math.abs(a.x - b.x)) * Math.max(0, (a.h + b.h) / 2 + GAP - Math.abs(a.y - b.y));
+  const sizes = labels.map((l) => edgeLabelSize(l.text));
+  const boxAt = (i: number, u: number): Box => ({ ...labels[i].edge.along(u), ...sizes[i] });
+  const spot: number[] = labels.map(() => SPOTS[0]);
+  const boxes: (Box | null)[] = labels.map(() => null);
+  const cost = (i: number, box: Box) => boxes.reduce((sum, other, j) => (j === i || !other ? sum : sum + overlap(box, other)), 0);
+  const pick = (i: number) => {
+    let best = spot[i], bestCost = Infinity;
+    for (const u of SPOTS) {
+      const c = cost(i, boxAt(i, u));
+      if (c < bestCost) { best = u; bestCost = c; }
+      if (c === 0) break;
+    }
+    spot[i] = best;
+    boxes[i] = boxAt(i, best);
+    return bestCost;
+  };
+  labels.forEach((_, i) => pick(i));
+  for (let pass = 0; pass < 3; pass++) {
+    let clashing = false;
+    labels.forEach((_, i) => { if (cost(i, boxes[i]!) > 0 && pick(i) > 0) clashing = true; });
+    if (!clashing) break;
+  }
+  return boxes.map((b) => ({ x: b!.x, y: b!.y }));
 }
 
 /** Bounds of circles (and their labels) centered at `points`. */

@@ -12,6 +12,8 @@ import {
   boundsOf,
   chooseLayout,
   edgeGeometry,
+  placeEdgeLabels,
+  routeEdges,
   fitView,
   keepsLabel,
   layoutGraph,
@@ -344,8 +346,19 @@ export function GraphCanvas(props: GraphCanvasProps) {
   const linkFrom = link ? positions.get(link.from) : undefined;
   const pendingFrom = pendingLink ? positions.get(pendingLink.from) : undefined;
   const pendingTo = pendingLink ? positions.get(pendingLink.to) : undefined;
-  // Edges as "from>to": an edge whose reverse is here too is drawn bent.
-  const twoWay = new Set(edges.map((e) => `${e.from}>${e.to}`));
+  // Each edge's shape depends on every agent's place, so work them out together.
+  const routes = routeEdges(edges, positions, r, below);
+  const geometry = new Map(edges.flatMap((e, i) => (routes[i] ? [[e.edge_id, routes[i]!] as const] : [])));
+  // Task pills that show, placed so they don't cover one another.
+  const shownLabels = edges.flatMap((edge) => {
+    const purpose = edge.purpose?.trim();
+    const geo = geometry.get(edge.edge_id);
+    if (!purpose || !geo) return [];
+    const state = deriveEdgeState(edge.from, edge.to);
+    if (!showsEdgeLabel(state, { compact, dense, hot: isHot(edge) })) return [];
+    return [{ edge, purpose, state, geo }];
+  });
+  const labelSpots = placeEdgeLabels(shownLabels.map((l) => ({ edge: l.geo, text: l.purpose })));
 
   return (
     <div
@@ -373,10 +386,9 @@ export function GraphCanvas(props: GraphCanvasProps) {
             ))}
           </defs>
           {edges.map((edge) => {
-            const from = positions.get(edge.from);
-            const to = positions.get(edge.to);
-            if (!from || !to) return null;
-            const { d } = edgeGeometry(from, to, r, below, twoWay.has(`${edge.to}>${edge.from}`));
+            const geo = geometry.get(edge.edge_id);
+            if (!geo) return null;
+            const { d } = geo;
             const state = deriveEdgeState(edge.from, edge.to);
             const selected = selectedEdge === edge.edge_id;
             return (
@@ -398,17 +410,11 @@ export function GraphCanvas(props: GraphCanvasProps) {
           {link && linkFrom ? (
             <path className={`ogr-draft${link.hover ? (link.hover.ok ? " is-ok" : " is-bad") : ""}`} d={`M ${linkFrom.x} ${linkFrom.y} L ${link.to.x} ${link.to.y}`} markerEnd="url(#ogr-arrow-draft)" />
           ) : null}
-          {pendingFrom && pendingTo ? <path className="ogr-draft is-ok" d={edgeGeometry(pendingFrom, pendingTo, r, below).d} markerEnd="url(#ogr-arrow-draft)" /> : null}
+          {pendingFrom && pendingTo ? <path className="ogr-draft is-ok" d={edgeGeometry(pendingFrom, pendingTo, r, below, { obstacles: positions.values() }).d} markerEnd="url(#ogr-arrow-draft)" /> : null}
         </svg>
 
-        {edges.map((edge) => {
-          const purpose = edge.purpose?.trim();
-          const from = positions.get(edge.from);
-          const to = positions.get(edge.to);
-          if (!purpose || !from || !to) return null;
-          const state = deriveEdgeState(edge.from, edge.to);
-          if (!showsEdgeLabel(state, { compact, dense, hot: isHot(edge) })) return null;
-          const { label } = edgeGeometry(from, to, r, below, twoWay.has(`${edge.to}>${edge.from}`));
+        {shownLabels.map(({ edge, purpose, state }, i) => {
+          const label = labelSpots[i];
           const selected = selectedEdge === edge.edge_id;
           return (
             <motion.button

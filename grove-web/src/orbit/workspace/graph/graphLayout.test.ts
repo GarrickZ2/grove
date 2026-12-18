@@ -4,6 +4,9 @@ import {
   chooseLayout,
   computeLayers,
   edgeGeometry,
+  edgeLabelSize,
+  placeEdgeLabels,
+  routeEdges,
   fitView,
   graphSummary,
   keepsLabel,
@@ -117,18 +120,53 @@ describe("graphLayout", () => {
     expect(chooseLayout(ids(15), [], 358, 600).compact).toBe(true);
   });
 
-  it("draws a straight arrow between the circles' edges, bent only when asked", () => {
-    const { d, label } = edgeGeometry({ x: 0, y: 0 }, { x: 0, y: 200 }, 22);
-    expect(d.startsWith("M 0 28 Q 0 ")).toBe(true);
-    expect(d.endsWith(" 0 169")).toBe(true);
-    expect(label.x).toBe(0);
-    expect(label.y).toBeGreaterThan(0);
-    expect(label.y).toBeLessThan(200);
-    // Agents connected both ways: each arrow bends to its own side.
-    const there = edgeGeometry({ x: 0, y: 0 }, { x: 0, y: 200 }, 22, 0, true);
-    const back = edgeGeometry({ x: 0, y: 200 }, { x: 0, y: 0 }, 22, 0, true);
+  it("shapes each arrow by where its agents sit", () => {
+    // Straight drop: stays straight, from below the name to the top of the circle.
+    const drop = edgeGeometry({ x: 0, y: 0 }, { x: 0, y: 200 }, 22, 36);
+    expect(drop.d).toBe("M 0 64 C 0 116.5 0 116.5 0 169");
+    // A parent's children fan out to their own sides, mirrored.
+    const left = edgeGeometry({ x: 0, y: 0 }, { x: -200, y: 200 }, 22, 36);
+    const right = edgeGeometry({ x: 0, y: 0 }, { x: 200, y: 200 }, 22, 36);
+    expect(left.label.x).toBeLessThan(0);
+    expect(right.label.x).toBeCloseTo(-left.label.x);
+    // ...and land on the near side of the target's top, arrowhead pointing down.
+    const [tx, ty] = right.d.split(" ").slice(-2).map(Number);
+    expect(tx).toBeLessThan(200);
+    expect(ty).toBeLessThan(200 - 22);
+    // Agents connected both ways: each arrow bows to its own side.
+    const there = edgeGeometry({ x: 0, y: 0 }, { x: 0, y: 200 }, 22, 0, { curved: true });
+    const back = edgeGeometry({ x: 0, y: 200 }, { x: 0, y: 0 }, 22, 0, { curved: true });
     expect(Math.sign(there.label.x)).toBe(-Math.sign(back.label.x));
     expect(there.label.x).not.toBe(0);
+  });
+
+  it("gives arrows into the same agent their own place on its circle", () => {
+    const positions = new Map([["a", { x: -100, y: 0 }], ["b", { x: 100, y: 0 }], ["c", { x: 0, y: 300 }]]);
+    const [fromA, fromB] = routeEdges([{ from: "a", to: "c" }, { from: "b", to: "c" }], positions, 22, 36);
+    const tip = (d: string) => Number(d.split(" ").at(-2));
+    expect(tip(fromA!.d)).toBeLessThan(-8);
+    expect(tip(fromB!.d)).toBeGreaterThan(8);
+  });
+
+  it("keeps task pills on neighbouring edges from covering each other", () => {
+    // A narrow panel: one agent hands two tasks to agents just below it.
+    const positions = new Map([["lead", { x: 0, y: 0 }], ["a", { x: -74, y: 180 }], ["b", { x: 74, y: 180 }]]);
+    const [toA, toB] = routeEdges([{ from: "lead", to: "a" }, { from: "lead", to: "b" }], positions, 22, 36);
+    const texts = ["分担前端开发和联调", "分担文档模块和测试"];
+    const [pa, pb] = placeEdgeLabels([{ edge: toA!, text: texts[0] }, { edge: toB!, text: texts[1] }]);
+    const sa = edgeLabelSize(texts[0]), sb = edgeLabelSize(texts[1]);
+    const apart = Math.abs(pa.x - pb.x) >= (sa.w + sb.w) / 2 || Math.abs(pa.y - pb.y) >= (sa.h + sb.h) / 2;
+    expect(apart).toBe(true);
+    // A lone pill keeps the midpoint.
+    expect(placeEdgeLabels([{ edge: toB!, text: texts[1] }])[0]).toEqual(toB!.label);
+  });
+
+  it("routes an arrow around an agent in its way", () => {
+    const from = { x: 0, y: 0 }, mid = { x: 0, y: 200 }, to = { x: 0, y: 400 };
+    const { label } = edgeGeometry(from, to, 22, 36, { obstacles: [from, mid, to] });
+    expect(Math.abs(label.x)).toBeGreaterThan(30);
+    // Nothing in the way: untouched.
+    expect(edgeGeometry(from, to, 22, 36, { obstacles: [from, to, { x: 300, y: 200 }] }).label.x).toBe(0);
   });
 
   it("fits bounds into the viewport and zooms around a point", () => {
