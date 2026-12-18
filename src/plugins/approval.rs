@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use crate::storage::plugins::Plugin;
 
 /// Permissions that read or write user data, shown together in the review.
-const DATA_PERMISSIONS: [&str; 14] = [
+const DATA_PERMISSIONS: [&str; 15] = [
     "view:list",
     "memory:read",
     "memory:write",
@@ -33,6 +33,7 @@ const DATA_PERMISSIONS: [&str; 14] = [
     "workspace:read",
     "sessions:read",
     "buddies:read",
+    "agents:read",
 ];
 
 fn read_manifest(dir: &Path) -> Option<Value> {
@@ -88,6 +89,11 @@ fn digest_of(manifest: &Value, dir: &Path) -> String {
     }
     if let Some(value) = contribution(manifest, "agentEnv") {
         material["agentEnv"] = value.clone();
+    }
+    for key in ["agents", "customAgents", "presets"] {
+        if let Some(value) = contribution(manifest, key) {
+            material[key] = value.clone();
+        }
     }
     hex::encode(Sha256::digest(material.to_string().as_bytes()))
 }
@@ -220,7 +226,10 @@ pub fn review(plugin: &Plugin) -> Value {
             }))
         })
         .collect();
-    let full_trust = perms.contains("exec") || processes.iter().any(|p| p["sandboxed"] == false);
+    // A Custom Agent shipped as a program runs it unsandboxed.
+    let full_trust = perms.contains("exec")
+        || processes.iter().any(|p| p["sandboxed"] == false)
+        || super::custom_agents::runs_local_program(&manifest, dir);
     json!({
         "digest": current_digest(plugin),
         "permissions": perms,
@@ -257,6 +266,9 @@ pub fn review(plugin: &Plugin) -> Value {
             };
             json!({ "agents": agents, "keys": decl.keys })
         }),
+        "agents": super::agents::review(&manifest, dir),
+        "custom_agents": super::custom_agents::review(&manifest, dir),
+        "presets": super::presets::review(&manifest, dir),
         "service": lifecycle.service,
         "activation": {
             "on_startup": lifecycle.on_startup,

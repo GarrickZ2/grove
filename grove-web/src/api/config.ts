@@ -81,6 +81,9 @@ export interface CustomAgentServer {
   acp_protocol_version?: 1 | 2;
   /** Turned off in Settings: kept, but left out of agent menus. */
   hidden?: boolean;
+  /** The plugin that adds it: read-only, and never saved with the user's own. */
+  plugin?: { id: string; name: string };
+  description?: string;
 }
 
 export interface AcpConfig {

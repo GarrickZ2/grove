@@ -551,6 +551,7 @@ function AgentDetail({ agent, busy, onClose, onInstall, onUninstall, onPatch }: 
             <DetailRow label="Authors" value={agent.authors.join(", ")} />
           )}
           {agent.license && <DetailRow label="License" value={agent.license} />}
+          {agent.plugin && <DetailRow label="Added by" value={`${agent.plugin.name} plugin`} />}
         </div>
 
         {(agent.repository || agent.website) && (

@@ -267,8 +267,23 @@ pub async fn refresh() -> Result<RegistryDocument> {
 /// launch commands (`traecli`, or `traex`) and ACP argv (`["acp",
 /// "serve"]`) ride on `RegistryAgent.distribution.binary`, and the rest
 /// of the codebase treats it as an ordinary registry entry.
+///
+/// Agents active plugins add (`contributes.agents`) come last; they never
+/// replace an entry already here.
 pub fn get() -> RegistryDocument {
-    with_grove_entries(load_cached().ok().flatten().unwrap_or_else(bundled))
+    get_with_plugin_agents().0
+}
+
+/// `get()`, plus which of its Agents came from plugins.
+pub fn get_with_plugin_agents() -> (RegistryDocument, Vec<crate::plugins::agents::Contributed>) {
+    let mut doc = with_grove_entries(load_cached().ok().flatten().unwrap_or_else(bundled));
+    let added = crate::plugins::agents::merge(&mut doc, crate::plugins::agents::contributed());
+    (doc, added)
+}
+
+fn with_plugin_agents(mut doc: RegistryDocument) -> RegistryDocument {
+    crate::plugins::agents::merge(&mut doc, crate::plugins::agents::contributed());
+    doc
 }
 
 fn has_onboarding_contract(doc: &RegistryDocument) -> bool {
@@ -595,7 +610,8 @@ pub async fn refresh_and_update() -> Result<()> {
 pub async fn update_at_startup() {
     refresh_if_stale().await;
     if let Ok(Some(cached)) = load_cached() {
-        crate::storage::agent_auto_update::run(&with_grove_entries(cached)).await;
+        crate::storage::agent_auto_update::run(&with_plugin_agents(with_grove_entries(cached)))
+            .await;
     }
 }
 

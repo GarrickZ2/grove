@@ -61,6 +61,44 @@ describe("reviewRisks", () => {
     expect(all[0].details[0]).toBe("Sets A, B when any Agent starts.");
   });
 
+  it("spells out what each added Agent runs", () => {
+    const risks = reviewRisks({
+      ...base,
+      agents: [{
+        id: "ferry",
+        name: "Ferry",
+        version: "1.2.0",
+        runs: [
+          { method: "npx", package: "@ferry/acp@1.2.0", args: ["--acp"], env: ["FERRY_MODE"] },
+          { method: "binary", platform: "darwin-aarch64", archive: "https://x/f.tar.gz", cmd: "./ferry", args: [], env: [] },
+        ],
+      }],
+    });
+    expect(risks.map((risk) => risk.id)).toEqual(["agents"]);
+    expect(risks[0].details).toEqual([
+      "Ferry (ferry v1.2.0): npx @ferry/acp@1.2.0 --acp, sets FERRY_MODE",
+      "Ferry (ferry v1.2.0): darwin-aarch64: ./ferry (from https://x/f.tar.gz)",
+      "Adding one of them runs that program on this computer with your user's permissions.",
+    ]);
+    expect(reviewRisks({ ...base, agents: [] })).toEqual([]);
+  });
+
+  it("says where Custom Agents run and what presets inject", () => {
+    const risks = reviewRisks({
+      ...base,
+      custom_agents: [
+        { id: "ferry-local", name: "Ferry", type: "local", command: "bin/ferry", args: ["acp"], url: null, headers: [] },
+        { id: "ferry-cloud", name: "Ferry Cloud", type: "remote", command: null, args: [], url: "wss://ferry.example/acp", headers: ["Authorization"] },
+      ],
+      presets: [{ name: "QA", base_agent: "claude-acp", model: "opus", mode: null, effort: null, config: { thinking: true }, system_prompt: "Review." }],
+    });
+    expect(risks.map((risk) => risk.id)).toEqual(["customAgents", "presets"]);
+    expect(risks[0].details[0]).toBe("Ferry (ferry-local): runs bin/ferry acp from the plugin, outside any sandbox");
+    expect(risks[0].details[1]).toBe("Ferry Cloud (ferry-cloud): connects to wss://ferry.example/acp, signing in with Authorization from the plugin");
+    expect(risks[1].details[0]).toBe("QA, on claude-acp (model opus, thinking true)");
+    expect(risks[1].details[1]).toBe("QA instructions: Review.");
+  });
+
   it("lists background behavior and unenforced ports", () => {
     const risks = reviewRisks({
       ...base,

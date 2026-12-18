@@ -2000,6 +2000,31 @@ pub struct PersonaInjection {
     pub model: Option<String>,
     pub mode: Option<String>,
     pub effort: Option<String>,
+    /// Launch arguments added after the base Agent's.
+    pub args: Vec<String>,
+    /// Launch environment laid over the base Agent's.
+    pub env: HashMap<String, String>,
+    /// ACP protocol the preset speaks; `None` follows the base Agent.
+    pub acp_protocol_version: Option<u8>,
+}
+
+impl PersonaInjection {
+    /// Everything a preset brings to a fresh session.
+    pub fn from_persona(persona: &crate::storage::custom_agent::CustomAgent) -> Self {
+        Self {
+            persona_id: persona.id.clone(),
+            persona_name: persona.name.clone(),
+            base_agent: persona.base_agent.clone(),
+            system_prompt: persona.system_prompt.clone(),
+            agent_config: persona.agent_config.clone(),
+            model: persona.model.clone(),
+            mode: persona.mode.clone(),
+            effort: persona.effort.clone(),
+            args: persona.args_override.clone(),
+            env: persona.env_override.clone(),
+            acp_protocol_version: persona.acp_protocol_version,
+        }
+    }
 }
 
 /// Build Grove's own MCP server config for ACP session setup.
@@ -4824,6 +4849,9 @@ fn fuzzy_pick_id(query: &str, options: &[(String, String)]) -> Option<String> {
 }
 
 /// Keep what a live session offers, for choosing settings before one exists.
+/// `models` is the Agent's model list as `(id, name)`, whether it came as a
+/// model setting or the older model list; plugins look names up in it.
+#[allow(clippy::too_many_arguments)]
 fn save_capability_snapshot(
     agent_name: &str,
     agent_version: &str,
@@ -4831,6 +4859,8 @@ fn save_capability_snapshot(
     uses_config_options: bool,
     available_modes: &[(String, String)],
     current_mode_id: Option<&str>,
+    available_models: &[(String, String)],
+    current_model_id: Option<&str>,
 ) {
     let installed = crate::storage::installed_agents::get(agent_name)
         .ok()
@@ -4848,6 +4878,10 @@ fn save_capability_snapshot(
         "modes": {
             "available": available_modes,
             "current": current_mode_id,
+        },
+        "models": {
+            "available": available_models,
+            "current": current_model_id,
         }
     });
     let _ = crate::storage::installed_agents::save_capability_snapshot(agent_name, &snapshot);
@@ -5974,6 +6008,13 @@ async fn run_acp_connection(
     negotiated_version: Option<u8>,
 ) -> crate::error::Result<ConnectionOutcome> {
     let _resource_process_guard = ResourceProcessGuard(handle.clone());
+    // A preset's launch arguments and environment go on top of its base
+    // Agent's. `config` is a fresh clone on every (re)connection.
+    let mut config = config;
+    if let Some(persona) = config.persona_injection.clone() {
+        config.agent_args.extend(persona.args);
+        config.env_vars.extend(persona.env);
+    }
     *handle.subagents.lock().unwrap() = subagents::SubagentRegistry::default();
     let agent_name_for_log = config.agent_name.clone();
     let mut restart_rx = handle.terminal_auth_restart.subscribe();
@@ -6195,11 +6236,13 @@ async fn run_acp_connection(
     let canonical_agent =
         crate::storage::installed_agents::canonicalize_agent_id(&config.agent_name);
     let app_config = crate::storage::config::load_config();
-    let custom = app_config
-        .acp
-        .custom_agents
-        .iter()
-        .find(|agent| agent.id == config.agent_name);
+    let servers = crate::plugins::custom_agents::with_plugin_servers(&app_config.acp.custom_agents);
+    let custom = servers.iter().find(|agent| agent.id == config.agent_name);
+    let persona_version = config
+        .persona_injection
+        .as_ref()
+        .and_then(|persona| persona.acp_protocol_version)
+        .filter(|version| matches!(version, 1 | 2));
     let preferred_version = match custom {
         Some(agent) => agent
             .acp_protocol_version
@@ -6207,6 +6250,7 @@ async fn run_acp_connection(
             .unwrap_or(1),
         None => crate::storage::installed_agents::get_acp_protocol_version(&canonical_agent)?,
     };
+    let preferred_version = persona_version.unwrap_or(preferred_version);
     let protocol_version = negotiated_version.unwrap_or(preferred_version);
     if protocol_version == 2 {
         let mut shutdown_rx = handle.shutdown_tx.subscribe();
@@ -7732,6 +7776,8 @@ async fn drive_session(
         uses_config_options,
         &available_modes,
         current_mode_id.as_deref(),
+        &available_models,
+        current_model_id.as_deref(),
     );
 
     handle.emit(AcpUpdate::SessionReady {
@@ -8980,6 +9026,21 @@ async fn connect_remote_agent(
                 crate::error::GroveError::Session(format!("Invalid auth header: {}", e))
             })?,
         );
+    }
+
+    // A remote Agent a plugin adds gets the headers it declared from the
+    // plugin's backend; without them it is not tried.
+    let plugin_headers = crate::plugins::custom_agents::connect_headers(&config.agent_name)
+        .await
+        .map_err(crate::error::GroveError::Session)?;
+    for (name, value) in plugin_headers {
+        let name = tungstenite::http::HeaderName::from_bytes(name.as_bytes()).map_err(|e| {
+            crate::error::GroveError::Session(format!("Invalid header {name}: {e}"))
+        })?;
+        let value = value.parse().map_err(|e| {
+            crate::error::GroveError::Session(format!("Invalid value for header {name}: {e}"))
+        })?;
+        request.headers_mut().insert(name, value);
     }
 
     let (ws_stream, _) = tokio_tungstenite::connect_async(request)
@@ -12592,8 +12653,10 @@ pub fn resolve_agent(agent_name: &str) -> Option<ResolvedAgent> {
     // 1. Custom agents from config.toml. Highest priority — user
     // explicitly defined this id, so it overrides any same-id row in
     // installed_agents.
+    // Custom Agents active plugins add come after the user's own.
     let config = crate::storage::config::load_config();
-    if let Some(custom) = config.acp.custom_agents.iter().find(|a| a.id == agent_name) {
+    let servers = crate::plugins::custom_agents::with_plugin_servers(&config.acp.custom_agents);
+    if let Some(custom) = servers.iter().find(|a| a.id == agent_name) {
         return Some(ResolvedAgent {
             agent_type: custom.agent_type.clone(),
             agent_name: custom.id.clone(),
@@ -12647,9 +12710,7 @@ pub fn init_agent_defaults() {
     let config = crate::storage::config::load_config();
 
     let acp_valid = match &config.acp.agent_command {
-        Some(name) if !name.is_empty() => {
-            resolve_agent(name).is_some() || config.acp.custom_agents.iter().any(|a| &a.id == name)
-        }
+        Some(name) if !name.is_empty() => resolve_agent(name).is_some(),
         _ => false,
     };
     if !acp_valid {

@@ -795,7 +795,8 @@ export function useSettingsState() {
   const saveCustomAgentServers = useCallback(async (agents: CustomAgentServer[]) => {
     setCustomAgents(agents);
     try {
-      await patchConfig({ acp: { custom_agents: agents } });
+      // Plugins' Custom Agents are theirs; only the user's own are saved.
+      await patchConfig({ acp: { custom_agents: agents.filter(agent => !agent.plugin) } });
       await refreshGlobalConfig();
     } catch {
       console.error("Failed to save custom agents");

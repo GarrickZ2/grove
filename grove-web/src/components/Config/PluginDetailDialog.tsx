@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Blocks, Box, CheckCircle2, Clock3, FolderOpen, Gauge, MessageCircle, PanelRight, RefreshCw, Route, Server, ShieldAlert, Terminal, Trash2, X } from "lucide-react";
+import { Blocks, Box, CheckCircle2, Clock3, FolderOpen, Gauge, MessageCircle, PanelRight, RefreshCw, Route, Server, ShieldAlert, Store, Terminal, Trash2, X } from "lucide-react";
 import { Button, DrawerShell } from "../ui";
 import { approvePlugin, deletePlugin, revokePlugin, updatePluginSdk, type Plugin, type PluginStatus } from "../../api/plugins";
 import { PluginReviewSection } from "./PluginReview";
@@ -17,6 +17,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   "prompt:middleware": "Inspect, block, or modify prompts",
   "agent:quota": "Provide Agent quota",
   "agent:models": "Change how models are listed",
+  "agents:read": "Look up your Agents' models",
   "agent:env": "Set Agent environment variables",
 };
 
@@ -134,6 +135,24 @@ export function PluginDetailDialog({ plugin, onClose, onDeleted }: { plugin: Plu
       icon: Box,
       title: "Model list",
       detail: "Renames, badges, hides, disables and orders models in the model menu",
+    },
+    Boolean(plugin.contributes?.agents) && {
+      id: "agents",
+      icon: Store,
+      title: `${plugin.contributes?.agents} Agent${plugin.contributes?.agents === 1 ? "" : "s"} in the Marketplace`,
+      detail: "Adds Agents you can add and start like any other",
+    },
+    Boolean(plugin.contributes?.customAgents) && {
+      id: "customAgents",
+      icon: Server,
+      title: `${plugin.contributes?.customAgents} Custom Agent${plugin.contributes?.customAgents === 1 ? "" : "s"}`,
+      detail: "A program it ships, or an Agent it connects to",
+    },
+    Boolean(plugin.contributes?.presets) && {
+      id: "presets",
+      icon: Blocks,
+      title: `${plugin.contributes?.presets} preset${plugin.contributes?.presets === 1 ? "" : "s"}`,
+      detail: "Agents with settings and instructions, read-only",
     },
     plugin.contributes?.agentEnv && {
       id: "agentEnv",

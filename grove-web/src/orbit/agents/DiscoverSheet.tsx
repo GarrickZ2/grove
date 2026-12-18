@@ -50,6 +50,7 @@ export function DiscoverSheet({ item, library, onAdded, onClose }: {
           {agent.description ? <p className="oaw-desc">{agent.description}</p> : null}
           <Group>
             {agent.authors.length ? <Row title="Made by"><span className="oaw-value">{agent.authors.map(name => name.replace(/\s*<[^>]*>\s*$/, "")).join(", ")}</span></Row> : null}
+            {agent.plugin ? <Row title="Added by"><span className="oaw-value">{agent.plugin.name} plugin</span></Row> : null}
             {agent.license ? <Row title="License"><span className="oaw-value">{agent.license}</span></Row> : null}
             {agent.version ? <Row title="Version"><span className="oaw-value">v{agent.version}</span></Row> : null}
             {ways.length === 1 ? <Row title="Runs as"><span className="oaw-value">{ways[0].label}</span></Row> : null}

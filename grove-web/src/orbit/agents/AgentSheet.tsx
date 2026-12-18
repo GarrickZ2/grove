@@ -74,9 +74,9 @@ export function AgentSheet({ card, library, isDefault, onMakeDefault, onHidden, 
 
           <Group title="Presets">
             {view.presets.map(persona => (
-              <Row key={persona.id} title={persona.name} description={persona.system_prompt ? firstLine(persona.system_prompt) : undefined} dim={persona.hidden}>
-                <Button size="sm" variant="ghost" onClick={() => onOpenPreset(persona)}>Edit</Button>
-                <Toggle label={`Show ${persona.name} in agent menus`} checked={!persona.hidden} onChange={on => onPresetHidden(persona, !on)} />
+              <Row key={persona.id} title={persona.name} description={persona.plugin ? `From the ${persona.plugin.name} plugin` : persona.system_prompt ? firstLine(persona.system_prompt) : undefined} dim={persona.hidden}>
+                <Button size="sm" variant="ghost" onClick={() => onOpenPreset(persona)}>{persona.plugin ? "View" : "Edit"}</Button>
+                {persona.plugin ? null : <Toggle label={`Show ${persona.name} in agent menus`} checked={!persona.hidden} onChange={on => onPresetHidden(persona, !on)} />}
               </Row>
             ))}
             <Block>
@@ -94,6 +94,12 @@ export function AgentSheet({ card, library, isDefault, onMakeDefault, onHidden, 
               <Row title="Update on its own">
                 <Toggle label="Update on its own" checked={installed.auto_update} disabled={busy} onChange={auto_update => void library.patch(a.id, { auto_update })} />
               </Row>
+            </Group>
+          ) : null}
+
+          {a.plugin ? (
+            <Group>
+              <Row title="Added by" description="Turning the plugin off removes it from the catalog. An npx or uvx copy then can't start."><span className="oaw-value">{a.plugin.name} plugin</span></Row>
             </Group>
           ) : null}
 

@@ -16,6 +16,7 @@ import { refreshRadioActivity } from "../../hooks/useRadioEvents";
 import { appIconAssetUrl } from "../../data/appIcons";
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { OrbitMachineEntry } from "./OrbitMachineMenu";
+import { OrbitUpdateEntry } from "./OrbitUpdateEntry";
 import { OrbitSharedSection } from "../Share/OrbitSharedSection";
 import { DropdownMenu } from "../ui/DropdownMenu";
 import { DialogShell } from "../ui/DialogShell";
@@ -516,6 +517,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
         </section>
         </div>
         <footer className="orbit-footer has-buddies">
+          {!drawer && <OrbitUpdateEntry />}
           <OrbitMachineEntry />
           <button type="button" className="orbit-row orbit-nav-row orbit-buddies-entry" onClick={() => onItemClick("buddies")} aria-label="Buddies"><BuddyEntryIcon /><span>Buddies</span><BuddyWaitingCount /><ChevronRight className="orbit-buddies-chevron" size={14} strokeWidth={1.6} /></button>
           <div className="orbit-footer-actions">

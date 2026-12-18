@@ -76,6 +76,12 @@ export interface PluginReview {
   model_middleware?: { agents: string[] | null } | null;
   /** Sets these variables when local Agents start: for these Agent ids, or every Agent when `agents` is null. */
   agent_env?: { agents: string[] | null; keys: string[] } | null;
+  /** Agents it adds to the Agent Marketplace, with what installing each one runs. */
+  agents?: PluginReviewAgent[];
+  /** Custom Agents it adds: a program in the plugin folder, or a WebSocket URL with headers its backend supplies. */
+  custom_agents?: { id: string; name: string; type: 'local' | 'remote'; command: string | null; args: string[]; url: string | null; headers: string[] }[];
+  /** Presets it adds, with the full instructions they inject. */
+  presets?: { name: string; base_agent: string; model: string | null; mode: string | null; effort: string | null; config: Record<string, string | boolean>; system_prompt: string }[];
   /** Keeps a process running while Grove is open. */
   service?: boolean;
   activation?: { on_startup: boolean; schedules: string[]; unknown: string[] };
@@ -83,6 +89,17 @@ export interface PluginReview {
   listeners?: { id?: string; port?: number }[];
   /** How many Prompt metadata types it renders. */
   meta_types?: number;
+}
+
+/** An Agent a plugin adds to the Marketplace. Env lists variable names only. */
+export interface PluginReviewAgent {
+  id: string;
+  name: string;
+  version: string;
+  runs: Array<
+    | { method: 'npx' | 'uvx'; package: string; args: string[]; env: string[] }
+    | { method: 'binary'; platform: string; archive: string; cmd: string; args: string[]; env: string[] }
+  >;
 }
 
 /** State of a plugin's app-scoped background process. */
@@ -173,6 +190,12 @@ export interface Plugin {
     modelMiddleware?: boolean;
     /** Sets environment variables for Agents it starts (contributes.agentEnv). */
     agentEnv?: boolean;
+    /** How many Agents it adds to the Agent Marketplace (contributes.agents). */
+    agents?: number;
+    /** How many Custom Agents it adds (contributes.customAgents). */
+    customAgents?: number;
+    /** How many presets it adds (contributes.presets). */
+    presets?: number;
   };
 }
 

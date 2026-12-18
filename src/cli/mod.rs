@@ -47,7 +47,32 @@ pub enum Commands {
         remote: Option<String>,
     },
     /// Check for a new Grove release now and install it without prompting
+    /// (Grove.app made by `grove app install` is updated with it)
     Upgrade,
+    /// Open Grove.app, making it from this command-line tool first if needed
+    /// (macOS). `grove app install` / `grove app uninstall` manage it.
+    App {
+        #[command(subcommand)]
+        action: Option<AppAction>,
+    },
+    /// Wait for Grove to quit, update it, open it again (started by the app's
+    /// "Restart to update").
+    #[command(name = "__update-helper", hide = true)]
+    UpdateHelper {
+        #[arg(long)]
+        pid: u32,
+        #[arg(long)]
+        method: String,
+        #[arg(long)]
+        binary: std::path::PathBuf,
+        #[arg(long)]
+        app: Option<std::path::PathBuf>,
+        #[arg(long)]
+        reopen_app: bool,
+        /// How to start Grove again when not reopening the app
+        #[arg(last = true)]
+        relaunch: Vec<String>,
+    },
     /// Download Grove apps for your devices
     Device {
         #[command(subcommand)]
@@ -295,6 +320,23 @@ impl LastLaunch {
             },
         }
     }
+}
+
+#[derive(Subcommand)]
+pub enum AppAction {
+    /// Make Grove.app in Applications from this command-line tool. It opens
+    /// like any app, and updates with the tool (`grove upgrade`, or "Restart
+    /// to update" in the app).
+    Install {
+        /// Replace a Grove.app that was not made this way (the DMG build)
+        #[arg(long)]
+        force: bool,
+        /// Only rebuild an app made this way; make none
+        #[arg(long, hide = true)]
+        sync: bool,
+    },
+    /// Remove the Grove.app made by `grove app install`
+    Uninstall,
 }
 
 #[derive(Subcommand)]

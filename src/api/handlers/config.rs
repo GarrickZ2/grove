@@ -149,6 +149,17 @@ pub struct CustomAgentDto {
     pub acp_protocol_version: Option<u8>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// The plugin that adds this Custom Agent (read-only); never saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<AgentPluginRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentPluginRef {
+    pub id: String,
+    pub name: String,
 }
 
 impl From<&Config> for ConfigResponse {
@@ -200,7 +211,29 @@ impl From<&Config> for ConfigResponse {
                         auth_header: a.auth_header.clone(),
                         acp_protocol_version: a.acp_protocol_version,
                         hidden: a.hidden,
+                        plugin: None,
+                        description: None,
                     })
+                    .chain(
+                        crate::plugins::custom_agents::available(&config.acp.custom_agents)
+                            .into_iter()
+                            .map(|c| CustomAgentDto {
+                                id: c.server.id,
+                                name: c.server.name,
+                                agent_type: c.server.agent_type,
+                                command: c.server.command,
+                                args: c.server.args,
+                                url: c.server.url,
+                                auth_header: None,
+                                acp_protocol_version: None,
+                                hidden: false,
+                                plugin: Some(AgentPluginRef {
+                                    id: c.plugin_id,
+                                    name: c.plugin_name,
+                                }),
+                                description: c.description,
+                            }),
+                    )
                     .collect(),
                 render_window_limit: config.acp.render_window_limit,
                 render_window_trigger: config.acp.render_window_trigger,
@@ -529,8 +562,24 @@ pub async fn patch_config(
             config.acp.agent_command = acp_patch.agent_command;
         }
         if let Some(custom_agents) = acp_patch.custom_agents {
+            // Plugins' Custom Agents come back with the list the client
+            // read; they belong to the plugin, not to config.toml.
+            let from_plugins: Vec<String> =
+                crate::plugins::custom_agents::available(&config.acp.custom_agents)
+                    .into_iter()
+                    .map(|c| c.server.id)
+                    .collect();
+            let saved: Vec<String> = config
+                .acp
+                .custom_agents
+                .iter()
+                .map(|a| a.id.clone())
+                .collect();
             config.acp.custom_agents = custom_agents
                 .into_iter()
+                .filter(|a| {
+                    a.plugin.is_none() && (saved.contains(&a.id) || !from_plugins.contains(&a.id))
+                })
                 .map(|a| CustomAgentServer {
                     id: a.id,
                     name: a.name,

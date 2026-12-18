@@ -61,6 +61,7 @@
 .oaw-field .oui-field{width:100%;box-sizing:border-box}
 .oaw-env,.oaw-prompt{height:auto;padding:8px 10px;line-height:1.5;resize:vertical}
 .oaw-env,.oaw-mono{font-family:var(--o-font-mono);font-size:12px}
+.oaw-readonly-prompt{margin:0;max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:var(--o-font-mono);font-size:12px;line-height:1.5;color:var(--o-text)}
 .oaw-save{display:flex;justify-content:flex-end;gap:6px}
 .oaw-foot{display:flex;align-items:center;gap:8px;margin-top:22px}
 .oaw-foot.is-end{justify-content:flex-end;flex-wrap:wrap}

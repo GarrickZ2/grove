@@ -14,8 +14,16 @@ export interface CustomAgent {
   system_prompt: string;
   /** Turned off in Settings: kept, but left out of agent menus. */
   hidden?: boolean;
+  /** Launch arguments added after the base agent's. */
+  args_override?: string[];
+  /** Launch environment laid over the base agent's. */
+  env_override?: Record<string, string>;
+  /** ACP protocol; null follows the base agent. */
+  acp_protocol_version?: 1 | 2 | null;
   created_at: string;
   updated_at: string;
+  /** The plugin that adds it: read-only; duplicate it to change it. */
+  plugin?: { id: string; name: string };
 }
 
 export interface CustomAgentInput {
@@ -27,6 +35,9 @@ export interface CustomAgentInput {
   effort?: string | null;
   duty?: string | null;
   system_prompt?: string;
+  args_override?: string[];
+  env_override?: Record<string, string>;
+  acp_protocol_version?: 1 | 2 | null;
 }
 
 export interface CustomAgentPatch {
@@ -39,6 +50,9 @@ export interface CustomAgentPatch {
   effort?: string | null;
   duty?: string | null;
   system_prompt?: string;
+  args_override?: string[];
+  env_override?: Record<string, string>;
+  acp_protocol_version?: 1 | 2 | null;
 }
 
 interface ListResponse {

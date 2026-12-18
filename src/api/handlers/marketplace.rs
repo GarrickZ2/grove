@@ -56,6 +56,15 @@ pub struct MarketplaceAgent {
     /// Resolved binary view for the active installation. Populated for
     /// auto-detected and Binary-installed channels.
     pub binary: Option<BinaryView>,
+    /// The plugin that adds this Agent to the catalog, when one does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<AgentPlugin>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AgentPlugin {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -176,7 +185,7 @@ pub struct MarketplaceResponse {
 pub async fn list_marketplace() -> Result<Json<MarketplaceResponse>, MarketplaceError> {
     // Registry: the cache, or the copy shipped with Grove before any fetch
     // has succeeded. Never fetched here: a stale catalog now beats a wait.
-    let registry = agent_registry::get();
+    let (registry, from_plugins) = agent_registry::get_with_plugin_agents();
 
     // Kick off the PATH binary scan in the background — does NOT block this
     // response. The scan upserts/removes External installations as PATH
@@ -229,6 +238,16 @@ pub async fn list_marketplace() -> Result<Json<MarketplaceResponse>, Marketplace
         if !registry_ids.contains(id.as_str()) {
             agents.push(build_marketplace_agent_orphan(agent));
         }
+    }
+
+    for agent in &mut agents {
+        agent.plugin = from_plugins
+            .iter()
+            .find(|c| c.agent.id == agent.id)
+            .map(|c| AgentPlugin {
+                id: c.plugin_id.clone(),
+                name: c.plugin_name.clone(),
+            });
     }
 
     agents.sort_by(|a, b| {
@@ -305,6 +324,7 @@ fn build_marketplace_agent(
         install_state,
         installed: installed.map(InstalledAgentView::from),
         binary,
+        plugin: None,
     }
 }
 
@@ -345,6 +365,7 @@ fn build_marketplace_agent_orphan(agent: &InstalledAgent) -> MarketplaceAgent {
         install_state,
         installed: Some(InstalledAgentView::from(agent)),
         binary,
+        plugin: None,
     }
 }
 

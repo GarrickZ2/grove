@@ -29,12 +29,25 @@ pub struct CustomAgentDto {
     /// Turned off in Settings: kept, but left out of agent menus.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    pub args_override: Vec<String>,
+    pub env_override: std::collections::HashMap<String, String>,
+    /// `None`: speaks whatever its base Agent is set to.
+    pub acp_protocol_version: Option<u8>,
     pub created_at: String,
     pub updated_at: String,
+    /// The plugin that adds this preset; such a preset is read-only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<crate::api::handlers::config::AgentPluginRef>,
 }
 
 impl From<CustomAgent> for CustomAgentDto {
     fn from(a: CustomAgent) -> Self {
+        let plugin = crate::plugins::presets::find(&a.id).map(|c| {
+            crate::api::handlers::config::AgentPluginRef {
+                id: c.plugin_id,
+                name: c.plugin_name,
+            }
+        });
         Self {
             id: a.id,
             name: a.name,
@@ -46,6 +59,10 @@ impl From<CustomAgent> for CustomAgentDto {
             duty: a.duty,
             system_prompt: a.system_prompt,
             hidden: a.hidden,
+            args_override: a.args_override,
+            env_override: a.env_override,
+            acp_protocol_version: a.acp_protocol_version,
+            plugin,
             created_at: a.created_at.to_rfc3339(),
             updated_at: a.updated_at.to_rfc3339(),
         }
@@ -64,6 +81,20 @@ pub async fn list() -> impl IntoResponse {
             agents: items.into_iter().map(Into::into).collect(),
         })),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+/// A plugin's preset is read-only: duplicate it to make one you can change.
+fn reject_plugin_preset(id: &str) -> std::result::Result<(), (StatusCode, String)> {
+    match crate::plugins::presets::find(id) {
+        Some(c) => Err((
+            StatusCode::FORBIDDEN,
+            format!(
+                "{} comes from the {} plugin and can't be changed; duplicate it to make your own",
+                c.preset.name, c.plugin_name
+            ),
+        )),
+        None => Ok(()),
     }
 }
 
@@ -110,6 +141,7 @@ pub async fn update(
     Json(patch): Json<CustomAgentPatch>,
 ) -> impl IntoResponse {
     reject_buddy_persona(&id)?;
+    reject_plugin_preset(&id)?;
     if let Some(ref name) = patch.name {
         validate_name(name)?;
     }
@@ -169,6 +201,7 @@ fn map_persona_error(e: &crate::error::GroveError) -> (StatusCode, String) {
 /// DELETE /api/v1/custom-agents/{id}
 pub async fn delete(Path(id): Path<String>) -> impl IntoResponse {
     reject_buddy_persona(&id)?;
+    reject_plugin_preset(&id)?;
     // Refuse delete while any chat still references this persona — otherwise
     // those chats would be bricked with "Unknown agent: ca-..." on next
     // connect (review #1).
@@ -275,6 +308,9 @@ mod tests {
             effort: None,
             duty: None,
             system_prompt: String::new(),
+            args_override: Vec::new(),
+            env_override: Default::default(),
+            acp_protocol_version: None,
         })
         .unwrap()
     }
@@ -290,6 +326,41 @@ mod tests {
         };
         crate::storage::tasks::add_chat_session("p", "t", chat.clone()).unwrap();
         chat.id
+    }
+
+    #[tokio::test]
+    async fn a_preset_keeps_its_launch_settings() {
+        let _lock = acquire_lock().await;
+        let _dir = sandbox_grove_dir();
+
+        let persona = create_persona("runner", "claude-acp");
+        assert!(persona.args_override.is_empty());
+        assert_eq!(persona.acp_protocol_version, None);
+
+        let patch: custom_agent::CustomAgentPatch = serde_json::from_value(serde_json::json!({
+            "args_override": ["--add-dir", "/tmp/notes"],
+            "env_override": { "FOO": "bar" },
+            "acp_protocol_version": 2,
+        }))
+        .unwrap();
+        custom_agent::update(&persona.id, patch).unwrap().unwrap();
+        let saved = custom_agent::get(&persona.id).unwrap().unwrap();
+        assert_eq!(saved.args_override, vec!["--add-dir", "/tmp/notes"]);
+        assert_eq!(
+            saved.env_override.get("FOO").map(String::as_str),
+            Some("bar")
+        );
+        assert_eq!(saved.acp_protocol_version, Some(2));
+        let injection = crate::acp::PersonaInjection::from_persona(&saved);
+        assert_eq!(injection.args, saved.args_override);
+        assert_eq!(injection.acp_protocol_version, Some(2));
+
+        // Leaving a field out keeps it; null goes back to the base agent's protocol.
+        let patch: custom_agent::CustomAgentPatch =
+            serde_json::from_value(serde_json::json!({ "acp_protocol_version": null })).unwrap();
+        let saved = custom_agent::update(&persona.id, patch).unwrap().unwrap();
+        assert_eq!(saved.acp_protocol_version, None);
+        assert_eq!(saved.args_override.len(), 2);
     }
 
     #[tokio::test]

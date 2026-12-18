@@ -2777,7 +2777,7 @@ dependencies = [
 
 [[package]]
 name = "grove-rs"
-version = "0.16.6"
+version = "0.16.7"
 dependencies = [
  "agent-client-protocol",
  "async-trait",

@@ -25,16 +25,18 @@ pub struct UpdateCheckResponse {
     pub check_time: Option<String>,
     /// Whether this client can be automatically updated in-app
     pub can_auto_update: bool,
+    /// How the app offers the update: `restart` (quit, update through the
+    /// install channel, reopen), `download` (download in-app, then restart) or
+    /// `manual` (show `update_command`).
+    pub update_mode: String,
+    /// Why the last restart-to-update failed, if it did.
+    pub last_update_error: Option<String>,
 }
 
 impl From<InternalUpdateInfo> for UpdateCheckResponse {
     fn from(info: InternalUpdateInfo) -> Self {
-        use crate::update::InstallMethod;
-        let can_auto_update = match info.install_method {
-            InstallMethod::AppBundle => true,
-            InstallMethod::GitHubRelease => crate::update::is_executable_writable(),
-            _ => false,
-        };
+        use crate::update::UpdateMode;
+        let mode = crate::update::update_mode(&crate::update::update_target());
 
         Self {
             current_version: info.current_version.clone(),
@@ -45,7 +47,9 @@ impl From<InternalUpdateInfo> for UpdateCheckResponse {
             check_time: info
                 .check_time
                 .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
-            can_auto_update,
+            can_auto_update: mode != UpdateMode::Manual,
+            update_mode: mode.key().to_string(),
+            last_update_error: crate::update::last_failure(),
         }
     }
 }
@@ -301,10 +305,38 @@ fn fetch_and_download_update() -> Result<String, String> {
     Ok(version)
 }
 
+/// Quit Grove (the window too, when there is one) so the restart helper can
+/// take over.
+fn quit_for_update() {
+    tokio::spawn(async {
+        // Let the HTTP response reach the client first.
+        tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+        #[cfg(feature = "gui")]
+        if let Some(app) = crate::cli::gui::TAURI_APP.get() {
+            app.exit(0);
+            return;
+        }
+        std::process::exit(0);
+    });
+}
+
 /// POST /api/v1/app-update/start
 ///
-/// Begin downloading the latest Grove release in the background.
+/// `restart` mode: quit, update through the install channel and reopen (the
+/// response comes back with `restarting: true` just before Grove quits).
+/// Otherwise begin downloading the latest Grove release in the background.
 pub async fn start_app_update() -> Json<serde_json::Value> {
+    let target = crate::update::update_target();
+    if crate::update::update_mode(&target) == crate::update::UpdateMode::Restart {
+        return match crate::update::spawn_restart_helper() {
+            Ok(()) => {
+                quit_for_update();
+                Json(serde_json::json!({"ok": true, "restarting": true}))
+            }
+            Err(error) => Json(serde_json::json!({"ok": false, "error": error})),
+        };
+    }
+
     // Reject if already downloading
     {
         let prog = UPDATE_PROGRESS.lock().unwrap();

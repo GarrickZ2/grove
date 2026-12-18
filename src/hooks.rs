@@ -572,7 +572,7 @@ fn ensure_notification_icon() -> Option<PathBuf> {
 // ─── macOS Grove.app bundle for native notifications with custom icon ────────
 
 #[cfg(target_os = "macos")]
-static ICON_ICNS: &[u8] = include_bytes!("../src-tauri/icons/icon.icns");
+pub(crate) static ICON_ICNS: &[u8] = include_bytes!("../src-tauri/icons/icon.icns");
 
 #[cfg(target_os = "macos")]
 static NOTIFY_SWIFT_SRC: &str = r#"

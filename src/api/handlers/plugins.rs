@@ -269,6 +269,12 @@ export interface BuddyInfo { id: string; name: string; role: string | null; desc
 /** Metadata attached to a Prompt. `prompt` is what the agent reads. */
 export interface PromptMeta { type: string; data?: Record<string, unknown>; prompt?: string; }
 export interface SessionTarget { projectId: string; taskId: string; chatId: string; }
+export interface AgentModels {
+  /** Canonical Agent id. */
+  agent: string;
+  models: { id: string; name: string; description?: string }[];
+  current: string | null;
+}
 
 export function createHostApi(call: HostCall) {
   return {
@@ -314,6 +320,12 @@ export function createHostApi(call: HostCall) {
        *  Needs ui:interact. */
       askForm: (form: SessionTarget & { title: string; description?: string; questions: FormQuestion[] }) =>
         call<{ formId: string }>("interaction.askForm", form),
+    },
+    agents: {
+      /** An Agent's models by id, with names and descriptions, and its current
+       *  model, as its last session reported them. Empty before any session.
+       *  Needs agents:read. */
+      models: (agent: string) => call<AgentModels>("agents.models", { agent }),
     },
     workspace: {
       /** Needs workspace:read. */
@@ -1093,6 +1105,21 @@ export type AgentEnvHandler = (
   request: AgentEnvRequest,
 ) => Record<string, string | null> | null | Promise<Record<string, string | null> | null>;
 
+export interface AgentConnectRequest {
+  /** Id of the remote Agent from contributes.customAgents. */
+  agent: string;
+  /** Its url, as declared. */
+  url: string;
+}
+/**
+ * Headers to connect with, keyed by names declared in the Agent's `headers`.
+ * Return `null` to connect without any; throw to stop the connection, and
+ * the user sees your message.
+ */
+export type AgentConnectHandler = (
+  request: AgentConnectRequest,
+) => Record<string, string | null> | null | Promise<Record<string, string | null> | null>;
+
 function hostCall<T>(method: string, params: unknown = {}): Promise<T> {
   const id = nextHostCallId++;
   return new Promise<T>((resolve, reject) => {
@@ -1162,6 +1189,11 @@ export function registerModelMiddleware(handler: ModelHandler): void {
 /** Answer each local Agent start with variables declared in contributes.agentEnv. */
 export function registerAgentEnv(handler: AgentEnvHandler): void {
   registerHandler("agent.env", handler as Handler);
+}
+
+/** Supply the headers of your remote Agents (contributes.customAgents) on each connect. */
+export function registerAgentConnect(handler: AgentConnectHandler): void {
+  registerHandler("agent.connect", handler as Handler);
 }
 
 /** Register only the phases declared in contributes.promptMiddleware. */
@@ -1877,6 +1909,8 @@ pub async fn register_plugin(
     validate_quota_middleware_manifest(&manifest)?;
     validate_model_middleware_manifest(&manifest)?;
     validate_agent_env_manifest(&manifest)?;
+    validate_agents_manifest(&manifest)?;
+    validate_plugin_agents_manifest(&manifest, &dir)?;
     validate_process_manifest(&manifest, &dir)?;
     let name = manifest
         .get("name")
@@ -2195,6 +2229,8 @@ fn read_manifest(dir: &std::path::Path) -> Result<(String, String), (StatusCode,
     validate_quota_middleware_manifest(&v)?;
     validate_model_middleware_manifest(&v)?;
     validate_agent_env_manifest(&v)?;
+    validate_agents_manifest(&v)?;
+    validate_plugin_agents_manifest(&v, dir)?;
     validate_process_manifest(&v, dir)?;
     let name = v
         .get("name")
@@ -2375,6 +2411,28 @@ fn validate_agent_middleware_manifest(
         )));
     }
     Ok(())
+}
+
+/// `contributes.customAgents` and `contributes.presets`.
+fn validate_plugin_agents_manifest(
+    manifest: &serde_json::Value,
+    dir: &std::path::Path,
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    let problem = crate::plugins::custom_agents::manifest_problem(manifest, dir)
+        .or_else(|| crate::plugins::presets::manifest_problem(manifest, dir));
+    match problem {
+        Some(problem) => Err(ApiError::bad_request(problem)),
+        None => Ok(()),
+    }
+}
+
+fn validate_agents_manifest(
+    manifest: &serde_json::Value,
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    match crate::plugins::agents::manifest_problem(manifest) {
+        Some(problem) => Err(ApiError::bad_request(problem)),
+        None => Ok(()),
+    }
 }
 
 fn validate_agent_env_manifest(
@@ -3073,6 +3131,16 @@ fn read_contributes_at(local_path: &str) -> serde_json::Value {
     let quota_middleware = c.and_then(|c| c.get("quotaMiddleware")).is_some();
     let model_middleware = c.and_then(|c| c.get("modelMiddleware")).is_some();
     let agent_env = c.and_then(|c| c.get("agentEnv")).is_some();
+    let count = |key: &str| {
+        c.and_then(|c| c.get(key))
+            .and_then(|value| value.as_array())
+            .map_or(0, |items| items.len())
+    };
+    let agents = c
+        .and_then(|c| c.get("agents"))
+        .and_then(|value| value.as_array())
+        .map(|agents| agents.len())
+        .unwrap_or_default();
     let meta_types = c
         .and_then(|c| c.get("metaTypes"))
         .cloned()
@@ -3094,6 +3162,9 @@ fn read_contributes_at(local_path: &str) -> serde_json::Value {
         "quotaMiddleware": quota_middleware,
         "modelMiddleware": model_middleware,
         "agentEnv": agent_env,
+        "agents": agents,
+        "customAgents": count("customAgents"),
+        "presets": count("presets"),
     })
 }
 

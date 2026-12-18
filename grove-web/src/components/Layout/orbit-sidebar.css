@@ -179,6 +179,13 @@
 .orbit-footer.has-buddies { flex-direction: column; align-items: stretch; }
 .orbit-footer-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .orbit-footer-actions > .orbit-row { flex: 1; width: auto; min-width: 0; }
+.orbit-update-entry { color: var(--color-highlight); font-weight: 500; }
+.orbit-update-entry > svg, .orbit-nav-row.orbit-update-entry:hover svg { color: var(--color-highlight); }
+.orbit-update-entry > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-update-entry.has-error, .orbit-update-entry.has-error > svg { color: var(--color-error, #f87171); }
+.orbit-update-entry:disabled { cursor: default; opacity: .8; }
+.orbit-update-version { flex: none; color: var(--color-text-muted); font-size: 12px; font-weight: 400; }
+.orbit-update-spin { animation: orbit-status-spin 1s linear infinite; }
 .orbit-buddies-entry { color: var(--color-text-muted); }
 .orbit-buddies-entry > span:nth-child(2) { flex: 1; }
 .orbit-buddies-entry:hover { color: var(--color-text); }

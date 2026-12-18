@@ -47,7 +47,6 @@ import { SharedTaskPage } from "./components/Share/SharedTaskPage";
 import { ShareOpener } from "./components/Share/ShareOpener";
 import { HelpOverlay } from "./components/Tasks/HelpOverlay";
 import { GlobalAgentVoiceRuntime, GlobalAudioRecorder } from "./components/AI";
-import { UpdateBanner } from "./components/ui/UpdateBanner";
 import { CommandPalette } from "./components/ui/CommandPalette";
 import { ProjectCommandPalette } from "./components/ui/ProjectCommandPalette";
 import { TaskCommandPalette } from "./components/ui/TaskCommandPalette";
@@ -1698,7 +1697,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
         data-tauri-drag-region="deep"
         data-window-drag-strip
       />
-      <UpdateBanner />
       {/* Orbit on a phone: the sidebar slides in over the page, which dims behind it. */}
       {orbitPhone && (
         <div ref={orbitDrawerRef} className={`orbit-phone-drawer${drawerOpen ? " is-open" : ""}`} inert={!drawerOpen}>

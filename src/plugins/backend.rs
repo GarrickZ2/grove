@@ -253,7 +253,8 @@ async fn start_registered_backend(plugin: &crate::storage::plugins::Plugin) {
         || manifest_has(plugin, "connectProviders")
         || super::quota_middleware::declared(plugin)
         || super::model_middleware::declared(plugin)
-        || super::agent_env::declared(plugin);
+        || super::agent_env::declared(plugin)
+        || super::custom_agents::supplies_headers(plugin);
     let on_startup = lifecycle::policy(&plugin.local_path).on_startup;
     if manifest_has(plugin, "backend") && (consumes_host_events || on_startup) {
         if let Err(error) = ensure_global(&plugin.id).await {

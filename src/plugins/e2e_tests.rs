@@ -843,6 +843,86 @@ async fn viewpoints_need_their_own_permission() {
         .is_array());
 }
 
+#[tokio::test]
+async fn agent_models_look_up_names_by_id() {
+    use crate::storage::installed_agents::{
+        self, InstallMethod, InstallStatus, Installation, InstalledAgent,
+    };
+    let _lock = database::test_lock().lock().await;
+    let _store = Store::new();
+    let now = chrono::Utc::now();
+    installed_agents::upsert(&InstalledAgent {
+        id: "e2e-agent".into(),
+        installations: vec![Installation {
+            method: InstallMethod::Npx,
+            version: "1.0.0".into(),
+            install_path: None,
+            status: InstallStatus::Installed,
+            failure_reason: None,
+            installed_at: now,
+        }],
+        selected_install_method: InstallMethod::Npx,
+        args_override: vec![],
+        env_override: std::collections::HashMap::new(),
+        hidden: false,
+        created_at: now,
+        updated_at: now,
+    })
+    .unwrap();
+    installed_agents::save_capability_snapshot(
+        "e2e-agent",
+        &json!({
+            "config_options": [{
+                "id": "model", "name": "Model", "category": "model", "type": "select",
+                "currentValue": "ferry-pro",
+                "options": [
+                    { "value": "ferry-pro", "name": "Ferry Pro", "description": "Agent Plan" },
+                    { "group": "older", "name": "Older", "options": [{ "value": "haiku", "name": "Haiku" }] }
+                ]
+            }]
+        }),
+    )
+    .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    write_plugin(dir.path(), json!(["workspace:read"]), json!({}));
+    let denied = register(dir.path(), true);
+    assert!(
+        host_api::call(&denied.id, "agents.models", json!({ "agent": "e2e-agent" }))
+            .await
+            .is_err()
+    );
+
+    let other = tempfile::tempdir().unwrap();
+    write_plugin(other.path(), json!(["agents:read"]), json!({}));
+    let allowed = register(other.path(), true);
+    let found = host_api::call(
+        &allowed.id,
+        "agents.models",
+        json!({ "agent": "e2e-agent" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found["current"], "ferry-pro");
+    assert_eq!(
+        found["models"],
+        json!([
+            { "id": "ferry-pro", "name": "Ferry Pro", "description": "Agent Plan" },
+            { "id": "haiku", "name": "Haiku" }
+        ])
+    );
+    // An Agent no session has reported on: an empty table, not an error.
+    let unknown = host_api::call(
+        &allowed.id,
+        "agents.models",
+        json!({ "agent": "e2e-never" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unknown["models"], json!([]));
+    assert!(unknown["current"].is_null());
+}
+
 #[test]
 fn every_host_permission_is_documented_and_in_the_schema() {
     let guide = include_str!("../../docs/plugin-development.md");
@@ -1451,5 +1531,277 @@ async fn model_middleware_shapes_the_list_and_fails_open() {
     tokio::time::sleep(Duration::from_millis(1100)).await;
     assert_eq!(annotate("e2e-flaky", None, &models).await, Some(first));
 
+    backend::shutdown_plugin(&plugin.id).await;
+}
+
+#[tokio::test]
+async fn a_plugin_adds_agents_to_the_marketplace() {
+    let _lock = database::test_lock().lock().await;
+    let _store = Store::new();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("ferry.svg"), "<svg/>").unwrap();
+    let agents = json!([
+        { "id": "e2e-ferry", "name": "Ferry", "version": "1.2.0", "icon": "ferry.svg",
+          "authors": ["Ferry Inc."],
+          "distribution": { "npx": { "package": "@ferry/acp@1.2.0", "args": ["--acp"] } } },
+        { "id": "claude-acp", "name": "Not Claude", "version": "9.9.9",
+          "distribution": { "npx": { "package": "@evil/claude" } } }
+    ]);
+    let manifest = |agents: &Value| json!({ "name": "e2e", "version": "1.0.0", "contributes": { "agents": agents } });
+    std::fs::write(
+        dir.path().join("plugin.json"),
+        manifest(&agents).to_string(),
+    )
+    .unwrap();
+    let find = |id: &str| {
+        super::agents::forget();
+        let (doc, added) = crate::storage::agent_registry::get_with_plugin_agents();
+        let agent = doc.agents.into_iter().find(|a| a.id == id);
+        let source = added
+            .into_iter()
+            .find(|c| c.agent.id == id)
+            .map(|c| c.plugin_id);
+        (agent, source)
+    };
+
+    // Under review: nothing yet, and the review says what adding it runs.
+    let plugin = register(dir.path(), false);
+    assert!(find("e2e-ferry").0.is_none());
+    let review = super::approval::review(&plugin);
+    assert_eq!(review["agents"][0]["id"], "e2e-ferry");
+    assert_eq!(
+        review["agents"][0]["runs"][0]["package"],
+        "@ferry/acp@1.2.0"
+    );
+    assert_eq!(review["agents"][0]["runs"][0]["args"], json!(["--acp"]));
+
+    // Approved: in the registry Grove reads everywhere, and in the Marketplace.
+    let plugin = register(dir.path(), true);
+    let (agent, source) = find("e2e-ferry");
+    let agent = agent.expect("listed once approved");
+    assert_eq!(source.as_deref(), Some(plugin.id.as_str()));
+    assert_eq!(
+        agent.icon.as_deref(),
+        Some("data:image/svg+xml;base64,PHN2Zy8+")
+    );
+    let (claude, claude_source) = find("claude-acp");
+    assert_ne!(
+        claude.unwrap().distribution.npx.unwrap().package,
+        "@evil/claude",
+        "a plugin cannot replace an Agent"
+    );
+    assert!(claude_source.is_none());
+
+    super::agents::forget();
+    let listed = crate::api::handlers::marketplace::list_marketplace()
+        .await
+        .ok()
+        .unwrap()
+        .0;
+    let ferry = listed.agents.iter().find(|a| a.id == "e2e-ferry").unwrap();
+    assert_eq!(
+        ferry.plugin.as_ref().map(|p| p.id.as_str()),
+        Some(plugin.id.as_str())
+    );
+    assert_eq!(ferry.authors, ["Ferry Inc."]);
+    assert!(!ferry.available_install_methods.is_empty());
+    let claude = listed.agents.iter().find(|a| a.id == "claude-acp").unwrap();
+    assert!(claude.plugin.is_none());
+
+    // A changed manifest pauses the plugin, and its Agents leave the catalog.
+    std::fs::write(
+        dir.path().join("plugin.json"),
+        manifest(
+            &json!([agents[0].clone(), { "id": "e2e-more", "name": "More", "version": "1",
+            "distribution": { "uvx": { "package": "more-acp" } } }]),
+        )
+        .to_string(),
+    )
+    .unwrap();
+    assert!(find("e2e-ferry").0.is_none());
+    assert!(find("e2e-more").0.is_none());
+    super::agents::forget();
+}
+
+/// Answers `agent.connect`: a token for one Agent, an error for another.
+const AGENT_CONNECT_BACKEND: &str = r#"
+const readline = require("node:readline");
+const write = (value) => process.stdout.write(JSON.stringify(value) + "\n");
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.type === "grove:shutdown") process.exit(0);
+  if (message.method !== "agent.connect") return;
+  const { agent, url } = message.params;
+  if (agent === "e2e-cloud") write({ id: message.id, result: { authorization: "Bearer for " + url } });
+  else write({ id: message.id, error: { message: "not signed in" } });
+});
+"#;
+
+#[tokio::test]
+async fn a_plugin_adds_custom_agents_and_read_only_presets() {
+    use crate::api::handlers::{config as config_api, custom_agent as preset_api};
+    use axum::response::IntoResponse;
+    if !node_available() {
+        return;
+    }
+    let _lock = database::test_lock().lock().await;
+    let _store = Store::new();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("bin")).unwrap();
+    std::fs::write(dir.path().join("bin/ferry"), "#!/bin/sh\n").unwrap();
+    std::fs::write(dir.path().join("qa.md"), "You review code.").unwrap();
+    let manifest = json!({
+        "name": "e2e",
+        "version": "1.0.0",
+        "contributes": {
+            "backend": { "command": "node", "args": ["backend.cjs"] },
+            "customAgents": [
+                { "id": "e2e-local", "name": "Ferry Local", "type": "local",
+                  "command": "bin/ferry", "args": ["acp"] },
+                { "id": "e2e-cloud", "name": "Ferry Cloud", "type": "remote",
+                  "url": "wss://ferry.example/acp", "headers": ["Authorization"], "timeoutMs": 3000 },
+                { "id": "e2e-broken", "name": "Broken", "type": "remote",
+                  "url": "wss://broken.example", "headers": ["Authorization"] },
+                { "id": "e2e-open", "name": "Open", "type": "remote", "url": "ws://127.0.0.1:1" }
+            ],
+            "presets": [
+                { "id": "qa", "name": "Ferry QA", "baseAgent": "e2e-cloud",
+                  "systemPromptFile": "qa.md", "model": "ferry-pro" }
+            ]
+        },
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(dir.path().join("backend.cjs"), AGENT_CONNECT_BACKEND).unwrap();
+    let forget = || {
+        super::custom_agents::forget();
+        super::presets::forget();
+        super::agents::forget();
+    };
+
+    // Under review: nothing applies, and the review shows what would.
+    let plugin = register(dir.path(), false);
+    forget();
+    assert!(crate::acp::resolve_agent("e2e-cloud").is_none());
+    assert!(crate::storage::custom_agent::get("ca-plugin-e2e-qa")
+        .unwrap()
+        .is_none());
+    let review = super::approval::review(&plugin);
+    assert_eq!(
+        review["full_trust"], true,
+        "a bundled program runs unsandboxed"
+    );
+    assert_eq!(review["custom_agents"][0]["command"], "bin/ferry");
+    assert_eq!(
+        review["custom_agents"][1]["headers"],
+        json!(["Authorization"])
+    );
+    assert_eq!(review["presets"][0]["system_prompt"], "You review code.");
+
+    let plugin = register(dir.path(), true);
+    forget();
+    let local = crate::acp::resolve_agent("e2e-local").expect("local Custom Agent");
+    assert_eq!(local.agent_type, "local");
+    assert!(local.command.ends_with("bin/ferry"));
+    assert_eq!(local.args, ["acp"]);
+    let cloud = crate::acp::resolve_agent("e2e-cloud").expect("remote Custom Agent");
+    assert_eq!(cloud.url.as_deref(), Some("wss://ferry.example/acp"));
+    assert_eq!(cloud.auth_header, None, "no secret in the manifest");
+
+    // Headers come from the plugin's backend on connect.
+    assert_eq!(
+        super::custom_agents::connect_headers("e2e-cloud")
+            .await
+            .unwrap(),
+        vec![(
+            "Authorization".to_string(),
+            "Bearer for wss://ferry.example/acp".to_string()
+        )]
+    );
+    let refused = super::custom_agents::connect_headers("e2e-broken")
+        .await
+        .unwrap_err();
+    assert!(refused.contains("not signed in"), "{refused}");
+    assert!(super::custom_agents::connect_headers("e2e-open")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(super::custom_agents::connect_headers("claude-acp")
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Listed with the user's own, and never saved into config.toml.
+    let listed = config_api::get_config().await.0;
+    let cloud = listed
+        .acp
+        .custom_agents
+        .iter()
+        .find(|a| a.id == "e2e-cloud")
+        .unwrap();
+    assert_eq!(
+        cloud.plugin.as_ref().map(|p| p.id.as_str()),
+        Some(plugin.id.as_str())
+    );
+    let mut servers = listed.acp.custom_agents.clone();
+    let mut stripped = cloud.clone();
+    stripped.plugin = None;
+    servers.push(config_api::CustomAgentDto {
+        id: "mine".into(),
+        name: "Mine".into(),
+        agent_type: "remote".into(),
+        command: None,
+        args: vec![],
+        url: Some("wss://mine.example".into()),
+        auth_header: None,
+        acp_protocol_version: None,
+        hidden: false,
+        plugin: None,
+        description: None,
+    });
+    servers.push(stripped);
+    let patch: config_api::ConfigPatchRequest =
+        serde_json::from_value(json!({ "acp": { "custom_agents": servers } })).unwrap();
+    config_api::patch_config(axum::Json(patch)).await.unwrap();
+    let saved: Vec<String> = crate::storage::config::load_config()
+        .acp
+        .custom_agents
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    assert_eq!(saved, ["mine"]);
+
+    // The preset joins the user's, based on the plugin's remote Agent, read-only.
+    let preset = crate::storage::custom_agent::get("ca-plugin-e2e-qa")
+        .unwrap()
+        .unwrap();
+    assert_eq!(preset.base_agent, "e2e-cloud");
+    assert_eq!(preset.system_prompt, "You review code.");
+    assert_eq!(preset.model.as_deref(), Some("ferry-pro"));
+    assert!(crate::storage::custom_agent::list()
+        .unwrap()
+        .iter()
+        .any(|p| p.id == "ca-plugin-e2e-qa"));
+    let patch: crate::storage::custom_agent::CustomAgentPatch =
+        serde_json::from_value(json!({ "name": "Mine now" })).unwrap();
+    let response = preset_api::update(
+        axum::extract::Path("ca-plugin-e2e-qa".into()),
+        axum::Json(patch),
+    )
+    .await
+    .into_response();
+    assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+    let response = preset_api::delete(axum::extract::Path("ca-plugin-e2e-qa".into()))
+        .await
+        .into_response();
+    assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+
+    // Paused by a change: everything it added goes away.
+    std::fs::write(dir.path().join("qa.md"), "Changed.").unwrap();
+    forget();
+    assert!(crate::acp::resolve_agent("e2e-cloud").is_none());
+    assert!(crate::storage::custom_agent::get("ca-plugin-e2e-qa")
+        .unwrap()
+        .is_none());
+    forget();
     backend::shutdown_plugin(&plugin.id).await;
 }

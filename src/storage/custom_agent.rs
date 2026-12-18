@@ -12,6 +12,8 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use std::collections::HashMap;
+
 use crate::error::Result;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,6 +38,16 @@ pub struct CustomAgent {
     /// Left out of agent menus and spawn lists; still listed in Settings.
     #[serde(default)]
     pub hidden: bool,
+    /// Launch arguments added after the base Agent's own (its installed
+    /// `args_override` included).
+    #[serde(default)]
+    pub args_override: Vec<String>,
+    /// Launch environment laid over the base Agent's.
+    #[serde(default)]
+    pub env_override: HashMap<String, String>,
+    /// ACP protocol to speak; `None` follows the base Agent.
+    #[serde(default)]
+    pub acp_protocol_version: Option<u8>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -56,6 +68,12 @@ pub struct CustomAgentInput {
     pub duty: Option<String>,
     #[serde(default)]
     pub system_prompt: String,
+    #[serde(default)]
+    pub args_override: Vec<String>,
+    #[serde(default)]
+    pub env_override: HashMap<String, String>,
+    #[serde(default)]
+    pub acp_protocol_version: Option<u8>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -78,6 +96,22 @@ pub struct CustomAgentPatch {
     pub system_prompt: Option<String>,
     #[serde(default)]
     pub hidden: Option<bool>,
+    #[serde(default)]
+    pub args_override: Option<Vec<String>>,
+    #[serde(default)]
+    pub env_override: Option<HashMap<String, String>>,
+    /// `Some(None)` (JSON `null`) goes back to following the base Agent.
+    #[serde(default, deserialize_with = "double_option")]
+    pub acp_protocol_version: Option<Option<u8>>,
+}
+
+/// Tells an absent field (`None`) from an explicit `null` (`Some(None)`).
+fn double_option<'de, D, T>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 fn parse_dt(s: &str) -> DateTime<Utc> {
@@ -101,13 +135,27 @@ fn row_to_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<CustomAgent> {
         duty: row.get(7)?,
         system_prompt: row.get(8)?,
         hidden: row.get::<_, i64>(11)? != 0,
+        args_override: row
+            .get::<_, String>(12)
+            .ok()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default(),
+        env_override: row
+            .get::<_, String>(13)
+            .ok()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default(),
+        acp_protocol_version: row
+            .get::<_, Option<i64>>(14)?
+            .and_then(|v| u8::try_from(v).ok())
+            .filter(|v| matches!(v, 1 | 2)),
         created_at: parse_dt(&created_at_s),
         updated_at: parse_dt(&updated_at_s),
     })
 }
 
 const SELECT_COLS: &str =
-    "id, name, base_agent, agent_config_json, model, mode, effort, duty, system_prompt, created_at, updated_at, hidden";
+    "id, name, base_agent, agent_config_json, model, mode, effort, duty, system_prompt, created_at, updated_at, hidden, args_override_json, env_override_json, acp_protocol_version";
 
 /// 列出所有 custom agent（按 created_at 升序）。Buddy persona 属于 Buddy 本身，
 /// 不作为可选的 custom agent 出现（Agent 选择器、Agent Graph 可派生列表等）。
@@ -123,11 +171,22 @@ pub fn list() -> Result<Vec<CustomAgent>> {
     for r in rows {
         out.push(r?);
     }
+    drop(stmt);
+    drop(conn);
+    // Presets active plugins add, read-only (`plugins::presets`).
+    out.extend(
+        crate::plugins::presets::contributed()
+            .into_iter()
+            .map(|c| c.preset),
+    );
     Ok(out)
 }
 
 /// 取一条
 pub fn get(id: &str) -> Result<Option<CustomAgent>> {
+    if crate::plugins::presets::is_plugin_preset(id) {
+        return Ok(crate::plugins::presets::find(id).map(|c| c.preset));
+    }
     let conn = crate::storage::database::connection();
     let sql = format!("SELECT {} FROM custom_agent WHERE id = ?1", SELECT_COLS);
     let mut stmt = conn.prepare(&sql)?;
@@ -183,7 +242,9 @@ pub(crate) fn is_known_base_agent(id: &str) -> bool {
         return true;
     }
     let config = crate::storage::config::load_config();
-    config.acp.custom_agents.iter().any(|a| a.id == canonical)
+    crate::plugins::custom_agents::with_plugin_servers(&config.acp.custom_agents)
+        .iter()
+        .any(|a| a.id == canonical)
 }
 
 #[cfg(test)]
@@ -224,10 +285,14 @@ pub(crate) fn create_on(
     let now = Utc::now();
     let now_s = now.to_rfc3339();
     let agent_config_json = serde_json::to_string(&input.agent_config)?;
+    let args_json = serde_json::to_string(&input.args_override)?;
+    let env_json = serde_json::to_string(&input.env_override)?;
+    let protocol = input.acp_protocol_version.filter(|v| matches!(v, 1 | 2));
     conn.execute(
         "INSERT INTO custom_agent
-         (id, name, base_agent, agent_config_json, model, mode, effort, duty, system_prompt, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+         (id, name, base_agent, agent_config_json, model, mode, effort, duty, system_prompt, created_at, updated_at,
+          args_override_json, env_override_json, acp_protocol_version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12, ?13)",
         params![
             id,
             input.name,
@@ -239,6 +304,9 @@ pub(crate) fn create_on(
             input.duty,
             input.system_prompt,
             now_s,
+            args_json,
+            env_json,
+            protocol,
         ],
     )?;
     Ok(CustomAgent {
@@ -252,6 +320,9 @@ pub(crate) fn create_on(
         duty: input.duty,
         system_prompt: input.system_prompt,
         hidden: false,
+        args_override: input.args_override,
+        env_override: input.env_override,
+        acp_protocol_version: protocol,
         created_at: now,
         updated_at: now,
     })
@@ -325,6 +396,15 @@ pub(crate) fn update_on(
     if let Some(hidden) = patch.hidden {
         existing.hidden = hidden;
     }
+    if let Some(args) = patch.args_override {
+        existing.args_override = args;
+    }
+    if let Some(env) = patch.env_override {
+        existing.env_override = env;
+    }
+    if let Some(version) = patch.acp_protocol_version {
+        existing.acp_protocol_version = version.filter(|v| matches!(v, 1 | 2));
+    }
     existing.updated_at = Utc::now();
     let updated_s = existing.updated_at.to_rfc3339();
     let agent_config_json = serde_json::to_string(&existing.agent_config)?;
@@ -333,7 +413,8 @@ pub(crate) fn update_on(
         "UPDATE custom_agent SET
             name = ?2, base_agent = ?3, agent_config_json = ?4, model = ?5,
             mode = ?6, effort = ?7, duty = ?8, system_prompt = ?9, updated_at = ?10,
-            hidden = ?11
+            hidden = ?11, args_override_json = ?12, env_override_json = ?13,
+            acp_protocol_version = ?14
          WHERE id = ?1",
         params![
             existing.id,
@@ -347,6 +428,9 @@ pub(crate) fn update_on(
             existing.system_prompt,
             updated_s,
             existing.hidden,
+            serde_json::to_string(&existing.args_override)?,
+            serde_json::to_string(&existing.env_override)?,
+            existing.acp_protocol_version,
         ],
     )?;
     Ok((n != 0).then_some(existing))

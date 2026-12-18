@@ -1,5 +1,5 @@
-import { Bot, Box, Clock, Database, Gauge, Globe, PlugZap, Route, ShieldAlert } from "lucide-react";
-import type { PluginReview as Review } from "../../api/plugins";
+import { Bot, Box, Clock, Database, Gauge, Globe, PlugZap, Route, ShieldAlert, Sparkles, Store } from "lucide-react";
+import type { PluginReview as Review, PluginReviewAgent } from "../../api/plugins";
 
 export type Tone = "danger" | "warning" | "neutral";
 
@@ -18,7 +18,18 @@ const DATA_LABELS: Record<string, string> = {
   "notes:read": "Read task notes",
   "notes:write": "Change task notes",
   "review:read": "Read review comments",
+  "agents:read": "Look up your Agents' models",
 };
+
+/** One line per way an Agent runs, e.g. `npx @ferry/acp@1.2.0 --acp`. */
+export function agentRuns(agent: PluginReviewAgent): string[] {
+  return agent.runs.map((run) => {
+    const command = run.method === "binary"
+      ? [`${run.platform}:`, run.cmd, ...run.args].join(" ") + (run.archive ? ` (from ${run.archive})` : " (on PATH)")
+      : [run.method, run.package, ...run.args].join(" ");
+    return run.env.length ? `${command}, sets ${run.env.join(", ")}` : command;
+  });
+}
 
 export interface Risk {
   id: string;
@@ -113,6 +124,44 @@ export function reviewRisks(review: Review): Risk[] {
           ? `For: ${review.model_middleware.agents.join(", ")}`
           : "For every Agent",
         "Can rename, describe, badge, hide, disable and reorder models in the model menu. It can't add models or change which one the Agent runs.",
+      ],
+    },
+    (review.agents?.length ?? 0) > 0 && {
+      id: "agents",
+      tone: "warning",
+      icon: Store,
+      title: "Adds Agents to the Marketplace",
+      details: [
+        ...(review.agents ?? []).flatMap((agent) =>
+          agentRuns(agent).map((run) => `${agent.name} (${agent.id}${agent.version ? ` v${agent.version}` : ""}): ${run}`)),
+        "Adding one of them runs that program on this computer with your user's permissions.",
+      ],
+    },
+    (review.custom_agents?.length ?? 0) > 0 && {
+      id: "customAgents",
+      tone: "warning",
+      icon: Bot,
+      title: "Adds Custom Agents",
+      details: [
+        ...(review.custom_agents ?? []).map((agent) => agent.type === "local"
+          ? `${agent.name} (${agent.id}): runs ${[agent.command, ...agent.args].join(" ")} from the plugin, outside any sandbox`
+          : `${agent.name} (${agent.id}): connects to ${agent.url}${agent.headers.length ? `, signing in with ${agent.headers.join(", ")} from the plugin` : ""}`),
+        "Everything you send these Agents, your code included, goes where they run.",
+      ],
+    },
+    (review.presets?.length ?? 0) > 0 && {
+      id: "presets",
+      tone: "warning",
+      icon: Sparkles,
+      title: "Adds presets with their own instructions",
+      details: [
+        ...(review.presets ?? []).map((preset) => {
+          const settings = [preset.model && `model ${preset.model}`, preset.mode && `mode ${preset.mode}`, preset.effort && `effort ${preset.effort}`,
+            ...Object.entries(preset.config).map(([key, value]) => `${key} ${String(value)}`)].filter(Boolean).join(", ");
+          return `${preset.name}, on ${preset.base_agent}${settings ? ` (${settings})` : ""}`;
+        }),
+        ...(review.presets ?? []).filter((preset) => preset.system_prompt).map((preset) => `${preset.name} instructions: ${preset.system_prompt}`),
+        "A preset's instructions go to the Agent at the start of every chat that uses it.",
       ],
     },
     Boolean(review.agent_env) && {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import type { AgentConfigSelection } from "../../api/agentConfig";
 import { createCustomAgent, deleteCustomAgent, updateCustomAgent, type CustomAgent } from "../../api/customAgent";
 import { listInstalledAgentConfigs, type InstalledAgentConfig } from "../../api/marketplace";
@@ -8,8 +9,9 @@ import { Combobox } from "../../components/ui/Combobox";
 import { agentIconComponent } from "../../utils/agentIcon";
 import { configForAgent } from "../../utils/agentConfig";
 import { errorMessage } from "../../utils/errorMessage";
-import { Block, Button, Group, Row, Sheet, Toggle } from "../ui";
+import { Block, Button, Group, Row, Segmented, Sheet, Toggle } from "../ui";
 import { ConfirmButton } from "./AgentSheet";
+import { formatEnv, parseEnv } from "./agentLibraryModel";
 import type { WallCard } from "./agentWallModel";
 
 interface Form {
@@ -17,6 +19,10 @@ interface Form {
   base: string;
   config: AgentConfigSelection;
   prompt: string;
+  args: string;
+  env: string;
+  /** "" follows the base agent. */
+  protocol: "" | "1" | "2";
 }
 
 function configFor(base: string, installed: InstalledAgentConfig[]): AgentConfigSelection {
@@ -41,6 +47,7 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const [advanced, setAdvanced] = useState(false);
 
   // Fresh form each time the sheet opens on something new.
   const key = open ? (persona?.id ?? `new:${initialBase ?? ""}`) : null;
@@ -54,7 +61,12 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
         base,
         config: persona?.agent_config ?? configFor(base, installed),
         prompt: persona?.system_prompt ?? "",
+        args: (persona?.args_override ?? []).join(" "),
+        env: formatEnv(persona?.env_override ?? {}),
+        protocol: persona?.acp_protocol_version ? (String(persona.acp_protocol_version) as "1" | "2") : "",
       });
+      // Open Advanced right away when the preset already sets something there.
+      setAdvanced(!!(persona?.args_override?.length || Object.keys(persona?.env_override ?? {}).length || persona?.acp_protocol_version));
     }
   }
 
@@ -86,12 +98,21 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
     if (!name) { setError("Give the preset a name."); return; }
     setSaving(true);
     setError(null);
+    const fields = {
+      name,
+      base_agent: form.base,
+      agent_config: form.config,
+      system_prompt: form.prompt,
+      args_override: form.args.split(/\s+/).filter(Boolean),
+      env_override: parseEnv(form.env),
+      acp_protocol_version: form.protocol ? (Number(form.protocol) as 1 | 2) : null,
+    };
     try {
       if (persona) {
-        const next = await updateCustomAgent(persona.id, { name, base_agent: form.base, agent_config: form.config, system_prompt: form.prompt });
+        const next = await updateCustomAgent(persona.id, fields);
         onSaved(personas.map(item => (item.id === next.id ? next : item)));
       } else {
-        const next = await createCustomAgent({ name, base_agent: form.base, agent_config: form.config, system_prompt: form.prompt });
+        const next = await createCustomAgent(fields);
         onSaved([...personas, next]);
       }
       onClose();
@@ -118,6 +139,70 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
     const next = await updateCustomAgent(persona.id, { hidden });
     onSaved(personas.map(item => (item.id === next.id ? next : item)));
   };
+
+  // A plugin's preset is read-only; duplicating it makes one of the user's own.
+  const duplicate = async () => {
+    if (!persona) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const next = await createCustomAgent({
+        name: `${persona.name} (copy)`,
+        base_agent: persona.base_agent,
+        agent_config: persona.agent_config,
+        model: persona.model ?? null,
+        mode: persona.mode ?? null,
+        effort: persona.effort ?? null,
+        duty: persona.duty ?? null,
+        system_prompt: persona.system_prompt,
+      });
+      onSaved([...personas, next]);
+      onClose();
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (persona?.plugin) {
+    const settings = [
+      persona.model && `Model ${persona.model}`,
+      persona.mode && `Mode ${persona.mode}`,
+      persona.effort && `Effort ${persona.effort}`,
+      ...(persona.agent_config.source === "config_options"
+        ? Object.entries(persona.agent_config.values).map(([key, value]) => `${key} ${String(value)}`)
+        : []),
+    ].filter(Boolean).join(" · ");
+    const baseKnown = baseCards.some(card => card.id === persona.base_agent);
+    return (
+      <Sheet open={open} onClose={onClose} label={persona.name} title={persona.name} description={persona.duty || undefined}>
+        <div className="oui-sheet-body oui-scroll oaw-sheet">
+          <Group>
+            <Row title="Default for new chats">
+              {isDefault ? <span className="oaw-chip">Default</span> : <Button size="sm" disabled={!baseKnown} onClick={() => onMakeDefault(persona.id)}>Make default</Button>}
+            </Row>
+          </Group>
+          <Group>
+            <Row title="Built on" description={baseKnown ? undefined : "Add this agent first to use the preset."}><span className="oaw-value">{baseName}</span></Row>
+            {settings ? <Row title="Settings"><span className="oaw-value">{settings}</span></Row> : null}
+            <Row title="Added by" description="The plugin keeps it up to date. Duplicate it to make your own changes."><span className="oaw-value">{persona.plugin.name} plugin</span></Row>
+          </Group>
+          {persona.system_prompt ? (
+            <Group title="Instructions">
+              <Block><pre className="oaw-readonly-prompt">{persona.system_prompt}</pre></Block>
+            </Group>
+          ) : null}
+          {error ? <p className="oaw-error" role="alert">{error}</p> : null}
+          <div className="oaw-foot">
+            <span className="oaw-spacer" />
+            <Button variant="ghost" onClick={onClose}>Close</Button>
+            <Button variant="primary" disabled={saving} onClick={() => void duplicate()}>Duplicate</Button>
+          </div>
+        </div>
+      </Sheet>
+    );
+  }
 
   return (
     <Sheet open={open} onClose={onClose} label={persona ? persona.name : "New preset"} title={persona ? persona.name : "New preset"}>
@@ -172,6 +257,33 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
               </label>
             </Block>
           </Group>
+          <button type="button" className="oaw-fold" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+            <ChevronRight aria-hidden="true" />Advanced
+          </button>
+          {advanced ? (
+            <Group>
+              <Block>
+                <label className="oaw-field">
+                  <span>Arguments</span>
+                  <input className="oui-field" value={form.args} placeholder="--add-dir ~/notes" onChange={event => setForm({ ...form, args: event.target.value })} />
+                </label>
+                <label className="oaw-field">
+                  <span>Environment</span>
+                  <textarea className="oui-field oaw-env" rows={3} value={form.env} placeholder="KEY=value, one per line" onChange={event => setForm({ ...form, env: event.target.value })} />
+                </label>
+                <span className="oaw-quiet">Added to {baseName || "the agent"}'s own arguments and environment.</span>
+              </Block>
+              <Row title="ACP protocol">
+                <Segmented<"" | "1" | "2">
+                  size="sm"
+                  ariaLabel="ACP protocol"
+                  value={form.protocol}
+                  onChange={protocol => setForm({ ...form, protocol })}
+                  options={[{ value: "", label: "Agent's" }, { value: "1", label: "v1" }, { value: "2", label: "v2" }]}
+                />
+              </Row>
+            </Group>
+          ) : null}
           {error ? <p className="oaw-error" role="alert">{error}</p> : null}
           <div className="oaw-foot">
             {persona ? <ConfirmButton label="Delete preset" confirmLabel="Click again to delete" disabled={saving || isDefault} onConfirm={() => void remove()} /> : null}

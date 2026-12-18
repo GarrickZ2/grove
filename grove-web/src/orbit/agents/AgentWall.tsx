@@ -179,7 +179,7 @@ function Card({ card, busy, onOpen, onHidden, onPreset }: {
     >
       <button type="button" className="oaw-hit" aria-label={`${card.name} settings`} onClick={onOpen} />
       <span className="oaw-icon" aria-hidden="true"><AgentIcon id={card.iconId} size={22} /></span>
-      {card.isDefault ? <span className="oaw-default">Default</span> : (
+      {card.isDefault ? <span className="oaw-default">Default</span> : card.server?.plugin || card.persona?.plugin ? null : (
         <span className="oaw-switch">
           <Toggle label={`Show ${card.name} in agent menus`} checked={!card.hidden} disabled={busy} onChange={on => onHidden(!on)} />
         </span>

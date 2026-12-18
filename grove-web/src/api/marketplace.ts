@@ -90,6 +90,8 @@ export interface MarketplaceAgent {
   install_state: InstallState;
   installed: InstalledAgentView | null;
   binary: BinaryView | null;
+  /** The plugin that adds this Agent to the catalog, when one does. */
+  plugin?: { id: string; name: string };
 }
 
 export interface MarketplaceResponse {

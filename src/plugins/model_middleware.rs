@@ -126,6 +126,81 @@ pub struct ModelInfo {
     pub description: Option<String>,
 }
 
+/// An Agent's models and current model as its last session reported them
+/// (the capability snapshot): the model setting's values, with their
+/// descriptions, or else the older model list. Empty when no session has
+/// reported any.
+pub fn models_from_snapshot(snapshot: &Value) -> (Vec<ModelInfo>, Option<String>) {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    let setting = snapshot
+        .get("config_options")
+        .and_then(Value::as_array)
+        .and_then(|options| {
+            options.iter().find(|option| {
+                option.get("type").and_then(Value::as_str) == Some("select")
+                    && option
+                        .get("category")
+                        .and_then(Value::as_str)
+                        .is_some_and(|category| category.eq_ignore_ascii_case("model"))
+            })
+        });
+    if let Some(setting) = setting {
+        let mut models = Vec::new();
+        for entry in setting
+            .get("options")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            // A group holds its values under `options`.
+            let values = match entry.get("options").and_then(Value::as_array) {
+                Some(group) => group.iter().collect::<Vec<_>>(),
+                None => vec![entry],
+            };
+            for value in values {
+                let Some(id) = value.get("value").and_then(text) else {
+                    continue;
+                };
+                models.push(ModelInfo {
+                    name: value
+                        .get("name")
+                        .and_then(text)
+                        .unwrap_or_else(|| id.clone()),
+                    description: value.get("description").and_then(text),
+                    id,
+                });
+            }
+        }
+        return (models, setting.get("currentValue").and_then(text));
+    }
+    let listed = snapshot.get("models");
+    let models = listed
+        .and_then(|models| models.get("available"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| {
+            let id = pair.get(0).and_then(text)?;
+            Some(ModelInfo {
+                name: pair.get(1).and_then(text).unwrap_or_else(|| id.clone()),
+                description: None,
+                id,
+            })
+        })
+        .collect();
+    (
+        models,
+        listed
+            .and_then(|models| models.get("current"))
+            .and_then(text),
+    )
+}
+
 pub type Style = BTreeMap<String, String>;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -714,5 +789,19 @@ mod tests {
             ),
             Answer::Failed(_)
         ));
+    }
+
+    #[test]
+    fn the_snapshot_gives_ids_with_names() {
+        // The older model list: names only.
+        let (models, current) = models_from_snapshot(&json!({
+            "config_options": [],
+            "models": { "available": [["opus", "Opus 5.5"], ["sonnet", ""]], "current": "sonnet" }
+        }));
+        assert_eq!(current.as_deref(), Some("sonnet"));
+        assert_eq!(models[0].name, "Opus 5.5");
+        assert_eq!(models[1].name, "sonnet");
+        // Nothing reported yet.
+        assert_eq!(models_from_snapshot(&json!({})), (vec![], None));
     }
 }

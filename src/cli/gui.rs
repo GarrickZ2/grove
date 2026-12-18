@@ -422,6 +422,12 @@ pub fn try_daemonize(port: u16, remote_url: Option<&str>) -> bool {
         return false;
     }
 
+    // Opened as an app (`open Grove.app --args gui …`): a re-exec would be a
+    // second process the system does not know as the app.
+    if crate::update::app::current_bundle().is_some() && !started_from_terminal() {
+        return false;
+    }
+
     let exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(_) => return false, // cannot determine exe path, run in foreground

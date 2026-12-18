@@ -1,0 +1,568 @@
+//! `Grove.app` made on this Mac from the installed CLI (`grove app install`).
+//!
+//! The app is a shell around the CLI the user installed with Homebrew,
+//! install.sh or cargo: its executable is a copy of that CLI, and its
+//! Info.plist records where the CLI lives (`GroveOrigin*`). Updates always go
+//! to the CLI through its own channel; the app is then rebuilt from the new
+//! CLI. Built here, the app carries no quarantine flag, so Gatekeeper never
+//! stops it, signed or not.
+//!
+//! A `Grove.app` without these keys is the DMG build and is left alone.
+
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
+use std::path::{Path, PathBuf};
+
+use semver::Version;
+
+use super::InstallMethod;
+
+const BUNDLE_NAME: &str = "Grove.app";
+const ORIGIN_KEY: &str = "GroveOrigin";
+const ORIGIN_BINARY_KEY: &str = "GroveOriginBinary";
+
+/// Where the CLI behind an app came from.
+#[derive(Debug, Clone)]
+pub struct Origin {
+    pub method: InstallMethod,
+    /// The CLI's stable path (for Homebrew `<prefix>/bin/grove`, not the
+    /// versioned Cellar path, which goes away on upgrade).
+    pub binary: PathBuf,
+}
+
+/// A `Grove.app` on disk.
+#[derive(Debug, Clone)]
+pub struct Bundle {
+    pub path: PathBuf,
+    pub version: Option<String>,
+    /// `None` for an app this module did not make (the DMG build).
+    pub origin: Option<Origin>,
+}
+
+fn candidate_paths() -> Vec<PathBuf> {
+    let mut paths = vec![PathBuf::from("/Applications").join(BUNDLE_NAME)];
+    if let Some(home) = dirs::home_dir() {
+        paths.push(home.join("Applications").join(BUNDLE_NAME));
+    }
+    paths
+}
+
+fn read_bundle(path: &Path) -> Option<Bundle> {
+    let plist = plist::Value::from_file(path.join("Contents/Info.plist")).ok()?;
+    let dict = plist.as_dictionary()?;
+    let text = |key: &str| dict.get(key).and_then(|v| v.as_string()).map(String::from);
+    let origin = match (text(ORIGIN_KEY), text(ORIGIN_BINARY_KEY)) {
+        (Some(method), Some(binary)) => Some(Origin {
+            method: InstallMethod::from_key(&method),
+            binary: PathBuf::from(binary),
+        }),
+        _ => None,
+    };
+    Some(Bundle {
+        path: path.to_path_buf(),
+        version: text("CFBundleShortVersionString"),
+        origin,
+    })
+}
+
+/// The app `grove app install` made, if there is one.
+pub fn find_installed() -> Option<Bundle> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    candidate_paths()
+        .iter()
+        .filter_map(|path| read_bundle(path))
+        .find(|bundle| bundle.origin.is_some())
+}
+
+/// The bundle this process runs from, if it runs from one.
+pub fn current_bundle() -> Option<Bundle> {
+    let exe = std::env::current_exe().ok()?;
+    if !exe.to_string_lossy().contains(".app/Contents/MacOS/") {
+        return None;
+    }
+    // <bundle>/Contents/MacOS/<exe>
+    read_bundle(exe.parent()?.parent()?.parent()?)
+}
+
+/// The installed CLI this process is, as an app's origin.
+#[cfg(target_os = "macos")]
+fn origin_of_current_exe() -> Result<Origin, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("could not locate Grove: {e}"))?;
+    let method = super::detect_install_method();
+    if method == InstallMethod::AppBundle {
+        return Err(
+            "run `grove app install` from the Grove command-line tool, not from an app".into(),
+        );
+    }
+    Ok(Origin {
+        binary: stable_binary(method, &exe),
+        method,
+    })
+}
+
+/// The path that keeps naming the installed CLI across updates.
+pub fn stable_binary(method: InstallMethod, exe: &Path) -> PathBuf {
+    match method {
+        InstallMethod::Homebrew => homebrew_stable_path(exe).unwrap_or_else(|| exe.to_path_buf()),
+        _ => exe.to_path_buf(),
+    }
+}
+
+/// `/opt/homebrew/Cellar/grove/1.2.3/bin/grove` → `/opt/homebrew/bin/grove`.
+fn homebrew_stable_path(exe: &Path) -> Option<PathBuf> {
+    let text = exe.to_string_lossy();
+    let prefix = match text.find("/Cellar/") {
+        Some(index) => PathBuf::from(&text[..index]),
+        // Already the linked path: <prefix>/bin/grove.
+        None => exe.parent()?.parent()?.to_path_buf(),
+    };
+    let linked = prefix.join("bin").join("grove");
+    linked.exists().then_some(linked)
+}
+
+/// The version a Grove binary reports.
+pub fn binary_version(binary: &Path) -> Option<Version> {
+    let output = std::process::Command::new(binary)
+        .arg("--version")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .last()
+        .and_then(|value| Version::parse(value.trim_start_matches('v')).ok())
+}
+
+fn own_version() -> Version {
+    Version::parse(env!("CARGO_PKG_VERSION")).expect("package version is semver")
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    use crate::platform::CanonicalPath;
+    match (a.canonical(), b.canonical()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// How `install` treats what is already there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallMode {
+    /// `grove app install`: make the app, or rebuild ours.
+    Install,
+    /// `--force`: also replace a Grove.app this module did not make.
+    Force,
+    /// `--sync`: rebuild ours only; never make one that is not there.
+    SyncOnly,
+}
+
+/// Make or rebuild the app from this CLI. `Ok(None)` when `SyncOnly` found
+/// no app to rebuild.
+#[cfg(target_os = "macos")]
+pub fn install(mode: InstallMode) -> Result<Option<PathBuf>, String> {
+    let origin = origin_of_current_exe()?;
+    let target = match find_installed() {
+        Some(ours) => ours.path,
+        None if mode == InstallMode::SyncOnly => return Ok(None),
+        None => {
+            let foreign = candidate_paths().into_iter().find(|path| path.exists());
+            match foreign {
+                Some(path) if mode == InstallMode::Force => path,
+                Some(path) => {
+                    return Err(format!(
+                        "{} is already there (the DMG build?). Remove it, or run `grove app install --force` to replace it",
+                        path.display()
+                    ))
+                }
+                None => default_target()?,
+            }
+        }
+    };
+    build_bundle(&origin, &target)?;
+    Ok(Some(target))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn install(_mode: InstallMode) -> Result<Option<PathBuf>, String> {
+    Err("`grove app` is only available on macOS for now".into())
+}
+
+/// /Applications when this user can write there, else ~/Applications.
+#[cfg(target_os = "macos")]
+fn default_target() -> Result<PathBuf, String> {
+    let system = PathBuf::from("/Applications");
+    if writable(&system) {
+        return Ok(system.join(BUNDLE_NAME));
+    }
+    let home = dirs::home_dir().ok_or("could not find the home folder")?;
+    let user = home.join("Applications");
+    std::fs::create_dir_all(&user)
+        .map_err(|e| format!("could not create {}: {e}", user.display()))?;
+    Ok(user.join(BUNDLE_NAME))
+}
+
+#[cfg(target_os = "macos")]
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".grove-write-test-{}", std::process::id()));
+    match std::fs::File::create(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Build the bundle beside `target`, then swap it in with renames, so a
+/// running copy keeps its files and the app is never half written.
+#[cfg(target_os = "macos")]
+fn build_bundle(origin: &Origin, target: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = target.parent().ok_or("invalid app location")?;
+    let pid = std::process::id();
+    let staging = parent.join(format!(".Grove.app.staging-{pid}"));
+    let retired = parent.join(format!(".Grove.app.old-{pid}"));
+    let _ = std::fs::remove_dir_all(&staging);
+
+    let fail = |what: &str, error: std::io::Error| {
+        let _ = std::fs::remove_dir_all(&staging);
+        format!("could not {what}: {error}")
+    };
+
+    let contents = staging.join("Contents");
+    let macos = contents.join("MacOS");
+    let resources = contents.join("Resources");
+    std::fs::create_dir_all(&macos).map_err(|e| fail("create the app", e))?;
+    std::fs::create_dir_all(&resources).map_err(|e| fail("create the app", e))?;
+
+    let exe = std::env::current_exe().map_err(|e| fail("locate Grove", e))?;
+    let bundled = macos.join("grove");
+    std::fs::copy(&exe, &bundled).map_err(|e| fail("copy Grove into the app", e))?;
+    std::fs::set_permissions(&bundled, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| fail("make the app executable", e))?;
+    std::fs::write(resources.join("AppIcon.icns"), crate::hooks::ICON_ICNS)
+        .map_err(|e| fail("write the app icon", e))?;
+    info_plist(origin)
+        .to_file_xml(contents.join("Info.plist"))
+        .map_err(|e| {
+            let _ = std::fs::remove_dir_all(&staging);
+            format!("could not write Info.plist: {e}")
+        })?;
+
+    // Ad-hoc signature: Apple silicon runs nothing unsigned. Nothing here was
+    // downloaded by a browser, so Gatekeeper does not look at it.
+    let signed = std::process::Command::new("codesign")
+        .args(["--force", "--deep", "-s", "-"])
+        .arg(&staging)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if !signed.is_ok_and(|status| status.success()) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err("could not sign the app (codesign failed)".into());
+    }
+
+    let had_old = target.exists();
+    if had_old {
+        let _ = std::fs::remove_dir_all(&retired);
+        std::fs::rename(target, &retired).map_err(|e| fail("replace the old app", e))?;
+    }
+    if let Err(error) = std::fs::rename(&staging, target) {
+        if had_old {
+            let _ = std::fs::rename(&retired, target);
+        }
+        return Err(fail("put the app in place", error));
+    }
+    if had_old {
+        let _ = std::fs::remove_dir_all(&retired);
+    }
+
+    // Tests build into a temp folder the system should not remember.
+    if !cfg!(test) {
+        lsregister(&["-f"], target);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn lsregister(args: &[&str], app: &Path) {
+    const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+    let _ = std::process::Command::new(LSREGISTER)
+        .args(args)
+        .arg(app)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(target_os = "macos")]
+fn info_plist(origin: &Origin) -> plist::Value {
+    use plist::{Dictionary, Value};
+
+    // The DMG build's privacy strings, so both builds ask for the same things.
+    let mut dict = plist::from_bytes::<Dictionary>(include_bytes!("../../src-tauri/Info.plist"))
+        .unwrap_or_default();
+    let version = env!("CARGO_PKG_VERSION");
+    let mut set = |key: &str, value: Value| {
+        dict.insert(key.to_string(), value);
+    };
+    set("CFBundleIdentifier", "com.grove.app".into());
+    set("CFBundleName", "Grove".into());
+    set("CFBundleDisplayName", "Grove".into());
+    set("CFBundleExecutable", "grove".into());
+    set("CFBundleIconFile", "AppIcon".into());
+    set("CFBundlePackageType", "APPL".into());
+    set("CFBundleInfoDictionaryVersion", "6.0".into());
+    set("CFBundleShortVersionString", version.into());
+    set("CFBundleVersion", version.into());
+    set("LSMinimumSystemVersion", "10.15".into());
+    set(
+        "LSApplicationCategoryType",
+        "public.app-category.developer-tools".into(),
+    );
+    set("NSHighResolutionCapable", true.into());
+    let mut scheme = Dictionary::new();
+    scheme.insert("CFBundleURLName".into(), "com.grove.app".into());
+    scheme.insert(
+        "CFBundleURLSchemes".into(),
+        Value::Array(vec!["grove".into()]),
+    );
+    set(
+        "CFBundleURLTypes",
+        Value::Array(vec![Value::Dictionary(scheme)]),
+    );
+    set(ORIGIN_KEY, origin.method.key().into());
+    set(
+        ORIGIN_BINARY_KEY,
+        origin.binary.to_string_lossy().into_owned().into(),
+    );
+    Value::Dictionary(dict)
+}
+
+/// Remove the app `grove app install` made. Returns where it was.
+pub fn uninstall() -> Result<Option<PathBuf>, String> {
+    let Some(bundle) = find_installed() else {
+        return Ok(None);
+    };
+    #[cfg(target_os = "macos")]
+    lsregister(&["-u"], &bundle.path);
+    std::fs::remove_dir_all(&bundle.path)
+        .map_err(|e| format!("could not remove {}: {e}", bundle.path.display()))?;
+    Ok(Some(bundle.path))
+}
+
+/// Rebuild our app when it holds another version than this CLI and this CLI
+/// is the one it was made from (a `brew upgrade` run in a terminal, say).
+pub fn sync_if_stale() {
+    let Some(bundle) = find_installed() else {
+        return;
+    };
+    let Some(origin) = &bundle.origin else {
+        return;
+    };
+    if bundle.version.as_deref() == Some(env!("CARGO_PKG_VERSION")) {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if !same_file(&exe, &origin.binary) {
+        return;
+    }
+    if let Err(error) = install(InstallMode::SyncOnly) {
+        eprintln!("Could not update {}: {error}", bundle.path.display());
+    }
+}
+
+/// Rebuild our app with the CLI at `binary` (a new version, run as its own
+/// process so the app gets that version's executable).
+pub fn sync_from(binary: &Path) -> Result<(), String> {
+    let status = std::process::Command::new(binary)
+        .args(["app", "install", "--sync"])
+        .status()
+        .map_err(|e| format!("could not run {}: {e}", binary.display()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("`grove app install --sync` exited with {status}"))
+    }
+}
+
+/// Open the app; `args` reach it only when it is not already running.
+pub fn open(app: &Path, args: &[String]) -> Result<(), String> {
+    let mut command = std::process::Command::new("open");
+    command.arg(app);
+    if !args.is_empty() {
+        command.arg("--args").args(args);
+    }
+    let status = command
+        .status()
+        .map_err(|e| format!("could not open {}: {e}", app.display()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("`open {}` exited with {status}", app.display()))
+    }
+}
+
+/// `grove gui` from a terminal: open the installed app instead of starting a
+/// second, unbundled copy. Returns whether it did.
+pub fn open_instead_of_gui(port: u16, remote_url: Option<&str>) -> bool {
+    if current_bundle().is_some() {
+        return false;
+    }
+    let Some(bundle) = find_installed() else {
+        return false;
+    };
+    sync_if_stale();
+    let mut args = Vec::new();
+    if port != 3001 || remote_url.is_some() {
+        args = vec!["gui".to_string(), "--port".to_string(), port.to_string()];
+        if let Some(url) = remote_url {
+            args.extend(["--remote-url".to_string(), url.to_string()]);
+        }
+    }
+    match open(&bundle.path, &args) {
+        Ok(()) => {
+            println!("Opening {}", bundle.path.display());
+            true
+        }
+        Err(error) => {
+            eprintln!("{error}; starting Grove here instead.");
+            false
+        }
+    }
+}
+
+/// Started as our app while its CLI has since moved on (upgraded in a
+/// terminal): rebuild the app from the CLI and reopen it. Returns `true` when
+/// it did and this process should quit.
+pub fn relaunch_if_superseded() -> bool {
+    let Some(bundle) = current_bundle() else {
+        return false;
+    };
+    let Some(origin) = &bundle.origin else {
+        return false;
+    };
+    if !origin.binary.exists() {
+        eprintln!(
+            "[app] {} is gone; this app keeps running as Grove {}",
+            origin.binary.display(),
+            env!("CARGO_PKG_VERSION")
+        );
+        return false;
+    }
+    let Some(cli_version) = binary_version(&origin.binary) else {
+        return false;
+    };
+    if cli_version <= own_version() {
+        return false;
+    }
+    if let Err(error) = sync_from(&origin.binary) {
+        eprintln!("[app] could not update the app to {cli_version}: {error}");
+        return false;
+    }
+    reopen_after_exit(&bundle.path).is_ok()
+}
+
+/// Reopen `app` once this process has exited.
+pub fn reopen_after_exit(app: &Path) -> Result<(), String> {
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .args([
+            "-c",
+            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec open "$2""#,
+            "sh",
+        ])
+        .arg(std::process::id().to_string())
+        .arg(app)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::platform::detach_from_terminal(&mut command);
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not schedule the reopen: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn homebrew_cellar_path_maps_to_linked_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = dir.path();
+        let cellar = prefix.join("Cellar/grove/1.2.3/bin");
+        std::fs::create_dir_all(&cellar).unwrap();
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        std::fs::write(cellar.join("grove"), "").unwrap();
+        std::fs::write(prefix.join("bin/grove"), "").unwrap();
+        assert_eq!(
+            homebrew_stable_path(&cellar.join("grove")),
+            Some(prefix.join("bin/grove"))
+        );
+        assert_eq!(
+            homebrew_stable_path(&prefix.join("bin/grove")),
+            Some(prefix.join("bin/grove"))
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bundle_is_signed_and_swapped_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("Grove.app");
+        let origin = Origin {
+            method: InstallMethod::Homebrew,
+            binary: PathBuf::from("/opt/homebrew/bin/grove"),
+        };
+        for _ in 0..2 {
+            // The second build replaces the first.
+            build_bundle(&origin, &target).unwrap();
+            let verified = std::process::Command::new("codesign")
+                .args(["--verify", "--deep", "--strict"])
+                .arg(&target)
+                .status()
+                .unwrap();
+            assert!(verified.success());
+            let bundle = read_bundle(&target).unwrap();
+            assert_eq!(bundle.origin.unwrap().method, InstallMethod::Homebrew);
+            assert!(target.join("Contents/MacOS/grove").exists());
+            assert!(target.join("Contents/Resources/AppIcon.icns").exists());
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name())
+            .filter(|name| name != "Grove.app")
+            .collect();
+        assert!(leftovers.is_empty(), "left behind: {leftovers:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn info_plist_records_origin_and_version() {
+        let origin = Origin {
+            method: InstallMethod::Homebrew,
+            binary: PathBuf::from("/opt/homebrew/bin/grove"),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Grove.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        info_plist(&origin)
+            .to_file_xml(app.join("Contents/Info.plist"))
+            .unwrap();
+        let bundle = read_bundle(&app).unwrap();
+        assert_eq!(bundle.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        let read = bundle.origin.unwrap();
+        assert_eq!(read.method, InstallMethod::Homebrew);
+        assert_eq!(read.binary, PathBuf::from("/opt/homebrew/bin/grove"));
+    }
+}

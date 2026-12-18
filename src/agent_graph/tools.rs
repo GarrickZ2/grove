@@ -466,7 +466,7 @@ pub(crate) fn spawnable_agents() -> Vec<ContactsCanSpawn> {
         });
     }
     let config = crate::storage::config::load_config();
-    for server in config.acp.custom_agents {
+    for server in crate::plugins::custom_agents::with_plugin_servers(&config.acp.custom_agents) {
         if !server.hidden && acp::resolve_agent(&server.id).is_some() {
             can_spawn.push(ContactsCanSpawn {
                 id: server.id.clone(),
@@ -595,16 +595,7 @@ pub async fn grove_agent_spawn(
     let (effective_agent, persona_injection) =
         match crate::storage::custom_agent::try_get_persona(&input.agent) {
             Ok(Some(persona)) => {
-                let injection = Some(acp::PersonaInjection {
-                    persona_id: persona.id.clone(),
-                    persona_name: persona.name.clone(),
-                    base_agent: persona.base_agent.clone(),
-                    system_prompt: persona.system_prompt.clone(),
-                    agent_config: persona.agent_config.clone(),
-                    model: persona.model.clone(),
-                    mode: persona.mode.clone(),
-                    effort: persona.effort.clone(),
-                });
+                let injection = Some(acp::PersonaInjection::from_persona(&persona));
                 (persona.base_agent.clone(), injection)
             }
             _ => (input.agent.clone(), None),
@@ -1110,16 +1101,7 @@ async fn find_or_start_target_handle(
     let (effective_agent, persona_injection) =
         match crate::storage::custom_agent::try_get_persona(&target_chat.agent) {
             Ok(Some(persona)) => {
-                let injection = Some(acp::PersonaInjection {
-                    persona_id: persona.id.clone(),
-                    persona_name: persona.name.clone(),
-                    base_agent: persona.base_agent.clone(),
-                    system_prompt: persona.system_prompt.clone(),
-                    agent_config: persona.agent_config.clone(),
-                    model: persona.model.clone(),
-                    mode: persona.mode.clone(),
-                    effort: persona.effort.clone(),
-                });
+                let injection = Some(acp::PersonaInjection::from_persona(&persona));
                 (persona.base_agent.clone(), injection)
             }
             _ => (target_chat.agent.clone(), None),

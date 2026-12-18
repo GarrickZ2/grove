@@ -1,10 +1,20 @@
 //! Update checker module
 //!
-//! Checks for new versions of Grove on GitHub Releases.
+//! Checks for new versions of Grove and installs them through the channel
+//! Grove came from (Homebrew, install.sh, cargo, the DMG app). A `Grove.app`
+//! made by `grove app install` updates through the CLI it was made from
+//! (`app.rs`).
+
+pub mod app;
 
 use chrono::{DateTime, Duration, Utc};
 use semver::Version;
 use std::env;
+use std::path::{Path, PathBuf};
+
+/// Homebrew: refresh only Grove's tap (a `brew update` refreshes every tap and
+/// core, which is most of the wait), then upgrade with auto-update off.
+const HOMEBREW_UPDATE_COMMAND: &str = "{ git -C \"$(brew --repository garrickz2/grove)\" pull --ff-only --quiet || brew update; } && HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade garrickz2/grove/grove";
 
 /// Installation method detected from executable path
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +32,27 @@ pub enum InstallMethod {
 }
 
 impl InstallMethod {
+    /// The name an app records for this method (`GroveOrigin`).
+    pub fn key(&self) -> &'static str {
+        match self {
+            InstallMethod::CargoInstall => "cargo",
+            InstallMethod::GitHubRelease => "script",
+            InstallMethod::Homebrew => "homebrew",
+            InstallMethod::AppBundle => "app",
+            InstallMethod::Unknown => "unknown",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "cargo" => InstallMethod::CargoInstall,
+            "script" => InstallMethod::GitHubRelease,
+            "homebrew" => InstallMethod::Homebrew,
+            "app" => InstallMethod::AppBundle,
+            _ => InstallMethod::Unknown,
+        }
+    }
+
     /// Returns the update command for this installation method
     pub fn update_command(&self) -> &'static str {
         match self {
@@ -32,7 +63,7 @@ impl InstallMethod {
                     "cargo install grove-rs"
                 }
             }
-            InstallMethod::Homebrew => "brew update && brew upgrade garrickz2/grove/grove",
+            InstallMethod::Homebrew => HOMEBREW_UPDATE_COMMAND,
             InstallMethod::GitHubRelease => {
                 if cfg!(windows) {
                     "irm https://raw.githubusercontent.com/GarrickZ2/grove/master/install.ps1 | iex"
@@ -87,12 +118,86 @@ impl UpdateInfo {
     }
 }
 
-/// Check if the executable directory is writable by the current process
-pub fn is_executable_writable() -> bool {
-    let Ok(exe_path) = env::current_exe() else {
-        return false;
-    };
-    let Some(parent) = exe_path.parent() else {
+/// What an update replaces: the installed Grove, which for an app made by
+/// `grove app install` is the CLI it was made from, not the app's own copy.
+#[derive(Debug, Clone)]
+pub struct UpdateTarget {
+    pub method: InstallMethod,
+    /// The binary the channel replaces.
+    pub binary: PathBuf,
+    /// The app made by `grove app install`, rebuilt after each update.
+    pub app: Option<PathBuf>,
+    /// This process runs from that app (reopen it after a restart).
+    pub inside_app: bool,
+}
+
+pub fn update_target() -> UpdateTarget {
+    let exe = env::current_exe().unwrap_or_default();
+    if let Some(bundle) = app::current_bundle() {
+        return match bundle.origin {
+            Some(origin) => UpdateTarget {
+                method: origin.method,
+                binary: origin.binary,
+                app: Some(bundle.path),
+                inside_app: true,
+            },
+            // The DMG build updates itself.
+            None => UpdateTarget {
+                method: InstallMethod::AppBundle,
+                binary: exe,
+                app: None,
+                inside_app: true,
+            },
+        };
+    }
+    let method = detect_install_method();
+    UpdateTarget {
+        binary: app::stable_binary(method, &exe),
+        method,
+        app: app::find_installed().map(|bundle| bundle.path),
+        inside_app: false,
+    }
+}
+
+/// How the app offers an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateMode {
+    /// Quit, update through the install channel, reopen (`spawn_restart_helper`).
+    Restart,
+    /// Download in the app, then restart (the DMG build; Windows).
+    Download,
+    /// Only show the command to run.
+    Manual,
+}
+
+impl UpdateMode {
+    pub fn key(&self) -> &'static str {
+        match self {
+            UpdateMode::Restart => "restart",
+            UpdateMode::Download => "download",
+            UpdateMode::Manual => "manual",
+        }
+    }
+}
+
+pub fn update_mode(target: &UpdateTarget) -> UpdateMode {
+    match target.method {
+        InstallMethod::Homebrew if cfg!(unix) => UpdateMode::Restart,
+        InstallMethod::GitHubRelease if dir_writable(&target.binary) => {
+            if cfg!(windows) {
+                UpdateMode::Download
+            } else {
+                UpdateMode::Restart
+            }
+        }
+        InstallMethod::AppBundle => UpdateMode::Download,
+        _ => UpdateMode::Manual,
+    }
+}
+
+/// Whether the folder holding `file` takes new files from this process.
+fn dir_writable(file: &Path) -> bool {
+    let Some(parent) = file.parent() else {
         return false;
     };
 
@@ -152,7 +257,39 @@ struct GitHubRelease {
 /// Check for the latest version from GitHub
 ///
 /// Returns None if the check fails (network error, timeout, etc.)
-pub fn fetch_latest_version() -> Option<String> {
+pub fn fetch_latest_version(method: InstallMethod) -> Option<String> {
+    if method == InstallMethod::Homebrew {
+        // What `brew upgrade` can install, which lags the release until the
+        // release job has pushed the formula.
+        return fetch_tap_version();
+    }
+    fetch_release_version()
+}
+
+fn fetch_tap_version() -> Option<String> {
+    const FORMULA_URL: &str =
+        "https://api.github.com/repos/GarrickZ2/homebrew-grove/contents/Formula/grove.rb";
+    let formula = ureq::get(FORMULA_URL)
+        .set("User-Agent", "grove-rs")
+        .set("Accept", "application/vnd.github.raw")
+        .timeout(std::time::Duration::from_secs(3))
+        .call()
+        .ok()?
+        .into_string()
+        .ok()?;
+    parse_formula_version(&formula)
+}
+
+fn parse_formula_version(formula: &str) -> Option<String> {
+    formula.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("version \"")?;
+        let version = rest.split('"').next()?;
+        Version::parse(version).ok()?;
+        Some(version.to_string())
+    })
+}
+
+fn fetch_release_version() -> Option<String> {
     const GITHUB_API_URL: &str = "https://api.github.com/repos/GarrickZ2/grove/releases/latest";
     const TIMEOUT_SECS: u64 = 3;
 
@@ -169,7 +306,7 @@ pub fn fetch_latest_version() -> Option<String> {
 
 /// Check if we should perform an update check (based on cache)
 pub fn should_check(last_check: Option<&str>) -> bool {
-    const CHECK_INTERVAL_HOURS: i64 = 24;
+    const CHECK_INTERVAL_HOURS: i64 = 6;
 
     let Some(last_check_str) = last_check else {
         return true; // Never checked before
@@ -191,7 +328,7 @@ pub fn should_check(last_check: Option<&str>) -> bool {
 /// 3. Returns UpdateInfo with results
 pub fn check_for_updates(cached_version: Option<&str>, last_check: Option<&str>) -> UpdateInfo {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let install_method = detect_install_method();
+    let install_method = update_target().method;
 
     // If we shouldn't check (within cache period), use cached version
     if !should_check(last_check) {
@@ -206,7 +343,7 @@ pub fn check_for_updates(cached_version: Option<&str>, last_check: Option<&str>)
     }
 
     // Perform the actual check
-    let latest_version = fetch_latest_version();
+    let latest_version = fetch_latest_version(install_method);
     let check_time = Some(Utc::now());
 
     UpdateInfo {
@@ -218,46 +355,61 @@ pub fn check_for_updates(cached_version: Option<&str>, last_check: Option<&str>)
 }
 
 /// Ignore the startup cache and install a newer release using the detected
-/// installation method. This is the explicit `grove upgrade` path.
+/// installation method, then rebuild the app made by `grove app install`.
+/// This is the explicit `grove upgrade` path.
 pub fn upgrade() -> Result<(), String> {
-    let update_info = check_for_updates(None, None);
-    let latest = update_info
-        .latest_version
-        .as_deref()
-        .ok_or("could not check the latest GitHub release")?;
-    Version::parse(latest.trim_start_matches('v'))
+    upgrade_target(&update_target())
+}
+
+pub fn upgrade_target(target: &UpdateTarget) -> Result<(), String> {
+    let result = upgrade_channel(target);
+    if result.is_ok() {
+        clear_failure();
+    }
+    // The CLI may be newer than the app even when it needed no update.
+    if target.method != InstallMethod::AppBundle && target.app.is_some() {
+        app::sync_from(&target.binary)?;
+    }
+    result
+}
+
+fn upgrade_channel(target: &UpdateTarget) -> Result<(), String> {
+    let latest = fetch_latest_version(target.method).ok_or("could not check the latest version")?;
+    let latest_version = Version::parse(latest.trim_start_matches('v'))
         .map_err(|error| format!("invalid latest release version {latest}: {error}"))?;
 
     let saved = crate::storage::config::edit_config().and_then(|mut config| {
         config.update.latest_version = Some(latest.to_string());
-        config.update.last_check = update_info.check_time.map(|time| time.to_rfc3339());
+        config.update.last_check = Some(Utc::now().to_rfc3339());
         config.save()
     });
     if let Err(error) = saved {
         eprintln!("Could not save update check: {error}");
     }
 
-    if !update_info.has_update() {
-        println!(
-            "Grove {} is already up to date.",
-            update_info.current_version
-        );
+    // The installed CLI, which can be ahead of this process (an app not yet
+    // rebuilt, the restart helper's copy).
+    let installed = app::binary_version(&target.binary).unwrap_or_else(|| {
+        Version::parse(env!("CARGO_PKG_VERSION")).expect("package version is semver")
+    });
+    if installed >= latest_version {
+        println!("Grove {installed} is already up to date.");
         return Ok(());
     }
 
-    let command = match update_info.install_method {
+    let command = match target.method {
         InstallMethod::AppBundle => {
             return Err("macOS app bundles must be updated from the Grove app".to_string());
         }
         InstallMethod::Unknown => {
             return Err("unknown installation method; update Grove manually".to_string());
         }
-        _ => update_info.update_command(),
+        method => method.update_command(),
     };
 
-    println!("Upgrading Grove {} → {latest}", update_info.current_version);
+    println!("Upgrading Grove {installed} → {latest}");
     println!("Executing: {command}");
-    execute_and_verify_update(command, update_info.install_method, latest)?;
+    execute_and_verify_update(command, target.method, &latest, &target.binary)?;
     println!("Update completed. Restart Grove to use the new version.");
     Ok(())
 }
@@ -339,13 +491,10 @@ fn execute_and_verify_update(
     command: &str,
     method: InstallMethod,
     latest: &str,
+    exe: &Path,
 ) -> Result<(), String> {
-    // Capture the path before the installer replaces the running executable.
-    // On Linux, current_exe() can then point at the unlinked old inode.
-    let exe =
-        env::current_exe().map_err(|error| format!("could not locate Grove binary: {error}"))?;
     execute_update_command(command)?;
-    verify_update_result(method, latest, &exe)
+    verify_update_result(method, latest, exe)
 }
 
 fn execute_update_command(command: &str) -> Result<(), String> {
@@ -401,8 +550,22 @@ pub fn prompt_and_execute_update(update_info: &UpdateInfo) {
         if trimmed == "y" || trimmed == "yes" {
             println!("Executing update command: {}\n", command_str);
 
-            match execute_and_verify_update(command_str, update_info.install_method, latest) {
+            // Capture the path before the installer replaces the running
+            // executable: on Linux, current_exe() can then point at the
+            // unlinked old inode.
+            let target = update_target();
+            match execute_and_verify_update(
+                command_str,
+                update_info.install_method,
+                latest,
+                &target.binary,
+            ) {
                 Ok(()) => {
+                    if target.app.is_some() {
+                        if let Err(error) = app::sync_from(&target.binary) {
+                            eprintln!("Could not update Grove.app: {error}");
+                        }
+                    }
                     println!("\nUpdate completed! Please restart Grove.");
                     std::process::exit(0);
                 }
@@ -416,6 +579,161 @@ pub fn prompt_and_execute_update(update_info: &UpdateInfo) {
             }
         }
     }
+}
+
+// ── Restart to update ────────────────────────────────────────────────────────
+
+fn failure_path() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(".grove").join("update-failed.txt"))
+}
+
+/// Why the last restart-to-update failed, until an update succeeds.
+pub fn last_failure() -> Option<String> {
+    let text = std::fs::read_to_string(failure_path()?).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+fn record_failure(error: &str) {
+    if let Some(path) = failure_path() {
+        let _ = std::fs::write(path, error);
+    }
+}
+
+fn clear_failure() {
+    if let Some(path) = failure_path() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Start the helper that waits for this process to exit, updates Grove through
+/// its channel, rebuilds the app and reopens Grove. The caller exits next.
+///
+/// The helper runs from a copy of this binary: the channel may replace the
+/// file this process was started from.
+#[cfg(unix)]
+pub fn spawn_restart_helper() -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let target = update_target();
+    let exe = env::current_exe().map_err(|e| format!("could not locate Grove: {e}"))?;
+    let grove_dir = dirs::home_dir()
+        .ok_or("could not find the home folder")?
+        .join(".grove");
+    let scratch = grove_dir.join("tmp");
+    std::fs::create_dir_all(&scratch).map_err(|e| format!("could not prepare the update: {e}"))?;
+    let helper = scratch.join(format!("grove-update-helper-{}", std::process::id()));
+    std::fs::copy(&exe, &helper).map_err(|e| format!("could not prepare the update: {e}"))?;
+    let _ = std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755));
+
+    let log = std::fs::File::create(grove_dir.join("update.log"))
+        .map_err(|e| format!("could not open the update log: {e}"))?;
+    let log_err = log
+        .try_clone()
+        .map_err(|e| format!("could not open the update log: {e}"))?;
+
+    let mut command = std::process::Command::new(&helper);
+    command
+        .arg("__update-helper")
+        .args(["--pid", &std::process::id().to_string()])
+        .args(["--method", target.method.key()])
+        .arg("--binary")
+        .arg(&target.binary);
+    if let Some(app) = &target.app {
+        command.arg("--app").arg(app);
+    }
+    if target.inside_app {
+        command.arg("--reopen-app");
+    } else {
+        // Start again the way this process was started.
+        command.arg("--").args(env::args().skip(1));
+    }
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(log)
+        .stderr(log_err);
+    crate::platform::detach_from_terminal(&mut command);
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not start the update: {e}"))
+}
+
+#[cfg(not(unix))]
+pub fn spawn_restart_helper() -> Result<(), String> {
+    Err("restart to update is not available on this platform".into())
+}
+
+/// What `grove __update-helper` was given.
+pub struct HelperArgs {
+    pub pid: u32,
+    pub target: UpdateTarget,
+    /// The command line to start Grove with again, when not reopening the app.
+    pub relaunch: Vec<String>,
+}
+
+/// `grove __update-helper`: wait for Grove to quit, update it, reopen it. A
+/// failed update still reopens the old Grove, which shows why.
+pub fn run_helper(args: HelperArgs) -> i32 {
+    wait_for_exit(args.pid, std::time::Duration::from_secs(60));
+    println!(
+        "[{}] updating Grove ({})",
+        Utc::now().to_rfc3339(),
+        args.target.method.key()
+    );
+
+    let outcome = upgrade_target(&args.target);
+    if let Err(error) = &outcome {
+        eprintln!("Update failed: {error}");
+        record_failure(error);
+    }
+
+    let reopened = match (&args.target.app, args.target.inside_app) {
+        (Some(app_path), true) => app::open(app_path, &[]),
+        _ if !args.relaunch.is_empty() => {
+            let mut command = std::process::Command::new(&args.target.binary);
+            command
+                .args(&args.relaunch)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            crate::platform::detach_from_terminal(&mut command);
+            command.spawn().map(|_| ()).map_err(|e| e.to_string())
+        }
+        _ => Ok(()),
+    };
+    if let Err(error) = reopened {
+        eprintln!("Could not reopen Grove: {error}");
+    }
+
+    // This is a throwaway copy (see `spawn_restart_helper`).
+    if let Ok(exe) = env::current_exe() {
+        if exe
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("grove-update-helper-"))
+        {
+            let _ = std::fs::remove_file(exe);
+        }
+    }
+    i32::from(outcome.is_err())
+}
+
+fn wait_for_exit(pid: u32, limit: std::time::Duration) {
+    let started = std::time::Instant::now();
+    while process_alive(pid) && started.elapsed() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+}
+
+#[cfg(not(unix))]
+fn process_alive(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -450,6 +768,27 @@ mod tests {
     }
 
     #[test]
+    fn formula_version_is_read() {
+        let formula =
+            "class Grove < Formula\n  desc \"x\"\n  version \"0.16.7\"\n  license \"MIT\"\n";
+        assert_eq!(parse_formula_version(formula).as_deref(), Some("0.16.7"));
+        assert_eq!(parse_formula_version("class Grove < Formula\nend\n"), None);
+    }
+
+    #[test]
+    fn install_method_keys_round_trip() {
+        for method in [
+            InstallMethod::CargoInstall,
+            InstallMethod::GitHubRelease,
+            InstallMethod::Homebrew,
+            InstallMethod::AppBundle,
+            InstallMethod::Unknown,
+        ] {
+            assert_eq!(InstallMethod::from_key(method.key()), method);
+        }
+    }
+
+    #[test]
     fn test_update_commands() {
         assert_eq!(
             InstallMethod::CargoInstall.update_command(),
@@ -466,10 +805,9 @@ mod tests {
             } else {
                 "install.sh"
             }));
-        assert_eq!(
-            InstallMethod::Homebrew.update_command(),
-            "brew update && brew upgrade garrickz2/grove/grove"
-        );
+        assert!(InstallMethod::Homebrew
+            .update_command()
+            .ends_with("brew upgrade garrickz2/grove/grove"));
         assert_eq!(InstallMethod::AppBundle.update_command(), "");
     }
 }

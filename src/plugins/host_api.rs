@@ -33,13 +33,14 @@ fn required_permission(method: &str) -> Option<&'static str> {
         "review.list" => "review:read",
         "routines.list" => "buddies:read",
         "groups.send" => "buddies:write",
+        "agents.models" => "agents:read",
         _ => return None,
     })
 }
 
 /// Every host method, for checks that its docs and schema keep up.
 #[cfg(test)]
-pub(crate) const METHODS: [&str; 18] = [
+pub(crate) const METHODS: [&str; 19] = [
     "memory.list",
     "memory.read",
     "memory.appendLog",
@@ -58,6 +59,7 @@ pub(crate) const METHODS: [&str; 18] = [
     "buddies.send",
     "interaction.askForm",
     "view.list",
+    "agents.models",
 ];
 
 #[cfg(test)]
@@ -112,6 +114,12 @@ fn authorize(plugin_id: &str, permission: &str) -> Result<Plugin> {
 fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T> {
     serde_json::from_value(params)
         .map_err(|error| GroveError::invalid_data(format!("invalid parameters: {error}")))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentParams {
+    agent: String,
 }
 
 #[derive(Deserialize)]
@@ -432,6 +440,17 @@ pub async fn call(plugin_id: &str, method: &str, params: Value) -> Result<Value>
             let text = crate::agent_graph::inject::neutralize_meta_tags(&input.text);
             let message = crate::buddy::group::send(&input.group_id, &text, &[])?;
             Ok(json!(message))
+        }
+        "agents.models" => {
+            let agent = crate::storage::installed_agents::canonicalize_agent_id(
+                &parse::<AgentParams>(params)?.agent,
+            );
+            let snapshot = crate::storage::installed_agents::get_capability_snapshot(&agent)?;
+            let (models, current) = snapshot
+                .as_ref()
+                .map(super::model_middleware::models_from_snapshot)
+                .unwrap_or_default();
+            Ok(json!({ "agent": agent, "models": models, "current": current }))
         }
         _ => unreachable!("every method with a permission is dispatched"),
     }

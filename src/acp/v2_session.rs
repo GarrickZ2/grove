@@ -469,6 +469,8 @@ async fn drive(
         true,
         &modes,
         current_mode.as_deref(),
+        &models,
+        current_model.as_deref(),
     );
     let auth_agent_name = agent_name.clone();
     state.handle.emit(super::AcpUpdate::SessionReady {

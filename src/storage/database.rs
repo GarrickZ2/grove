@@ -1208,6 +1208,13 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
     );
     let _ = conn
         .execute_batch("ALTER TABLE custom_agent ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;");
+    let _ = conn.execute_batch(
+        "ALTER TABLE custom_agent ADD COLUMN args_override_json TEXT NOT NULL DEFAULT '[]';",
+    );
+    let _ = conn.execute_batch(
+        "ALTER TABLE custom_agent ADD COLUMN env_override_json TEXT NOT NULL DEFAULT '{}';",
+    );
+    let _ = conn.execute_batch("ALTER TABLE custom_agent ADD COLUMN acp_protocol_version INTEGER;");
     migrate_automation_agent_config(conn)?;
     if let Err(error) = merge_traex_into_trae(conn) {
         eprintln!("[migrate] merging TraeX into Trae failed: {error}");

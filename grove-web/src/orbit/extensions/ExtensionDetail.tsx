@@ -394,12 +394,15 @@ function SkillDetailPane({ record, context }: { record: CatalogRecord; context: 
 /* ---------- Plugin ---------- */
 
 const CONTRIBUTION_LABEL: Record<string, string> = {
-  panel: "Workspace panel", sidebar: "Sidebar page", mcp: "MCP server", backend: "Backend", connectProviders: "Connect providers", quotaMiddleware: "Agent quota", modelMiddleware: "Model list", agentEnv: "Agent environment",
+  panel: "Workspace panel", sidebar: "Sidebar page", mcp: "MCP server", backend: "Backend", connectProviders: "Connect providers", quotaMiddleware: "Agent quota", modelMiddleware: "Model list", agentEnv: "Agent environment", agents: "Marketplace Agents", customAgents: "Custom Agents", presets: "Presets", metaTypes: "Prompt metadata",
 };
 
 function pluginContributions(item: ExtensionArtifact, plugin?: Plugin): string[] {
   const declared = plugin?.contributes ?? (item.manifest?.contributes as Record<string, unknown> | undefined) ?? {};
-  return Object.entries(declared).filter(([, value]) => !!value).map(([key]) => CONTRIBUTION_LABEL[key] ?? key);
+  // An empty list (metaTypes: [], agents: 0) declares nothing.
+  return Object.entries(declared)
+    .filter(([, value]) => (Array.isArray(value) ? value.length > 0 : !!value))
+    .map(([key]) => CONTRIBUTION_LABEL[key] ?? key);
 }
 
 function PluginDetailPane({ record, context }: { record: CatalogRecord; context: DetailContext }) {

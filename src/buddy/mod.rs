@@ -147,6 +147,9 @@ fn create_on(conn: &Connection, id: &str, input: CreateInput) -> Result<db::Budd
             effort: input.effort,
             duty: input.role,
             system_prompt: input.system_prompt,
+            args_override: Vec::new(),
+            env_override: Default::default(),
+            acp_protocol_version: None,
         },
     )?;
     let now = Utc::now().to_rfc3339();
@@ -1179,6 +1182,9 @@ mod tests {
             model: persona.model,
             mode: persona.mode,
             effort: persona.effort,
+            args: Vec::new(),
+            env: Default::default(),
+            acp_protocol_version: None,
         });
         let prompt = bootstrap(&config);
         assert!(prompt.contains("\n\nThe user wrote these Persona notes for you."));
@@ -1251,5 +1257,8 @@ pub(crate) fn memory_persona(
         model: persona.model,
         mode: persona.mode,
         effort: persona.effort,
+        args: persona.args_override,
+        env: persona.env_override,
+        acp_protocol_version: persona.acp_protocol_version,
     })
 }

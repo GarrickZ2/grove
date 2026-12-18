@@ -3039,16 +3039,7 @@ pub async fn chat_ws_handler(
                 // Always pass an injection bundle when the agent string is a
                 // persona id — even with empty system_prompt, the model/mode/
                 // effort still need to be applied on Create.
-                let injection = Some(acp::PersonaInjection {
-                    persona_id: persona.id.clone(),
-                    persona_name: persona.name.clone(),
-                    base_agent: persona.base_agent.clone(),
-                    system_prompt: persona.system_prompt.clone(),
-                    agent_config: persona.agent_config.clone(),
-                    model: persona.model.clone(),
-                    mode: persona.mode.clone(),
-                    effort: persona.effort.clone(),
-                });
+                let injection = Some(acp::PersonaInjection::from_persona(&persona));
                 (persona.base_agent.clone(), injection)
             }
             _ => (chat.agent.clone(), None),

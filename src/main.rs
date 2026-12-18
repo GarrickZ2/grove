@@ -241,6 +241,15 @@ fn main() -> io::Result<()> {
     // 解析命令行参数
     let cli = Cli::parse();
 
+    // Grove.app made by `grove app install`, whose command-line tool has been
+    // upgraded since (`brew upgrade` in a terminal): rebuild it and reopen.
+    #[cfg(target_os = "macos")]
+    if matches!(cli.command, None | Some(Commands::Gui { .. }))
+        && update::app::relaunch_if_superseded()
+    {
+        return Ok(());
+    }
+
     // 确定要执行的命令
     let (command, from_replay) = match cli.command {
         Some(cmd) => (cmd, false),
@@ -381,6 +390,31 @@ fn main() -> io::Result<()> {
                 std::process::exit(1);
             }
         }
+        Commands::App { action } => {
+            if let Err(error) = run_app_command(action) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        Commands::UpdateHelper {
+            pid,
+            method,
+            binary,
+            app,
+            reopen_app,
+            relaunch,
+        } => {
+            std::process::exit(update::run_helper(update::HelperArgs {
+                pid,
+                target: update::UpdateTarget {
+                    method: update::InstallMethod::from_key(&method),
+                    binary,
+                    app,
+                    inside_app: reopen_app,
+                },
+                relaunch,
+            }));
+        }
         Commands::Device {
             command: cli::DeviceCommand::Ios,
         } => {
@@ -466,6 +500,12 @@ fn main() -> io::Result<()> {
             cli::diff::execute(task_id, port);
         }
         Commands::Gui { port, remote_url } => {
+            // With Grove.app installed, open it rather than a second,
+            // unbundled window of the same Grove.
+            #[cfg(target_os = "macos")]
+            if update::app::open_instead_of_gui(port, remote_url.as_deref()) {
+                return Ok(());
+            }
             #[cfg(feature = "gui")]
             {
                 // When launched from CLI (not AppBundle), daemonize so the
@@ -575,5 +615,52 @@ fn main() -> io::Result<()> {
         }
     }
 
+    Ok(())
+}
+
+/// `grove app`, `grove app install`, `grove app uninstall`.
+fn run_app_command(action: Option<cli::AppAction>) -> Result<(), String> {
+    use update::app::{self, InstallMode};
+    match action {
+        None => {
+            let bundle = match app::find_installed() {
+                Some(bundle) => {
+                    app::sync_if_stale();
+                    bundle.path
+                }
+                None => {
+                    let path =
+                        app::install(InstallMode::Install)?.ok_or("could not make Grove.app")?;
+                    println!("Made {} (it updates with this tool)", path.display());
+                    path
+                }
+            };
+            app::open(&bundle, &[])?;
+            println!("Opening {}", bundle.display());
+        }
+        Some(cli::AppAction::Install { force, sync }) => {
+            let mode = if sync {
+                InstallMode::SyncOnly
+            } else if force {
+                InstallMode::Force
+            } else {
+                InstallMode::Install
+            };
+            match app::install(mode)? {
+                Some(path) if sync => println!("Updated {}", path.display()),
+                Some(path) => {
+                    println!("Grove.app is ready: {}", path.display());
+                    println!(
+                        "Open it from Launchpad or Spotlight, or with `grove app`. `grove upgrade` updates both."
+                    );
+                }
+                None => {}
+            }
+        }
+        Some(cli::AppAction::Uninstall) => match app::uninstall()? {
+            Some(path) => println!("Removed {}", path.display()),
+            None => println!("No Grove.app made by `grove app install` was found."),
+        },
+    }
     Ok(())
 }

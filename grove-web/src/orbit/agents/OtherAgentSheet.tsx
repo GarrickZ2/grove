@@ -58,6 +58,28 @@ export function OtherAgentSheet({ open, server, servers, isDefault, onMakeDefaul
     }
   };
 
+  if (server?.plugin) {
+    return (
+      <Sheet open={open} onClose={onClose} label={server.name} title={server.name} description={server.description}>
+        <div className="oui-sheet-body oui-scroll oaw-sheet">
+          <Group>
+            <Row title="Default for new chats">
+              {isDefault ? <span className="oaw-chip">Default</span> : <Button size="sm" onClick={() => onMakeDefault(server.id)}>Make default</Button>}
+            </Row>
+          </Group>
+          <Group>
+            <Row title={server.type === "remote" ? "Connects to" : "Runs"} description={whereOf(server)} mono />
+            <Row title="Added by" description="Turning the plugin off removes it. Its sign-in, if any, comes from the plugin."><span className="oaw-value">{server.plugin.name} plugin</span></Row>
+          </Group>
+          <div className="oaw-foot">
+            <span className="oaw-spacer" />
+            <Button variant="ghost" onClick={onClose}>Close</Button>
+          </div>
+        </div>
+      </Sheet>
+    );
+  }
+
   return (
     <Sheet open={open} onClose={onClose} label={server ? server.name : "Other agent"} title={server ? server.name : "Other agent"}>
       {form ? (

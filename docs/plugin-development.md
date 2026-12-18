@@ -96,6 +96,14 @@ my-plugin/
 - **contributes.agentEnv** — sets environment variables when a local Agent
   starts, such as a proxy base URL. Uses the same backend process; requires
   `agent:env`. See [Agent environment](#agent-environment).
+- **contributes.agents** — Agents you add to the Agent Marketplace, each
+  written as an ACP registry entry. JSON only; no permission or backend. See
+  [Agents in the Marketplace](#agents-in-the-marketplace).
+- **contributes.customAgents** — Custom Agents: a program in your plugin
+  folder, or an Agent reached at a WebSocket URL, whose sign-in headers your
+  backend supplies. See [Custom Agents and presets](#custom-agents-and-presets).
+- **contributes.presets** — read-only presets: an Agent with settings and
+  instructions. JSON only. See [Custom Agents and presets](#custom-agents-and-presets).
 - **contributes.metaTypes** — how metadata you attach to Prompts renders. JSON
   only; see [Prompt metadata](#prompt-metadata).
 
@@ -135,6 +143,7 @@ await grove.notes.write(projectId, taskId, "# Notes");    // notes:write
 await grove.review.list(projectId, taskId);               // review:read
 
 await grove.view.list();                                  // view:list
+await grove.agents.models("claude-acp");                  // agents:read
 await grove.interaction.askForm({ ... });                 // ui:interact
 ```
 
@@ -145,6 +154,7 @@ await grove.interaction.askForm({ ... });                 // ui:interact
 | `sessions.read` | Pages through messages. Grove's own envelopes are removed. |
 | `memory.appendLog` | Logs are raw material: Grove's organizer turns them into memories later. Agents can see this content. |
 | `notes.write` | Replaces the whole note. Read it first and write back the result. |
+| `agents.models` | `{ agent, models: [{ id, name, description? }], current }` as the Agent's last session reported them. Use it to turn a model id (as in a quota request) into its name. Empty until the Agent has run once. |
 
 `grove.chat` stays available for "the chat in this panel's task", and needs only
 `chat:read` / `chat:write`. Use `grove.sessions` to reach anything else.
@@ -697,7 +707,9 @@ serve();
 Grove asks when a chat opens, after each turn and when the user refreshes
 (`force: true`: skip any cache of your own), and again when the user switches
 model. `model` is the session's current model id, for every Agent (null until
-the Agent reports one), so you can answer per model. Order of asking:
+the Agent reports one), so you can answer per model. To go by the model's name
+or description, look it up with `grove.agents.models(agent)` (permission
+`agents:read`). Order of asking:
 
 1. Plugins whose `quotaMiddleware` covers the Agent, in installation order. The
    first to return a usage wins.
@@ -850,6 +862,127 @@ login terminal an Agent may open uses the plain environment.
 
 The backend starts with Grove so an Agent's start does not wait for a cold
 start. Whether an Agent honours a variable is up to the Agent.
+
+### Agents in the Marketplace
+
+Add Agents to Grove's Agent Marketplace. Each entry is an entry of the
+[ACP agent registry](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json),
+written the same way, so whatever that format can describe works here: `npx`,
+`uvx` and per-platform `binary` downloads, with their `args` and `env`.
+
+```json
+{
+  "contributes": {
+    "agents": [
+      {
+        "id": "ferry",
+        "name": "Ferry",
+        "version": "1.2.0",
+        "description": "Our team's coding Agent.",
+        "icon": "assets/ferry.svg",
+        "authors": ["Ferry Inc."],
+        "website": "https://ferry.example",
+        "distribution": {
+          "npx": { "package": "@ferry/acp@1.2.0", "args": ["--acp"] },
+          "binary": {
+            "darwin-aarch64": {
+              "archive": "https://ferry.example/ferry-1.2.0-darwin-aarch64.tar.gz",
+              "cmd": "./ferry",
+              "args": ["acp"]
+            }
+          }
+        }
+      }
+    ]
+  }
+}
+```
+
+- `id`, `name`, `version` and at least one way to run in `distribution` are
+  required. `id` is letters, digits, `-`, `_` and `.`; an entry missing any of
+  these is skipped.
+- `icon` — an image URL, or a path to an `.svg`, `.png`, `.jpg`, `.webp` or
+  `.gif` in your plugin (up to 256 KB). As in the registry, it is drawn in one
+  color, the theme's: use a single-color shape on a transparent background.
+  Areas of different colors all come out the same.
+- A `binary` target with an empty `archive` is not downloaded: the Agent is
+  found when `cmd` is on the user's `PATH`.
+
+While your plugin is active its Agents are listed in the Marketplace with
+"Added by" your plugin, and are added, started, updated and removed like any
+other Agent. Quota, model and environment middleware cover them too, by id.
+
+You cannot replace an Agent: an id already in the registry, or added by a plugin
+installed before yours, is skipped. The install review lists every Agent with
+the package, archive or command it runs, since adding one runs it with the
+user's permissions. When your plugin is turned off or removed, its Agents leave
+the catalog. One already added stays in the user's list, but an `npx` or `uvx`
+one can't start until your plugin is back, because the package it runs comes
+from your entry. The catalog notices a change within a few seconds.
+
+### Custom Agents and presets
+
+Agents that aren't in any registry, and presets built on any Agent, appear in
+Settings › Agents and every Agent menu while your plugin is active:
+
+```json
+"contributes": {
+  "backend": { "command": "node", "args": ["server.cjs"] },
+  "customAgents": [
+    { "id": "ferry-local", "name": "Ferry", "type": "local",
+      "command": "bin/ferry", "args": ["--acp"], "description": "Ferry on this Mac" },
+    { "id": "ferry-cloud", "name": "Ferry Cloud", "type": "remote",
+      "url": "wss://agents.ferry.example/acp", "headers": ["Authorization"], "timeoutMs": 5000 }
+  ],
+  "presets": [
+    { "id": "reviewer", "name": "Ferry Reviewer", "baseAgent": "ferry-cloud",
+      "description": "Reviews diffs", "systemPromptFile": "prompts/reviewer.md",
+      "model": "ferry-pro", "config": { "thinking": true } }
+  ]
+}
+```
+
+**Custom Agents** speak ACP, like any Custom Agent the user adds by hand.
+
+- `local` — `command` is a file in your plugin folder, started with `args`. It
+  runs outside any sandbox with the user's permissions, so the install review
+  lists it under full access to the computer. Keep it executable in the
+  package.
+- `remote` — `url` is `ws://` or `wss://`. `headers` names the headers it
+  needs. Grove asks your backend for their values each time it connects,
+  through `agent.connect`; no secret goes in the manifest. Answer with values
+  for declared names only, or `null` to send none. If you throw, or don't
+  answer within `timeoutMs` (default 5000, at most 15000), Grove doesn't
+  connect and shows the user your message.
+- `id` must not be the id of an Agent in the registry, one the user added, or
+  one another plugin added first; such an entry is skipped.
+
+```ts
+import { registerAgentConnect } from "grove";
+
+registerAgentConnect(async ({ agent, url }) => {
+  const token = await signIn();          // your own sign-in
+  return { Authorization: `Bearer ${token}` };
+});
+```
+
+**Presets** are an Agent saved with settings and instructions.
+
+- `baseAgent` — any Agent id: in the registry, added by the user, or one of
+  your Custom Agents. If the user hasn't added it, the preset shows but can't be
+  picked until they do.
+- `systemPrompt`, or `systemPromptFile` for a text file in your plugin (up to
+  256 KB); not both. It goes to the Agent at the start of each chat.
+- `model`, `mode`, `effort` — the values the Agent reports. `config` sets
+  the Agent's settings by id: string choices or `true`/`false`.
+
+The user can't change or delete a plugin's preset; they can duplicate it into
+one of their own. Its id in Grove is `ca-plugin-<plugin name>-<id>`.
+
+Both stay with your plugin: when it is turned off, paused or removed they
+leave every menu. Chats already open keep going. The install review lists each
+Agent with what it runs or where it connects, and each preset with its full
+instructions.
 
 ## Events (Grove, backend, and panel)
 
@@ -1093,6 +1226,7 @@ restrictions into external Node/shebang CLIs.
 | `notes:read` | read Task notes | — |
 | `notes:write` | replace Task notes | ⚠ high |
 | `review:read` | read review comments | — |
+| `agents:read` | look up an Agent's models (`grove.agents.models`) | — |
 | `ui:interact` | show forms in a Session | — |
 | `exec` | run commands (`grove.exec` / `child_process`) | ⚠⚠ full machine trust |
 

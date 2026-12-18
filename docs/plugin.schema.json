@@ -23,6 +23,7 @@
           "memory:read", "memory:write",
           "notes:read", "notes:write",
           "review:read",
+          "agents:read",
           "prompt:middleware", "connect:provider", "agent:quota", "agent:models", "agent:env",
           "exec"
         ]
@@ -109,6 +110,86 @@
             "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 10000 }
           }
         },
+        "agents": {
+          "description": "Agents added to the Agent Marketplace, each written as an ACP registry entry.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "version", "distribution"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+              "name": { "type": "string", "minLength": 1 },
+              "version": { "type": "string" },
+              "description": { "type": "string" },
+              "repository": { "type": "string" },
+              "website": { "type": "string" },
+              "authors": { "type": "array", "items": { "type": "string" } },
+              "license": { "type": "string" },
+              "icon": { "type": "string", "description": "An image URL, or a path to an image in the plugin folder." },
+              "distribution": {
+                "type": "object",
+                "minProperties": 1,
+                "properties": {
+                  "npx": { "$ref": "#/definitions/agentPackage" },
+                  "uvx": { "$ref": "#/definitions/agentPackage" },
+                  "binary": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "required": ["archive", "cmd"],
+                      "properties": {
+                        "archive": { "type": "string" },
+                        "cmd": { "type": "string", "minLength": 1 },
+                        "args": { "type": "array", "items": { "type": "string" } },
+                        "env": { "type": "object", "additionalProperties": { "type": "string" } }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "customAgents": {
+          "description": "Custom Agents: a program in the plugin folder, or an ACP Agent at a WebSocket URL.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "type"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+              "name": { "type": "string", "minLength": 1 },
+              "description": { "type": "string" },
+              "type": { "enum": ["local", "remote"] },
+              "command": { "type": "string", "description": "local: a file in the plugin folder." },
+              "args": { "type": "array", "items": { "type": "string" } },
+              "url": { "type": "string", "pattern": "^wss?://" },
+              "headers": { "type": "array", "items": { "type": "string" }, "description": "remote: header names the backend supplies through agent.connect." },
+              "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 15000 }
+            }
+          }
+        },
+        "presets": {
+          "description": "Read-only presets: an Agent with settings and instructions.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "baseAgent"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+              "name": { "type": "string", "minLength": 1 },
+              "baseAgent": { "type": "string", "minLength": 1 },
+              "description": { "type": "string" },
+              "systemPrompt": { "type": "string" },
+              "systemPromptFile": { "type": "string" },
+              "model": { "type": "string" },
+              "mode": { "type": "string" },
+              "effort": { "type": "string" },
+              "config": { "type": "object", "additionalProperties": { "type": ["string", "boolean"] } }
+            },
+            "not": { "required": ["systemPrompt", "systemPromptFile"] }
+          }
+        },
         "metaTypes": {
           "type": "array",
           "items": {
@@ -151,6 +232,15 @@
     }
   },
   "definitions": {
+    "agentPackage": {
+      "type": "object",
+      "required": ["package"],
+      "properties": {
+        "package": { "type": "string", "minLength": 1 },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
     "process": {
       "type": "object",
       "required": ["command"],
