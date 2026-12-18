@@ -78,6 +78,14 @@ pub fn find_installed() -> Option<Bundle> {
         .find(|bundle| bundle.origin.is_some())
 }
 
+/// Whether the app at `app` was made from the CLI at `binary`. Only that CLI
+/// rebuilds it: another channel's `grove upgrade` must not take it over.
+pub fn made_from(app: &Path, binary: &Path) -> bool {
+    read_bundle(app)
+        .and_then(|bundle| bundle.origin)
+        .is_some_and(|origin| same_file(&origin.binary, binary))
+}
+
 /// The bundle this process runs from, if it runs from one.
 pub fn current_bundle() -> Option<Bundle> {
     let exe = std::env::current_exe().ok()?;
@@ -601,6 +609,25 @@ mod tests {
             .filter(|name| name != "Grove.app")
             .collect();
         assert!(leftovers.is_empty(), "left behind: {leftovers:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_origin_cli_owns_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let brew = dir.path().join("brew-grove");
+        let script = dir.path().join("script-grove");
+        std::fs::write(&brew, "").unwrap();
+        std::fs::write(&script, "").unwrap();
+        let target = dir.path().join("Grove.app");
+        let origin = Origin {
+            method: InstallMethod::Homebrew,
+            binary: brew.clone(),
+        };
+        build_bundle(&origin, &target).unwrap();
+        assert!(made_from(&target, &brew));
+        assert!(!made_from(&target, &script));
+        assert!(!made_from(&dir.path().join("Missing.app"), &brew));
     }
 
     #[test]

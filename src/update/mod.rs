@@ -151,10 +151,14 @@ pub fn update_target() -> UpdateTarget {
         };
     }
     let method = detect_install_method();
+    let binary = app::stable_binary(method, &exe);
     UpdateTarget {
-        binary: app::stable_binary(method, &exe),
+        // An app made from another channel's CLI updates with that CLI.
+        app: app::find_installed()
+            .map(|bundle| bundle.path)
+            .filter(|app_path| app::made_from(app_path, &binary)),
+        binary,
         method,
-        app: app::find_installed().map(|bundle| bundle.path),
         inside_app: false,
     }
 }
@@ -378,12 +382,32 @@ pub fn upgrade_target(target: &UpdateTarget) -> Result<(), String> {
         clear_failure();
     }
     // The CLI may be newer than the app even when it needed no update.
-    if target.method != InstallMethod::AppBundle {
-        if let Some(app_path) = &target.app {
-            app::sync_from(&target.binary, app_path)?;
-        }
+    let synced = match app_to_sync(target) {
+        Some(app_path) => app::sync_from(&target.binary, app_path)
+            .map_err(|error| format!("could not update {}: {error}", app_path.display())),
+        None => Ok(()),
+    };
+    combine_results(result, synced)
+}
+
+/// The app to rebuild after updating `target`: only one made from
+/// `target.binary`.
+fn app_to_sync(target: &UpdateTarget) -> Option<&Path> {
+    if target.method == InstallMethod::AppBundle {
+        return None;
     }
-    result
+    let app_path = target.app.as_deref()?;
+    app::made_from(app_path, &target.binary).then_some(app_path)
+}
+
+/// Report both the update and the app rebuild; neither hides the other.
+fn combine_results(update: Result<(), String>, app: Result<(), String>) -> Result<(), String> {
+    match (update, app) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(app_error)) => Err(format!("Grove was updated, but {app_error}")),
+        (Err(error), Err(app_error)) => Err(format!("{error}; also {app_error}")),
+    }
 }
 
 fn upgrade_channel(target: &UpdateTarget) -> Result<(), String> {
@@ -598,7 +622,7 @@ pub fn prompt_and_execute_update(update_info: &UpdateInfo) {
                 &target.binary,
             ) {
                 Ok(()) => {
-                    if let Some(app_path) = &target.app {
+                    if let Some(app_path) = app_to_sync(&target) {
                         if let Err(error) = app::sync_from(&target.binary, app_path) {
                             eprintln!("Could not update Grove.app: {error}");
                         }
@@ -884,6 +908,26 @@ mod tests {
         assert_eq!(
             app::stable_binary(InstallMethod::Homebrew, intel),
             intel.to_path_buf()
+        );
+    }
+
+    #[test]
+    fn app_rebuild_failure_does_not_hide_the_update_result() {
+        assert_eq!(combine_results(Ok(()), Ok(())), Ok(()));
+        assert_eq!(
+            combine_results(Err("no network".into()), Ok(())),
+            Err("no network".into())
+        );
+        assert_eq!(
+            combine_results(Ok(()), Err("could not update Grove.app: x".into())),
+            Err("Grove was updated, but could not update Grove.app: x".into())
+        );
+        assert_eq!(
+            combine_results(
+                Err("no network".into()),
+                Err("could not update Grove.app: x".into())
+            ),
+            Err("no network; also could not update Grove.app: x".into())
         );
     }
 
