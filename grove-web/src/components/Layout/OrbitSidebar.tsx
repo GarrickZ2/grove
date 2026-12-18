@@ -14,6 +14,7 @@ import { useIsMobile } from "../../hooks/useIsMobile";
 import { useTaskReorder } from "../../hooks/useTaskReorder";
 import { refreshRadioActivity } from "../../hooks/useRadioEvents";
 import { appIconAssetUrl } from "../../data/appIcons";
+import { resolveAgentIcon } from "../../utils/agentIcon";
 import { OrbitMachineEntry } from "./OrbitMachineMenu";
 import { OrbitSharedSection } from "../Share/OrbitSharedSection";
 import { DropdownMenu } from "../ui/DropdownMenu";
@@ -371,10 +372,13 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
     const onlySession = (sessions[`${projectId}:${taskId}`] ?? []).length <= 1;
     const selected = isChatSelected(taskId, chat.id);
     const target: Target = { kind: "session", projectId: projectId ?? "", taskId, chatId: chat.id, name: chat.title || "Untitled session" };
+    const agent = resolveAgentIcon(chat.agent);
+    const AgentMark = agent.Component;
     return (
       <div key={chat.id} className={`orbit-session-row${selected ? " is-selected" : ""}${chat.pinned ? " is-pinned" : ""}${toggle ? " is-parent" : ""}${taskId === "_local" && depth === 0 ? " is-local" : ""}`}>
         {toggle && <button type="button" className="orbit-session-toggle" aria-expanded={toggle.open} aria-label={toggle.open ? `Collapse ${target.name}` : `Expand ${target.name}`} onClick={toggle.onToggle}><ChevronRight size={13} strokeWidth={1.8} className={toggle.open ? "is-open" : undefined} /></button>}
         <button type="button" title={chat.title} onClick={() => openChat(taskId, chat.id)} className={`orbit-row orbit-session${taskId === "_local" && depth === 0 ? "" : " orbit-session-nested"}`}>
+          <span className="orbit-session-agent" title={agent.label} aria-hidden="true"><AgentMark size={14} /></span>
           <span className="orbit-truncate">{chat.title || "New Chat"}</span>
           {chat.readonly && <History size={13} strokeWidth={1.7} className="orbit-session-readonly" aria-label="Read-only history"><title>Read-only history</title></History>}
           {summary && <span className="orbit-session-count" aria-label={`${summary.count} spawned sessions`}>{summary.count}</span>}
