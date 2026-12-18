@@ -355,14 +355,18 @@ fn main() -> io::Result<()> {
         let update_info = update::check_for_updates(
             config.update.latest_version.as_deref(),
             config.update.last_check.as_deref(),
+            config.update.channel.as_deref(),
         );
 
         // If a new check was performed, save the results to the config cache
-        if update::should_check(config.update.last_check.as_deref()) {
+        let fresh =
+            update_info.check_time.as_ref().map(|t| t.to_rfc3339()) != config.update.last_check;
+        if fresh {
             if let Some(ref check_time) = update_info.check_time {
                 let _ = storage::config::edit_config().and_then(|mut config| {
                     config.update.last_check = Some(check_time.to_rfc3339());
                     config.update.latest_version = update_info.latest_version.clone();
+                    config.update.channel = Some(update_info.install_method.key().to_string());
                     config.save()
                 });
             }
@@ -656,7 +660,9 @@ fn run_app_command(action: Option<cli::AppAction>) -> Result<(), String> {
             match app::install(mode, path.as_deref())? {
                 Some(path) if sync => {
                     println!("Updated {}", path.display());
-                    println!("{}", app::PERMISSIONS_NOTE);
+                    if !app::has_signing_identity() {
+                        println!("{}", app::PERMISSIONS_NOTE);
+                    }
                 }
                 Some(path) => {
                     println!("Grove.app is ready: {}", path.display());

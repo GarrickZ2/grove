@@ -755,6 +755,10 @@ pub struct UpdateConfig {
     pub last_check: Option<String>,
     /// Cached latest version
     pub latest_version: Option<String>,
+    /// Install channel `latest_version` was read from (Homebrew tap, GitHub
+    /// release…); the cache is only used for the same channel.
+    #[serde(default)]
+    pub channel: Option<String>,
 }
 
 /// AutoLink 配置：自动创建软链接

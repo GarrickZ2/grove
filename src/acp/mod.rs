@@ -192,6 +192,9 @@ pub struct AcpSessionHandle {
     /// The cumulative session cost already written to `chat_token_usage`,
     /// so each turn records only its own part (see `take_turn_cost`).
     cost_recorded: Mutex<Option<f64>>,
+    /// A rewind came with no cost report from the Agent: a lower total on the
+    /// next turn is the rewound session's, not a new session's.
+    cost_rolled_back: std::sync::atomic::AtomicBool,
     /// 当前 thought-level value id（用于 QueuedConfig 快照）
     current_thought_level_id: Mutex<Option<String>>,
     /// Config option id for thought-level（agent 自定义，例如 "effort_level"）。
@@ -5628,6 +5631,7 @@ pub async fn get_or_start_session(
                     current_model_id: Mutex::new(None),
                     current_usage: Mutex::new(None),
                     cost_recorded: Mutex::new(None),
+                    cost_rolled_back: std::sync::atomic::AtomicBool::new(false),
                     current_thought_level_id: Mutex::new(None),
                     thought_level_config_id: Mutex::new(None),
                     model_config_id: Mutex::new(None),
@@ -9272,8 +9276,15 @@ impl AcpSessionHandle {
         let mut recorded = self.cost_recorded.lock().unwrap_or_else(|e| e.into_inner());
         let before = recorded.unwrap_or(0.0);
         *recorded = Some(total);
+        let rolled_back = self
+            .cost_rolled_back
+            .swap(false, std::sync::atomic::Ordering::SeqCst);
         Some(if total >= before {
             total - before
+        } else if rolled_back {
+            // The Agent took cost back with the rewind; this turn's own share
+            // can't be told apart, so the new total is only the baseline.
+            0.0
         } else {
             total
         })
@@ -12216,6 +12227,7 @@ pub fn new_handle_for_test(
         current_model_id: Mutex::new(None),
         current_usage: Mutex::new(None),
         cost_recorded: Mutex::new(None),
+        cost_rolled_back: std::sync::atomic::AtomicBool::new(false),
         current_thought_level_id: Mutex::new(None),
         thought_level_config_id: Mutex::new(None),
         model_config_id: Mutex::new(None),

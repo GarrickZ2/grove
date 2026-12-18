@@ -98,7 +98,7 @@ export interface PluginReviewAgent {
   version: string;
   runs: Array<
     | { method: 'npx' | 'uvx'; package: string; args: string[]; env: Record<string, string> }
-    | { method: 'binary'; platform: string; archive: string; cmd: string; args: string[]; env: Record<string, string> }
+    | { method: 'binary'; platform: string; archive: string; cmd: string; alt_cmds?: string[]; args: string[]; env: Record<string, string> }
   >;
   /** Why Grove leaves this Agent out: another Agent, in the Marketplace or installed, has its id. */
   conflict?: string | null;

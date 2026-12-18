@@ -226,8 +226,13 @@ impl AcpSessionHandle {
                 .lock()
                 .ok()
                 .and_then(|usage| usage.as_ref()?.cost.as_ref().map(|cost| cost.amount));
-            if let Some(reported) = reported {
-                *self.cost_recorded.lock().unwrap_or_else(|e| e.into_inner()) = Some(reported);
+            match reported {
+                Some(reported) => {
+                    *self.cost_recorded.lock().unwrap_or_else(|e| e.into_inner()) = Some(reported);
+                }
+                None => self
+                    .cost_rolled_back
+                    .store(true, std::sync::atomic::Ordering::SeqCst),
             }
         }
         self.set_prompt_suggestions(Vec::new());

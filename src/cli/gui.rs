@@ -710,6 +710,7 @@ pub async fn execute(port: u16, remote_url: Option<String>) {
         }
     };
     let actual_port = bound_port;
+    crate::update::bound_port(port, actual_port);
     let _ = GUI_PORT.set(actual_port);
 
     // The server answers at once, but only the launch window's files and the

@@ -470,6 +470,7 @@ async fn execute_remote_mode(port: u16, no_open: bool, base_url: String) {
             std::process::exit(1);
         }
     };
+    crate::update::bound_port(port, actual_port);
 
     println!(
         "Grove web (remote mode): frontend on http://localhost:{}",

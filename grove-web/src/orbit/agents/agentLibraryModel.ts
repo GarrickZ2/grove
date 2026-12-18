@@ -85,7 +85,9 @@ export function splitArgs(text: string): string[] {
     } else if (c === "'" || c === "\"") {
       quote = c;
       started = true;
-    } else if (c === "\\" && i + 1 < text.length) {
+    } else if (c === "\\" && i + 1 < text.length && /[\s'"\\]/.test(text[i + 1])) {
+      // Only an escape before a space, quote or backslash, so Windows paths
+      // such as C:\Users\me keep their backslashes.
       current += text[++i];
       started = true;
     } else if (/\s/.test(c)) {

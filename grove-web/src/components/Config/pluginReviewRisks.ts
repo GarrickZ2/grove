@@ -44,7 +44,9 @@ function sortedEnv(env: Record<string, string>): Array<[string, string]> {
 export function agentRuns(agent: PluginReviewAgent): string[] {
   return agent.runs.map((run) => {
     const command = run.method === "binary"
-      ? [`${run.platform}:`, run.cmd, ...run.args].join(" ") + (run.archive ? ` (from ${run.archive})` : " (on PATH)")
+      ? [`${run.platform}:`, run.cmd, ...run.args].join(" ")
+        + (run.archive ? ` (from ${run.archive})` : " (on PATH)")
+        + (run.alt_cmds?.length ? `, or ${run.alt_cmds.join(" / ")} in its place when ${run.cmd} isn't found` : "")
       : [run.method, run.package, ...run.args].join(" ");
     const env = sortedEnv(run.env);
     return env.length ? `${command}, sets ${env.map(([key, value]) => `${key}=${value}`).join(", ")}` : command;
@@ -161,14 +163,19 @@ export function reviewRisks(review: Review): Risk[] {
     },
     (review.agents?.length ?? 0) > 0 && {
       id: "agents",
-      tone: riskyAgentEnv((review.agents ?? []).filter((agent) => !agent.conflict)).length > 0 ? "danger" : "warning",
+      tone: riskyAgentEnv(review.agents ?? []).length > 0 ? "danger" : "warning",
       icon: Store,
       title: "Adds Agents to the Marketplace",
       details: [
-        ...(review.agents ?? []).flatMap((agent) => agent.conflict
-          ? [`${agent.name} (${agent.id}): not added, because ${agent.conflict}`]
-          : agentRuns(agent).map((run) => `${agent.name} (${agent.id}${agent.version ? ` v${agent.version}` : ""}): ${run}`)),
-        ...riskyAgentEnv((review.agents ?? []).filter((agent) => !agent.conflict)).map((line) =>
+        // A conflicting Agent is still shown in full: it joins the Marketplace
+        // on its own once the conflict goes away, without another review.
+        ...(review.agents ?? []).flatMap((agent) => [
+          ...(agent.conflict
+            ? [`${agent.name} (${agent.id}): not added for now, because ${agent.conflict}; added once that is no longer so`]
+            : []),
+          ...agentRuns(agent).map((run) => `${agent.name} (${agent.id}${agent.version ? ` v${agent.version}` : ""}): ${run}`),
+        ]),
+        ...riskyAgentEnv(review.agents ?? []).map((line) =>
           `${line}: this can change what the Agent runs or send its model traffic, credentials included, elsewhere`),
         "Adding one of them runs that program on this computer with your user's permissions.",
       ],

@@ -21,9 +21,23 @@ const MAX_TOOL_CONTENT_BYTES: usize = 32 * 1024;
 /// `load_history` 最多保留这么多字节的最新内容，避免超大 history.jsonl 把内存打爆。
 const MAX_HISTORY_READ_BYTES: u64 = 50 * 1024 * 1024;
 
-/// Appends hold it shared; a rewrite that reads a history file and replaces it
-/// holds it alone, so no event appended in between is lost with the old file.
-static HISTORY_REWRITE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+/// One lock per history file. Appends hold it shared; a rewrite that reads
+/// the file and replaces it holds it alone, so no event appended in between
+/// is lost with the old file. Other Chats are never held up.
+static HISTORY_LOCKS: std::sync::LazyLock<
+    std::sync::Mutex<
+        std::collections::HashMap<std::path::PathBuf, std::sync::Arc<std::sync::RwLock<()>>>,
+    >,
+> = std::sync::LazyLock::new(Default::default);
+
+fn history_lock(path: &Path) -> std::sync::Arc<std::sync::RwLock<()>> {
+    HISTORY_LOCKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(path.to_path_buf())
+        .or_default()
+        .clone()
+}
 
 /// A persisted v2 terminal snapshot. Subagent copies are nested and start differently.
 const V2_TERMINAL_LINE_PREFIX: &str = r#"{"type":"v2_terminal_output_update","#;
@@ -327,7 +341,8 @@ pub fn append_event_to_path(path: &Path, event: &AcpUpdate) {
         let _ = fs::create_dir_all(parent);
     }
 
-    let _appending = HISTORY_REWRITE.read().unwrap_or_else(|e| e.into_inner());
+    let lock = history_lock(path);
+    let _appending = lock.read().unwrap_or_else(|e| e.into_inner());
     match fs::OpenOptions::new().create(true).append(true).open(path) {
         Ok(mut f) => {
             append_json_line(&mut f, event);
@@ -545,6 +560,10 @@ pub fn cancel_unresolved_events(project: &str, task_id: &str, chat_id: &str) -> 
     }
 
     let path = history_file_path(project, task_id, chat_id);
+    // An append like any other: a rewind or compaction rewriting the file
+    // must not drop it.
+    let lock = history_lock(&path);
+    let _appending = lock.read().unwrap_or_else(|e| e.into_inner());
     let file = fs::OpenOptions::new().create(true).append(true).open(&path);
     match file {
         Ok(mut f) => {
@@ -635,12 +654,14 @@ pub fn rewind_history(project: &str, task_id: &str, chat_id: &str, cursor_id: &s
     if super::buddies::ensure_session_writable_on(&conn, chat_id).is_err() {
         return false;
     }
+    drop(conn);
     rewind_history_at(&history_file_path(project, task_id, chat_id), cursor_id)
 }
 
 /// [`rewind_history`] for the history file at `path`.
 pub fn rewind_history_at(path: &Path, cursor_id: &str) -> bool {
-    let _rewriting = HISTORY_REWRITE.write().unwrap_or_else(|e| e.into_inner());
+    let lock = history_lock(path);
+    let _rewriting = lock.write().unwrap_or_else(|e| e.into_inner());
     let mut events = load_history_from_path(path, None);
     let Some(cut) = fork_position(&events, cursor_id, CursorUse::Rewound) else {
         return false;
@@ -745,8 +766,10 @@ pub fn compact_history(project: &str, task_id: &str, chat_id: &str) {
     if super::buddies::ensure_session_writable_on(&conn, chat_id).is_err() {
         return;
     }
+    drop(conn);
     let path = history_file_path(project, task_id, chat_id);
-    let _rewriting = HISTORY_REWRITE.write().unwrap_or_else(|e| e.into_inner());
+    let lock = history_lock(&path);
+    let _rewriting = lock.write().unwrap_or_else(|e| e.into_inner());
     let events = load_history_from_path(&path, None);
     if events.is_empty() {
         return;
@@ -762,14 +785,16 @@ pub fn write_history(project: &str, task_id: &str, chat_id: &str, events: &[AcpU
     if super::buddies::ensure_session_writable_on(&conn, chat_id).is_err() {
         return;
     }
+    drop(conn);
 
     let path = history_file_path(project, task_id, chat_id);
-    let _rewriting = HISTORY_REWRITE.write().unwrap_or_else(|e| e.into_inner());
+    let lock = history_lock(&path);
+    let _rewriting = lock.write().unwrap_or_else(|e| e.into_inner());
     replace_history_file(&path, events);
 }
 
 /// Replace the history file at `path` with `events` in one step. The caller
-/// holds `HISTORY_REWRITE` alone.
+/// holds the file's `history_lock` alone.
 fn replace_history_file(path: &Path, events: &[AcpUpdate]) {
     let tmp = path.with_extension("jsonl.tmp");
 
@@ -1200,7 +1225,8 @@ mod tests {
         assert_eq!(load_history_from_path(&path, None).len(), 2);
         // An append waits for a rewrite in progress instead of writing to the
         // file it is about to replace.
-        let rewriting = HISTORY_REWRITE.write().unwrap();
+        let lock = history_lock(&path);
+        let rewriting = lock.write().unwrap();
         let appending = {
             let path = path.clone();
             std::thread::spawn(move || {

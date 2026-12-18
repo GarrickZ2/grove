@@ -421,6 +421,33 @@ pub fn plugin_owner(id: &str) -> Option<String> {
     read_plugin_owners().remove(id)
 }
 
+/// The owner recorded for Agents a plugin installed once that plugin is
+/// uninstalled: reinstalling it gives it a new id, so the Agents are kept
+/// for a plugin of the same name.
+pub fn removed_plugin_owner(plugin_name: &str) -> String {
+    format!("removed:{plugin_name}")
+}
+
+/// Plugin `plugin_id` (named `plugin_name`) was uninstalled: the Agents it
+/// installed stay installed and are given back if it is installed again.
+pub fn release_plugin_owner(plugin_id: &str, plugin_name: &str) {
+    let _guard = PLUGIN_OWNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut owners = read_plugin_owners();
+    let released = removed_plugin_owner(plugin_name);
+    let mut changed = false;
+    for owner in owners.values_mut() {
+        if owner == plugin_id {
+            *owner = released.clone();
+            changed = true;
+        }
+    }
+    if changed {
+        write_plugin_owners(&owners, plugin_id);
+    }
+}
+
 pub(crate) fn set_plugin_owner(id: &str, plugin: Option<&str>) {
     let _guard = PLUGIN_OWNERS_LOCK
         .lock()
@@ -432,11 +459,14 @@ pub(crate) fn set_plugin_owner(id: &str, plugin: Option<&str>) {
         }
         None => owners.remove(id).is_some(),
     };
-    if !changed {
-        return;
+    if changed {
+        write_plugin_owners(&owners, id);
     }
+}
+
+fn write_plugin_owners(owners: &HashMap<String, String>, id: &str) {
     let path = plugin_owners_path();
-    let Ok(json) = serde_json::to_vec_pretty(&owners) else {
+    let Ok(json) = serde_json::to_vec_pretty(owners) else {
         return;
     };
     let tmp = path.with_extension("json.tmp");

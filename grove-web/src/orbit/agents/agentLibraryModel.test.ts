@@ -30,6 +30,8 @@ describe("agent library", () => {
   it("splits arguments like a shell and joins them back unchanged", () => {
     expect(splitArgs("--add-dir '/Users/me/My Notes' --name \"a b\" c\\ d  ")).toEqual(["--add-dir", "/Users/me/My Notes", "--name", "a b", "c d"]);
     expect(splitArgs("--empty '' x")).toEqual(["--empty", "", "x"]);
+    expect(splitArgs("--add-dir C:\\Users\\me")).toEqual(["--add-dir", "C:\\Users\\me"]);
+    expect(splitArgs(joinArgs(["C:\\Program Files\\x"]))).toEqual(["C:\\Program Files\\x"]);
     expect(splitArgs("  ")).toEqual([]);
     const args = ["--add-dir", "/Users/me/My Notes", "it's", "say \"hi\"", "", "~/notes", "a\\b"];
     expect(splitArgs(joinArgs(args))).toEqual(args);

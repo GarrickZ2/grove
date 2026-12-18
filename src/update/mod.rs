@@ -341,12 +341,17 @@ pub fn should_check(last_check: Option<&str>) -> bool {
 /// 1. Checks if we should perform a check (based on cache)
 /// 2. Fetches the latest version from GitHub
 /// 3. Returns UpdateInfo with results
-pub fn check_for_updates(cached_version: Option<&str>, last_check: Option<&str>) -> UpdateInfo {
+pub fn check_for_updates(
+    cached_version: Option<&str>,
+    last_check: Option<&str>,
+    cached_channel: Option<&str>,
+) -> UpdateInfo {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let install_method = update_target().method;
 
-    // If we shouldn't check (within cache period), use cached version
-    if !should_check(last_check) {
+    // If we shouldn't check (within cache period), use cached version — as
+    // long as it was read from the channel this Grove updates through.
+    if !should_check(last_check) && cached_channel == Some(install_method.key()) {
         return UpdateInfo {
             current_version,
             latest_version: cached_version.map(String::from),
@@ -418,6 +423,7 @@ fn upgrade_channel(target: &UpdateTarget) -> Result<(), String> {
     let saved = crate::storage::config::edit_config().and_then(|mut config| {
         config.update.latest_version = Some(latest.to_string());
         config.update.last_check = Some(Utc::now().to_rfc3339());
+        config.update.channel = Some(target.method.key().to_string());
         config.save()
     });
     if let Err(error) = saved {
@@ -649,15 +655,21 @@ fn failure_path() -> Option<PathBuf> {
 }
 
 /// Why the last restart-to-update failed, until an update succeeds.
+/// Why the last update from this version failed. A failure recorded by
+/// another version (Grove was updated since, in a terminal say) is stale.
 pub fn last_failure() -> Option<String> {
     let text = std::fs::read_to_string(failure_path()?).ok()?;
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_string())
+    let (version, error) = text.split_once('\n')?;
+    if version.trim() != env!("CARGO_PKG_VERSION") {
+        return None;
+    }
+    let error = error.trim();
+    (!error.is_empty()).then(|| error.to_string())
 }
 
 fn record_failure(error: &str) {
     if let Some(path) = failure_path() {
-        let _ = std::fs::write(path, error);
+        let _ = std::fs::write(path, format!("{}\n{error}", env!("CARGO_PKG_VERSION")));
     }
 }
 
@@ -670,16 +682,32 @@ fn clear_failure() {
 /// How the running mode is started again, as resolved at startup: a plain
 /// `grove` (the launcher, or a replay of the last mode) has no arguments of
 /// its own to repeat.
-static RELAUNCH_ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+static RELAUNCH_ARGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 pub fn set_relaunch_args(args: Vec<String>) {
-    let _ = RELAUNCH_ARGS.set(args);
+    *RELAUNCH_ARGS.lock().unwrap_or_else(|e| e.into_inner()) = args;
+}
+
+/// The server asked for port `requested` and got `actual` (the next free
+/// one): restart on the port the open pages use.
+pub fn bound_port(requested: u16, actual: u16) {
+    if requested == actual {
+        return;
+    }
+    let mut args = RELAUNCH_ARGS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = args.iter().position(|a| a == "--port") {
+        if args.get(i + 1) == Some(&requested.to_string()) {
+            args[i + 1] = actual.to_string();
+        }
+    }
 }
 
 fn relaunch_args() -> Vec<String> {
-    match RELAUNCH_ARGS.get() {
-        Some(args) if !args.is_empty() => args.clone(),
-        _ => env::args().skip(1).collect(),
+    let args = RELAUNCH_ARGS.lock().unwrap_or_else(|e| e.into_inner());
+    if args.is_empty() {
+        env::args().skip(1).collect()
+    } else {
+        args.clone()
     }
 }
 
@@ -721,10 +749,9 @@ pub fn spawn_restart_helper() -> Result<(), String> {
     }
     if target.inside_app {
         command.arg("--reopen-app");
-    } else {
-        // Start again the way this process was started.
-        command.arg("--").args(relaunch_args());
     }
+    // Start again the way this process was started (the app gets them too).
+    command.arg("--").args(relaunch_args());
     command
         .stdin(std::process::Stdio::null())
         .stdout(log)
@@ -766,7 +793,7 @@ pub fn run_helper(args: HelperArgs) -> i32 {
     }
 
     let reopened = match (&args.target.app, args.target.inside_app) {
-        (Some(app_path), true) => app::open(app_path, &[]),
+        (Some(app_path), true) => app::open(app_path, &args.relaunch),
         _ if !args.relaunch.is_empty() => {
             let mut command = std::process::Command::new(&args.target.binary);
             command

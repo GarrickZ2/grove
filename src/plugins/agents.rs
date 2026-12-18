@@ -222,7 +222,25 @@ fn installed_elsewhere(id: &str, plugin_id: &str) -> bool {
         .ok()
         .flatten()
         .is_some();
-    installed && crate::storage::installed_agents::plugin_owner(id).as_deref() != Some(plugin_id)
+    if !installed {
+        return false;
+    }
+    use crate::storage::installed_agents;
+    let Some(owner) = installed_agents::plugin_owner(id) else {
+        return true;
+    };
+    if owner == plugin_id {
+        return false;
+    }
+    // Installed by an earlier install of this same plugin: take it back.
+    let reinstalled = crate::storage::plugins::get(plugin_id)
+        .ok()
+        .flatten()
+        .is_some_and(|p| owner == installed_agents::removed_plugin_owner(&p.name));
+    if reinstalled {
+        installed_agents::set_plugin_owner(id, Some(plugin_id));
+    }
+    !reinstalled
 }
 
 /// Why a plugin cannot add Agent `id` next to `doc`, or `None` when it can.
@@ -289,7 +307,7 @@ pub fn review(manifest: &Value, dir: &Path, plugin_id: &str) -> Vec<Value> {
             for (platform, target) in platforms {
                 runs.push(json!({
                     "method": "binary", "platform": platform, "archive": target.archive,
-                    "cmd": target.cmd, "args": target.args,
+                    "cmd": target.cmd, "alt_cmds": target.alt_cmds, "args": target.args,
                     "env": target.env,
                 }));
             }
@@ -446,6 +464,15 @@ mod tests {
         );
         let ids: Vec<_> = added.iter().map(|c| c.agent.id.as_str()).collect();
         assert_eq!(ids, ["ferry", "fresh"]);
+        let mut registry = doc(json!([]));
+        assert!(merge(&mut registry, vec![item("b", "ferry")]).is_empty());
+
+        // Uninstalling plugin a keeps its Agent for a later install of it.
+        installed_agents::release_plugin_owner("a", "Ferry Plugin");
+        assert_eq!(
+            installed_agents::plugin_owner("ferry").as_deref(),
+            Some("removed:Ferry Plugin")
+        );
         let mut registry = doc(json!([]));
         assert!(merge(&mut registry, vec![item("b", "ferry")]).is_empty());
 

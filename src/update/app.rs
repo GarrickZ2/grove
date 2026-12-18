@@ -23,9 +23,161 @@ const BUNDLE_NAME: &str = "Grove.app";
 /// one for the other. `grove://` links reach whichever claims the scheme.
 pub const BUNDLE_ID: &str = "com.grove.app.local";
 
-/// Each rebuild is signed anew (ad hoc: no developer identity on this Mac),
-/// and macOS ties the permissions it granted to the old signature.
+/// Shown when an app had to be signed ad hoc (no signing certificate on this
+/// Mac): macOS ties the permissions it granted to the old signature.
 pub const PERMISSIONS_NOTE: &str = "macOS may ask again for what it allowed Grove.app before (Accessibility, Screen Recording, folder access): each rebuilt app has a new signature. Re-allow them in System Settings > Privacy & Security if a feature stops working.";
+
+/// The certificate every app made on this Mac is signed with. macOS keeps
+/// what it allowed the app across rebuilds only while the signing
+/// certificate stays the same, so it is made once per Mac and kept in the
+/// login keychain.
+const SIGNING_IDENTITY: &str = "Grove Local Signing";
+
+/// Whether this Mac has the signing certificate.
+pub fn has_signing_identity() -> bool {
+    std::process::Command::new("security")
+        .args(["find-identity", "-v", "-p", "codesigning"])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(SIGNING_IDENTITY))
+}
+
+/// Make the signing certificate in the login keychain. macOS asks for the
+/// user's password once, to trust it for code signing.
+fn create_signing_identity() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| format!("could not make a temp folder: {e}"))?;
+    let path = |name: &str| dir.path().join(name);
+    std::fs::write(
+        path("cert.cnf"),
+        format!(
+            "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n\
+             [dn]\nCN={SIGNING_IDENTITY}\n\
+             [ext]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\n\
+             extendedKeyUsage=critical,codeSigning\n"
+        ),
+    )
+    .map_err(|e| format!("could not write the certificate request: {e}"))?;
+    let run = |program: &str, args: &[&std::ffi::OsStr]| -> Result<(), String> {
+        let out = std::process::Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|e| format!("could not run {program}: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "{program} failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
+        }
+    };
+    let os = |s: &'static str| std::ffi::OsStr::new(s);
+    let (cnf, key, cert, p12) = (
+        path("cert.cnf"),
+        path("key.pem"),
+        path("cert.pem"),
+        path("id.p12"),
+    );
+    run(
+        "/usr/bin/openssl",
+        &[
+            os("req"),
+            os("-x509"),
+            os("-newkey"),
+            os("rsa:2048"),
+            os("-nodes"),
+            os("-days"),
+            os("36500"),
+            os("-config"),
+            cnf.as_os_str(),
+            os("-keyout"),
+            key.as_os_str(),
+            os("-out"),
+            cert.as_os_str(),
+        ],
+    )?;
+    run(
+        "/usr/bin/openssl",
+        &[
+            os("pkcs12"),
+            os("-export"),
+            os("-inkey"),
+            key.as_os_str(),
+            os("-in"),
+            cert.as_os_str(),
+            os("-out"),
+            p12.as_os_str(),
+            os("-passout"),
+            os("pass:grove"),
+        ],
+    )?;
+    let keychain = dirs::home_dir()
+        .ok_or("could not find the home folder")?
+        .join("Library/Keychains/login.keychain-db");
+    // Leftovers of an earlier try that was never trusted (its prompt was
+    // cancelled) would make the name ambiguous once one is.
+    for _ in 0..8 {
+        let removed = std::process::Command::new("security")
+            .args(["delete-identity", "-c", SIGNING_IDENTITY])
+            .arg(&keychain)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if !removed {
+            break;
+        }
+    }
+    run(
+        "security",
+        &[
+            os("import"),
+            p12.as_os_str(),
+            os("-k"),
+            keychain.as_os_str(),
+            os("-P"),
+            os("grove"),
+            os("-T"),
+            os("/usr/bin/codesign"),
+        ],
+    )?;
+    run(
+        "security",
+        &[
+            os("add-trusted-cert"),
+            os("-r"),
+            os("trustRoot"),
+            os("-p"),
+            os("codeSign"),
+            os("-k"),
+            keychain.as_os_str(),
+            cert.as_os_str(),
+        ],
+    )?;
+    if has_signing_identity() {
+        Ok(())
+    } else {
+        Err("the certificate was made but macOS does not offer it for signing".into())
+    }
+}
+
+/// The identity to sign the app with: this Mac's certificate, made the first
+/// time it is needed; ad hoc (`-`) when it can't be had, or in tests.
+fn signing_identity() -> &'static str {
+    if cfg!(test) {
+        return "-";
+    }
+    if has_signing_identity() {
+        return SIGNING_IDENTITY;
+    }
+    println!("Making a signing certificate for Grove.app, so macOS keeps its permissions across updates. macOS asks for your password once.");
+    match create_signing_identity() {
+        Ok(()) => SIGNING_IDENTITY,
+        Err(error) => {
+            eprintln!("[app] signing ad hoc instead: {error}");
+            "-"
+        }
+    }
+}
 const ORIGIN_KEY: &str = "GroveOrigin";
 const ORIGIN_BINARY_KEY: &str = "GroveOriginBinary";
 
@@ -298,15 +450,29 @@ fn build_bundle(origin: &Origin, target: &Path) -> Result<(), String> {
             format!("could not write Info.plist: {e}")
         })?;
 
-    // Ad-hoc signature: Apple silicon runs nothing unsigned. Nothing here was
-    // downloaded by a browser, so Gatekeeper does not look at it.
-    let signed = std::process::Command::new("codesign")
-        .args(["--force", "--deep", "-s", "-", "--identifier", BUNDLE_ID])
-        .arg(&staging)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    if !signed.is_ok_and(|status| status.success()) {
+    // Apple silicon runs nothing unsigned. Nothing here was downloaded by a
+    // browser, so Gatekeeper does not look at it.
+    let sign = |identity: &str| {
+        std::process::Command::new("codesign")
+            .args([
+                "--force",
+                "--deep",
+                "-s",
+                identity,
+                "--identifier",
+                BUNDLE_ID,
+            ])
+            .arg(&staging)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    let identity = signing_identity();
+    // The certificate can't always be used (a locked keychain over SSH, a
+    // refused prompt): sign ad hoc then, as before, rather than fail.
+    let signed = sign(identity) || (identity != "-" && sign("-"));
+    if !signed {
         let _ = std::fs::remove_dir_all(&staging);
         return Err("could not sign the app (codesign failed)".into());
     }
@@ -482,6 +648,14 @@ pub fn open_instead_of_gui(port: u16, remote_url: Option<&str>) -> bool {
     let Some(bundle) = find_installed() else {
         return false;
     };
+    // Only the app made from this very Grove: a dev build (`cargo run`) or
+    // a second install from another channel runs itself.
+    let made_from_this = std::env::current_exe()
+        .ok()
+        .is_some_and(|exe| made_from(&bundle.path, &exe));
+    if !made_from_this {
+        return false;
+    }
     sync_if_stale();
     let mut args = Vec::new();
     if port != 3001 || remote_url.is_some() {

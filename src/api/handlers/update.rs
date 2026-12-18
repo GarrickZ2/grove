@@ -82,13 +82,15 @@ pub async fn check_update(identity: Option<Extension<RequestAuth>>) -> Json<Upda
     let last_check = config.update.last_check.as_deref();
 
     // Perform update check (with caching)
-    let update_info = check_for_updates(cached_version, last_check);
+    let update_info =
+        check_for_updates(cached_version, last_check, config.update.channel.as_deref());
 
     // Update config cache if we performed a fresh check
     if let (Some(latest), Some(check_time)) = (&update_info.latest_version, &update_info.check_time)
     {
         let _ = edit_config().and_then(|mut config| {
             config.update.latest_version = Some(latest.clone());
+            config.update.channel = Some(update_info.install_method.key().to_string());
             config.update.last_check =
                 Some(check_time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
             config.save()
@@ -341,6 +343,9 @@ fn quit_for_update() {
     });
 }
 
+/// Set once a restart helper is spawned; Grove is about to quit.
+static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// POST /api/v1/app-update/start
 ///
 /// `restart` mode: quit, update through the install channel and reopen (the
@@ -352,12 +357,20 @@ pub async fn start_app_update(identity: Option<Extension<RequestAuth>>) -> Json<
     }
     let target = crate::update::update_target();
     if crate::update::update_mode(&target) == crate::update::UpdateMode::Restart {
+        // One helper only: a second click (or another window) while Grove is
+        // already quitting to update gets the same answer.
+        if RESTARTING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Json(serde_json::json!({"ok": true, "restarting": true}));
+        }
         return match crate::update::spawn_restart_helper() {
             Ok(()) => {
                 quit_for_update();
                 Json(serde_json::json!({"ok": true, "restarting": true}))
             }
-            Err(error) => Json(serde_json::json!({"ok": false, "error": error})),
+            Err(error) => {
+                RESTARTING.store(false, std::sync::atomic::Ordering::SeqCst);
+                Json(serde_json::json!({"ok": false, "error": error}))
+            }
         };
     }
 

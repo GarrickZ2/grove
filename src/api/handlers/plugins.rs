@@ -1964,6 +1964,9 @@ pub async fn delete_plugin(
             }
         }
     }
+    if let Some(p) = &plugin {
+        crate::storage::installed_agents::release_plugin_owner(&id, &p.name);
+    }
     // Plugin KV data is Grove-owned (under ~/.grove/plugins-data) regardless of
     // source — always remove it on uninstall.
     let _ = crate::storage::plugin_data::remove_all(&id);

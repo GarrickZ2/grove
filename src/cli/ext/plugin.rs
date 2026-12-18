@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 use serde_json::{json, Value};
 
-use super::{absolute, confirm, enc, require_person, s, table, Ctx, Res};
+use super::{absolute, confirm, enc, s, table, Ctx, Res};
 
 pub(super) const PLUGIN_HELP: &str = "\
 A plugin is a folder with a plugin.json. Installed plugins (from a folder, a
@@ -242,7 +242,6 @@ pub async fn run(ctx: &Ctx, command: PluginCommand) -> Res {
             Ok(())
         }
         PluginCommand::Approve { plugin } => {
-            require_person("Approving a plugin")?;
             let p = find(ctx, plugin.as_deref()).await?;
             if p["review"].is_null() {
                 return Err("its plugin.json is missing or invalid".into());
@@ -407,7 +406,6 @@ async fn update(ctx: &Ctx, plugin: Option<&str>, apply: bool, discard: bool) -> 
         }
         return Ok(());
     }
-    require_person("Applying a plugin update")?;
     print_update(&update);
     println!();
     if !confirm(&format!(

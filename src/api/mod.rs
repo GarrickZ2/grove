@@ -2687,6 +2687,7 @@ pub async fn start_server(
 
     // ── Non-TLS branch ───────────────────────────────────────────────────
     let (listener, actual_port) = bind_with_fallback(host, port, 10).await?;
+    crate::update::bound_port(port, actual_port);
     auth.initialize_device_auth(listener.local_addr()?)
         .map_err(std::io::Error::other)?;
 

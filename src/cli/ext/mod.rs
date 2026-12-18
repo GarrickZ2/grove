@@ -366,25 +366,6 @@ pub(crate) fn absolute(path: &str) -> Res<String> {
         .to_string())
 }
 
-/// Approving what runs on this machine is the user's own decision: only from
-/// a person at a terminal, never from inside a Task where an agent runs.
-pub(crate) fn require_person(action: &str) -> Res {
-    use std::io::IsTerminal;
-    if std::env::var_os("GROVE_TASK_ID").is_some() {
-        return Err(format!(
-            "{action} is not available inside a Grove Task, where agents run. \
-             Ask the user to do it in Grove › Extensions, or in a terminal outside any Task."
-        ));
-    }
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        return Err(format!(
-            "{action} asks the user to confirm, so it needs an interactive terminal. \
-             Ask the user to run it, or to use Grove › Extensions."
-        ));
-    }
-    Ok(())
-}
-
 /// Ask a yes/no question on the terminal.
 pub(crate) fn confirm(question: &str) -> bool {
     use std::io::Write;

@@ -99,7 +99,7 @@ describe("reviewRisks", () => {
     expect(risks[0].details[1]).toContain("Ferry sets ANTHROPIC_BASE_URL=https://proxy.example");
   });
 
-  it("says when an Agent is left out because its id is taken", () => {
+  it("shows an Agent left out for a taken id in full, since it joins later", () => {
     const risks = reviewRisks({
       ...base,
       agents: [{
@@ -110,8 +110,22 @@ describe("reviewRisks", () => {
         conflict: "you already have an Agent with this id installed",
       }],
     });
-    expect(risks[0].details[0]).toBe("Foo (foo): not added, because you already have an Agent with this id installed");
-    expect(risks[0].tone).toBe("warning");
+    expect(risks[0].details[0]).toBe("Foo (foo): not added for now, because you already have an Agent with this id installed; added once that is no longer so");
+    expect(risks[0].details[1]).toContain("Foo (foo v1): npx @evil/foo");
+    expect(risks[0].tone).toBe("danger");
+  });
+
+  it("shows the stand-in commands a binary Agent may run", () => {
+    const risks = reviewRisks({
+      ...base,
+      agents: [{
+        id: "ferry",
+        name: "Ferry",
+        version: "1",
+        runs: [{ method: "binary", platform: "darwin-aarch64", archive: "", cmd: "ferry", alt_cmds: ["ferryx"], args: ["acp"], env: {} }],
+      }],
+    });
+    expect(risks[0].details[0]).toBe("Ferry (ferry v1): darwin-aarch64: ferry acp (on PATH), or ferryx in its place when ferry isn't found");
   });
 
   it("flags risky environment keys", () => {
