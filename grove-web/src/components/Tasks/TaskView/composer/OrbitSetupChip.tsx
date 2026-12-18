@@ -5,6 +5,8 @@ import { useEscapeScope } from "../../../../keyboard/useEscapeScope";
 import { Toggle } from "../../../../orbit/ui/Toggle";
 import { isRiskyMode, shortSettingLabel } from "./composerStatus";
 import { usePopPlacement } from "./usePopPlacement";
+import { ModelOptionDecor } from "./ModelOptionDecor";
+import type { OptionDecor } from "./modelAnnotations";
 
 export interface SetupFieldOption {
   value: string;
@@ -12,6 +14,11 @@ export interface SetupFieldOption {
   description?: string | null;
   group?: string;
   icon?: ReactNode;
+  /** Can't be picked (a model middleware plugin said so); the reason shows on hover. */
+  disabled?: boolean;
+  disabledReason?: string | null;
+  /** Badges, meter and styles a model middleware plugin added. */
+  decor?: OptionDecor;
 }
 
 /** One select-style setting in the setup menu (Agent, Model, Mode, Effort, other options, Agent voice). */
@@ -25,6 +32,8 @@ export interface SetupField {
   onSelect: (value: string) => void;
   /** A command under the options, such as managing what they come from. */
   action?: { label: string; onSelect: () => void };
+  /** Told when the setup menu opens and closes, so live option details can refresh while it shows. */
+  onShownChange?: (shown: boolean) => void;
 }
 
 /** A boolean session option: a toggle right in its menu row. */
@@ -62,9 +71,17 @@ const SEARCH_MIN = 9;
 /** Hover a row this long before its submenu opens, so a diagonal move to an open submenu doesn't switch it. */
 const HOVER_OPEN_MS = 110;
 const SUBMENU_WIDTH = 280;
+/** Room for a plugin's badges and meter beside model names. */
+const DECORATED_SUBMENU_WIDTH = 380;
 const EDGE = 8;
 /** Level-1 rows: setting rows, and the toggle inside a boolean row. */
 const ROW_SELECTOR = "button[data-row], [data-row] > button";
+
+/** Hover text: why it can't be picked, else its description. */
+function optionTitle(option: SetupFieldOption): string | undefined {
+  if (option.disabled) return option.disabledReason || "Not available right now";
+  return option.description ?? undefined;
+}
 
 function selectedLabel(field: SetupField | undefined): string | null {
   if (!field) return null;
@@ -145,6 +162,15 @@ export const OrbitSetupChip = memo(function OrbitSetupChip({ agentLabel, agentIc
     return () => window.removeEventListener("pointerdown", onPointer);
   }, [open, close, sheet]);
   useEffect(() => () => clearHover(), []);
+  const fieldsRef = useRef(fields);
+  useEffect(() => {
+    fieldsRef.current = fields;
+  }, [fields]);
+  useEffect(() => {
+    const shown = fieldsRef.current;
+    for (const field of shown) field.onShownChange?.(open);
+    if (open) return () => { for (const field of shown) field.onShownChange?.(false); };
+  }, [open]);
   // The menu takes focus (not a row) so ↑/↓ work right away without a stray highlight.
   const focusFirstRowRef = useRef(false);
   useEffect(() => {
@@ -310,6 +336,7 @@ function SubMenu({ field, menuRef, takeFocus, onBack, onPick, onAction, onEnter 
   const ref = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const searchable = field.options.length >= SEARCH_MIN;
+  const decorated = field.options.some((option) => option.decor);
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return needle ? field.options.filter((option) => `${option.label} ${option.description ?? ""}`.toLowerCase().includes(needle)) : field.options;
@@ -324,7 +351,7 @@ function SubMenu({ field, menuRef, takeFocus, onBack, onPick, onAction, onEnter 
     if (!element || !menu || !row) return;
     const bounds = visibleBounds(menu);
     const menuRect = menu.getBoundingClientRect();
-    const width = Math.min(SUBMENU_WIDTH, bounds.right - bounds.left - EDGE * 2);
+    const width = Math.min(decorated ? DECORATED_SUBMENU_WIDTH : SUBMENU_WIDTH, bounds.right - bounds.left - EDGE * 2);
     element.style.width = `${width}px`;
     let x = menuRect.right + 4;
     if (x + width > bounds.right - EDGE) {
@@ -340,7 +367,7 @@ function SubMenu({ field, menuRef, takeFocus, onBack, onPick, onAction, onEnter 
     if (rect.bottom > bounds.bottom - EDGE) shift = bounds.bottom - EDGE - rect.bottom;
     if (rect.top + shift < bounds.top + EDGE) shift = bounds.top + EDGE - rect.top;
     element.style.top = `${row.offsetTop - 5 + shift}px`;
-  }, [field.id, menuRef]);
+  }, [field.id, menuRef, decorated]);
 
   useEffect(() => {
     const list = ref.current?.querySelector<HTMLElement>(".oc-sub-list");
@@ -375,10 +402,11 @@ function SubMenu({ field, menuRef, takeFocus, onBack, onPick, onAction, onEnter 
       onBack();
       return;
     }
-    if (event.key === "Enter" && inSearch && visible[0]) {
+    const firstPickable = visible.find((option) => !option.disabled);
+    if (event.key === "Enter" && inSearch && firstPickable) {
       event.preventDefault();
       event.stopPropagation();
-      onPick(visible[0].value);
+      onPick(firstPickable.value);
       return;
     }
     // Keep the level-1 handler out of submenu keys.
@@ -403,16 +431,19 @@ function SubMenu({ field, menuRef, takeFocus, onBack, onPick, onAction, onEnter 
               aria-checked={option.value === field.value}
               data-option={option.value}
               className="oc-sub-item"
+              disabled={option.disabled}
+              style={option.decor?.rowStyle}
               onMouseDown={(event) => event.preventDefault()}
               onMouseEnter={(event) => event.currentTarget.focus({ preventScroll: true })}
               onClick={() => onPick(option.value)}
-              title={option.description ?? undefined}
+              title={optionTitle(option)}
             >
               {option.icon && <span className="oc-sub-ic">{option.icon}</span>}
               <span className="oc-sub-copy">
-                <span className="oc-sub-name">{option.label}</span>
-                {option.description && <span className="oc-sub-desc">{option.description}</span>}
+                <span className="oc-sub-name" style={option.decor?.nameStyle}>{option.label}</span>
+                {option.description && <span className="oc-sub-desc" style={option.decor?.descriptionStyle}>{option.description}</span>}
               </span>
+              {option.decor && <ModelOptionDecor decor={option.decor} />}
               <Check className="oc-sub-check" size={13} aria-hidden="true" />
             </button>
           </div>
@@ -468,12 +499,14 @@ function SheetMenu({ fields, toggles, disabled, emptyNote, subId, onOpen, onBack
           {visible.map((option, index) => (
             <div key={option.value} role="none">
               {option.group && visible[index - 1]?.group !== option.group && <div className="oc-sub-group" role="presentation">{option.group}</div>}
-              <button type="button" role="menuitemradio" aria-checked={option.value === field.value} data-option={option.value} className="oc-sub-item oc-sheet-item" onClick={() => onPick(field, option.value)}>
+              <button type="button" role="menuitemradio" aria-checked={option.value === field.value} data-option={option.value} className="oc-sub-item oc-sheet-item" disabled={option.disabled} style={option.decor?.rowStyle} title={optionTitle(option)} onClick={() => onPick(field, option.value)}>
                 {option.icon && <span className="oc-sub-ic">{option.icon}</span>}
                 <span className="oc-sub-copy">
-                  <span className="oc-sub-name">{option.label}</span>
-                  {option.description && <span className="oc-sub-desc">{option.description}</span>}
+                  <span className="oc-sub-name" style={option.decor?.nameStyle}>{option.label}</span>
+                  {option.description && <span className="oc-sub-desc" style={option.decor?.descriptionStyle}>{option.description}</span>}
+                  {option.disabled && option.disabledReason && <span className="oc-sub-desc oc-sub-reason">{option.disabledReason}</span>}
                 </span>
+                {option.decor && <ModelOptionDecor decor={option.decor} />}
                 <Check className="oc-sub-check" size={15} aria-hidden="true" />
               </button>
             </div>

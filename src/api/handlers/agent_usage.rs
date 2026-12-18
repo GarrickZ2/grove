@@ -3,11 +3,10 @@
 //! GET /api/v1/agent-usage/{agent}?force=<bool>&model=<string>
 //!
 //! Returns the current quota for the requested agent. The optional `model`
-//! query parameter lets multi-provider agents (e.g. opencode) specify which
-//! underlying model's quota to fetch — the cache key is derived from the
-//! provider + model pair so different upstream pools don't collide. For
-//! standalone agents (claude/codex/gemini/copilot/kimi) the parameter is
-//! accepted but ignored — they share one quota pool.
+//! query parameter is the session's current model: quota plugins get it for
+//! every Agent, and multi-provider agents (e.g. opencode) key their upstream
+//! pool by it. Standalone built-in readers (claude/codex/gemini/copilot/kimi)
+//! ignore it — they share one quota pool.
 
 use axum::{
     extract::{Path, Query},

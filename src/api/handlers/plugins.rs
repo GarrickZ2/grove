@@ -998,7 +998,7 @@ export interface PromptMiddlewareHandlers {
 export interface QuotaRequest {
   /** Canonical Agent id, e.g. "traecli", "claude-acp". */
   agent: string;
-  /** The selected model, when Grove knows it for this Agent. */
+  /** The session's current model id, for any Agent; null until the Agent reports one. */
   model: string | null;
   /** The user asked to refresh: skip any cache of your own. */
   force: boolean;
@@ -1024,6 +1024,74 @@ export interface QuotaUsage {
 }
 /** Return `null` to pass the request on to the next plugin, then to Grove. */
 export type QuotaHandler = (request: QuotaRequest) => QuotaUsage | null | Promise<QuotaUsage | null>;
+export interface ModelInfo {
+  id: string;
+  name: string;
+  description?: string;
+}
+export interface ModelRequest {
+  /** Canonical Agent id, e.g. "traecli", "claude-acp". */
+  agent: string;
+  /** The model the session is on, when known. */
+  current: string | null;
+  /** The models the Agent reported, in its order. */
+  models: ModelInfo[];
+}
+export type ModelTone = "neutral" | "info" | "success" | "warning" | "danger";
+/**
+ * CSS for a row, name, description or badge, in camelCase or kebab-case.
+ * Properties that change how things look are kept (color, background and
+ * gradients, border, radius, shadow, opacity, filter, padding, font, letter
+ * spacing, text decoration and shadow); anything else, and any value with a
+ * URL, is dropped.
+ */
+export type ModelStyle = Record<string, string | number>;
+export interface ModelBadge {
+  text: string;
+  tone?: ModelTone;
+  style?: ModelStyle;
+  /** Shown on hover. */
+  title?: string;
+}
+export interface ModelDisplay {
+  name?: string;
+  description?: string;
+  /** "append" adds `description` after the Agent's own. Default "replace". */
+  descriptionMode?: "replace" | "append";
+  /** Leave the model out of Grove's pickers (the current model always shows). */
+  hidden?: boolean;
+  /** Can't be picked in Grove's pickers; a string is the reason shown. */
+  disabled?: boolean | string;
+  badges?: ModelBadge[];
+  /** A small bar, `value` from 0 to 1; `color` may be any CSS color or gradient. */
+  meter?: { value: number; tone?: ModelTone; color?: string; label?: string };
+  style?: { row?: ModelStyle; name?: ModelStyle; description?: ModelStyle };
+}
+export interface ModelAnswer {
+  /** Keyed by model id. Only models the Agent reported are used. */
+  models?: Record<string, ModelDisplay>;
+  /** Model ids to show first, in this order; the rest keep the Agent's order. */
+  order?: string[];
+  /** How long Grove shows this before asking again (an open picker refreshes
+   *  on this cadence). Defaults to 60. */
+  ttlSeconds?: number;
+}
+/** Return `null` to leave the list to the next plugin, or as the Agent sent it. */
+export type ModelHandler = (request: ModelRequest) => ModelAnswer | null | Promise<ModelAnswer | null>;
+export interface AgentEnvRequest {
+  /** Canonical Agent id, e.g. "claude-acp", "codex-acp". */
+  agent: string;
+  projectId: string;
+  taskId: string;
+  chatId: string | null;
+}
+/**
+ * Variables to start the Agent with, keyed by names declared in
+ * contributes.agentEnv.keys. Return `null` (or omit a key) to add nothing.
+ */
+export type AgentEnvHandler = (
+  request: AgentEnvRequest,
+) => Record<string, string | null> | null | Promise<Record<string, string | null> | null>;
 
 function hostCall<T>(method: string, params: unknown = {}): Promise<T> {
   const id = nextHostCallId++;
@@ -1084,6 +1152,16 @@ export function registerConnectProvider(provider: ConnectProviderHandlers): void
 /** Answer quota requests for the Agents declared in contributes.quotaMiddleware. */
 export function registerQuotaMiddleware(handler: QuotaHandler): void {
   registerHandler("quota.fetch", handler as Handler);
+}
+
+/** Shape the model lists of the Agents declared in contributes.modelMiddleware. */
+export function registerModelMiddleware(handler: ModelHandler): void {
+  registerHandler("models.annotate", handler as Handler);
+}
+
+/** Answer each local Agent start with variables declared in contributes.agentEnv. */
+export function registerAgentEnv(handler: AgentEnvHandler): void {
+  registerHandler("agent.env", handler as Handler);
 }
 
 /** Register only the phases declared in contributes.promptMiddleware. */
@@ -1797,6 +1875,8 @@ pub async fn register_plugin(
     validate_connect_provider_manifest(&manifest)?;
     validate_prompt_middleware_manifest(&manifest)?;
     validate_quota_middleware_manifest(&manifest)?;
+    validate_model_middleware_manifest(&manifest)?;
+    validate_agent_env_manifest(&manifest)?;
     validate_process_manifest(&manifest, &dir)?;
     let name = manifest
         .get("name")
@@ -2113,6 +2193,8 @@ fn read_manifest(dir: &std::path::Path) -> Result<(String, String), (StatusCode,
     validate_connect_provider_manifest(&v)?;
     validate_prompt_middleware_manifest(&v)?;
     validate_quota_middleware_manifest(&v)?;
+    validate_model_middleware_manifest(&v)?;
+    validate_agent_env_manifest(&v)?;
     validate_process_manifest(&v, dir)?;
     let name = v
         .get("name")
@@ -2224,23 +2306,112 @@ fn validate_prompt_middleware_manifest(
 fn validate_quota_middleware_manifest(
     manifest: &serde_json::Value,
 ) -> Result<(), (StatusCode, Json<ApiError>)> {
-    let Some(value) = manifest
-        .get("contributes")
-        .and_then(|v| v.get("quotaMiddleware"))
-    else {
+    validate_agent_middleware_manifest(
+        manifest,
+        "quotaMiddleware",
+        crate::plugins::quota_middleware::PERMISSION,
+    )
+}
+
+fn validate_model_middleware_manifest(
+    manifest: &serde_json::Value,
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    validate_agent_middleware_manifest(
+        manifest,
+        "modelMiddleware",
+        crate::plugins::model_middleware::PERMISSION,
+    )
+}
+
+/// `contributes.<key>`: `{ agents?: string[] | null, timeoutMs?: positive int }`,
+/// with a backend and `permission`.
+fn validate_agent_middleware_manifest(
+    manifest: &serde_json::Value,
+    key: &str,
+    permission: &str,
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    let Some(value) = manifest.get("contributes").and_then(|v| v.get(key)) else {
         return Ok(());
     };
     let Some(decl) = value.as_object() else {
-        return Err(ApiError::bad_request(
-            "contributes.quotaMiddleware must be an object",
-        ));
+        return Err(ApiError::bad_request(format!(
+            "contributes.{key} must be an object"
+        )));
     };
     match decl.get("agents") {
         None | Some(serde_json::Value::Null) => {}
         Some(serde_json::Value::Array(ids)) if ids.iter().all(|id| id.is_string()) => {}
         Some(_) => {
+            return Err(ApiError::bad_request(format!(
+                "{key}.agents must be an array of Agent ids"
+            )))
+        }
+    }
+    match decl.get("timeoutMs") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) if value.as_u64().is_some_and(|ms| ms > 0) => {}
+        Some(_) => {
+            return Err(ApiError::bad_request(format!(
+                "{key}.timeoutMs must be a positive integer"
+            )))
+        }
+    }
+    if manifest
+        .get("contributes")
+        .and_then(|v| v.get("backend"))
+        .is_none()
+    {
+        return Err(ApiError::bad_request(format!(
+            "{key} requires contributes.backend"
+        )));
+    }
+    let permitted = manifest
+        .get("permissions")
+        .and_then(|v| v.as_array())
+        .is_some_and(|perms| perms.iter().any(|v| v.as_str() == Some(permission)));
+    if !permitted {
+        return Err(ApiError::bad_request(format!(
+            "{key} requires {permission} permission"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_agent_env_manifest(
+    manifest: &serde_json::Value,
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    let Some(value) = manifest.get("contributes").and_then(|v| v.get("agentEnv")) else {
+        return Ok(());
+    };
+    let Some(decl) = value.as_object() else {
+        return Err(ApiError::bad_request(
+            "contributes.agentEnv must be an object",
+        ));
+    };
+    let keys = match decl.get("keys") {
+        Some(serde_json::Value::Array(keys)) if !keys.is_empty() => keys,
+        _ => {
             return Err(ApiError::bad_request(
-                "quotaMiddleware.agents must be an array of Agent ids",
+                "agentEnv.keys must list the environment variables the plugin sets",
+            ))
+        }
+    };
+    for key in keys {
+        let Some(key) = key.as_str() else {
+            return Err(ApiError::bad_request("agentEnv.keys must be strings"));
+        };
+        if let Some(problem) = crate::plugins::agent_env::key_problem(key) {
+            return Err(ApiError::bad_request(format!(
+                "agentEnv key {key} {problem}"
+            )));
+        }
+    }
+    match decl.get("agents") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::Array(ids)) if ids.iter().all(|id| id.is_string()) => {}
+        Some(_) => {
+            return Err(ApiError::bad_request(
+                "agentEnv.agents must be an array of Agent ids",
             ))
         }
     }
@@ -2249,7 +2420,7 @@ fn validate_quota_middleware_manifest(
         Some(value) if value.as_u64().is_some_and(|ms| ms > 0) => {}
         Some(_) => {
             return Err(ApiError::bad_request(
-                "quotaMiddleware.timeoutMs must be a positive integer",
+                "agentEnv.timeoutMs must be a positive integer",
             ))
         }
     }
@@ -2259,7 +2430,7 @@ fn validate_quota_middleware_manifest(
         .is_none()
     {
         return Err(ApiError::bad_request(
-            "quotaMiddleware requires contributes.backend",
+            "agentEnv requires contributes.backend",
         ));
     }
     let permitted = manifest
@@ -2268,14 +2439,45 @@ fn validate_quota_middleware_manifest(
         .is_some_and(|perms| {
             perms
                 .iter()
-                .any(|v| v.as_str() == Some(crate::plugins::quota_middleware::PERMISSION))
+                .any(|v| v.as_str() == Some(crate::plugins::agent_env::PERMISSION))
         });
     if !permitted {
         return Err(ApiError::bad_request(
-            "quotaMiddleware requires agent:quota permission",
+            "agentEnv requires agent:env permission",
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod agent_env_manifest_tests {
+    use super::*;
+
+    #[test]
+    fn requires_keys_backend_and_permission() {
+        let ok = |decl: serde_json::Value| {
+            validate_agent_env_manifest(&json!({
+                "permissions": ["agent:env"],
+                "contributes": { "backend": {}, "agentEnv": decl }
+            }))
+            .is_ok()
+        };
+        assert!(ok(json!({ "keys": ["ANTHROPIC_BASE_URL"] })));
+        assert!(ok(
+            json!({ "keys": ["OPENAI_BASE_URL"], "agents": ["codex-acp"], "timeoutMs": 2000 })
+        ));
+        assert!(!ok(json!({})));
+        assert!(!ok(json!({ "keys": [] })));
+        assert!(!ok(json!({ "keys": ["PATH"] })));
+        assert!(!ok(json!({ "keys": ["GROVE_TASK_ID"] })));
+        assert!(!ok(json!({ "keys": ["A"], "agents": "claude" })));
+        assert!(!ok(json!({ "keys": ["A"], "timeoutMs": 0 })));
+        let no_permission =
+            json!({ "contributes": { "backend": {}, "agentEnv": { "keys": ["A"] } } });
+        assert!(validate_agent_env_manifest(&no_permission).is_err());
+        let no_backend = json!({ "permissions": ["agent:env"], "contributes": { "agentEnv": { "keys": ["A"] } } });
+        assert!(validate_agent_env_manifest(&no_backend).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -2301,6 +2503,23 @@ mod quota_middleware_manifest_tests {
         let no_backend =
             json!({ "permissions": ["agent:quota"], "contributes": { "quotaMiddleware": {} } });
         assert!(validate_quota_middleware_manifest(&no_backend).is_err());
+    }
+
+    #[test]
+    fn model_middleware_needs_its_own_permission() {
+        let manifest = |perms: serde_json::Value| {
+            json!({
+                "permissions": perms,
+                "contributes": { "backend": {}, "modelMiddleware": { "agents": ["traecli"] } }
+            })
+        };
+        assert!(validate_model_middleware_manifest(&manifest(json!(["agent:models"]))).is_ok());
+        assert!(validate_model_middleware_manifest(&manifest(json!(["agent:quota"]))).is_err());
+        let bad = json!({
+            "permissions": ["agent:models"],
+            "contributes": { "backend": {}, "modelMiddleware": { "timeoutMs": "fast" } }
+        });
+        assert!(validate_model_middleware_manifest(&bad).is_err());
     }
 }
 
@@ -2852,6 +3071,8 @@ fn read_contributes_at(local_path: &str) -> serde_json::Value {
         .map(|providers| providers.len())
         .unwrap_or_default();
     let quota_middleware = c.and_then(|c| c.get("quotaMiddleware")).is_some();
+    let model_middleware = c.and_then(|c| c.get("modelMiddleware")).is_some();
+    let agent_env = c.and_then(|c| c.get("agentEnv")).is_some();
     let meta_types = c
         .and_then(|c| c.get("metaTypes"))
         .cloned()
@@ -2871,6 +3092,8 @@ fn read_contributes_at(local_path: &str) -> serde_json::Value {
         "backend": backend,
         "connectProviders": connect_providers,
         "quotaMiddleware": quota_middleware,
+        "modelMiddleware": model_middleware,
+        "agentEnv": agent_env,
     })
 }
 

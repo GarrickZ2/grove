@@ -89,6 +89,13 @@ my-plugin/
 - **contributes.quotaMiddleware** — answers Agent quota requests before Grove's
   own sources. Uses the same backend process; requires `agent:quota`. See
   [Quota middleware](#quota-middleware).
+- **contributes.modelMiddleware** — shapes how an Agent's model list is shown
+  in Grove's model pickers: names, descriptions, badges, a meter, styles,
+  hidden, disabled and order. Uses the same backend process; requires
+  `agent:models`. See [Model middleware](#model-middleware).
+- **contributes.agentEnv** — sets environment variables when a local Agent
+  starts, such as a proxy base URL. Uses the same backend process; requires
+  `agent:env`. See [Agent environment](#agent-environment).
 - **contributes.metaTypes** — how metadata you attach to Prompts renders. JSON
   only; see [Prompt metadata](#prompt-metadata).
 
@@ -556,8 +563,8 @@ Declare when the app-scoped backend runs on `contributes.backend`:
 | `activation` | `onStartup`, `onInvoke`, and `onSchedule:<cron>`. |
 | `listeners` | Ports you say you open. Shown in the review and passed to `activate`. Grove does not enforce or open them. |
 
-A backend that declares `chat:read`, `connectProviders` or `quotaMiddleware` also
-starts with Grove, so it can receive events or answer without a cold start.
+A backend that declares `chat:read`, `connectProviders`, `quotaMiddleware` or
+`modelMiddleware` also starts with Grove, so it can receive events or answer without a cold start.
 
 Use `defineBackend` in place of calling `serve()`:
 
@@ -688,8 +695,9 @@ serve();
 ```
 
 Grove asks when a chat opens, after each turn and when the user refreshes
-(`force: true`: skip any cache of your own). `model` is set only for Agents whose
-quota depends on the model. Order of asking:
+(`force: true`: skip any cache of your own), and again when the user switches
+model. `model` is the session's current model id, for every Agent (null until
+the Agent reports one), so you can answer per model. Order of asking:
 
 1. Plugins whose `quotaMiddleware` covers the Agent, in installation order. The
    first to return a usage wins.
@@ -705,6 +713,143 @@ set `percentageRemaining` on the usage. An answer is kept for `ttlSeconds`
 (default 60, at most a day) before Grove asks again; `0` asks every time.
 How you get the numbers, from files, the network or a cache of your own, is up
 to you; Grove does not limit a backend's network access.
+
+### Model middleware
+
+Change how an Agent's models appear in Grove's model pickers: show each
+model's price and load, rename or explain them, color them, hide or disable
+some, put the ones you recommend first.
+
+```json
+{
+  "permissions": ["agent:models"],
+  "contributes": {
+    "backend": { "command": "node", "args": ["dist/backend.js"] },
+    "modelMiddleware": { "agents": ["traecli", "traex"], "timeoutMs": 3000 }
+  }
+}
+```
+
+- `agents` — canonical Agent ids whose lists you shape. Omit it, or write
+  `["*"]`, for every Agent. The review shows which.
+- `timeoutMs` — how long a picker waits for you. Default 2000, at most 10000.
+
+```ts
+import { registerModelMiddleware, serve } from "./grove-sdk/backend";
+
+let stats: Record<string, { load: number; rate: number }> = {};
+setInterval(async () => {                        // your own refresh loop
+  stats = await (await fetch("https://example.com/models/stats")).json();
+}, 10_000);
+
+registerModelMiddleware(async ({ agent, current, models }) => ({
+  models: Object.fromEntries(models.map((m) => {
+    const s = stats[m.id];
+    if (!s) return [m.id, {}];
+    return [m.id, {
+      description: `· ${Math.round(s.load * 100)}% load`,
+      descriptionMode: "append",                 // after the Agent's own text
+      badges: [
+        { text: `${Math.round(s.load * 100)}%`, tone: s.load > 0.8 ? "danger" : "neutral" },
+        { text: `${s.rate}x`, style: { color: s.rate < 1 ? "#16a34a" : "#ea580c", fontWeight: 600 } },
+      ],
+      meter: { value: s.load, color: "linear-gradient(90deg, #22c55e, #ef4444)" },
+      disabled: s.load >= 1 ? "At capacity" : undefined,
+    }];
+  })),
+  order: Object.keys(stats).sort((a, b) => stats[a].rate - stats[b].rate),
+  ttlSeconds: 10,
+}));
+serve();
+```
+
+The request has the Agent id, the model the session is on (`current`, or null)
+and the `models` the Agent reported (`id`, `name`, `description`). The answer,
+keyed by model id, can set for each model:
+
+| Field | |
+|---|---|
+| `name` | Shown in place of the Agent's name. |
+| `description` | Replaces the Agent's description, or follows it with `descriptionMode: "append"`. |
+| `badges` | Up to 8 `{ text, tone?, style?, title? }` at the end of the row. `tone`: `neutral`, `info`, `success`, `warning`, `danger`. |
+| `meter` | A small bar, `{ value: 0–1, tone?, color?, label? }`; `color` may be a gradient. |
+| `style` | CSS for `row`, `name` and `description`. |
+| `hidden` | Left out of the picker. The current model always shows. |
+| `disabled` | Can't be picked; a string is the reason shown. |
+
+`order` lists model ids to show first; the rest keep the Agent's order.
+Styles take CSS properties in camelCase or kebab-case that change how things
+look: `color`, `background` (gradients too), `backgroundColor`,
+`backgroundImage`, `border`, `borderColor`, `borderWidth`, `borderStyle`,
+`borderRadius`, `boxShadow`, `outline`, `outlineColor`, `opacity`, `filter`,
+`padding`, `fontWeight`, `fontStyle`, `fontSize`, `fontFamily`,
+`fontVariantNumeric`, `letterSpacing`, `lineHeight`, `textDecoration`,
+`textDecorationColor`, `textTransform`, `textShadow`. Other properties, and
+values with URLs, quotes, `;` or `:`, are dropped. The terminal app shows
+names, descriptions, order, hidden and disabled models, and colors badges and
+names by their `color` (or `tone`).
+
+Ids never change: what Grove sends to the Agent is the Agent's own model id,
+and a plugin can't add models. `hidden` and `disabled` apply to Grove's
+pickers only; an Agent Graph or Buddy that names a model by id still gets it.
+
+Grove asks when a session reports its models (and when they change), each time
+the picker opens, and every `ttlSeconds` (default 60, at least 1, at most a
+day) while it stays open, answering from its cache in between. Plugins that
+cover the Agent are asked in installation order and the first answer wins.
+`null`, an error or a timeout leaves the list as the Agent sent it, except that
+a plugin which answered before keeps its last answer.
+
+### Agent environment
+
+Start local Agents with variables of your own, for example to send their model
+traffic through a proxy your plugin runs.
+
+```json
+{
+  "permissions": ["agent:env"],
+  "contributes": {
+    "backend": { "command": "node", "args": ["dist/backend.js"] },
+    "agentEnv": {
+      "keys": ["ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"],
+      "agents": ["claude-acp", "codex-acp"],
+      "timeoutMs": 3000
+    }
+  }
+}
+```
+
+- `keys` — every variable you may set. Required. The install review lists them,
+  and an answer naming any other key is ignored whole. Names that choose what
+  code runs in the Agent (`PATH`, `NODE_OPTIONS`, `PYTHONPATH`, `LD_*`,
+  `DYLD_*` and the like) and Grove's own `GROVE_*` are refused.
+- `agents` — canonical Agent ids you set them for. Omit it, or write `["*"]`, for
+  every Agent.
+- `timeoutMs` — how long an Agent's start waits for you. Default 3000, at most
+  10000.
+
+```ts
+import { registerAgentEnv, serve } from "./grove-sdk/backend";
+
+registerAgentEnv(async ({ agent, projectId, taskId, chatId }) => {
+  if (!(await proxyIsHealthy())) return null;   // start the Agent unrouted
+  return agent === "codex-acp"
+    ? { OPENAI_BASE_URL: "http://127.0.0.1:8787/v1" }
+    : { ANTHROPIC_BASE_URL: "http://127.0.0.1:8787" };
+});
+serve();
+```
+
+Grove asks each time it starts a local Agent process, restarts included, and
+not for remote Agents. Plugins covering the Agent are asked in installation
+order. A variable Grove or the user already set for that launch is kept, and
+an earlier plugin wins over a later one; a value in Grove's own environment is
+overridden. `null`, an error or a timeout adds nothing and the Agent starts as
+it would without you, so check your proxy is up before returning its URL. The
+login terminal an Agent may open uses the plain environment.
+
+The backend starts with Grove so an Agent's start does not wait for a cold
+start. Whether an Agent honours a variable is up to the Agent.
 
 ## Events (Grove, backend, and panel)
 
@@ -935,6 +1080,8 @@ restrictions into external Node/shebang CLIs.
 | `prompt:middleware` | inspect, reject, or modify Prompt text before ACP | ⚠ high |
 | `connect:provider` | access owned Connect records and deliver external messages | ⚠ high |
 | `agent:quota` | answer Agent quota requests (`contributes.quotaMiddleware`) | — |
+| `agent:models` | change how Agent model lists are shown (`contributes.modelMiddleware`) | — |
+| `agent:env` | set environment variables when Agents start (`contributes.agentEnv`) | ⚠ high: can route the Agent's model traffic, credentials included |
 | `workspace:read` | list projects and tasks | — |
 | `sessions:read` | read any Session's conversation | ⚠ high |
 | `sessions:write` | send Prompts to any Session | ⚠ high |

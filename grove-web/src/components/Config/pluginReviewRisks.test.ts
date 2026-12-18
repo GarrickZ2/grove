@@ -42,6 +42,25 @@ describe("reviewRisks", () => {
     expect(all[0].details[0]).toBe("Shown for every Agent");
   });
 
+  it("names the Agents a model middleware shapes the list for", () => {
+    const scoped = reviewRisks({ ...base, model_middleware: { agents: ["traecli", "traex"] } });
+    expect(scoped.map((risk) => risk.id)).toEqual(["models"]);
+    expect(scoped[0].details[0]).toBe("For: traecli, traex");
+    expect(reviewRisks({ ...base, model_middleware: { agents: null } })[0].details[0]).toBe("For every Agent");
+  });
+
+  it("warns that an agent environment can route model traffic", () => {
+    const risks = reviewRisks({
+      ...base,
+      agent_env: { agents: ["claude-acp"], keys: ["ANTHROPIC_BASE_URL"] },
+    });
+    expect(risks.map((risk) => risk.id)).toEqual(["agentEnv"]);
+    expect(risks[0].tone).toBe("danger");
+    expect(risks[0].details[0]).toBe("Sets ANTHROPIC_BASE_URL when claude-acp starts.");
+    const all = reviewRisks({ ...base, agent_env: { agents: null, keys: ["A", "B"] } });
+    expect(all[0].details[0]).toBe("Sets A, B when any Agent starts.");
+  });
+
   it("lists background behavior and unenforced ports", () => {
     const risks = reviewRisks({
       ...base,

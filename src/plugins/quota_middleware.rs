@@ -66,13 +66,20 @@ pub fn declaration(manifest: &Value) -> Option<Declaration> {
 }
 
 fn scope(manifest: &Value) -> Option<Scope> {
+    agent_scope(manifest, "quotaMiddleware", PERMISSION)
+}
+
+/// The Agents an Agent-facing middleware (`contributes.<key>`) covers, or
+/// `None` when the declaration is unusable: not an object, no backend, the
+/// permission missing, or `agents` neither a list nor null.
+pub(crate) fn agent_scope(manifest: &Value, key: &str, permission: &str) -> Option<Scope> {
     let contributes = manifest.get("contributes")?;
-    let decl = contributes.get("quotaMiddleware")?.as_object()?;
+    let decl = contributes.get(key)?.as_object()?;
     contributes.get("backend")?;
     let permitted = manifest
         .get("permissions")
         .and_then(Value::as_array)
-        .is_some_and(|perms| perms.iter().any(|p| p.as_str() == Some(PERMISSION)));
+        .is_some_and(|perms| perms.iter().any(|p| p.as_str() == Some(permission)));
     if !permitted {
         return None;
     }
@@ -96,7 +103,7 @@ fn scope(manifest: &Value) -> Option<Scope> {
     }
 }
 
-fn manifest_of(plugin: &crate::storage::plugins::Plugin) -> Option<Value> {
+pub(crate) fn manifest_of(plugin: &crate::storage::plugins::Plugin) -> Option<Value> {
     std::fs::read_to_string(std::path::Path::new(&plugin.local_path).join("plugin.json"))
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())

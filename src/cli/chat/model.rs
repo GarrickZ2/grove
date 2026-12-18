@@ -135,10 +135,177 @@ pub struct Permission {
     pub options: Vec<PermOption>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Choice {
     pub id: String,
     pub name: String,
+    pub description: Option<String>,
+    /// What a model middleware plugin added to this model's row.
+    pub decor: Option<ChoiceDecor>,
+}
+
+/// A model middleware plugin's additions to one model in the picker.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChoiceDecor {
+    pub badges: Vec<ChoiceBadge>,
+    /// `Some` when it can't be picked: the reason, possibly empty.
+    pub disabled: Option<String>,
+    /// The name's color, from the plugin's name style.
+    pub name_color: Option<(u8, u8, u8)>,
+    pub bold: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoiceBadge {
+    pub text: String,
+    /// neutral / info / success / warning / danger.
+    pub tone: Option<String>,
+    /// From the badge's CSS `color`, when the terminal can show it.
+    pub color: Option<(u8, u8, u8)>,
+}
+
+/// The first color in a CSS value: `#rgb`, `#rrggbb`, `rgb(…)` or a common
+/// color name. Gradients give their first stop.
+pub fn css_rgb(value: &str) -> Option<(u8, u8, u8)> {
+    let value = value.trim().to_ascii_lowercase();
+    if let Some(at) = value.find('#') {
+        let hex: String = value[at + 1..]
+            .chars()
+            .take_while(char::is_ascii_hexdigit)
+            .collect();
+        let channel = |text: &str| u8::from_str_radix(text, 16).ok();
+        return match hex.len() {
+            3 | 4 => {
+                let double = |i: usize| channel(&hex[i..i + 1].repeat(2));
+                Some((double(0)?, double(1)?, double(2)?))
+            }
+            6 | 8 => Some((
+                channel(&hex[0..2])?,
+                channel(&hex[2..4])?,
+                channel(&hex[4..6])?,
+            )),
+            _ => None,
+        };
+    }
+    if let Some(at) = value.find("rgb") {
+        let open = value[at..].find('(')? + at + 1;
+        let close = value[open..].find(')')? + open;
+        let numbers: Vec<u8> = value[open..close]
+            .split([',', ' ', '/'])
+            .filter(|part| !part.is_empty())
+            .take(3)
+            .filter_map(|part| part.trim_end_matches('%').parse::<f32>().ok())
+            .map(|n| n.clamp(0.0, 255.0) as u8)
+            .collect();
+        return (numbers.len() == 3).then(|| (numbers[0], numbers[1], numbers[2]));
+    }
+    const NAMES: &[(&str, (u8, u8, u8))] = &[
+        ("red", (239, 68, 68)),
+        ("orange", (249, 115, 22)),
+        ("yellow", (234, 179, 8)),
+        ("green", (34, 197, 94)),
+        ("blue", (59, 130, 246)),
+        ("purple", (168, 85, 247)),
+        ("pink", (236, 72, 153)),
+        ("gray", (156, 163, 175)),
+        ("grey", (156, 163, 175)),
+        ("white", (255, 255, 255)),
+        ("black", (0, 0, 0)),
+    ];
+    let word: String = value
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect();
+    NAMES
+        .iter()
+        .find(|(name, _)| *name == word)
+        .map(|(_, rgb)| *rgb)
+}
+
+/// The Agent's models as a model middleware plugin wants them shown (the
+/// server's `/agent-models/annotate` answer): renamed, described, badged,
+/// disabled, reordered, without hidden ones but the current model.
+pub fn annotate_models(models: &[Choice], current: Option<&str>, answer: &Value) -> Vec<Choice> {
+    let Some(notes) = answer.get("models").and_then(Value::as_object) else {
+        return models.to_vec();
+    };
+    let mut shown: Vec<Choice> = models
+        .iter()
+        .filter(|model| {
+            Some(model.id.as_str()) == current
+                || !notes
+                    .get(&model.id)
+                    .and_then(|note| note.get("hidden"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+        })
+        .map(|model| {
+            let Some(note) = notes.get(&model.id) else {
+                return model.clone();
+            };
+            let name_style = note.pointer("/styles/name");
+            let badges = note
+                .get("badges")
+                .and_then(Value::as_array)
+                .map(|badges| {
+                    badges
+                        .iter()
+                        .filter_map(|badge| {
+                            Some(ChoiceBadge {
+                                text: s(badge, "text")?,
+                                tone: s(badge, "tone"),
+                                color: badge
+                                    .pointer("/style/color")
+                                    .and_then(Value::as_str)
+                                    .and_then(css_rgb),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let disabled = note
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                .then(|| s(note, "disabled_reason").unwrap_or_default());
+            Choice {
+                id: model.id.clone(),
+                name: s(note, "name").unwrap_or_else(|| model.name.clone()),
+                description: s(note, "description").or_else(|| model.description.clone()),
+                decor: Some(ChoiceDecor {
+                    badges,
+                    disabled,
+                    name_color: name_style
+                        .and_then(|style| style.get("color"))
+                        .and_then(Value::as_str)
+                        .and_then(css_rgb),
+                    bold: name_style
+                        .and_then(|style| style.get("fontWeight"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|weight| {
+                            weight == "bold" || weight.parse::<u16>().is_ok_and(|w| w >= 600)
+                        }),
+                }),
+            }
+        })
+        .collect();
+    let order: Vec<&str> = answer
+        .get("order")
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !order.is_empty() {
+        let rank = |id: &str, index: usize| {
+            order
+                .iter()
+                .position(|o| *o == id)
+                .unwrap_or(order.len() + index)
+        };
+        let mut indexed: Vec<(usize, Choice)> = shown.into_iter().enumerate().collect();
+        indexed.sort_by_key(|(index, choice)| rank(&choice.id, *index));
+        shown = indexed.into_iter().map(|(_, choice)| choice).collect();
+    }
+    shown
 }
 
 /// Agent-advertised session settings, from `session_ready` and later updates.
@@ -290,6 +457,8 @@ fn choices(value: Option<&Value>) -> Vec<Choice> {
                     Some(Choice {
                         id: s(item, "id")?,
                         name: s(item, "name").unwrap_or_default(),
+                        description: s(item, "description"),
+                        ..Choice::default()
                     })
                 })
                 .collect()
@@ -1335,6 +1504,8 @@ fn collect_select_options(value: Option<&Value>, out: &mut Vec<Choice>) {
             out.push(Choice {
                 id: value,
                 name: s(item, "name").unwrap_or_default(),
+                description: s(item, "description"),
+                ..Choice::default()
             });
         } else {
             collect_select_options(item.get("options"), out);
@@ -1346,6 +1517,52 @@ fn collect_select_options(value: Option<&Value>, out: &mut Vec<Choice>) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn model_annotations_shape_the_picker_list() {
+        let models: Vec<Choice> = ["ultra", "turbo", "astra", "dog"]
+            .iter()
+            .map(|id| Choice {
+                id: id.to_string(),
+                name: id.to_string(),
+                ..Choice::default()
+            })
+            .collect();
+        let answer = json!({
+            "models": {
+                "ultra": {
+                    "name": "Seed-Code-UltraFast",
+                    "badges": [{ "text": "50% load", "tone": "warning" }, { "text": "0.01x", "style": { "color": "#22c55e" } }],
+                    "styles": { "name": { "color": "rgb(255, 85, 0)", "fontWeight": "700" } },
+                },
+                "astra": { "disabled": true, "disabled_reason": "Load too high" },
+                "dog": { "hidden": true },
+            },
+            "order": ["turbo"],
+        });
+        let shown = annotate_models(&models, Some("ultra"), &answer);
+        let ids: Vec<&str> = shown.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["turbo", "ultra", "astra"]);
+        let ultra = &shown[1];
+        assert_eq!(ultra.name, "Seed-Code-UltraFast");
+        let decor = ultra.decor.as_ref().unwrap();
+        assert_eq!(decor.name_color, Some((255, 85, 0)));
+        assert!(decor.bold);
+        assert_eq!(decor.badges[1].color, Some((0x22, 0xc5, 0x5e)));
+        assert_eq!(
+            shown[2].decor.as_ref().unwrap().disabled.as_deref(),
+            Some("Load too high")
+        );
+        // A hidden current model stays.
+        assert!(annotate_models(&models, Some("dog"), &answer)
+            .iter()
+            .any(|c| c.id == "dog"));
+        assert_eq!(
+            css_rgb("linear-gradient(90deg, #f00, blue)"),
+            Some((255, 0, 0))
+        );
+        assert_eq!(css_rgb("orange"), Some((249, 115, 22)));
+    }
 
     #[test]
     fn v1_stream_builds_blocks_and_settles_on_complete() {

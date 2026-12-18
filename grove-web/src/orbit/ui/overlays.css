@@ -158,7 +158,12 @@ html.grove-keyboard-open .oui-dlg-root:not(.is-sheet) .oui-dlg-body{overflow-y:a
 .oui-dlg-facts{display:flex;flex-direction:column;gap:10px;padding:11px 12px;border-radius:10px;background:var(--o-group);border:1px solid var(--o-border);text-align:left}
 .oui-dlg-facts>div{display:flex;flex-direction:column;gap:4px;min-width:0}
 .oui-dlg-facts code{font-family:var(--o-font-mono);font-size:12px;overflow-wrap:anywhere;color:var(--o-text)}
-.oui-dlg-facts code.is-cmd{overflow-x:auto;white-space:nowrap;padding:6px 9px;border-radius:7px;background:var(--o-bg);border:1px solid var(--o-border)}
+.oui-dlg-cmd{display:flex;align-items:flex-start;gap:6px;padding:6px 6px 6px 9px;border-radius:7px;background:var(--o-bg);border:1px solid var(--o-border)}
+.oui-dlg-cmd code{flex:1;min-width:0;padding-top:3px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
+.oui-dlg-cmd-copy{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:0;border-radius:6px;background:transparent;color:var(--o-muted);cursor:pointer;transition:background var(--o-dur-fast) var(--o-ease-out),color var(--o-dur-fast) var(--o-ease-out)}
+.oui-dlg-cmd-copy:hover{background:var(--o-hover);color:var(--o-text)}
+.oui-dlg-cmd-copy.is-done{color:var(--o-success)}
+.oui-dlg-cmd-copy svg{width:14px;height:14px}
 
 /* List of choices (branches, folders) */
 .oui-dlg-list{display:flex;flex-direction:column;gap:2px;max-height:256px;overflow-y:auto;padding:4px;border-radius:10px;border:1px solid var(--o-border);background:var(--o-bg)}

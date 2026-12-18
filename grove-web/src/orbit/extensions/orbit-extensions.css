@@ -44,6 +44,8 @@
 .oex-eicon.is-lg{width:52px;height:52px;border-radius:15px;font-size:21px;box-shadow:inset 0 1px 0 rgb(255 255 255 / 35%),inset 0 -1px 0 rgb(0 0 0 / 14%),0 14px 30px -14px color-mix(in oklab,var(--oex-b) 75%,transparent);animation:oex-iconin 520ms var(--o-ease-pop) both}
 .oex-eicon.is-lg.is-own{box-shadow:inset 0 0 0 1px var(--o-border),0 14px 30px -16px rgb(0 0 0 / 30%)}
 .oex-eicon.is-lg.is-emoji{font-size:26px}
+.oex-eicon.is-own.is-img{background:none;box-shadow:none}
+.oex-eicon.is-own.is-img img{width:100%;height:100%;object-fit:contain}
 .oex-eicon.is-skel{background:var(--o-selected);box-shadow:none}
 @keyframes oex-iconin{0%{transform:scale(.7);opacity:0}60%{transform:scale(1.05);opacity:1}100%{transform:none}}
 .oex-amark{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;border-radius:5px;background:var(--o-bg);box-shadow:inset 0 0 0 .5px var(--o-border);overflow:hidden}

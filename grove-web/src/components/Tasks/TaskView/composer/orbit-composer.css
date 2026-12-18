@@ -34,8 +34,9 @@
   transition: box-shadow 260ms var(--oc-ease);
   user-select: none;
 }
-/* Phone sheets are portaled out of the shell, so they carry the same tokens. */
-.oc-sheet {
+/* Phone sheets are portaled out of the shell, so they carry the same tokens;
+   so does a composer piece used outside the shell (.oc-tokens, the Buddy's usage ring). */
+.oc-sheet, .oc-tokens {
   /* Glow hues follow the theme: its highlight and accent, a third hue turned
      from the accent. Mixing toward the text colour lightens them on dark
      themes and deepens them on light ones. Status colours stay semantic. */
@@ -58,7 +59,7 @@
 }
 /* A custom property can't fall back by redeclaring, so the turned hue is gated. */
 @supports (color: oklch(from red l c h)) {
-  .oc-shell, .oc-sheet { --oc-violet: color-mix(in oklab, oklch(from var(--color-accent, var(--color-info)) l c calc(h + 55)) 84%, var(--color-text)); }
+  .oc-shell, .oc-sheet, .oc-tokens { --oc-violet: color-mix(in oklab, oklch(from var(--color-accent, var(--color-info)) l c calc(h + 55)) 84%, var(--color-text)); }
 }
 .oc-shell:focus-within {
   background:
@@ -220,6 +221,18 @@
 .oc-sub-desc { overflow: hidden; color: var(--oc-muted); font-size: 11px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .oc-sub-check { flex: none; color: var(--color-text); visibility: hidden; }
 .oc-sub-item[aria-checked="true"] .oc-sub-check { visibility: visible; }
+.oc-sub-item:disabled { opacity: .5; }
+.oc-sub-item:disabled:hover { background: none; }
+.oc-sub-reason { color: var(--color-warning); }
+/* Model middleware: a plugin's badges and meter at the end of a model row. */
+.oc-sub-decor { display: inline-flex; flex: none; max-width: 55%; align-items: center; justify-content: flex-end; gap: 4px; overflow: hidden; }
+.oc-sub-badge { --oc-tone: var(--oc-muted); flex: none; padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, var(--oc-tone) 13%, transparent); color: var(--oc-tone); font-size: 10.5px; font-variant-numeric: tabular-nums; line-height: 1.5; white-space: nowrap; }
+.oc-sub-meter { --oc-tone: var(--oc-muted); position: relative; flex: none; width: 34px; height: 4px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--oc-tone) 18%, transparent); }
+.oc-sub-meter-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--oc-tone); }
+:is(.oc-sub-badge, .oc-sub-meter)[data-tone="info"] { --oc-tone: var(--color-info, #3b82f6); }
+:is(.oc-sub-badge, .oc-sub-meter)[data-tone="success"] { --oc-tone: var(--color-success, #16a34a); }
+:is(.oc-sub-badge, .oc-sub-meter)[data-tone="warning"] { --oc-tone: var(--color-warning, #d97706); }
+:is(.oc-sub-badge, .oc-sub-meter)[data-tone="danger"] { --oc-tone: var(--color-error, #dc2626); }
 
 /* Usage ring */
 .oc-ring { display: inline-flex; width: 30px; height: 30px; flex: none; align-items: center; justify-content: center; border: 0; border-radius: 999px; background: none; cursor: pointer; }

@@ -1,5 +1,5 @@
-import { useRef, useState, type DragEvent } from "react";
-import { CheckCircle2, Code, FileArchive, FolderOpen, GitBranch, Sparkles, Terminal } from "lucide-react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { Check, CheckCircle2, Code, Copy, FileArchive, FolderOpen, GitBranch, Sparkles, Terminal } from "lucide-react";
 import { DialogShell } from "../ui";
 import {
   installLocalPlugin,
@@ -12,6 +12,32 @@ import { parseGitInput } from "../../utils/gitUrl";
 import { useBrowseFolder } from "../Projects/useBrowseFolder";
 import { Button as OrbitButton } from "../../orbit/ui/Button";
 import { DialogBody, DialogField, DialogFoot, DialogHead, DialogPanel } from "../../orbit/ui/Dialog";
+import { errorMessage } from "../../utils/errorMessage";
+import { copyText } from "../Share/shareFormat";
+
+/** A command shown in full, wrapped, with a button that copies it. */
+function CopyableCommand({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <div className="oui-dlg-cmd">
+      <code>{text}</code>
+      <button
+        type="button"
+        className={`oui-dlg-cmd-copy${copied ? " is-done" : ""}`}
+        onClick={() => void copyText(text).then(setCopied)}
+        aria-label={copied ? "Copied" : "Copy command"}
+        title={copied ? "Copied" : "Copy"}
+      >
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+      </button>
+    </div>
+  );
+}
 
 type Mode = "local" | "git" | "dev" | "create";
 
@@ -64,7 +90,7 @@ export function AddPluginDialog({ onClose, onReview }: { onClose: () => void; on
       const res = await install(path);
       setDone({ name: res.plugin.name, warning: res.warning, pluginId: res.plugin.id });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -87,7 +113,7 @@ export function AddPluginDialog({ onClose, onReview }: { onClose: () => void; on
       const result = await scaffoldPlugin(path, trimmed);
       setDone({ name: result.name, path: result.path, next: result.next });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -104,7 +130,7 @@ export function AddPluginDialog({ onClose, onReview }: { onClose: () => void; on
       const res = await installZipPlugin(file);
       setDone({ name: res.plugin.name, warning: res.warning, pluginId: res.plugin.id });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -142,7 +168,7 @@ export function AddPluginDialog({ onClose, onReview }: { onClose: () => void; on
       const res = await installGitPlugin(url, finalSubpath || undefined);
       setDone({ name: res.plugin.name, warning: res.warning, pluginId: res.plugin.id });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -169,7 +195,7 @@ export function AddPluginDialog({ onClose, onReview }: { onClose: () => void; on
                     {done.next && (
                       <div>
                         <span className="oui-dlg-label">Next step</span>
-                        <code className="is-cmd">{done.next}</code>
+                        <CopyableCommand text={done.next} />
                       </div>
                     )}
                   </div>

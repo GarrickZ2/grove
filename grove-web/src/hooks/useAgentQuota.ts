@@ -2,15 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getAgentUsage, type AgentUsage } from '../api/agentUsage';
 
-/**
- * Agents whose quota pool depends on the selected model. For these agents the
- * `model` argument is part of the cache key server-side and must be threaded
- * through. For standalone built-ins (claude/codex/gemini/copilot/kimi) all
- * models share one pool, so we intentionally ignore `model` here to avoid
- * re-fetching on every model switch.
- */
-const MODEL_AWARE_AGENTS = new Set<string>(['opencode', 'hermes']);
-
 export interface UseAgentQuotaResult {
   usage: AgentUsage | null;
   refreshing: boolean;
@@ -30,9 +21,11 @@ export interface UseAgentQuotaResult {
  *   none over ACP and Grove has no reader for it) and on any fetch failure —
  *   the UI then hides the quota badge entirely.
  *
- * `model` is only forwarded for model-aware multi-provider agents (see
- * `MODEL_AWARE_AGENTS`). For standalone built-ins it's dropped so model
- * switches don't cause redundant upstream requests.
+ * `model` (the session's current model) is always forwarded: a quota plugin
+ * may answer per model for any Agent, and multi-provider agents (opencode,
+ * hermes) key their pools by it. Built-in readers that share one pool across
+ * models ignore it in their cache key, so a model switch only costs a cache
+ * hit for them.
  */
 export function useAgentQuota(
   agentId: string | null,
@@ -47,20 +40,18 @@ export function useAgentQuota(
   // kicked off — used to suppress a redundant `refresh()` racing the mount.
   const initialFetchStartedRef = useRef(false);
 
-  // Drop the model for agents whose quota pool doesn't depend on it.
-  const effectiveModel = agentId && MODEL_AWARE_AGENTS.has(agentId) ? model : undefined;
+  const effectiveModel = model || undefined;
 
-  // For model-aware multi-provider agents (opencode), the previously cached
-  // value belongs to a different upstream pool — clear it during render when
-  // agentId changes so the popover doesn't briefly mix old plan/extras with
-  // the new agent. This is the documented "Adjusting state on prop change"
-  // pattern: https://react.dev/reference/react/useState#storing-information-from-previous-renders
-  const [prevAgentId, setPrevAgentId] = useState(agentId);
-  if (prevAgentId !== agentId) {
-    setPrevAgentId(agentId);
-    if (agentId && MODEL_AWARE_AGENTS.has(agentId)) {
-      setCached(null);
-    }
+  // The previously cached value belongs to another agent or model (a plugin
+  // can answer differently per model) — clear it during render when either
+  // changes so the popover doesn't briefly show the old numbers. This is the
+  // documented "Adjusting state on prop change" pattern:
+  // https://react.dev/reference/react/useState#storing-information-from-previous-renders
+  const [prevKey, setPrevKey] = useState(`${agentId ?? ''}\u0000${effectiveModel ?? ''}`);
+  const key = `${agentId ?? ''}\u0000${effectiveModel ?? ''}`;
+  if (prevKey !== key) {
+    setPrevKey(key);
+    setCached(null);
   }
 
   const fetchData = useCallback(async (agent: string, force: boolean, m?: string) => {

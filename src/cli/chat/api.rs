@@ -265,6 +265,33 @@ pub async fn agents(conn: &Conn) -> Result<Vec<Agent>> {
     Ok(agents)
 }
 
+/// How model middleware plugins want `agent`'s model list shown, or `None`
+/// when no plugin answers (or the server can't be asked).
+pub async fn model_annotations(
+    conn: &Conn,
+    agent: &str,
+    current: Option<&str>,
+    models: &[super::model::Choice],
+) -> Option<serde_json::Value> {
+    let models: Vec<serde_json::Value> = models
+        .iter()
+        .map(|model| {
+            serde_json::json!({
+                "id": model.id,
+                "name": if model.name.is_empty() { &model.id } else { &model.name },
+                "description": model.description,
+            })
+        })
+        .collect();
+    conn.post::<serde_json::Value>(
+        "/api/v1/agent-models/annotate",
+        &serde_json::json!({ "agent": agent, "current": current, "models": models }),
+    )
+    .await
+    .ok()
+    .filter(|answer| answer.get("models").is_some())
+}
+
 pub async fn history(
     conn: &Conn,
     project: &str,

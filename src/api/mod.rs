@@ -80,6 +80,11 @@ pub fn create_api_router() -> Router {
             "/agent-usage/{agent}",
             get(handlers::agent_usage::get_agent_usage),
         )
+        // How plugins want an Agent's model list shown (model middleware)
+        .route(
+            "/agent-models/annotate",
+            post(handlers::agent_models::annotate),
+        )
         // Update check API
         .route(
             "/share-profile",

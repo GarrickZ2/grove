@@ -1097,13 +1097,31 @@ impl App {
             ),
             None => String::new(),
         };
+        let mut settings = self.session.settings.clone();
+        // Model middleware plugins shape the model list each time it opens.
+        if new_in.is_none() && !settings.models.is_empty() {
+            if let Some(answer) = api::model_annotations(
+                &self.conn,
+                &self.target.chat.agent,
+                settings.current_model.as_deref(),
+                &settings.models,
+            )
+            .await
+            {
+                settings.models = super::model::annotate_models(
+                    &settings.models,
+                    settings.current_model.as_deref(),
+                    &answer,
+                );
+            }
+        }
         let panel = AgentPanel {
             tab: if new_in.is_some() { 0 } else { tab },
             new_in,
             place,
             agents,
             cursor: [0; 4],
-            settings: self.session.settings.clone(),
+            settings,
             current_agent: self.target.chat.agent.clone(),
             context: self.session.context,
             here: (self.target.project.id.clone(), self.target.task_id.clone()),

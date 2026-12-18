@@ -394,7 +394,7 @@ function SkillDetailPane({ record, context }: { record: CatalogRecord; context: 
 /* ---------- Plugin ---------- */
 
 const CONTRIBUTION_LABEL: Record<string, string> = {
-  panel: "Workspace panel", sidebar: "Sidebar page", mcp: "MCP server", backend: "Backend", connectProviders: "Connect providers", quotaMiddleware: "Agent quota",
+  panel: "Workspace panel", sidebar: "Sidebar page", mcp: "MCP server", backend: "Backend", connectProviders: "Connect providers", quotaMiddleware: "Agent quota", modelMiddleware: "Model list", agentEnv: "Agent environment",
 };
 
 function pluginContributions(item: ExtensionArtifact, plugin?: Plugin): string[] {
@@ -405,6 +405,8 @@ function pluginContributions(item: ExtensionArtifact, plugin?: Plugin): string[]
 function PluginDetailPane({ record, context }: { record: CatalogRecord; context: DetailContext }) {
   const { item, plugin } = record;
   const issues = pluginAttentionReasons(plugin);
+  // The button opens the Manage dialog; name what the user will do there.
+  const needsReview = plugin?.status === "pending" || plugin?.status === "changed";
   const contributions = pluginContributions(item, plugin);
   const permissions = plugin?.permissions ?? (Array.isArray(item.manifest?.permissions) ? (item.manifest.permissions as string[]) : []);
   const installing = context.installingKey === `${item.repo_key}/${item.repo_path}`;
@@ -419,7 +421,7 @@ function PluginDetailPane({ record, context }: { record: CatalogRecord; context:
         <Ident record={record} kindLine={`${KIND_LABEL.plugin} · ${origin}`} />
         <div className="oex-dsec">
           {issues.length > 0 ? (
-            <Alert title={attentionText(record)} detail="Grove can’t load every part of this plugin until it’s fixed." action={plugin ? <Button variant="primary" size="sm" onClick={() => context.onManagePlugin(plugin)}>Open</Button> : undefined} />
+            <Alert title={attentionText(record)} detail={needsReview ? "Grove doesn’t run this plugin until you approve what it can do." : "Grove can’t load every part of this plugin until it’s fixed."} action={plugin ? <Button variant="primary" size="sm" onClick={() => context.onManagePlugin(plugin)}>{needsReview ? "Review" : plugin.pending_update ? "Update" : "Fix"}</Button> : undefined} />
           ) : plugin ? <OkLine>Installed{plugin.source === "dev" ? " · loaded from your folder" : ""}</OkLine> : <OkLine off>Available from {item.source}</OkLine>}
           {item.description ? <p className="oex-desc">{item.description}</p> : null}
         </div>

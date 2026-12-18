@@ -72,6 +72,10 @@ export interface PluginReview {
   connect_provider: boolean;
   /** Answers quota requests: for these Agent ids, or every Agent when `agents` is null. */
   quota_middleware?: { agents: string[] | null } | null;
+  /** Shapes model lists: for these Agent ids, or every Agent when `agents` is null. */
+  model_middleware?: { agents: string[] | null } | null;
+  /** Sets these variables when local Agents start: for these Agent ids, or every Agent when `agents` is null. */
+  agent_env?: { agents: string[] | null; keys: string[] } | null;
   /** Keeps a process running while Grove is open. */
   service?: boolean;
   activation?: { on_startup: boolean; schedules: string[]; unknown: string[] };
@@ -165,6 +169,10 @@ export interface Plugin {
     connectProviders?: number;
     /** Answers Agent quota requests (contributes.quotaMiddleware). */
     quotaMiddleware?: boolean;
+    /** Shapes how Agent model lists are shown (contributes.modelMiddleware). */
+    modelMiddleware?: boolean;
+    /** Sets environment variables for Agents it starts (contributes.agentEnv). */
+    agentEnv?: boolean;
   };
 }
 

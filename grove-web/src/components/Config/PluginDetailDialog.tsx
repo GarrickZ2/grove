@@ -1,19 +1,5 @@
 import { useState } from "react";
-import {
-  Blocks,
-  CheckCircle2,
-  Clock3,
-  FolderOpen,
-  Gauge,
-  MessageCircle,
-  PanelRight,
-  RefreshCw,
-  Server,
-  ShieldAlert,
-  Terminal,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Blocks, Box, CheckCircle2, Clock3, FolderOpen, Gauge, MessageCircle, PanelRight, RefreshCw, Route, Server, ShieldAlert, Terminal, Trash2, X } from "lucide-react";
 import { Button, DrawerShell } from "../ui";
 import { approvePlugin, deletePlugin, revokePlugin, updatePluginSdk, type Plugin, type PluginStatus } from "../../api/plugins";
 import { PluginReviewSection } from "./PluginReview";
@@ -30,6 +16,8 @@ const PERMISSION_LABELS: Record<string, string> = {
   "connect:provider": "Run an IM Connect provider",
   "prompt:middleware": "Inspect, block, or modify prompts",
   "agent:quota": "Provide Agent quota",
+  "agent:models": "Change how models are listed",
+  "agent:env": "Set Agent environment variables",
 };
 
 const permissionLabel = (permission: string) => PERMISSION_LABELS[permission] ?? permission;
@@ -140,6 +128,18 @@ export function PluginDetailDialog({ plugin, onClose, onDeleted }: { plugin: Plu
       icon: Gauge,
       title: "Agent quota",
       detail: "Answers quota requests before Grove's own sources",
+    },
+    plugin.contributes?.modelMiddleware && {
+      id: "modelMiddleware",
+      icon: Box,
+      title: "Model list",
+      detail: "Renames, badges, hides, disables and orders models in the model menu",
+    },
+    plugin.contributes?.agentEnv && {
+      id: "agentEnv",
+      icon: Route,
+      title: "Agent environment",
+      detail: "Sets environment variables when local Agents start",
     },
   ].filter(Boolean) as Array<{ id: string; icon: typeof PanelRight; title: string; detail: string }>;
 

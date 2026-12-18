@@ -14,7 +14,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::api;
 use super::input::Input;
-use super::model::{Choice, Settings};
+use super::model::{Choice, ChoiceBadge, Settings};
 use super::render::Palette;
 
 /// What a page asks the app to do after a key.
@@ -265,6 +265,7 @@ impl AgentPanel {
                 .map(|agent| Choice {
                     id: agent.id.clone(),
                     name: agent.name.clone(),
+                    ..Choice::default()
                 })
                 .collect(),
             1 => self.settings.models.clone(),
@@ -329,6 +330,10 @@ impl AgentPanel {
                 let Some(choice) = choices.get(self.cursor[self.tab]) else {
                     return Action::Stay;
                 };
+                // A model middleware plugin made this model unavailable.
+                if choice.decor.as_ref().is_some_and(|d| d.disabled.is_some()) {
+                    return Action::Stay;
+                }
                 let id = choice.id.clone();
                 return match self.tab {
                     0 => {
@@ -467,21 +472,49 @@ impl AgentPanel {
             } else {
                 &choice.name
             };
-            let mut line = Line::from(vec![
+            let decor = choice.decor.as_ref();
+            let unavailable = decor.is_some_and(|d| d.disabled.is_some());
+            let badges: Vec<&ChoiceBadge> =
+                decor.map(|d| d.badges.iter().collect()).unwrap_or_default();
+            let badges_width: usize = badges.iter().map(|b| width(&b.text) + 1).sum();
+            let mut name_style = if unavailable {
+                p.style(p.muted)
+            } else if let Some((r, g, b)) = decor.and_then(|d| d.name_color) {
+                p.style(ratatui::style::Color::Rgb(r, g, b))
+            } else {
+                p.style(p.text)
+            };
+            if selected || decor.is_some_and(|d| d.bold) {
+                name_style = name_style.add_modifier(Modifier::BOLD);
+            }
+            let mut spans = vec![
                 Span::styled(
                     if selected { "❯ " } else { "  " },
                     p.style(p.agent).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    pad(name, (left.width as usize).saturating_sub(12)),
-                    if selected {
-                        p.style(p.text).add_modifier(Modifier::BOLD)
-                    } else {
-                        p.style(p.text)
-                    },
+                    pad(
+                        name,
+                        (left.width as usize).saturating_sub(12 + badges_width),
+                    ),
+                    name_style,
                 ),
-                Span::styled(if is_current { "current" } else { "" }, p.style(p.muted)),
-            ]);
+            ];
+            for badge in badges {
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(badge.text.clone(), badge_style(p, badge)));
+            }
+            spans.push(Span::styled(
+                if is_current {
+                    " current"
+                } else if unavailable {
+                    " n/a"
+                } else {
+                    ""
+                },
+                p.style(p.muted),
+            ));
+            let mut line = Line::from(spans);
             if selected {
                 line.style = Style::default().bg(p.panel);
             }
@@ -567,6 +600,35 @@ impl AgentPanel {
                 ]),
             );
         }
+        if self.tab == 1 {
+            // The selected model's description and why it can't be picked.
+            if let Some(choice) = choices.get(self.cursor[self.tab]) {
+                let mut y = right.y + 9;
+                if let Some(reason) = choice.decor.as_ref().and_then(|d| d.disabled.as_ref()) {
+                    let reason = if reason.is_empty() {
+                        "Not available right now"
+                    } else {
+                        reason
+                    };
+                    line_at(
+                        buf,
+                        right,
+                        y,
+                        Line::from(Span::styled(reason.to_string(), p.style(p.warn))),
+                    );
+                    y += 1;
+                }
+                if let Some(description) = &choice.description {
+                    let rest = (right.y + right.height).saturating_sub(y);
+                    if rest > 0 {
+                        Paragraph::new(description.clone())
+                            .style(p.style(p.muted))
+                            .wrap(ratatui::widgets::Wrap { trim: true })
+                            .render(Rect::new(right.x, y, right.width, rest.min(4)), buf);
+                    }
+                }
+            }
+        }
         if self.tab == 0 {
             let note_y = right.y + 9;
             if note_y + 4 <= right.y + right.height {
@@ -596,6 +658,20 @@ impl AgentPanel {
             }
         }
     }
+}
+
+/// A model badge: its own CSS color when it has one, else its tone.
+fn badge_style(p: &Palette, badge: &ChoiceBadge) -> Style {
+    if let Some((r, g, b)) = badge.color {
+        return p.style(ratatui::style::Color::Rgb(r, g, b));
+    }
+    p.style(match badge.tone.as_deref() {
+        Some("info") => p.info,
+        Some("success") => p.accent,
+        Some("warning") => p.warn,
+        Some("danger") => p.error,
+        _ => p.muted,
+    })
 }
 
 // ── Projects page ──────────────────────────────────────────────────────────

@@ -6037,12 +6037,42 @@ async fn run_acp_connection(
             env: config.env_vars.clone(),
             cwd: config.working_dir.clone(),
         });
+        // Plugins declaring `contributes.agentEnv` may add variables (e.g. a
+        // proxy base URL). Asked on every start so a restart picks up a
+        // changed answer; what Grove or the user set wins. The login terminal
+        // above keeps the plain launch environment.
+        let plugin_env = {
+            let agent = config
+                .env_vars
+                .get("GROVE_AGENT_ID")
+                .map(String::as_str)
+                .unwrap_or(config.agent_name.as_str());
+            crate::plugins::agent_env::collect(
+                &crate::plugins::agent_env::Launch {
+                    agent,
+                    project_id: &config.project_key,
+                    task_id: &config.task_id,
+                    chat_id: config.chat_id.as_deref(),
+                },
+                &config.env_vars,
+            )
+            .await
+        };
+        if !plugin_env.is_empty() {
+            let mut keys: Vec<&str> = plugin_env.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            eprintln!(
+                "[acp:{agent_name_for_log}] plugin agent environment: {}",
+                keys.join(", ")
+            );
+        }
         let mut proc = tokio::process::Command::new(&resolved)
             .args(&config.agent_args)
             .current_dir(&config.working_dir)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
+            .envs(&plugin_env)
             .envs(&config.env_vars)
             .kill_on_drop(true)
             .spawn()

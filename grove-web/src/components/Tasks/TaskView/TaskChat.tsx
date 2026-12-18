@@ -255,6 +255,8 @@ import { perfMark } from "../../../perf/marks";
 import { useReportDebugId } from "../../../perf/debugIdsStore";
 import { getApiHost, appendHmacToUrl } from "../../../api/client";
 import { useAgentQuota, useRadioEvents } from "../../../hooks";
+import { useModelAnnotations } from "../../../hooks/useModelAnnotations";
+import { applyModelAnnotations } from "./composer/modelAnnotations";
 import { AgentQuotaCard } from "./AgentQuotaPopover";
 import { ContextUsageDetails } from "./ContextUsagePill";
 import { contextUsagePercent } from "./contextUsage";
@@ -3613,13 +3615,29 @@ export function TaskChat({
       : connectionStatus === "failed"
         ? "bg-[var(--color-error)]"
         : "bg-[var(--color-warning)]";
-  // Quota for built-in AI coding agents (Claude Code / Codex / Gemini).
-  // Unsupported agents return null, which hides the quota badge entirely.
+  // Agent quota (quota plugins first, then the Agent's own report, then
+  // Grove's reader). Unsupported agents return null, which hides the badge.
+  // Ask only once the session is ready: `session_ready` brings the current
+  // model, and a quota plugin may answer per model — asking earlier would
+  // send it no model and show the wrong quota until the next fetch.
+  const quotaReady = isConnected || connectionStatus === "read_only";
   const {
     usage: agentQuota,
     refreshing: quotaRefreshing,
     refresh: refreshAgentQuota,
-  } = useAgentQuota(activeChat?.agent ?? null, isBusy, selectedModel || undefined);
+  } = useAgentQuota(quotaReady ? activeChat?.agent ?? null : null, isBusy, selectedModel || undefined);
+  // Model middleware plugins: names, descriptions, badges, hidden/disabled
+  // models and order for the model picker, refreshed while it's open.
+  const { annotations: modelAnnotations, setShown: setModelPickerShown } = useModelAnnotations(
+    activeChat?.agent ?? null,
+    selectedModel,
+    modelOptions,
+    quotaReady,
+  );
+  const shownModelOptions = useMemo(
+    () => applyModelAnnotations(modelOptions, modelAnnotations, selectedModel),
+    [modelOptions, modelAnnotations, selectedModel],
+  );
   const orderedChats = chats;
   const displayedPlanEntries = useMemo(
     () => sortPlanEntries(planEntries),
@@ -3877,7 +3895,7 @@ export function TaskChat({
     const fields: SetupField[] = [];
     const toggles: SetupToggle[] = [];
     if (modelOptions.length > 0) {
-      fields.push({ id: "model", kind: "model", label: matchedSessionConfig.model?.name ?? "Model", options: modelOptions, value: selectedModel, loading: !!matchedSessionConfig.model && pendingConfigIds.has(matchedSessionConfig.model.id), onSelect: selectOrbitModel });
+      fields.push({ id: "model", kind: "model", label: matchedSessionConfig.model?.name ?? "Model", options: shownModelOptions, value: selectedModel, loading: !!matchedSessionConfig.model && pendingConfigIds.has(matchedSessionConfig.model.id), onSelect: selectOrbitModel, onShownChange: setModelPickerShown });
     }
     if (modeOptions.length > 0) {
       fields.push({ id: "mode", kind: "mode", label: matchedSessionConfig.mode?.name ?? "Mode", options: modeOptions, value: permissionLevel, loading: matchedSessionConfig.mode ? pendingConfigIds.has(matchedSessionConfig.mode.id) : pendingConfigIds.has("__legacy_mode"), onSelect: selectOrbitMode });
@@ -3918,7 +3936,7 @@ export function TaskChat({
       action: { label: speakingProfiles.length > 0 ? "Manage speaking profiles…" : "Set up a speaking profile…", onSelect: openAgentVoiceSettings },
     });
     return { fields, toggles };
-  }, [modelOptions, modeOptions, thoughtLevelOptions, thoughtLevelConfigId, matchedSessionConfig, selectedModel, permissionLevel, thoughtLevel, pendingConfigIds, additionalSessionConfigOptions, selectOrbitModel, selectOrbitMode, selectOrbitThinking, requestConfigOptionChange, speakingProfiles, agentVoiceState.enabled, agentVoiceState.speakingProfileId, activeSpeakingProfile, updateAgentVoiceState]);
+  }, [modelOptions, shownModelOptions, setModelPickerShown, modeOptions, thoughtLevelOptions, thoughtLevelConfigId, matchedSessionConfig, selectedModel, permissionLevel, thoughtLevel, pendingConfigIds, additionalSessionConfigOptions, selectOrbitModel, selectOrbitMode, selectOrbitThinking, requestConfigOptionChange, speakingProfiles, agentVoiceState.enabled, agentVoiceState.speakingProfileId, activeSpeakingProfile, updateAgentVoiceState]);
 
   // When a permission message appears, force the permission panel open and
   // close any rival panels. When it goes away, close the panel. Done via

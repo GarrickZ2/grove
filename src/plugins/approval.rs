@@ -83,6 +83,12 @@ fn digest_of(manifest: &Value, dir: &Path) -> String {
     if let Some(value) = contribution(manifest, "quotaMiddleware") {
         material["quotaMiddleware"] = value.clone();
     }
+    if let Some(value) = contribution(manifest, "modelMiddleware") {
+        material["modelMiddleware"] = value.clone();
+    }
+    if let Some(value) = contribution(manifest, "agentEnv") {
+        material["agentEnv"] = value.clone();
+    }
     hex::encode(Sha256::digest(material.to_string().as_bytes()))
 }
 
@@ -237,6 +243,19 @@ pub fn review(plugin: &Plugin) -> Value {
                 super::quota_middleware::Scope::All => json!({ "agents": null }),
                 super::quota_middleware::Scope::Agents(ids) => json!({ "agents": ids }),
             }
+        }),
+        "model_middleware": super::model_middleware::declaration(&manifest).map(|decl| {
+            match decl.scope {
+                super::quota_middleware::Scope::All => json!({ "agents": null }),
+                super::quota_middleware::Scope::Agents(ids) => json!({ "agents": ids }),
+            }
+        }),
+        "agent_env": super::agent_env::declaration(&manifest).map(|decl| {
+            let agents = match decl.scope {
+                super::agent_env::Scope::All => Value::Null,
+                super::agent_env::Scope::Agents(ids) => json!(ids),
+            };
+            json!({ "agents": agents, "keys": decl.keys })
         }),
         "service": lifecycle.service,
         "activation": {

@@ -1,4 +1,4 @@
-import { Bot, Clock, Database, Gauge, Globe, PlugZap, ShieldAlert } from "lucide-react";
+import { Bot, Box, Clock, Database, Gauge, Globe, PlugZap, Route, ShieldAlert } from "lucide-react";
 import type { PluginReview as Review } from "../../api/plugins";
 
 export type Tone = "danger" | "warning" | "neutral";
@@ -101,6 +101,30 @@ export function reviewRisks(review: Review): Risk[] {
           ? `Shown for: ${review.quota_middleware.agents.join(", ")}`
           : "Shown for every Agent",
         "Its numbers replace what the Agent or Grove would show.",
+      ],
+    },
+    Boolean(review.model_middleware) && {
+      id: "models",
+      tone: "neutral",
+      icon: Box,
+      title: "Changes how models are listed",
+      details: [
+        review.model_middleware?.agents
+          ? `For: ${review.model_middleware.agents.join(", ")}`
+          : "For every Agent",
+        "Can rename, describe, badge, hide, disable and reorder models in the model menu. It can't add models or change which one the Agent runs.",
+      ],
+    },
+    Boolean(review.agent_env) && {
+      id: "agentEnv",
+      tone: "danger",
+      icon: Route,
+      title: "Sets Agent environment",
+      details: [
+        `Sets ${review.agent_env?.keys.join(", ")} when ${
+          review.agent_env?.agents ? review.agent_env.agents.join(", ") : "any Agent"
+        } starts.`,
+        "A base URL or proxy setting sends the Agent's model traffic, including its credentials and your code, through what the plugin chooses.",
       ],
     },
   ];

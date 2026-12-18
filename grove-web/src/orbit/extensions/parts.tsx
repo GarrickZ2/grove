@@ -22,11 +22,17 @@ export function ExtIcon({ kind, name, manifest, plugin, large = false }: {
   const style = { "--oex-a": hue.from, "--oex-b": hue.to } as CSSProperties;
   const className = `oex-eicon${large ? " is-lg" : ""}`;
   if (kind === "plugin" && plugin?.icon) {
+    // A plugin's own image is its whole icon (often already a tile of its
+    // own), so it fills the slot with no frame around it. Emoji still sit on
+    // the framed tile.
+    if (/\.(png|svg|jpe?g|gif|webp|ico)$/i.test(plugin.icon) || plugin.icon.includes("/")) {
+      return <span className={`${className} is-own is-img`} style={style} aria-hidden="true"><PluginIcon plugin={plugin} className="h-full w-full" size={large ? 24 : 16} /></span>;
+    }
     return <span className={`${className} is-own`} style={style} aria-hidden="true"><PluginIcon plugin={plugin} className={large ? "h-6 w-6" : "h-4 w-4"} size={large ? 24 : 16} /></span>;
   }
   const icon = manifestIcon(manifest);
   if (icon && /^(https?:|data:)/i.test(icon)) {
-    return <span className={`${className} is-own`} style={style} aria-hidden="true"><img src={icon} alt="" /></span>;
+    return <span className={`${className} is-own is-img`} style={style} aria-hidden="true"><img src={icon} alt="" /></span>;
   }
   if (icon && !icon.includes("/") && !/\.(png|svg|jpe?g|gif|webp|ico)$/i.test(icon)) {
     return <span className={`${className} is-own is-emoji`} style={style} aria-hidden="true">{icon}</span>;
