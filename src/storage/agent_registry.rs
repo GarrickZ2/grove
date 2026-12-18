@@ -256,7 +256,7 @@ pub async fn refresh() -> Result<RegistryDocument> {
 }
 
 /// Returns the cached registry document with grove's synthetic entries
-/// (Trae and the PATH-only ACP agents) always appended. The synthetics
+/// (Trae, DeepSeek Harness and the PATH-only ACP agents) always appended. The synthetics
 /// make those binaries first-class citizens of the Marketplace catalog
 /// regardless of whether they are on the user's PATH — install state is
 /// tracked by `installed_agents::auto_scan_path_binaries()`, which walks
@@ -391,8 +391,9 @@ fn inject_grove_supplements(doc: &mut RegistryDocument) {
 /// unconditionally; install state is layered in by the marketplace handler
 /// via `installed_agents`.
 ///
-/// Each entry uses `binary.<platform>` with an empty `archive` (so the
-/// install handler short-circuits — they aren't downloadable).
+/// A PATH agent uses `binary.<platform>` with an empty `archive` (so the
+/// install handler short-circuits — it isn't downloadable); an npm one
+/// uses `npx`, installable like any registry agent.
 fn inject_synthetic_entries(doc: &mut RegistryDocument) {
     let platform = crate::storage::agent_install::current_platform_key();
 
@@ -469,6 +470,25 @@ fn inject_synthetic_entries(doc: &mut RegistryDocument) {
         },
         platform,
     );
+    // DeepSeek Harness — not in the public ACP registry. npm package
+    // `@deepseek-ai/dsh` (bin `dsh`); `--profile acp` serves ACP on stdio.
+    // Installable through npx, and picked up from PATH after
+    // `npm install -g @deepseek-ai/dsh`.
+    inject_one_synthetic(
+        doc,
+        SyntheticAgent {
+            id: "dsh-acp",
+            name: "DeepSeek Harness",
+            launch: Launch::Npx {
+                package: "@deepseek-ai/dsh",
+                args: &["--profile", "acp"],
+            },
+            description: "DeepSeek Harness — DeepSeek's agent harness, over ACP.",
+            repository: Some("https://github.com/deepseek-ai/deepseek-harness"),
+            authors: &["DeepSeek"],
+        },
+        platform,
+    );
 }
 
 /// Description of one synthetic agent's data. All fields static so the
@@ -491,6 +511,12 @@ enum Launch {
         alt_cmds: &'static [&'static str],
         args: &'static [&'static str],
     },
+    /// An npm package: installable through npx, and found on PATH under the
+    /// package's basename when installed globally.
+    Npx {
+        package: &'static str,
+        args: &'static [&'static str],
+    },
 }
 
 fn inject_one_synthetic(doc: &mut RegistryDocument, a: SyntheticAgent, platform: &str) {
@@ -503,6 +529,7 @@ fn inject_one_synthetic(doc: &mut RegistryDocument, a: SyntheticAgent, platform:
     }
     let strings = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let mut binary = std::collections::HashMap::new();
+    let mut npx = None;
     match a.launch {
         Launch::Path {
             cmd,
@@ -523,13 +550,21 @@ fn inject_one_synthetic(doc: &mut RegistryDocument, a: SyntheticAgent, platform:
                 },
             );
         }
+        Launch::Npx { package, args } => {
+            npx = Some(NpxDistribution {
+                package: package.to_string(),
+                args: strings(args),
+                env: std::collections::HashMap::new(),
+            });
+        }
     }
     doc.agents.push(RegistryAgent {
         id: a.id.to_string(),
         name: a.name.to_string(),
         // Version is intentionally blank — synthetic entries don't track
         // catalog-wide versions; the actual installed version comes from
-        // `installed_agents.installations[*].version` if present.
+        // `installed_agents.installations[*].version` if present. For an npx
+        // entry that leaves the install unpinned: npx runs the latest.
         version: String::new(),
         description: a.description.to_string(),
         repository: a.repository.map(|s| s.to_string()),
@@ -538,7 +573,7 @@ fn inject_one_synthetic(doc: &mut RegistryDocument, a: SyntheticAgent, platform:
         license: None,
         icon: None,
         distribution: Distribution {
-            npx: None,
+            npx,
             uvx: None,
             binary,
             local: None,
@@ -578,6 +613,33 @@ pub async fn refresh_if_stale() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deepseek_harness_runs_through_npx() {
+        let doc = get();
+        let dsh = doc.agents.iter().find(|a| a.id == "dsh-acp").unwrap();
+        assert!(dsh.distribution.binary.is_empty());
+        let rec = crate::storage::installed_agents::InstalledAgent {
+            id: dsh.id.clone(),
+            installations: vec![crate::storage::installed_agents::Installation {
+                method: crate::storage::installed_agents::InstallMethod::Npx,
+                version: String::new(),
+                install_path: None,
+                status: crate::storage::installed_agents::InstallStatus::Installed,
+                failure_reason: None,
+                installed_at: Utc::now(),
+            }],
+            selected_install_method: crate::storage::installed_agents::InstallMethod::Npx,
+            args_override: Vec::new(),
+            env_override: std::collections::HashMap::new(),
+            hidden: false,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        let (cmd, args) = crate::storage::installed_agents::spawn_for(&rec, Some(dsh)).unwrap();
+        assert_eq!(cmd, "npx");
+        assert_eq!(args, ["-y", "@deepseek-ai/dsh", "--profile", "acp"]);
+    }
 
     #[test]
     fn the_registry_shipped_with_grove_can_stand_in_for_the_network() {

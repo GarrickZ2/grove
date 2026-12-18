@@ -17,6 +17,7 @@ const COLOR_BY_CANONICAL: Record<string, string> = {
   claude: "#cc785c", // Anthropic terracotta
   codex: "#10a37f", // OpenAI green
   gemini: "#4285f4", // Google blue
+  "dsh-acp": "#4d6bfe", // DeepSeek blue
   cursor: "#1f1f1f", // black on light, mid-gray on dark
   copilot: "#7c3aed", // GitHub Copilot purple
   hermes: "#6b6b6b", // illustrated mid-gray
