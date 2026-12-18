@@ -1689,17 +1689,24 @@ fn handle_update(
                     current_usage.as_ref().and_then(|usage| usage.cost.clone())
                 }
             };
+            // v2 usage updates are patches: an omitted field keeps the last
+            // reported value and `null` clears it (Grove shows a cleared count as 0).
+            let patch = |field: MaybeUndefined<u64>, last: Option<u64>| match field {
+                MaybeUndefined::Value(value) => value,
+                MaybeUndefined::Null => 0,
+                MaybeUndefined::Undefined => last.unwrap_or(0),
+            };
+            let used = patch(update.used, current_usage.as_ref().map(|usage| usage.used));
+            let size = patch(update.size, current_usage.as_ref().map(|usage| usage.size));
             *current_usage = Some(super::UsageSnapshot {
-                used: update.used,
-                size: update.size,
+                used,
+                size,
                 cost: cost.clone(),
             });
             drop(current_usage);
-            state.handle.emit(super::AcpUpdate::UsageUpdate {
-                used: update.used,
-                size: update.size,
-                cost,
-            });
+            state
+                .handle
+                .emit(super::AcpUpdate::UsageUpdate { used, size, cost });
         }
         SessionUpdate::Notice(notice) => {
             let severity = serde_json::to_value(notice.severity)
