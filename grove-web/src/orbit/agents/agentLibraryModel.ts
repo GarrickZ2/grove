@@ -62,3 +62,46 @@ export function parseEnv(text: string): Record<string, string> {
 }
 
 export const formatEnv = (env: Record<string, string>) => Object.entries(env).map(([key, value]) => `${key}=${value}`).join("\n");
+
+/**
+ * Split launch arguments the way a shell would, without running one: spaces
+ * separate arguments, and quotes ('…' or "…") or a backslash keep spaces and
+ * quotes inside one. `~` is left as typed.
+ */
+export function splitArgs(text: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let started = false;
+  let quote: "'" | "\"" | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      else current += c;
+    } else if (quote === "\"") {
+      if (c === "\"") quote = null;
+      else if (c === "\\" && i + 1 < text.length && ["\"", "\\", "$", "`"].includes(text[i + 1])) current += text[++i];
+      else current += c;
+    } else if (c === "'" || c === "\"") {
+      quote = c;
+      started = true;
+    } else if (c === "\\" && i + 1 < text.length) {
+      current += text[++i];
+      started = true;
+    } else if (/\s/.test(c)) {
+      if (started) args.push(current);
+      current = "";
+      started = false;
+    } else {
+      current += c;
+      started = true;
+    }
+  }
+  if (started) args.push(current);
+  return args;
+}
+
+/** Arguments as one line `splitArgs` reads back unchanged: any with spaces, quotes or other shell characters are quoted. */
+export function joinArgs(args: string[]): string {
+  return args.map(arg => (/^[A-Za-z0-9_\-./:=@%+,~^]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`)).join(" ");
+}

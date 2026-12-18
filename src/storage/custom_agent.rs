@@ -229,6 +229,23 @@ pub fn reserved_env_key(env: &HashMap<String, String>) -> Option<&str> {
     keys.first().copied()
 }
 
+/// A preset's launch argument with a leading `~` or `~/` turned into the
+/// home folder, as a shell would: Agents are started without one.
+pub fn expand_home_arg(arg: String) -> String {
+    let rest = if arg == "~" {
+        ""
+    } else if let Some(rest) = arg.strip_prefix("~/") {
+        rest
+    } else {
+        return arg;
+    };
+    match dirs::home_dir() {
+        Some(home) if rest.is_empty() => home.display().to_string(),
+        Some(home) => home.join(rest).display().to_string(),
+        None => arg,
+    }
+}
+
 /// Convenience: only hit SQLite when `agent` looks like a persona id. Returns
 /// `Ok(None)` for any non-`ca-` string without consulting the DB.
 pub fn try_get_persona(agent: &str) -> Result<Option<CustomAgent>> {
@@ -268,6 +285,18 @@ pub(crate) fn is_known_base_agent(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_is_expanded_only_at_the_start() {
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(
+            expand_home_arg("~/notes".into()),
+            home.join("notes").display().to_string()
+        );
+        assert_eq!(expand_home_arg("~".into()), home.display().to_string());
+        assert_eq!(expand_home_arg("a~/b".into()), "a~/b");
+        assert_eq!(expand_home_arg("~other/x".into()), "~other/x");
+    }
 
     #[test]
     fn unknown_id_rejected() {

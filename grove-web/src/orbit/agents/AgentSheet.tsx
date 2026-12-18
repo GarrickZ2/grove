@@ -4,7 +4,7 @@ import type { CustomAgent } from "../../api/customAgent";
 import type { InstallMethod } from "../../api/marketplace";
 import { Block, Button, Group, Row, Segmented, Sheet, Toggle } from "../ui";
 import { AgentIcon } from "./AgentIcon";
-import { activeInstallation, hasUpdate, parseEnv, formatEnv } from "./agentLibraryModel";
+import { activeInstallation, hasUpdate, joinArgs, parseEnv, formatEnv, splitArgs } from "./agentLibraryModel";
 import { makerOf, wayLabel, type WallCard } from "./agentWallModel";
 import type { AgentLibrary } from "./useAgentLibrary";
 
@@ -146,12 +146,12 @@ function Advanced({ card, library }: { card: WallCard; library: AgentLibrary }) 
   const a = card.agent!;
   const installed = a.installed!;
   const channels = installed.installations.filter(install => install.status === "installed");
-  const [args, setArgs] = useState(installed.args_override.join(" "));
+  const [args, setArgs] = useState(joinArgs(installed.args_override));
   const [env, setEnv] = useState(formatEnv(installed.env_override));
   const [protocol, setProtocol] = useState<"1" | "2">(String(installed.acp_protocol_version) as "1" | "2");
-  const dirty = args !== installed.args_override.join(" ") || env !== formatEnv(installed.env_override) || protocol !== String(installed.acp_protocol_version);
+  const dirty = args !== joinArgs(installed.args_override) || env !== formatEnv(installed.env_override) || protocol !== String(installed.acp_protocol_version);
   const busy = library.busyId === a.id;
-  const reset = () => { setArgs(installed.args_override.join(" ")); setEnv(formatEnv(installed.env_override)); setProtocol(String(installed.acp_protocol_version) as "1" | "2"); };
+  const reset = () => { setArgs(joinArgs(installed.args_override)); setEnv(formatEnv(installed.env_override)); setProtocol(String(installed.acp_protocol_version) as "1" | "2"); };
   return (
     <Group>
       {channels.length > 1 ? (
@@ -168,7 +168,7 @@ function Advanced({ card, library }: { card: WallCard; library: AgentLibrary }) 
       <Block>
         <label className="oaw-field">
           <span>Arguments</span>
-          <input className="oui-field" value={args} placeholder="--add-dir ~/notes" onChange={event => setArgs(event.target.value)} />
+          <input className="oui-field" value={args} placeholder="--add-dir '/path/to/My Notes'" onChange={event => setArgs(event.target.value)} />
         </label>
         <label className="oaw-field">
           <span>Environment</span>
@@ -183,7 +183,7 @@ function Advanced({ card, library }: { card: WallCard; library: AgentLibrary }) 
           <div className="oaw-save">
             <Button size="sm" variant="ghost" onClick={reset}>Cancel</Button>
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void library.patch(a.id, {
-              args_override: args.split(/\s+/).filter(Boolean),
+              args_override: splitArgs(args),
               env_override: parseEnv(env),
               acp_protocol_version: Number(protocol) as 1 | 2,
             })}>Save</Button>

@@ -11,7 +11,7 @@ import { configForAgent } from "../../utils/agentConfig";
 import { errorMessage } from "../../utils/errorMessage";
 import { Block, Button, Group, Row, Segmented, Sheet, Toggle } from "../ui";
 import { ConfirmButton } from "./AgentSheet";
-import { formatEnv, parseEnv } from "./agentLibraryModel";
+import { formatEnv, joinArgs, parseEnv, splitArgs } from "./agentLibraryModel";
 import type { WallCard } from "./agentWallModel";
 
 interface Form {
@@ -61,7 +61,7 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
         base,
         config: persona?.agent_config ?? configFor(base, installed),
         prompt: persona?.system_prompt ?? "",
-        args: (persona?.args_override ?? []).join(" "),
+        args: joinArgs(persona?.args_override ?? []),
         env: formatEnv(persona?.env_override ?? {}),
         protocol: persona?.acp_protocol_version ? (String(persona.acp_protocol_version) as "1" | "2") : "",
       });
@@ -106,16 +106,18 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
       base_agent: form.base,
       agent_config: form.config,
       system_prompt: form.prompt,
-      args_override: form.args.split(/\s+/).filter(Boolean),
       env_override: env,
       acp_protocol_version: form.protocol ? (Number(form.protocol) as 1 | 2) : null,
     };
+    // Leave the saved arguments alone unless they were edited here.
+    const args = splitArgs(form.args);
+    const argsChanged = !persona || JSON.stringify(args) !== JSON.stringify(persona.args_override ?? []);
     try {
       if (persona) {
-        const next = await updateCustomAgent(persona.id, fields);
+        const next = await updateCustomAgent(persona.id, argsChanged ? { ...fields, args_override: args } : fields);
         onSaved(personas.map(item => (item.id === next.id ? next : item)));
       } else {
-        const next = await createCustomAgent(fields);
+        const next = await createCustomAgent({ ...fields, args_override: args });
         onSaved([...personas, next]);
       }
       onClose();
@@ -268,7 +270,7 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
               <Block>
                 <label className="oaw-field">
                   <span>Arguments</span>
-                  <input className="oui-field" value={form.args} placeholder="--add-dir ~/notes" onChange={event => setForm({ ...form, args: event.target.value })} />
+                  <input className="oui-field" value={form.args} placeholder="--add-dir ~/notes '--name=My Notes'" onChange={event => setForm({ ...form, args: event.target.value })} />
                 </label>
                 <label className="oaw-field">
                   <span>Environment</span>
