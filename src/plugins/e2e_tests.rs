@@ -1608,6 +1608,33 @@ async fn a_plugin_adds_agents_to_the_marketplace() {
     let claude = listed.agents.iter().find(|a| a.id == "claude-acp").unwrap();
     assert!(claude.plugin.is_none());
 
+    // The review says which Agent the plugin can't add, and why.
+    let review = super::approval::review(&plugin);
+    assert!(review["agents"][0]["conflict"].is_null());
+    assert!(review["agents"][1]["conflict"]
+        .as_str()
+        .unwrap()
+        .contains("already in the Marketplace"));
+
+    // Installed from the plugin's entry: the plugin keeps supplying it.
+    crate::storage::installed_agents::add_installation(
+        "e2e-ferry",
+        crate::storage::installed_agents::Installation {
+            method: crate::storage::installed_agents::InstallMethod::Npx,
+            version: "1.2.0".into(),
+            install_path: None,
+            status: crate::storage::installed_agents::InstallStatus::Installed,
+            failure_reason: None,
+            installed_at: chrono::Utc::now(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        crate::storage::installed_agents::plugin_owner("e2e-ferry").as_deref(),
+        Some(plugin.id.as_str())
+    );
+    assert_eq!(find("e2e-ferry").1.as_deref(), Some(plugin.id.as_str()));
+
     // A changed manifest pauses the plugin, and its Agents leave the catalog.
     std::fs::write(
         dir.path().join("plugin.json"),

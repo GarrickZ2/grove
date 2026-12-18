@@ -912,10 +912,15 @@ While your plugin is active its Agents are listed in the Marketplace with
 "Added by" your plugin, and are added, started, updated and removed like any
 other Agent. Quota, model and environment middleware cover them too, by id.
 
-You cannot replace an Agent: an id already in the registry, or added by a plugin
-installed before yours, is skipped. The install review lists every Agent with
-the package, archive or command it runs, since adding one runs it with the
-user's permissions. When your plugin is turned off or removed, its Agents leave
+You cannot replace an Agent: an id already in the registry, added by a plugin
+installed before yours, or of an Agent the user installed from anywhere but
+your entry (the registry, which may have dropped it since, their `PATH`, or
+another plugin) is skipped, and the install review says so. The review lists
+every other Agent with the package, archive or command it runs and the
+environment it sets, values included, since adding one runs it with the
+user's permissions. Variables that change what runs or where traffic goes
+(`PATH`, `LD_PRELOAD`, `DYLD_*`, `NODE_OPTIONS`, `*_BASE_URL`, proxies) are
+called out. When your plugin is turned off or removed, its Agents leave
 the catalog. One already added stays in the user's list, but an `npx` or `uvx`
 one can't start until your plugin is back, because the package it runs comes
 from your entry. The catalog notices a change within a few seconds.

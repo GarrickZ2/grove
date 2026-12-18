@@ -4,8 +4,10 @@
 //! an entry of the ACP registry (`id`, `name`, `version`, `distribution`, …).
 //! While the plugin is active they join the registry Grove reads everywhere,
 //! so they are listed, installed, started and updated like any other Agent,
-//! with every distribution Grove supports. An id already in the registry, or
-//! taken by an earlier plugin, is skipped: a plugin cannot replace an Agent.
+//! with every distribution Grove supports. An id already in the registry,
+//! taken by an earlier plugin, or of an Agent the user installed from
+//! anywhere but this plugin's entry, is skipped: a plugin cannot replace an
+//! Agent.
 //! When the plugin is turned off its Agents leave the catalog; an installed
 //! one stays listed, but an `npx` / `uvx` one can no longer start.
 
@@ -212,14 +214,36 @@ fn read_contributed() -> Vec<Contributed> {
     out
 }
 
-/// Add `contributed` to `doc`, skipping ids it already has. Returns what was
-/// added.
+/// Whether `id` is an Agent the user installed from somewhere other than
+/// plugin `plugin_id`: the official registry (which may have dropped it
+/// since), the PATH, or another plugin.
+fn installed_elsewhere(id: &str, plugin_id: &str) -> bool {
+    let installed = crate::storage::installed_agents::get(id)
+        .ok()
+        .flatten()
+        .is_some();
+    installed && crate::storage::installed_agents::plugin_owner(id).as_deref() != Some(plugin_id)
+}
+
+/// Why a plugin cannot add Agent `id` next to `doc`, or `None` when it can.
+fn conflict(doc: &RegistryDocument, id: &str, plugin_id: &str) -> Option<&'static str> {
+    if doc.agents.iter().any(|a| a.id == id) {
+        Some("an Agent with this id is already in the Marketplace")
+    } else if installed_elsewhere(id, plugin_id) {
+        Some("you already have an Agent with this id installed")
+    } else {
+        None
+    }
+}
+
+/// Add `contributed` to `doc`, skipping ids it already has and ids of Agents
+/// installed from anywhere but that plugin. Returns what was added.
 pub fn merge(doc: &mut RegistryDocument, contributed: Vec<Contributed>) -> Vec<Contributed> {
     let mut added = Vec::new();
     for item in contributed {
-        if doc.agents.iter().any(|a| a.id == item.agent.id) {
+        if let Some(why) = conflict(doc, &item.agent.id, &item.plugin_id) {
             eprintln!(
-                "[plugins] {} adds Agent {}, which already exists; skipped",
+                "[plugins] {} adds Agent {}, but {why}; skipped",
                 item.plugin_name, item.agent.id
             );
             continue;
@@ -230,23 +254,34 @@ pub fn merge(doc: &mut RegistryDocument, contributed: Vec<Contributed>) -> Vec<C
     added
 }
 
-/// What the review shows for each Agent: what installing it runs.
-pub fn review(manifest: &Value, dir: &Path) -> Vec<Value> {
+/// What the review shows for each Agent: what installing it runs, and why
+/// Grove would leave it out (`conflict`) when another Agent has its id.
+/// Plugin `plugin_id` is the one under review.
+pub fn review(manifest: &Value, dir: &Path, plugin_id: &str) -> Vec<Value> {
+    let (registry, added) = crate::storage::agent_registry::get_with_plugin_agents();
     declared(manifest, dir)
         .into_iter()
         .map(|agent| {
+            let own = added
+                .iter()
+                .any(|c| c.plugin_id == plugin_id && c.agent.id == agent.id);
+            let conflict = if own {
+                None
+            } else {
+                conflict(&registry, &agent.id, plugin_id)
+            };
             let d = &agent.distribution;
             let mut runs = Vec::new();
             if let Some(npx) = &d.npx {
                 runs.push(json!({
                     "method": "npx", "package": npx.package, "args": npx.args,
-                    "env": npx.env.keys().collect::<Vec<_>>(),
+                    "env": npx.env,
                 }));
             }
             if let Some(uvx) = &d.uvx {
                 runs.push(json!({
                     "method": "uvx", "package": uvx.package, "args": uvx.args,
-                    "env": uvx.env.keys().collect::<Vec<_>>(),
+                    "env": uvx.env,
                 }));
             }
             let mut platforms: Vec<_> = d.binary.iter().collect();
@@ -255,10 +290,13 @@ pub fn review(manifest: &Value, dir: &Path) -> Vec<Value> {
                 runs.push(json!({
                     "method": "binary", "platform": platform, "archive": target.archive,
                     "cmd": target.cmd, "args": target.args,
-                    "env": target.env.keys().collect::<Vec<_>>(),
+                    "env": target.env,
                 }));
             }
-            json!({ "id": agent.id, "name": agent.name, "version": agent.version, "runs": runs })
+            json!({
+                "id": agent.id, "name": agent.name, "version": agent.version, "runs": runs,
+                "conflict": conflict,
+            })
         })
         .collect()
 }
@@ -324,8 +362,10 @@ mod tests {
         assert!(check(json!([no_version])).unwrap().contains("version"));
     }
 
-    #[test]
-    fn a_plugin_cannot_replace_an_agent() {
+    #[tokio::test]
+    async fn a_plugin_cannot_replace_an_agent() {
+        let _lock = crate::storage::database::test_lock().lock().await;
+        let _store = crate::storage::buddies::test_support::Store::new();
         let mut registry = doc(json!([
             { "id": "claude-acp", "name": "Claude", "version": "1",
               "distribution": { "npx": { "package": "@real/claude" } } }
@@ -357,5 +397,59 @@ mod tests {
         };
         assert_eq!(package("claude-acp").as_deref(), Some("@real/claude"));
         assert_eq!(package("ferry").as_deref(), Some("@ferry/acp"));
+    }
+
+    fn installed(id: &str) -> crate::storage::installed_agents::InstalledAgent {
+        use crate::storage::installed_agents::{InstallMethod, InstallStatus, Installation};
+        let now = chrono::Utc::now();
+        crate::storage::installed_agents::InstalledAgent {
+            id: id.into(),
+            installations: vec![Installation {
+                method: InstallMethod::Npx,
+                version: "1".into(),
+                install_path: None,
+                status: InstallStatus::Installed,
+                failure_reason: None,
+                installed_at: now,
+            }],
+            selected_install_method: InstallMethod::Npx,
+            args_override: vec![],
+            env_override: Default::default(),
+            hidden: false,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plugin_cannot_take_over_an_installed_agent() {
+        use crate::storage::installed_agents;
+        let _lock = crate::storage::database::test_lock().lock().await;
+        let _store = crate::storage::buddies::test_support::Store::new();
+        let item = |plugin: &str, id: &str| Contributed {
+            plugin_id: plugin.into(),
+            plugin_name: plugin.into(),
+            agent: serde_json::from_value(json!({ "id": id, "name": id, "version": "1",
+                "distribution": { "npx": { "package": format!("@{plugin}/{id}") } } }))
+            .unwrap(),
+        };
+        // Installed from the official registry, which has since dropped it.
+        installed_agents::upsert(&installed("gone")).unwrap();
+        // Installed from plugin a's own entry.
+        installed_agents::upsert(&installed("ferry")).unwrap();
+        installed_agents::set_plugin_owner("ferry", Some("a"));
+
+        let mut registry = doc(json!([]));
+        let added = merge(
+            &mut registry,
+            vec![item("a", "gone"), item("a", "ferry"), item("b", "fresh")],
+        );
+        let ids: Vec<_> = added.iter().map(|c| c.agent.id.as_str()).collect();
+        assert_eq!(ids, ["ferry", "fresh"]);
+        let mut registry = doc(json!([]));
+        assert!(merge(&mut registry, vec![item("b", "ferry")]).is_empty());
+
+        installed_agents::delete("ferry").unwrap();
+        assert_eq!(installed_agents::plugin_owner("ferry"), None);
     }
 }

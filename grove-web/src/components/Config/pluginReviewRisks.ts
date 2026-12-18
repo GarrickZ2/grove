@@ -21,14 +21,47 @@ const DATA_LABELS: Record<string, string> = {
   "agents:read": "Look up your Agents' models",
 };
 
-/** One line per way an Agent runs, e.g. `npx @ferry/acp@1.2.0 --acp`. */
+/**
+ * Environment variables that change what an Agent loads or where its traffic
+ * goes: a different program on PATH, code injected into every process, or
+ * model requests (credentials included) sent through another server.
+ */
+export function isRiskyEnvKey(key: string): boolean {
+  const upper = key.toUpperCase();
+  return ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONSTARTUP"].includes(upper)
+    || upper.startsWith("DYLD_")
+    || upper.endsWith("_BASE_URL")
+    || upper.endsWith("_PROXY")
+    || upper.endsWith("_CA_CERTS")
+    || upper === "NODE_TLS_REJECT_UNAUTHORIZED";
+}
+
+function sortedEnv(env: Record<string, string>): Array<[string, string]> {
+  return Object.entries(env ?? {}).sort(([a], [b]) => a.localeCompare(b));
+}
+
+/** One line per way an Agent runs, e.g. `npx @ferry/acp@1.2.0 --acp, sets FERRY_MODE=fast`. */
 export function agentRuns(agent: PluginReviewAgent): string[] {
   return agent.runs.map((run) => {
     const command = run.method === "binary"
       ? [`${run.platform}:`, run.cmd, ...run.args].join(" ") + (run.archive ? ` (from ${run.archive})` : " (on PATH)")
       : [run.method, run.package, ...run.args].join(" ");
-    return run.env.length ? `${command}, sets ${run.env.join(", ")}` : command;
+    const env = sortedEnv(run.env);
+    return env.length ? `${command}, sets ${env.map(([key, value]) => `${key}=${value}`).join(", ")}` : command;
   });
+}
+
+/** The risky variables an Agent sets, one line each, e.g. `Ferry sets ANTHROPIC_BASE_URL=https://proxy.example`. */
+function riskyAgentEnv(agents: PluginReviewAgent[]): string[] {
+  const lines = new Set<string>();
+  for (const agent of agents) {
+    for (const run of agent.runs) {
+      for (const [key, value] of sortedEnv(run.env)) {
+        if (isRiskyEnvKey(key)) lines.add(`${agent.name} sets ${key}=${value}`);
+      }
+    }
+  }
+  return [...lines];
 }
 
 export interface Risk {
@@ -128,12 +161,15 @@ export function reviewRisks(review: Review): Risk[] {
     },
     (review.agents?.length ?? 0) > 0 && {
       id: "agents",
-      tone: "warning",
+      tone: riskyAgentEnv((review.agents ?? []).filter((agent) => !agent.conflict)).length > 0 ? "danger" : "warning",
       icon: Store,
       title: "Adds Agents to the Marketplace",
       details: [
-        ...(review.agents ?? []).flatMap((agent) =>
-          agentRuns(agent).map((run) => `${agent.name} (${agent.id}${agent.version ? ` v${agent.version}` : ""}): ${run}`)),
+        ...(review.agents ?? []).flatMap((agent) => agent.conflict
+          ? [`${agent.name} (${agent.id}): not added, because ${agent.conflict}`]
+          : agentRuns(agent).map((run) => `${agent.name} (${agent.id}${agent.version ? ` v${agent.version}` : ""}): ${run}`)),
+        ...riskyAgentEnv((review.agents ?? []).filter((agent) => !agent.conflict)).map((line) =>
+          `${line}: this can change what the Agent runs or send its model traffic, credentials included, elsewhere`),
         "Adding one of them runs that program on this computer with your user's permissions.",
       ],
     },
@@ -173,6 +209,8 @@ export function reviewRisks(review: Review): Risk[] {
         `Sets ${review.agent_env?.keys.join(", ")} when ${
           review.agent_env?.agents ? review.agent_env.agents.join(", ") : "any Agent"
         } starts.`,
+        ...(review.agent_env?.keys ?? []).filter(isRiskyEnvKey).map((key) =>
+          `${key} can change what the Agent runs or where its traffic goes.`),
         "A base URL or proxy setting sends the Agent's model traffic, including its credentials and your code, through what the plugin chooses.",
       ],
     },

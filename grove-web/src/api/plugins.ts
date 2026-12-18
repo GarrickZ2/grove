@@ -91,15 +91,17 @@ export interface PluginReview {
   meta_types?: number;
 }
 
-/** An Agent a plugin adds to the Marketplace. Env lists variable names only. */
+/** An Agent a plugin adds to the Marketplace, with the environment each way of running it sets. */
 export interface PluginReviewAgent {
   id: string;
   name: string;
   version: string;
   runs: Array<
-    | { method: 'npx' | 'uvx'; package: string; args: string[]; env: string[] }
-    | { method: 'binary'; platform: string; archive: string; cmd: string; args: string[]; env: string[] }
+    | { method: 'npx' | 'uvx'; package: string; args: string[]; env: Record<string, string> }
+    | { method: 'binary'; platform: string; archive: string; cmd: string; args: string[]; env: Record<string, string> }
   >;
+  /** Why Grove leaves this Agent out: another Agent, in the Marketplace or installed, has its id. */
+  conflict?: string | null;
 }
 
 /** State of a plugin's app-scoped background process. */

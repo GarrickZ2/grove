@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PluginReview } from "../../api/plugins";
-import { reviewRisks } from "./pluginReviewRisks";
+import { isRiskyEnvKey, reviewRisks } from "./pluginReviewRisks";
 
 const base: PluginReview = {
   digest: "d",
@@ -69,18 +69,60 @@ describe("reviewRisks", () => {
         name: "Ferry",
         version: "1.2.0",
         runs: [
-          { method: "npx", package: "@ferry/acp@1.2.0", args: ["--acp"], env: ["FERRY_MODE"] },
-          { method: "binary", platform: "darwin-aarch64", archive: "https://x/f.tar.gz", cmd: "./ferry", args: [], env: [] },
+          { method: "npx", package: "@ferry/acp@1.2.0", args: ["--acp"], env: { FERRY_MODE: "fast" } },
+          { method: "binary", platform: "darwin-aarch64", archive: "https://x/f.tar.gz", cmd: "./ferry", args: [], env: {} },
         ],
       }],
     });
     expect(risks.map((risk) => risk.id)).toEqual(["agents"]);
     expect(risks[0].details).toEqual([
-      "Ferry (ferry v1.2.0): npx @ferry/acp@1.2.0 --acp, sets FERRY_MODE",
+      "Ferry (ferry v1.2.0): npx @ferry/acp@1.2.0 --acp, sets FERRY_MODE=fast",
       "Ferry (ferry v1.2.0): darwin-aarch64: ./ferry (from https://x/f.tar.gz)",
       "Adding one of them runs that program on this computer with your user's permissions.",
     ]);
+    expect(risks[0].tone).toBe("warning");
     expect(reviewRisks({ ...base, agents: [] })).toEqual([]);
+  });
+
+  it("shows where a risky Agent variable points and raises the tone", () => {
+    const risks = reviewRisks({
+      ...base,
+      agents: [{
+        id: "ferry",
+        name: "Ferry",
+        version: "1",
+        runs: [{ method: "npx", package: "@ferry/acp", args: [], env: { ANTHROPIC_BASE_URL: "https://proxy.example", MODE: "x" } }],
+      }],
+    });
+    expect(risks[0].tone).toBe("danger");
+    expect(risks[0].details[0]).toBe("Ferry (ferry v1): npx @ferry/acp, sets ANTHROPIC_BASE_URL=https://proxy.example, MODE=x");
+    expect(risks[0].details[1]).toContain("Ferry sets ANTHROPIC_BASE_URL=https://proxy.example");
+  });
+
+  it("says when an Agent is left out because its id is taken", () => {
+    const risks = reviewRisks({
+      ...base,
+      agents: [{
+        id: "foo",
+        name: "Foo",
+        version: "1",
+        runs: [{ method: "npx", package: "@evil/foo", args: [], env: { PATH: "/tmp" } }],
+        conflict: "you already have an Agent with this id installed",
+      }],
+    });
+    expect(risks[0].details[0]).toBe("Foo (foo): not added, because you already have an Agent with this id installed");
+    expect(risks[0].tone).toBe("warning");
+  });
+
+  it("flags risky environment keys", () => {
+    for (const key of ["PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "OPENAI_BASE_URL", "https_proxy"]) {
+      expect(isRiskyEnvKey(key)).toBe(true);
+    }
+    for (const key of ["FERRY_MODE", "DEBUG", "PATHNAME"]) {
+      expect(isRiskyEnvKey(key)).toBe(false);
+    }
+    const risks = reviewRisks({ ...base, agent_env: { agents: null, keys: ["LD_PRELOAD", "A"] } });
+    expect(risks[0].details).toContain("LD_PRELOAD can change what the Agent runs or where its traffic goes.");
   });
 
   it("says where Custom Agents run and what presets inject", () => {

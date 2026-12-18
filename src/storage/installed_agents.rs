@@ -322,10 +322,22 @@ pub fn save_capability_snapshot(id: &str, snapshot: &serde_json::Value) -> Resul
 
 /// Insert or replace. Caller is responsible for providing a coherent row
 /// (at least one installation, selected_install_method matching one of them).
+///
+/// A new row for an Agent that only a plugin's catalog entry offers records
+/// that plugin as its owner (`plugin_owner`), so another plugin can never
+/// take it over later.
 pub fn upsert(agent: &InstalledAgent) -> Result<()> {
+    let owner = if get(&agent.id)?.is_none() {
+        plugin_source(&agent.id)
+    } else {
+        None
+    };
     let conn = crate::storage::database::connection();
     upsert_on(&conn, agent)?;
     drop(conn);
+    if let Some(plugin) = owner {
+        set_plugin_owner(&agent.id, Some(&plugin));
+    }
     crate::radio::publish(crate::radio::RadioEvent::AgentsChanged);
     Ok(())
 }
@@ -366,10 +378,76 @@ pub fn delete(id: &str) -> Result<bool> {
     let conn = crate::storage::database::connection();
     let n = conn.execute("DELETE FROM installed_agents WHERE id = ?1", params![id])?;
     drop(conn);
+    set_plugin_owner(id, None);
     if n > 0 {
         crate::radio::publish(crate::radio::RadioEvent::AgentsChanged);
     }
     Ok(n > 0)
+}
+
+/// The plugin whose catalog entry Grove would install `id` from right now,
+/// when the official registry does not have it.
+fn plugin_source(id: &str) -> Option<String> {
+    if !crate::plugins::agents::contributed()
+        .iter()
+        .any(|c| c.agent.id == id)
+    {
+        return None;
+    }
+    let (_, added) = crate::storage::agent_registry::get_with_plugin_agents();
+    added
+        .into_iter()
+        .find(|c| c.agent.id == id)
+        .map(|c| c.plugin_id)
+}
+
+fn plugin_owners_path() -> std::path::PathBuf {
+    crate::storage::grove_dir().join("plugin_agent_owners.json")
+}
+
+static PLUGIN_OWNERS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn read_plugin_owners() -> HashMap<String, String> {
+    std::fs::read_to_string(plugin_owners_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// The plugin an installed Agent was installed from, when it came from a
+/// plugin's `contributes.agents` rather than the official registry. Only
+/// that plugin may supply how it runs.
+pub fn plugin_owner(id: &str) -> Option<String> {
+    read_plugin_owners().remove(id)
+}
+
+pub(crate) fn set_plugin_owner(id: &str, plugin: Option<&str>) {
+    let _guard = PLUGIN_OWNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut owners = read_plugin_owners();
+    let changed = match plugin {
+        Some(plugin) => {
+            owners.insert(id.to_string(), plugin.to_string()).as_deref() != Some(plugin)
+        }
+        None => owners.remove(id).is_some(),
+    };
+    if !changed {
+        return;
+    }
+    let path = plugin_owners_path();
+    let Ok(json) = serde_json::to_vec_pretty(&owners) else {
+        return;
+    };
+    let tmp = path.with_extension("json.tmp");
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|_| std::fs::write(&tmp, json))
+        .and_then(|_| std::fs::rename(&tmp, &path));
+    if let Err(error) = written {
+        eprintln!("[installed_agents] could not record the plugin of {id}: {error}");
+    }
 }
 
 /// Add (or upgrade) a single installation channel on an agent. If the agent

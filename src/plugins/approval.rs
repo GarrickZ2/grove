@@ -266,7 +266,7 @@ pub fn review(plugin: &Plugin) -> Value {
             };
             json!({ "agents": agents, "keys": decl.keys })
         }),
-        "agents": super::agents::review(&manifest, dir),
+        "agents": super::agents::review(&manifest, dir, &plugin.id),
         "custom_agents": super::custom_agents::review(&manifest, dir),
         "presets": super::presets::review(&manifest, dir),
         "service": lifecycle.service,
