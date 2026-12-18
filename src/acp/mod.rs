@@ -6017,11 +6017,18 @@ async fn run_acp_connection(
 ) -> crate::error::Result<ConnectionOutcome> {
     let _resource_process_guard = ResourceProcessGuard(handle.clone());
     // A preset's launch arguments and environment go on top of its base
-    // Agent's. `config` is a fresh clone on every (re)connection.
+    // Agent's, except Grove's own `GROVE_*` variables (task, MCP port and
+    // token), which a preset can't change. `config` is a fresh clone on
+    // every (re)connection.
     let mut config = config;
     if let Some(persona) = config.persona_injection.clone() {
         config.agent_args.extend(persona.args);
-        config.env_vars.extend(persona.env);
+        config.env_vars.extend(
+            persona
+                .env
+                .into_iter()
+                .filter(|(key, _)| !crate::storage::custom_agent::is_reserved_env_key(key)),
+        );
     }
     *handle.subagents.lock().unwrap() = subagents::SubagentRegistry::default();
     let agent_name_for_log = config.agent_name.clone();

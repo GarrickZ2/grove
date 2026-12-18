@@ -96,6 +96,9 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
     if (!form) return;
     const name = form.name.trim();
     if (!name) { setError("Give the preset a name."); return; }
+    const env = parseEnv(form.env);
+    const reserved = Object.keys(env).find(key => key.trim().toUpperCase().startsWith("GROVE_"));
+    if (reserved) { setAdvanced(true); setError(`${reserved} is set by Grove; a preset can't set GROVE_ variables.`); return; }
     setSaving(true);
     setError(null);
     const fields = {
@@ -104,7 +107,7 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
       agent_config: form.config,
       system_prompt: form.prompt,
       args_override: form.args.split(/\s+/).filter(Boolean),
-      env_override: parseEnv(form.env),
+      env_override: env,
       acp_protocol_version: form.protocol ? (Number(form.protocol) as 1 | 2) : null,
     };
     try {

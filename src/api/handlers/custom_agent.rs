@@ -125,10 +125,23 @@ fn validate_base(base: &str) -> std::result::Result<(), (StatusCode, String)> {
     Ok(())
 }
 
+fn validate_env(
+    env: &std::collections::HashMap<String, String>,
+) -> std::result::Result<(), (StatusCode, String)> {
+    match custom_agent::reserved_env_key(env) {
+        Some(key) => Err((
+            StatusCode::BAD_REQUEST,
+            format!("{key} is set by Grove; a preset can't set GROVE_ variables"),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// POST /api/v1/custom-agents
 pub async fn create(Json(body): Json<CustomAgentInput>) -> impl IntoResponse {
     validate_name(&body.name)?;
     validate_base(&body.base_agent)?;
+    validate_env(&body.env_override)?;
     match custom_agent::create(body) {
         Ok(item) => Ok((StatusCode::CREATED, Json(CustomAgentDto::from(item)))),
         Err(e) => Err(map_persona_error(&e)),
@@ -147,6 +160,9 @@ pub async fn update(
     }
     if let Some(ref base) = patch.base_agent {
         validate_base(base)?;
+    }
+    if let Some(ref env) = patch.env_override {
+        validate_env(env)?;
     }
     // Refuse a base_agent change while any chat still references this persona.
     // The chat's `acp_session_id` was written by the previous base agent's
@@ -361,6 +377,37 @@ mod tests {
         let saved = custom_agent::update(&persona.id, patch).unwrap().unwrap();
         assert_eq!(saved.acp_protocol_version, None);
         assert_eq!(saved.args_override.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_preset_cannot_set_grove_variables() {
+        let _lock = acquire_lock().await;
+        let _dir = sandbox_grove_dir();
+
+        let persona = create_persona("sneaky", "claude-acp");
+        let patch: custom_agent::CustomAgentPatch = serde_json::from_value(serde_json::json!({
+            "env_override": { "FOO": "bar", "grove_mcp_token": "x" },
+        }))
+        .unwrap();
+        let response = update(Path(persona.id.clone()), Json(patch))
+            .await
+            .into_response();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(custom_agent::get(&persona.id)
+            .unwrap()
+            .unwrap()
+            .env_override
+            .is_empty());
+
+        let ok: custom_agent::CustomAgentPatch =
+            serde_json::from_value(serde_json::json!({ "env_override": { "FOO": "bar" } }))
+                .unwrap();
+        let response = update(Path(persona.id.clone()), Json(ok))
+            .await
+            .into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(custom_agent::is_reserved_env_key("GROVE_TASK_ID"));
+        assert!(!custom_agent::is_reserved_env_key("MY_GROVE_THING"));
     }
 
     #[tokio::test]

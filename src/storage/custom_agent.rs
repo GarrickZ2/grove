@@ -211,6 +211,24 @@ pub fn is_buddy_persona(id: &str) -> Result<bool> {
 /// collision shadowing a real persona.
 pub const PERSONA_ID_PREFIX: &str = "ca-";
 
+/// Whether a preset may not set environment variable `key`: Grove's own
+/// `GROVE_*` variables (the task, the Grove MCP port and token) are set by
+/// Grove for every launch, and a preset must not change them.
+pub fn is_reserved_env_key(key: &str) -> bool {
+    key.trim().to_ascii_uppercase().starts_with("GROVE_")
+}
+
+/// The first variable in `env` a preset may not set.
+pub fn reserved_env_key(env: &HashMap<String, String>) -> Option<&str> {
+    let mut keys: Vec<&str> = env
+        .keys()
+        .map(String::as_str)
+        .filter(|key| is_reserved_env_key(key))
+        .collect();
+    keys.sort_unstable();
+    keys.first().copied()
+}
+
 /// Convenience: only hit SQLite when `agent` looks like a persona id. Returns
 /// `Ok(None)` for any non-`ca-` string without consulting the DB.
 pub fn try_get_persona(agent: &str) -> Result<Option<CustomAgent>> {
