@@ -5,7 +5,6 @@ import type { BuddySummary } from "../../api/buddies";
 import { BuddyComposer } from "./BuddyComposer";
 import { BuddyConversationHeader } from "./BuddyConversationHeader";
 import { createBuddiesMock } from "../../api/buddies.mock";
-import { OrbitInterfaceContext } from "../../orbit/ui/interfaceContext";
 const transport = vi.hoisted(() => ({ send: vi.fn(), stop: vi.fn(), connected: true, sending: false }));
 vi.mock("../../hooks/useBuddyComposer", () => ({ useBuddyComposer: () => transport }));
 describe("Buddy composer and header", () => {
@@ -52,10 +51,10 @@ describe("Buddy composer and header", () => {
     expect(stop()).toBeNull();
     expect(host.querySelector<HTMLButtonElement>('[aria-label="Send message"]')?.disabled).toBe(true);
   });
-  it("under Orbit lets the typed text leave the box while sending, keeping a failed draft visible", async () => {
+  it("lets the typed text leave the box while sending, keeping a failed draft visible", async () => {
     let resolve!: () => void;
     transport.send.mockImplementationOnce(() => new Promise<void>((done) => { resolve = done; }));
-    act(() => root.render(<OrbitInterfaceContext.Provider value><BuddyComposer buddy={buddy} onSent={vi.fn()} /></OrbitInterfaceContext.Provider>));
+    act(() => root.render(<BuddyComposer buddy={buddy} onSent={vi.fn()} />));
     draft("Leaving");
     const textarea = host.querySelector("textarea")!;
     act(() => { host.querySelector<HTMLButtonElement>(".buddy-oc-orb")!.click(); });
@@ -73,15 +72,8 @@ describe("Buddy composer and header", () => {
     expect(textarea.classList.contains("oc-send-out-source")).toBe(false);
   });
 
-  it("outside Orbit sends without the send-out copy", async () => {
-    act(() => root.render(<BuddyComposer buddy={buddy} onSent={vi.fn()} />));
-    draft("Plain");
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Send message"]')!.click());
-    expect(host.querySelector(".oc-send-out")).toBeNull();
-  });
-
-  it("under Orbit morphs one orb between Stop and Send, keeps the same actions and hints while typing", async () => {
-    const render = (status: "working" | "idle") => act(() => root.render(<OrbitInterfaceContext.Provider value><BuddyComposer buddy={{ ...buddy, status }} onSent={vi.fn()} /></OrbitInterfaceContext.Provider>));
+  it("morphs one orb between Stop and Send, keeps the same actions and hints while typing", async () => {
+    const render = (status: "working" | "idle") => act(() => root.render(<BuddyComposer buddy={{ ...buddy, status }} onSent={vi.fn()} />));
     render("working");
     expect(host.querySelector("form")?.className).toBe("buddy-composer is-orbit is-running");
     const orb = host.querySelector<HTMLButtonElement>(".buddy-oc-orb")!;

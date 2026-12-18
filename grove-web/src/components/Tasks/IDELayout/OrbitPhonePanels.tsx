@@ -85,7 +85,7 @@ export function OrbitPhonePanels({ panels, openPanel, onOpen, onShowChat, action
             <Sparkle size={16} strokeWidth={1.8} />
           </button>
           <button type="button" role="radio" aria-checked className="is-on" aria-label={openPanel.d.label}>
-            {createElement(panelGlyph(openPanel.d, true), { size: 15, strokeWidth: 1.8 })}<span>{panelShortLabel(openPanel.d)}</span>
+            {createElement(panelGlyph(openPanel.d), { size: 15, strokeWidth: 1.8 })}<span>{panelShortLabel(openPanel.d)}</span>
           </button>
         </div>
       )}
@@ -101,7 +101,7 @@ export function OrbitPhonePanels({ panels, openPanel, onOpen, onShowChat, action
           {/* Agent and the actions stay put; only the panels scroll between them. */}
           <div className="orbit-duo-scroll">
             {panels.map((panel) => {
-              const Icon = panelGlyph(panel.d, true);
+              const Icon = panelGlyph(panel.d);
               const on = openPanel?.d.key === panel.d.key && openPanel.kind === panel.kind;
               return (
                 <button key={`${panel.kind}:${panel.d.key}`} type="button" className={`orbit-duo-tool${on ? " is-on" : ""}`} aria-label={panel.d.label} title={panel.d.label} aria-pressed={on} onClick={() => (on ? onShowChat() : onOpen(panel))}>
@@ -129,7 +129,7 @@ export function OrbitPhonePanels({ panels, openPanel, onOpen, onShowChat, action
             {!compact && <div className="orbit-phone-sheet__grid">
               {tile("chat", "Agent", <Sparkle size={18} />, !openPanel, onShowChat)}
               {panels.map((panel) => {
-                const Icon = panelGlyph(panel.d, true);
+                const Icon = panelGlyph(panel.d);
                 return tile(panel.d.key, panelShortLabel(panel.d), <Icon size={18} />, openPanel?.d.key === panel.d.key && openPanel.kind === panel.kind, () => onOpen(panel));
               })}
             </div>}
@@ -165,7 +165,7 @@ export function OrbitLaptopStrip({ panels, openPanel, onOpen, onClose, actions }
   return (
     <div className="orbit-laptop-strip" role="toolbar" aria-label="Panels">
       {panels.map((panel) => {
-        const Icon = panelGlyph(panel.d, true);
+        const Icon = panelGlyph(panel.d);
         const on = openPanel?.d.key === panel.d.key && openPanel.kind === panel.kind;
         return (
           <button
@@ -199,7 +199,7 @@ export function OrbitFoldPanelPicker({ panels, onOpen }: { panels: OrbitPhonePan
       <p className="orbit-fold-picker__hint">Open a panel beside the Agent</p>
       <div className="orbit-fold-picker__grid">
         {panels.map((panel) => {
-          const Icon = panelGlyph(panel.d, true);
+          const Icon = panelGlyph(panel.d);
           return (
             <button key={panel.d.key} type="button" className="orbit-phone-sheet__tile" onClick={() => onOpen(panel)}>
               <span className="orbit-phone-sheet__tile-icon"><Icon size={18} /></span>

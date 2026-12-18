@@ -324,7 +324,7 @@ export const BUILT_IN_PANELS: PanelDescriptor[] = [
     category: "info",
     available: always,
     orbit: { hue: PANEL_HUES.stone, glyph: Info, body: "scroll" },
-    render: (ctx) => <StatsTab projectId={ctx.projectId} task={ctx.task} variant={ctx.orbitHeader ? "orbit" : "default"} />,
+    render: (ctx) => <StatsTab projectId={ctx.projectId} task={ctx.task} />,
   },
   {
     key: "git",
@@ -504,9 +504,9 @@ export function renderOrbitPanel(key: string, ctx: PanelRenderCtx, frame: OrbitP
   );
 }
 
-/** The icon a panel shows in the current interface. */
-export function panelGlyph(d: PanelDescriptor, orbit: boolean): ElementType {
-  return orbit ? d.orbit?.glyph ?? d.icon : d.icon;
+/** The icon a panel shows (Orbit's glyph when it has one). */
+export function panelGlyph(d: PanelDescriptor): ElementType {
+  return d.orbit?.glyph ?? d.icon;
 }
 
 /** A panel's name in Orbit's toolbar and panel lists. */

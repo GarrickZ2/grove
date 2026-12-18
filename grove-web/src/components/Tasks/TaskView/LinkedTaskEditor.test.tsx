@@ -10,7 +10,6 @@ vi.mock("../../../context", () => ({
   useTheme: () => ({ theme: { accentPalette: [] } }),
 }));
 vi.mock("../../../utils/projectStyle", () => ({ getProjectStyle: () => ({ color: { bg: "", fg: "" }, Icon: () => null }) }));
-vi.mock("../../../orbit/ui/interfaceContext", () => ({ useOrbitInterface: () => false }));
 vi.mock("../../../orbit/ui/panelSlots", () => ({ useInPanelShell: () => false }));
 const linker = vi.hoisted(() => ({ projects: [{ id: "more", name: "More", project_type: "repo", task_count: 0 }], link: vi.fn() }));
 vi.mock("./useProjectLinker", () => ({

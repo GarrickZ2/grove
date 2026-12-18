@@ -1,7 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OrbitInterfaceContext } from "../../ui/interfaceContext";
 import { TaskGraph } from "../../../components/Tasks/TaskView/TaskGraph";
 
 const getTaskGraph = vi.fn();
@@ -74,12 +73,8 @@ describe("OrbitTaskGraph", () => {
     vi.unstubAllGlobals();
   });
 
-  function render(orbit = true) {
-    act(() => root.render(
-      <OrbitInterfaceContext.Provider value={orbit}>
-        <TaskGraph projectId="p1" taskId="t1" />
-      </OrbitInterfaceContext.Provider>,
-    ));
+  function render() {
+    act(() => root.render(<TaskGraph projectId="p1" taskId="t1" />));
   }
 
   it("renders round agents with a live status ring", async () => {
@@ -103,7 +98,7 @@ describe("OrbitTaskGraph", () => {
     expect(container.querySelectorAll("[data-graph-handle]")).toHaveLength(2);
   });
 
-  it("selects an agent and switches the chat to it, as Workbench does", async () => {
+  it("selects an agent and switches the chat to it", async () => {
     getTaskGraph.mockResolvedValue(GRAPH);
     const opened = vi.fn();
     window.addEventListener("grove:open-chat", opened);
@@ -298,15 +293,5 @@ describe("OrbitTaskGraph", () => {
     act(() => [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click());
     await flush();
     expect(container.querySelectorAll(".ogr-node")).toHaveLength(2);
-  });
-
-  it("keeps the Workbench graph outside Orbit", async () => {
-    getTaskGraph.mockResolvedValue(GRAPH);
-    render(false);
-    await flush();
-    expect(container.querySelector(".ogr")).toBeNull();
-    // The Workbench force layout with its floating context toolbar.
-    expect(container.querySelector("svg[viewBox='0 0 800 600']")).not.toBeNull();
-    expect(container.textContent).toContain("New Session");
   });
 });

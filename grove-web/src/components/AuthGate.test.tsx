@@ -24,8 +24,7 @@ describe('AuthGate sign-in screen', () => {
   let root: Root;
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    // These cases cover the Workbench sign-in; with nothing remembered the gate would draw Orbit's.
-    const stored = new Map<string, string>([['grove:interface', 'workbench']]);
+    const stored = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => { stored.set(key, value); },
@@ -101,6 +100,8 @@ describe('AuthGate sign-in screen', () => {
     });
     await act(async () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(loginDevice).toHaveBeenCalledWith('test-secret', true, true);
+    // The sign-in holds a short success beat before handing off to the app.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
     expect(container.textContent).toContain('Signed in');
     expect(container.textContent).not.toContain('Remembered sign-in');
   });
@@ -116,6 +117,8 @@ describe('AuthGate sign-in screen', () => {
     });
     await act(async () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(loginDevice).toHaveBeenCalledWith('test-secret', true, false);
+    // The sign-in holds a short success beat before handing off to the app.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
     expect(container.textContent).toContain('Signed in');
   });
 

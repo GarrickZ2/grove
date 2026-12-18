@@ -9,7 +9,6 @@ import {
   Settings,
   FolderOpen,
   Zap,
-  Columns2,
   PanelLeftClose,
   Plus,
   GitCommitHorizontal,
@@ -65,9 +64,6 @@ export interface UseCommandsOptions {
   };
   // Mode (optional)
   mode?: {
-    tasksMode: "zen" | "blitz";
-    allowBlitz?: boolean;
-    onToggleMode: () => void;
     onToggleSidebar: () => void;
   };
   // Task (optional)
@@ -75,9 +71,7 @@ export interface UseCommandsOptions {
     selectedTask: Task | null;
     inWorkspace: boolean;
     opsHandlers: TaskOperationsHandlers;
-    onEnterWorkspace: () => void;
     onOpenPanel: (panel: string) => void;
-    onSwitchInfoTab: (tab: "stats" | "git" | "notes" | "comments") => void;
     onRefresh: () => void;
     onNewTask?: () => void;
     isStudio?: boolean;
@@ -125,7 +119,7 @@ export function buildCommands(options: UseCommandsOptions): Command[] {
         );
       } else {
         commands.push(
-          withRanking({ id: "nav-tasks", name: "Go to Tasks", category: "Navigation", icon: ListTodo, handler: () => onNavigate("tasks"), keywords: ["zen"] }, { contexts: { default: 48, tasks: 8, workspace: 0 } }),
+          withRanking({ id: "nav-tasks", name: "Go to Tasks", category: "Navigation", icon: ListTodo, handler: () => onNavigate("tasks"), keywords: ["task", "session"] }, { contexts: { default: 48, tasks: 8, workspace: 0 } }),
         );
       }
       commands.push(
@@ -212,17 +206,7 @@ export function buildCommands(options: UseCommandsOptions): Command[] {
 
     // --- Mode ---
     if (mode) {
-      const { tasksMode, onToggleMode, onToggleSidebar } = mode;
-      if (mode.allowBlitz !== false) commands.push(
-        withRanking({
-          id: "mode-toggle",
-          name: tasksMode === "zen" ? "Switch to Blitz Mode" : "Switch to Zen Mode",
-          category: "Mode",
-          icon: tasksMode === "zen" ? Zap : Columns2,
-          handler: onToggleMode,
-          keywords: ["mode", "zen", "blitz", "cross-project"],
-        }, { contexts: { default: 6, tasks: 14, workspace: 2 } }),
-      );
+      const { onToggleSidebar } = mode;
       commands.push(
         withRanking({
           id: "sidebar-toggle",
@@ -237,7 +221,7 @@ export function buildCommands(options: UseCommandsOptions): Command[] {
 
     // --- Task Actions (only when task context available) ---
     if (taskActions) {
-      const { selectedTask, inWorkspace, opsHandlers, onEnterWorkspace, onOpenPanel, onSwitchInfoTab, onRefresh, onNewTask, isStudio: studioMode } = taskActions;
+      const { selectedTask, opsHandlers, onOpenPanel, onRefresh, onNewTask, isStudio: studioMode } = taskActions;
       const isActive = selectedTask && selectedTask.status !== "archived";
       const canOperate = isActive;
 
@@ -251,18 +235,6 @@ export function buildCommands(options: UseCommandsOptions): Command[] {
           handler: onNewTask,
           keywords: ["create", "add"],
         }, { contexts: { default: 22, tasks: 44, workspace: 8 } }));
-      }
-
-      if (selectedTask && isActive && !inWorkspace) {
-        commands.push(withRanking({
-          id: "task-enter",
-          name: "Enter Workspace",
-          category: "Task Actions",
-          icon: Terminal,
-          shortcut: "Enter",
-          handler: onEnterWorkspace,
-          keywords: ["workspace", "terminal"],
-        }, { contexts: { default: 6, tasks: 38, workspace: 0 } }));
       }
 
       if (isActive && !studioMode) {
@@ -398,15 +370,14 @@ export function buildCommands(options: UseCommandsOptions): Command[] {
         }
       }
 
-      // Info Panel Tabs — in workspace: open as panel; outside: switch info tab
+      // Info panels open as workspace panels.
       if (selectedTask) {
-        const infoHandler = (tab: "stats" | "git" | "notes" | "comments") =>
-          inWorkspace ? () => onOpenPanel(tab) : () => onSwitchInfoTab(tab);
+        const infoHandler = (tab: "stats" | "git" | "notes" | "comments") => () => onOpenPanel(tab);
 
         commands.push(
           withRanking({
             id: "tab-stats",
-            name: inWorkspace ? "Open Info Panel" : "Show Info Tab",
+            name: "Open Info Panel",
             category: "Info Panel",
             icon: ChartBar,
             shortcut: "1",
@@ -418,7 +389,7 @@ export function buildCommands(options: UseCommandsOptions): Command[] {
           commands.push(
             withRanking({
               id: "tab-git",
-              name: inWorkspace ? "Open Git Panel" : "Show Git Tab",
+              name: "Open Git Panel",
               category: "Info Panel",
               icon: GitFork,
               shortcut: "2",
@@ -430,7 +401,7 @@ export function buildCommands(options: UseCommandsOptions): Command[] {
         commands.push(
           withRanking({
             id: "tab-notes",
-            name: inWorkspace ? "Open Notes Panel" : "Show Notes Tab",
+            name: "Open Notes Panel",
             category: "Info Panel",
             icon: StickyNote,
             shortcut: studioMode ? "2" : "3",
@@ -442,7 +413,7 @@ export function buildCommands(options: UseCommandsOptions): Command[] {
           commands.push(
             withRanking({
               id: "tab-comments",
-              name: inWorkspace ? "Open Comments Panel" : "Show Comments Tab",
+              name: "Open Comments Panel",
               category: "Info Panel",
               icon: MessageCircle,
               shortcut: "4",

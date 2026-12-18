@@ -81,11 +81,6 @@ export interface CommitFileChange {
   status: 'added' | 'modified' | 'deleted' | 'renamed';
 }
 
-
-
-// Task filter type
-export type TaskFilter = 'active' | 'archived';
-
 // Blitz mode: task with project context
 export interface BlitzTask {
   task: Task;

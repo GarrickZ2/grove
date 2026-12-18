@@ -6,7 +6,6 @@ import type { RadioEventCallbacks } from "../../../hooks/useRadioEvents";
 import type { BottomOriginTurnListHandle } from "./BottomOriginTurnList";
 import { TaskChat } from "./TaskChat";
 import { parkedSessionKeys, resetSessionPool } from "./sessionPool";
-import { OrbitInterfaceContext } from "../../../orbit/ui/interfaceContext";
 import { beginGroveFileDrag } from "../../../utils/groveFileDrag";
 
 const mocks = vi.hoisted(() => ({
@@ -17,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   availability: { baseAgents: [], customAgents: [], customAgentPersonas: [], acpAvailabilityLoaded: true },
   hideTurnRows: false,
   forceVirtualization: false,
+  /** Phone layout: the conversation keeps its plain (ungrouped) transcript there. */
+  phone: false,
   remoteSession: false,
   virtualizationListeners: new Set<() => void>(),
 }));
@@ -48,8 +49,9 @@ vi.mock("../../../hooks", () => ({
     return { radioClients: 0 };
   },
   useAgentQuota: () => ({ usage: null }),
+  useIsMobile: () => ({ isMobile: mocks.phone, isTablet: false }),
 }));
-vi.mock("../../../hooks/useIsMobile", () => ({ useIsMobile: () => ({ isMobile: false, isTablet: false }) }));
+vi.mock("../../../hooks/useIsMobile", () => ({ useIsMobile: () => ({ isMobile: mocks.phone, isTablet: false }) }));
 vi.mock("../../../keyboard", () => ({
   useCommand: () => {}, useContextKey: () => {},
   useKeyboardScope: () => {}, useDefineCommand: () => {},
@@ -142,6 +144,7 @@ describe("TaskChat draft isolation during session completion", () => {
     mocks.remoteSession = false;
     mocks.hideTurnRows = false;
     mocks.forceVirtualization = false;
+    mocks.phone = false;
     mocks.virtualizationListeners.clear();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     for (const name of ["localStorage", "sessionStorage"]) {
@@ -193,8 +196,7 @@ describe("TaskChat draft isolation during session completion", () => {
     await render();
     await openChat("B");
     expect(ChatSocket.instances.has("B")).toBe(false);
-    expect(container.textContent).toContain("Imported session · Read-only history");
-    expect(container.textContent).toContain("Continue in new session");
+    expect(container.querySelector(".ocv-readonly")?.textContent).toContain("Continue in new session");
     expect(container.querySelector('[contenteditable="true"]')).toBeNull();
   });
 
@@ -203,13 +205,13 @@ describe("TaskChat draft isolation during session completion", () => {
     await openChat("A");
     expect(editor()).toBeTruthy();
     await refreshChats([{ ...chatA, readonly: { reason: "agent_expired" } }, chatB]);
-    expect(container.textContent).toContain("test no longer has this session · Read-only history");
+    expect(container.querySelector(".ocv-readonly")?.textContent).toContain("test no longer has this session");
     expect(container.querySelector('[contenteditable="true"]')).toBeNull();
   });
 
   it("gives a read-only session the Orbit card in place of the composer", async () => {
     vi.mocked(listChats).mockResolvedValue([{ ...chatA, readonly: { reason: "imported", meta: { source: "MacBook-Pro" } } }]);
-    await act(async () => root.render(<OrbitInterfaceContext.Provider value><TaskChat projectId="project" taskId="task" /></OrbitInterfaceContext.Provider>));
+    await act(async () => root.render(<TaskChat projectId="project" taskId="task" />));
     const card = container.querySelector(".ocv-readonly");
     expect(card?.textContent).toContain("Imported from MacBook-Pro");
     expect(card?.textContent).toContain("Continue in new session");
@@ -224,7 +226,7 @@ describe("TaskChat draft isolation during session completion", () => {
     vi.mocked(createChat).mockResolvedValue({ ...chatB, id: "C", agent: "claude" });
     const availability = mocks.availability as { baseAgents: unknown[] };
     availability.baseAgents = [{ id: "codex", display_name: "Codex", available: true }];
-    await act(async () => root.render(<OrbitInterfaceContext.Provider value><TaskChat projectId="project" taskId="task" /></OrbitInterfaceContext.Provider>));
+    await act(async () => root.render(<TaskChat projectId="project" taskId="task" />));
     expect(container.querySelector(".ocv-readonly")?.textContent).toContain("Codex no longer has this session");
 
     const continueButton = [...container.querySelectorAll<HTMLButtonElement>(".ocv-readonly button")].find((button) => button.textContent === "Continue in new session")!;
@@ -361,7 +363,7 @@ describe("TaskChat draft isolation during session completion", () => {
   });
 
   it("under Orbit pops the bubble of a message sent here, through the real echo sequence, and not history", async () => {
-    await act(async () => root.render(<OrbitInterfaceContext.Provider value><TaskChat projectId="project" taskId="task" /></OrbitInterfaceContext.Provider>));
+    await act(async () => root.render(<TaskChat projectId="project" taskId="task" />));
     const socket = ChatSocket.instances.get("A")!;
     await act(async () => {
       socket.receive({ type: "user_message", text: "Earlier", client_message_id: "history-1" });
@@ -421,7 +423,7 @@ describe("TaskChat draft isolation during session completion", () => {
       onerror: (() => void) | null = null;
       readAsDataURL() { const ok = readable; queueMicrotask(() => (ok ? this.onload : this.onerror)?.()); }
     });
-    await act(async () => root.render(<OrbitInterfaceContext.Provider value><TaskChat projectId="project" taskId="task" /></OrbitInterfaceContext.Provider>));
+    await act(async () => root.render(<TaskChat projectId="project" taskId="task" />));
     const drop = async (...names: string[]) => {
       const event = new Event("drop", { bubbles: true, cancelable: true });
       const files = names.map((name) => new File(["hi"], name));
@@ -472,8 +474,9 @@ describe("TaskChat draft isolation during session completion", () => {
     expect(container.textContent).not.toContain("Cancelled");
   });
 
-  it("retains timeline disclosures through row unmounts and completed-summary unmounts", async () => {
+  it("retains timeline disclosures through row unmounts and completed-summary unmounts on a phone", async () => {
     mocks.forceVirtualization = true;
+    mocks.phone = true;
     await render();
     await act(async () => {
       const socket = ChatSocket.instances.get("A")!;
@@ -543,7 +546,8 @@ describe("TaskChat draft isolation during session completion", () => {
     assertExpanded();
   });
 
-  it("renders repeated shell calls with a count and abbreviated multiline text while retaining each input", async () => {
+  it("renders repeated shell calls with a count and abbreviated multiline text while retaining each input on a phone", async () => {
+    mocks.phone = true;
     await render();
     const command = '/bin/zsh -lc "\nfirst-command\n\nsecond-command\nthird-command"';
     await act(async () => {

@@ -1,5 +1,5 @@
 import type { Theme, ThemeColors } from "../../context/ThemeContext";
-// The `.orbit-ui` token rule must exist for the probe below, even in Workbench.
+// The `.orbit-ui` token rule must exist for the probe below.
 import "../../orbit/tokens.css";
 
 /**
@@ -7,22 +7,16 @@ import "../../orbit/tokens.css";
  * `grove:theme` push.
  *
  * `id` / `isLight` / `colors` are the original fields and never change shape,
- * so SDKs vendored before `interface` and `tokens` existed keep working (they
- * ignore the extra keys). SDKs that know the new keys treat a missing
- * `interface` as "workbench" and missing `tokens` as "derive them yourself".
+ * so SDKs vendored before `tokens` existed keep working (they ignore the extra
+ * key). SDKs that know it treat missing `tokens` as "derive them yourself".
  */
-export type PluginInterface = "orbit" | "workbench";
 
 export interface PluginThemePayload {
   id: string;
   isLight: boolean;
   colors: ThemeColors;
-  /** Which interface Grove is showing. */
-  interface: PluginInterface;
   /** Orbit design tokens resolved against the live document, keyed by their
-   *  CSS name (`"--o-bg"`, `"--o-radius"`, ...). Sent under both interfaces:
-   *  the values derive from the active theme, so a plugin styled with them
-   *  looks right in Workbench too. */
+   *  CSS name (`"--o-bg"`, `"--o-radius"`, ...). */
   tokens: Record<string, string>;
 }
 
@@ -48,7 +42,7 @@ export const ORBIT_TOKEN_NAMES = [
 let probe: HTMLElement | null = null;
 
 /** A hidden `.orbit-ui` element under <body>: it inherits the live theme
- *  variables from :root and gets the token rule, in either interface. */
+ *  variables from :root and gets the token rule. */
 function tokenProbe(): HTMLElement {
   if (!probe || !probe.isConnected) {
     probe = document.createElement("div");
@@ -84,14 +78,12 @@ export function readOrbitTokens(read?: (name: string) => string): Record<string,
 
 export function buildPluginThemePayload(
   theme: Pick<Theme, "id" | "isLight" | "colors">,
-  orbit: boolean,
   tokens: Record<string, string> = readOrbitTokens(),
 ): PluginThemePayload {
   return {
     id: theme.id,
     isLight: theme.isLight,
     colors: theme.colors,
-    interface: orbit ? "orbit" : "workbench",
     tokens,
   };
 }

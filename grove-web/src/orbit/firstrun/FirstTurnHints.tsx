@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { useOrbitInterface } from "../ui/interfaceContext";
 import { findHintAnchor, snapshot, TURN_HINTS, turnFinished, visibleBar, type TurnHint } from "./hintsModel";
 import { hasSeen, markSeen, TURN_HINTS_SEEN_KEY } from "./storage";
 import "../tokens.css";
@@ -17,7 +16,6 @@ const SHOW_DELAY_MS = 600;
  * (marked seen as soon as the first appears); Skip or Esc ends both.
  */
 export function FirstTurnHints() {
-  const orbit = useOrbitInterface();
   const [seen, setSeen] = useState(() => hasSeen(TURN_HINTS_SEEN_KEY));
   const [steps, setSteps] = useState<TurnHint[] | null>(null);
   const [index, setIndex] = useState(0);
@@ -26,7 +24,7 @@ export function FirstTurnHints() {
   // Watch for the first finished turn. Polling a few cheap selectors keeps
   // this out of the chat's render path (and out of TaskChat entirely).
   useEffect(() => {
-    if (!orbit || seen || steps) return;
+    if (seen || steps) return;
     let previous = snapshot(visibleBar());
     let showTimer: number | undefined;
     const timer = window.setInterval(() => {
@@ -46,7 +44,7 @@ export function FirstTurnHints() {
       previous = current;
     }, POLL_MS);
     return () => { window.clearInterval(timer); window.clearTimeout(showTimer); };
-  }, [orbit, seen, steps]);
+  }, [seen, steps]);
 
   const hint = steps?.[index] ?? null;
 

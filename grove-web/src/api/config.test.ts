@@ -6,15 +6,15 @@ vi.mock("./client", () => ({ apiClient: { get: vi.fn(), patch: vi.fn() } }));
 vi.mock("./agentCatalogChanges", () => ({ invalidateAgentCatalog: vi.fn() }));
 beforeEach(() => { vi.resetAllMocks(); });
 it("reads the server config unchanged and forwards cancellation", async () => {
-  const config = { web: { interface: "orbit" } } as Config;
+  const config = { web: { workspace_layout: "ide" } } as Config;
   vi.mocked(apiClient.get).mockResolvedValue(config);
   const signal = new AbortController().signal;
   expect(await getConfig(signal)).toBe(config);
   expect(apiClient.get).toHaveBeenCalledWith("/api/v1/config", signal);
 });
-it("saves interface changes through the existing config API", async () => {
-  const config = { web: { interface: "workbench" } } as Config;
-  const patch = { web: { interface: "workbench" as const, terminal_mode: "direct" } };
+it("saves web changes through the existing config API", async () => {
+  const config = { web: { workspace_layout: "flex" } } as Config;
+  const patch = { web: { workspace_layout: "flex" as const, terminal_mode: "direct" } };
   vi.mocked(apiClient.patch).mockResolvedValue(config);
   expect(await patchConfig(patch)).toBe(config);
   expect(apiClient.patch).toHaveBeenCalledWith("/api/v1/config", patch);

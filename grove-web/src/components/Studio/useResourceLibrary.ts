@@ -32,7 +32,7 @@ export interface PreviewState {
 /**
  * Studio shared-files manager: the `resource/` listing at the current folder,
  * linked folders, and every file operation (upload, folders, move/rename,
- * links, preview, open). Shared by the Workbench and Orbit Studio pages.
+ * links, preview, open), for the Orbit Studio page.
  *
  * `browseFolder` picks a host folder to link (from `useBrowseFolder`).
  */

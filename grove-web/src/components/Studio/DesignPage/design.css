@@ -1,5 +1,4 @@
-/* Design panel: a board of HTML pages. Colours come from the theme so the
-   panel reads the same in Orbit and Workbench. */
+/* Design panel: a board of HTML pages. Colours come from the theme. */
 .design-panel {
   --d-line: color-mix(in oklab, var(--color-border) 70%, transparent);
   --d-muted: var(--color-text-muted);

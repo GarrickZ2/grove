@@ -72,7 +72,7 @@ describe("pickActiveSection", () => {
 
 
 describe("resolveSettingsTarget", () => {
-  it("resolves Orbit page ids and maps moved Workbench sections", () => {
+  it("resolves Orbit page ids and maps moved older sections", () => {
     expect(resolveSettingsTarget("worktrees")).toEqual({ pageId: "worktrees" });
     expect(resolveSettingsTarget("terminal")).toEqual({ pageId: "worktrees", subId: "mode" });
     expect(resolveSettingsTarget("browserControl")).toEqual({ pageId: "permissions", subId: "browser" });

@@ -2,7 +2,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { AlertCircle, Check, ChevronsUpDown, FolderX, Plus, Search, Settings2 } from "lucide-react";
 import { useTheme } from "../../context";
 import { getProjectStyle } from "../../utils/projectStyle";
-import { MiddleTruncatedText } from "./ProjectSelector";
+import { MiddleTruncatedText } from "./MiddleTruncatedText";
 import { useProjectSelector, type ProjectTypeFilter } from "./useProjectSelector";
 
 interface OrbitProjectSelectorProps {

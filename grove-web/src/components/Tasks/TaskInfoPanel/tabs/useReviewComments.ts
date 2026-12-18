@@ -11,7 +11,7 @@ export function useReviewComments(projectId: string | undefined, taskId: string)
   const [resolvedCount, setResolvedCount] = useState(0);
   const [outdatedCount, setOutdatedCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
-  /** Set when the last load failed (Workbench shows the empty state instead). */
+  /** Set when the last load failed. */
   const [error, setError] = useState<string | null>(null);
 
   const loadComments = useCallback(async () => {

@@ -233,8 +233,7 @@ cannot touch Grove or the filesystem except through this SDK.
 import { grove } from "./grove-sdk";
 
 const info = await grove.host.getInfo();
-// { projectId, projectName, projectType: "repo"|"studio"|null, taskId,
-//   interface: "orbit"|"workbench" }   ← interface: absent on older Grove
+// { projectId, projectName, projectType: "repo"|"studio"|null, taskId }
 ```
 
 ### Storage — three scopes, KV + files
@@ -314,18 +313,15 @@ If the plugin contributes a backend, the panel calls its methods:
 const result = await grove.backend.invoke<{ rows: number }>("query", { sql: "…" });
 ```
 
-### Theme, interface and Orbit tokens
+### Theme and Orbit tokens
 
-Grove has two interfaces: **Orbit** (the redesigned UI) and **Workbench** (the
-classic one). The user picks one in Settings → General → Interface. The SDK
-applies the current look to your `:root` automatically and keeps it live on
-every theme or interface switch:
+The SDK applies Grove's current look to your `:root` automatically and keeps
+it live on every theme switch:
 
 | On your page | What it is |
 |---|---|
 | `--color-bg`, `--color-text`, `--color-text-muted`, `--color-border`, `--color-highlight`, … | the theme palette (unchanged since the first SDK) |
 | `--o-*` (same names as Grove's own `orbit/tokens.css`) | the Orbit design tokens, resolved by Grove from the live document |
-| `<html data-grove-interface="orbit\|workbench">` | which interface is showing |
 | `<html data-grove-theme="light\|dark">` | the theme's mode |
 
 The Orbit tokens:
@@ -341,10 +337,8 @@ The Orbit tokens:
 | Type | `--o-font-sans` (Grove's UI font), `--o-font-mono` |
 | Motion | `--o-ease-out`, `--o-ease-pop`, `--o-ease-slide`, `--o-ease-toggle`, `--o-ease-draw`, `--o-ease-reflow`, `--o-dur-fast`, `--o-dur-*`, `--o-stagger` |
 
-Grove sends the tokens under **both** interfaces. They derive from the active
-theme, so a plugin styled only with `--o-*` looks native in Orbit and still
-right in Workbench. Use `data-grove-interface` for the few things you want to
-differ:
+The tokens derive from the active theme, so a plugin styled only with `--o-*`
+looks native in every theme:
 
 ```css
 body { margin: 0; font: 13px/1.5 var(--o-font-sans); background: var(--o-bg); color: var(--o-text); }
@@ -353,8 +347,6 @@ body { margin: 0; font: 13px/1.5 var(--o-font-sans); background: var(--o-bg); co
 .row:hover { background: var(--o-hover); }
 .row.is-selected { background: var(--o-selected); }
 .btn-primary { background: var(--o-ink); color: var(--o-on-ink); border-radius: var(--o-radius); }
-/* Workbench's primary buttons use the accent colour. */
-[data-grove-interface="workbench"] .btn-primary { background: var(--color-highlight); color: #fff; }
 ```
 
 The same values in code:
@@ -362,10 +354,9 @@ The same values in code:
 ```ts
 grove.theme.getColors();     // ThemeColors | null — the --color-* palette
 grove.theme.isLight();       // boolean
-grove.theme.getInterface();  // "orbit" | "workbench"
 grove.theme.getTokens();     // { "--o-bg": "#fff", "--o-radius": "8px", ... }
 const off = grove.theme.onChange((t) => {
-  // t: { id, isLight, colors, interface, tokens } — fires on theme AND interface changes
+  // t: { id, isLight, colors, tokens } — fires on every theme change
   chart.setDark(!t.isLight);
 });
 ```
@@ -378,10 +369,9 @@ supports.
 
 - *Old plugin, new Grove.* An SDK vendored before this change still gets
   `id` / `isLight` / `colors` exactly as before and ignores the new fields. It
-  doesn't get `--o-*` or `data-grove-interface`; run **Update SDK** and rebuild
-  to opt in.
-- *New plugin, older Grove.* A Grove that doesn't send `interface` / `tokens`
-  reports `getInterface() === "workbench"` and `getTokens()` returns `{}`. The
+  doesn't get `--o-*`; run **Update SDK** and rebuild to opt in.
+- *New plugin, older Grove.* A Grove that doesn't send `tokens` makes
+  `getTokens()` return `{}`. The
   SDK ships a fallback stylesheet that derives every `--o-*` token from
   `--color-*` the same way Grove does, so `var(--o-*)` styles still render. The
   fallback is the first `<style>` in `<head>`, so your own CSS can override it;
@@ -429,14 +419,9 @@ try {
 | `unavailable` | The surface has no app shell to navigate (shouldn't happen in the web or desktop app) |
 | `unknown_method` | Grove is older than this API |
 
-Interfaces:
-
-- **Orbit** opens the page or the Settings section directly. Settings also
-  accepts the older Workbench section ids (`terminal`, `layout`, `autolink`,
-  `indexing`, `browserControl`, `chat`) and lands where they live now.
-- **Workbench** opens your page the same way. Settings opens at the top: the
-  Workbench settings page has no deep links, so `section` is validated but not
-  scrolled to.
+Grove opens the page or the Settings section directly. Settings also accepts
+the older section ids (`terminal`, `layout`, `autolink`, `indexing`,
+`browserControl`, `chat`) and lands where they live now.
 
 Navigation is panel-only: the MCP and backend sides of the SDK don't have it.
 
@@ -828,8 +813,8 @@ a record, it chooses how to connect to the external platform and calls
 
 | Contribution | Surface | How to open |
 |---|---|---|
-| `panel` | Workspace panel (task-scoped) | Workbench: task toolbar `[+]` menu. Orbit: the workspace toolbar / panel picker. Either: its keybinding |
-| `sidebar` | Top-level page (app-scoped) | Workbench: the sidebar nav entry. Orbit: sidebar **More** group, or ⌘K "Go to <title>" |
+| `panel` | Workspace panel (task-scoped) | The workspace toolbar / panel picker, or its keybinding |
+| `sidebar` | Top-level page (app-scoped) | Sidebar **More** group, or ⌘K "Go to <title>" |
 
 In Orbit a sidebar page opens inside Orbit's page frame: a page header with the
 plugin's `icon` and `contributes.sidebar.title` (or its name), and your UI edge
@@ -914,7 +899,7 @@ A `panel.shortcut` (or the user, in Settings → Keyboard Shortcuts) binds a key
 
 ## Installing
 
-From **Extensions → Add → Plugin** (same place in Orbit and Workbench):
+From **Extensions → Add → Plugin**:
 
 - **Create new** — scaffold a new plugin (dev).
 - **Local package** — drop a `.zip` or pick a folder (copied into Grove).

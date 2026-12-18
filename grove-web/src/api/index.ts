@@ -218,14 +218,3 @@ export type { RenderD2Error } from './render';
 
 export * from './sketches';
 export type { DisplayItem } from './studio-types';
-
-export {
-  listTaskGroups,
-  createTaskGroup,
-  updateTaskGroup,
-  deleteTaskGroup,
-  upsertTaskSlot,
-  removeTaskSlot,
-  setSlots,
-  moveTaskSlot,
-} from './taskgroups';

@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Eye } from 'lucide-react';
 import { getDiffStats } from '../../api/review';
 import { getCommits, getReviewComments, getTask, getTaskDirEntries, getTaskFiles } from '../../api/tasks';
-import { OrbitInterfaceContext } from '../../orbit/ui/interfaceContext';
 import { PanelShell } from '../../orbit/ui/PanelShell';
 import { PANEL_HUES } from '../../orbit/ui/panelSlots';
 import { DiffReviewPage } from './DiffReviewPage';
@@ -64,13 +63,14 @@ describe('Review in an Orbit panel', () => {
     vi.unstubAllGlobals();
   });
 
-  async function render(orbit: boolean) {
+  async function render(inShell: boolean) {
+    const page = <DiffReviewPage projectId="project" taskId="task" embedded />;
     await act(async () => root.render(
-      <OrbitInterfaceContext.Provider value={orbit}>
+      inShell ? (
         <PanelShell glyph={Eye} hue={PANEL_HUES.violet} title="Code Review" body="fill">
-          <DiffReviewPage projectId="project" taskId="task" embedded />
+          {page}
         </PanelShell>
-      </OrbitInterfaceContext.Provider>,
+      ) : page,
     ));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   }
@@ -109,7 +109,7 @@ describe('Review in an Orbit panel', () => {
     expect(reviewHeaderDensity(500)).toBe('compact');
   });
 
-  it('keeps the legacy header outside Orbit', async () => {
+  it('keeps the legacy header outside a panel shell (the standalone review page)', async () => {
     await render(false);
     expect(container.querySelector('.diff-page-header')).not.toBeNull();
     expect(container.querySelector('.is-orbit')).toBeNull();

@@ -1,7 +1,4 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
-import { motion, AnimatePresence } from "framer-motion";
-import { Search } from "lucide-react";
 
 import type { CommandDef, KeyBinding } from "../../keyboard";
 import {
@@ -15,7 +12,6 @@ import {
   parseWhen,
   userKeymapStore,
 } from "../../keyboard";
-import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
 import { OrbitCommandPalette, PaletteEmpty, PaletteItem, PaletteKeys } from "../../orbit/ui/CommandPalette";
 
 /**
@@ -36,7 +32,6 @@ export function ActionCommandPalette() {
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const orbit = useOrbitInterface();
 
   // While open, push a scope so palette.command.close (Escape) sits on
   // top of the stack. Also expose `paletteOpen` as a context key so
@@ -174,118 +169,41 @@ export function ActionCommandPalette() {
 
   if (typeof document === "undefined") return null;
 
-  if (orbit) {
-    return (
-      <OrbitCommandPalette
-        open={open}
-        onClose={() => setOpen(false)}
-        label="Run a command"
-        query={search}
-        onQueryChange={setSearch}
-        placeholder="Search commands…"
-        inputRef={inputRef}
-        onInputKeyDown={handleKeyDown}
-        listRef={listRef}
-        scope="Commands"
-        zIndex={60}
-        hints={[
-          { keys: ["↑", "↓"], label: "Navigate" },
-          { keys: ["↵"], label: "Run" },
-          { keys: ["Esc"], label: "Close" },
-        ]}
-        footerAside={`${filtered.length} of ${visibleCommands.length}`}
-      >
-        {filtered.length === 0 ? (
-          <PaletteEmpty>No commands match “{search}”</PaletteEmpty>
-        ) : (
-          filtered.map((cmd, i) => (
-            <OrbitPaletteRow
-              key={cmd.id}
-              index={i}
-              cmd={cmd}
-              highlighted={i === highlightedIndex}
-              onClick={() => executeAt(i)}
-              onHover={() => setHighlightedIndex(i)}
-            />
-          ))
-        )}
-      </OrbitCommandPalette>
-    );
-  }
-
-  return createPortal(
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[60] flex items-start justify-center pt-[15vh] bg-black/40 backdrop-blur-sm"
-          onClick={() => setOpen(false)}
-        >
-          <motion.div
-            initial={{ scale: 0.97, opacity: 0, y: -8 }}
-            animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.97, opacity: 0, y: -8 }}
-            transition={{ duration: 0.15 }}
-            onClick={(e) => e.stopPropagation()}
-            className="w-[560px] max-w-[92vw] bg-[var(--color-bg)] border border-[var(--color-border)] rounded-2xl shadow-2xl overflow-hidden"
-            data-hotkeys-dialog="true"
-          >
-            <div className="flex items-center gap-2 px-4 py-3 border-b border-[var(--color-border)]">
-              <Search className="w-4 h-4 text-[var(--color-text-muted)] flex-shrink-0" />
-              <input
-                ref={inputRef}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Search commands..."
-                spellCheck={false}
-                className="flex-1 bg-transparent outline-none text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-muted)]"
-              />
-              <span className="text-[10px] text-[var(--color-text-muted)] font-mono select-none">
-                Esc
-              </span>
-            </div>
-
-            <div
-              ref={listRef}
-              className="max-h-[420px] overflow-y-auto py-1"
-              style={{ scrollbarWidth: "thin" }}
-            >
-              {filtered.length === 0 ? (
-                <div className="px-4 py-8 text-center text-sm text-[var(--color-text-muted)]">
-                  No commands match "{search}"
-                </div>
-              ) : (
-                filtered.map((cmd, i) => (
-                  <PaletteRow
-                    key={cmd.id}
-                    index={i}
-                    cmd={cmd}
-                    highlighted={i === highlightedIndex}
-                    onClick={() => executeAt(i)}
-                    onHover={() => setHighlightedIndex(i)}
-                  />
-                ))
-              )}
-            </div>
-
-            <div className="flex items-center justify-between px-4 py-2 border-t border-[var(--color-border)] bg-[var(--color-bg-secondary)]">
-              <div className="text-[11px] text-[var(--color-text-muted)] select-none flex items-center gap-3">
-                <span><kbd className="font-mono">↑↓</kbd> navigate</span>
-                <span><kbd className="font-mono">↵</kbd> run</span>
-                <span><kbd className="font-mono">Esc</kbd> close</span>
-              </div>
-              <div className="text-[11px] text-[var(--color-text-muted)] select-none">
-                {filtered.length} of {visibleCommands.length}
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
+  return (
+    <OrbitCommandPalette
+      open={open}
+      onClose={() => setOpen(false)}
+      label="Run a command"
+      query={search}
+      onQueryChange={setSearch}
+      placeholder="Search commands…"
+      inputRef={inputRef}
+      onInputKeyDown={handleKeyDown}
+      listRef={listRef}
+      scope="Commands"
+      zIndex={60}
+      hints={[
+        { keys: ["↑", "↓"], label: "Navigate" },
+        { keys: ["↵"], label: "Run" },
+        { keys: ["Esc"], label: "Close" },
+      ]}
+      footerAside={`${filtered.length} of ${visibleCommands.length}`}
+    >
+      {filtered.length === 0 ? (
+        <PaletteEmpty>No commands match “{search}”</PaletteEmpty>
+      ) : (
+        filtered.map((cmd, i) => (
+          <OrbitPaletteRow
+            key={cmd.id}
+            index={i}
+            cmd={cmd}
+            highlighted={i === highlightedIndex}
+            onClick={() => executeAt(i)}
+            onHover={() => setHighlightedIndex(i)}
+          />
+        ))
       )}
-    </AnimatePresence>,
-    document.body,
+    </OrbitCommandPalette>
   );
 }
 
@@ -295,54 +213,6 @@ interface PaletteRowProps {
   highlighted: boolean;
   onClick: () => void;
   onHover: () => void;
-}
-
-function PaletteRow({ index, cmd, highlighted, onClick, onHover }: PaletteRowProps) {
-  const override = userKeymapStore.getOverrides(cmd.id);
-  const bindings: KeyBinding[] = effectiveBindings(cmd, override);
-
-  return (
-    <div
-      data-index={index}
-      onClick={onClick}
-      onMouseMove={onHover}
-      className={[
-        "flex items-center gap-3 px-4 py-2 cursor-pointer transition-colors",
-        highlighted
-          ? "bg-[var(--color-highlight)]/10"
-          : "hover:bg-[var(--color-bg-secondary)]",
-      ].join(" ")}
-    >
-      <div className="flex-1 min-w-0">
-        <div className="text-sm text-[var(--color-text)] truncate">{cmd.name}</div>
-        <div className="text-[11px] text-[var(--color-text-muted)] truncate">
-          <span>{cmd.category}</span>
-          {cmd.description && (
-            <>
-              <span> · </span>
-              <span>{cmd.description}</span>
-            </>
-          )}
-        </div>
-      </div>
-      <div className="flex items-center gap-1 flex-shrink-0">
-        {bindings.length === 0 ? (
-          <span className="text-[10px] text-[var(--color-text-muted)]/70 select-none">
-            no binding
-          </span>
-        ) : (
-          bindings.map((b, i) => (
-            <kbd
-              key={i}
-              className="px-1.5 py-0.5 rounded text-[10px] font-mono border border-[var(--color-border)] bg-[var(--color-bg-secondary)] text-[var(--color-text-muted)]"
-            >
-              {formatKeyDisplay(b.key)}
-            </kbd>
-          ))
-        )}
-      </div>
-    </div>
-  );
 }
 
 function OrbitPaletteRow({ index, cmd, highlighted, onClick, onHover }: PaletteRowProps) {

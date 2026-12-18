@@ -12,7 +12,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 vi.mock('./TrayPopover', () => ({
   TrayPopover: ({ platform }: { platform: { syncToPhone?: () => void } }) => <div data-sync={platform.syncToPhone ? 'yes' : 'no'}>Tray</div>,
 }));
-vi.mock('../Blitz/RadioConnectDialog', () => ({ RadioConnectDialog: () => null }));
+vi.mock('../Radio/RadioConnectDialog', () => ({ RadioConnectDialog: () => null }));
 vi.mock('../../api/auth', async importOriginal => ({
   ...await importOriginal<typeof import('../../api/auth')>(), getAuthSession: vi.fn(),
 }));

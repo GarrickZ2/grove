@@ -12,7 +12,6 @@ import {
 import { ensurePluginAssetSession, getPluginAssetSessionGeneration, subscribeToPluginAssetSessionChanges } from "./pluginAssetSession";
 import { buildPluginThemePayload, readOrbitTokens } from "./pluginTheme";
 import { dispatchPluginNavigation, isPluginFrameShown, resolvePluginNavigation } from "./pluginNavigation";
-import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
 import { PanelError } from "../../orbit/ui/PanelShell";
 import { useInPanelShell, usePanelMenuItems, type PanelMenuItem } from "../../orbit/ui/panelSlots";
 import "./orbit-plugins.css";
@@ -34,12 +33,11 @@ const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/")
  * post to the specific iframe we hold a ref to).
  *
  * Bridge methods (all gated by the backend against the plugin's manifest perms):
- *   - `host.getInfo` → current project (+ `projectType`), `taskId` and `interface`.
+ *   - `host.getInfo` → current project (+ `projectType`) and `taskId`.
  *   - `host.navigate` → open this plugin's own page or a Settings section
  *                       (`pluginNavigation.ts`); never another plugin or a URL.
- *   - `theme.get`     → the theme palette, the interface ("orbit" | "workbench")
- *                       and the resolved Orbit `--o-*` tokens (pushed live on
- *                       theme or interface change). See `pluginTheme.ts`.
+ *   - `theme.get`     → the theme palette and the resolved Orbit `--o-*`
+ *                       tokens (pushed live on theme change). See `pluginTheme.ts`.
  *   - `storage.*`     → the plugin's private storage, scoped global/project/task.
  *   - `project.*`     → read the current task's working dir (task panels only).
  *   - `backend.invoke`→ call the plugin's node backend (contributes.backend).
@@ -48,7 +46,7 @@ const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/")
  *   - `chat.send`     → inject a user prompt into a chat (`chat:write`).
  *
  * The host also pushes two unsolicited messages into the iframe: `grove:theme`
- * (same payload as `theme.get`) on theme or interface change, and `chat.active` ({ chatId }) on mount + whenever the
+ * (same payload as `theme.get`) on theme change, and `chat.active` ({ chatId }) on mount + whenever the
  * focused chat changes. Backend ACP events arrive as `grove:event` named
  * `grove:acp` via the events SSE relay (see below).
  */
@@ -75,7 +73,6 @@ export function PluginFrame({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const { selectedProject, projects } = useProject();
   const { theme } = useTheme();
-  const orbit = useOrbitInterface();
   const inPanelShell = useInPanelShell();
 
   // Resolve the scoped project: explicit projectId (task panel) wins over the
@@ -148,7 +145,6 @@ export function PluginFrame({
                 projectName: project?.name ?? null,
                 projectType: project?.projectType ?? null,
                 taskId: taskId ?? null,
-                interface: orbit ? "orbit" : "workbench",
               },
             });
           } else if (method === "host.navigate") {
@@ -163,7 +159,7 @@ export function PluginFrame({
             const outcome = resolved.ok ? dispatchPluginNavigation(resolved.target) : resolved;
             reply(outcome.ok ? { data: { ok: true } } : { error: outcome.error });
           } else if (method === "theme.get") {
-            reply({ data: buildPluginThemePayload(theme, orbit, readOrbitTokens()) });
+            reply({ data: buildPluginThemePayload(theme, readOrbitTokens()) });
           } else if (method === "storage.readFile") {
             const path = encodePath(String(params.path ?? ""));
             const r = await apiClient.get<{ content: string | null }>(`${base}/${path}?${scopeQuery(params)}`);
@@ -293,7 +289,7 @@ export function PluginFrame({
     };
     window.addEventListener("message", handler);
     return () => window.removeEventListener("message", handler);
-  }, [plugin, project, taskId, theme, orbit]);
+  }, [plugin, project, taskId, theme]);
 
   // Event bus: subscribe to events the plugin's backend/MCP server push for this
   // task (or the global sidebar scope) and relay them into the isolated iframe.
@@ -362,23 +358,23 @@ export function PluginFrame({
     };
   }, [plugin.id, taskId, reloadKey, assetSession?.token]);
 
-  // Push the theme into the iframe whenever it or the interface changes (the
+  // Push the theme into the iframe whenever it changes (the
   // SDK requests the initial one via `theme.get` on load; this keeps it live).
   // ThemeProvider writes the new --color-* variables in its own effect, which
   // runs after this one, so the tokens are read a frame later.
   useEffect(() => {
     const push = () =>
-      iframeRef.current?.contentWindow?.postMessage({ type: "grove:theme", data: buildPluginThemePayload(theme, orbit, readOrbitTokens()) }, "*");
+      iframeRef.current?.contentWindow?.postMessage({ type: "grove:theme", data: buildPluginThemePayload(theme, readOrbitTokens()) }, "*");
     if (typeof requestAnimationFrame !== "function") {
       const timer = setTimeout(push, 0);
       return () => clearTimeout(timer);
     }
     const frame = requestAnimationFrame(push);
     return () => cancelAnimationFrame(frame);
-  }, [theme, orbit]);
+  }, [theme]);
 
-  // Orbit workspace panel: a dev plugin's Reload lives in the panel's ⋯ menu.
-  const reloadInMenu = orbit && inPanelShell && showReload && plugin.source === "dev";
+  // Workspace panel: a dev plugin's Reload lives in the panel's ⋯ menu.
+  const reloadInMenu = inPanelShell && showReload && plugin.source === "dev";
   const panelMenu = useMemo<PanelMenuItem[]>(
     () => (reloadInMenu ? [{ id: "reload-plugin", label: "Reload plugin", icon: RefreshCw, onSelect: () => setReloadKey((k) => k + 1) }] : []),
     [reloadInMenu],
@@ -393,58 +389,17 @@ export function PluginFrame({
 
   const failed = sessionReady && !assetSession?.token;
 
-  if (orbit) {
-    return (
-      <div className="oplg-frame-host orbit-ui">
-        {showReload && plugin.source === "dev" && !reloadInMenu && (
-          <button
-            type="button"
-            onClick={() => setReloadKey((k) => k + 1)}
-            title="Reload plugin (after rebuild)"
-            aria-label="Reload plugin"
-            className="oplg-reload"
-          >
-            <RefreshCw aria-hidden="true" />
-          </button>
-        )}
-        {src ? (
-          <iframe
-            ref={iframeRef}
-            key={reloadKey}
-            src={src}
-            title={plugin.name}
-            // No allow-same-origin → opaque origin → real isolation (see above).
-            sandbox="allow-scripts"
-            className="oplg-iframe"
-          />
-        ) : failed ? (
-          <PanelError title={`Couldn't open ${plugin.name}`} onRetry={() => setReloadKey((key) => key + 1)}>
-            Grove couldn't start a session for this plugin's files.
-          </PanelError>
-        ) : (
-          <div className="oplg-loading" role="status">
-            <LoaderCircle className="oui-spin" aria-hidden="true" />
-            <span>Loading {plugin.name}…</span>
-          </div>
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div className="group relative flex h-full w-full flex-col bg-[var(--color-bg)]">
-      {/* Reload is a dev affordance (refresh the iframe after `npm run build`).
-          Installed plugins never need it; even for dev plugins it stays out of
-          the way — bottom corner, revealed only on hover — so it doesn't sit on
-          top of the plugin's own toolbar. */}
-      {showReload && plugin.source === "dev" && (
+    <div className="oplg-frame-host orbit-ui">
+      {showReload && plugin.source === "dev" && !reloadInMenu && (
         <button
           type="button"
           onClick={() => setReloadKey((k) => k + 1)}
           title="Reload plugin (after rebuild)"
-          className="absolute bottom-2 right-2 z-10 rounded-md bg-[var(--color-bg)]/80 p-1.5 text-[var(--color-text-muted)] opacity-0 shadow-sm backdrop-blur transition-opacity hover:text-[var(--color-text)] group-hover:opacity-100"
+          aria-label="Reload plugin"
+          className="oplg-reload"
         >
-          <RefreshCw className="h-3.5 w-3.5" />
+          <RefreshCw aria-hidden="true" />
         </button>
       )}
       {src ? (
@@ -455,15 +410,16 @@ export function PluginFrame({
           title={plugin.name}
           // No allow-same-origin → opaque origin → real isolation (see above).
           sandbox="allow-scripts"
-          className="h-full w-full flex-1 border-0 bg-[var(--color-bg)]"
+          className="oplg-iframe"
         />
+      ) : failed ? (
+        <PanelError title={`Couldn't open ${plugin.name}`} onRetry={() => setReloadKey((key) => key + 1)}>
+          Grove couldn't start a session for this plugin's files.
+        </PanelError>
       ) : (
-        <div className="flex flex-1 items-center justify-center text-xs text-[var(--color-text-muted)]">
-          {sessionReady && !assetSession.token ? (
-            <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="rounded-lg px-3 py-2 hover:bg-[var(--color-bg-secondary)]">
-              Retry
-            </button>
-          ) : "Loading…"}
+        <div className="oplg-loading" role="status">
+          <LoaderCircle className="oui-spin" aria-hidden="true" />
+          <span>Loading {plugin.name}…</span>
         </div>
       )}
     </div>

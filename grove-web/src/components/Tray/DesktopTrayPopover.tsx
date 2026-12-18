@@ -11,7 +11,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TrayPopover, type TrayPlatform } from "./TrayPopover";
-import { RadioConnectDialog } from "../Blitz/RadioConnectDialog";
+import { RadioConnectDialog } from "../Radio/RadioConnectDialog";
 import { apiClient } from "../../api/client";
 import { useShellAuth } from "../../hooks/useShellAuth";
 

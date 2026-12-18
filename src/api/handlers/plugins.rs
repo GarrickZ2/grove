@@ -398,7 +398,7 @@ window.addEventListener("message", (e) => {
   } else if (d.type === "chat.active") {
     currentActiveChatId = typeof d.chatId === "string" ? d.chatId : null;
   } else if (d.type === "grove:theme" && d.data) {
-    applyTheme(d.data as Partial<GroveTheme>); // live theme / interface switch
+    applyTheme(d.data as Partial<GroveTheme>); // live theme switch
   }
 });
 
@@ -433,16 +433,11 @@ function b64ToBytes(s: string): Uint8Array {
   return out;
 }
 
-/** Which interface Grove is showing: the redesigned "orbit" or the classic "workbench". */
-export type GroveInterface = "orbit" | "workbench";
-
 export interface HostInfo {
   projectId: string | null;
   projectName: string | null;
   projectType: "repo" | "studio" | null;
   taskId: string | null;
-  /** Missing on Grove builds older than the interface flag — treat as "workbench". */
-  interface?: GroveInterface;
 }
 
 export interface ThemeColors {
@@ -456,8 +451,6 @@ export interface GroveTheme {
   id: string;
   isLight: boolean;
   colors: ThemeColors;
-  /** The interface Grove is showing ("workbench" on hosts that don't report it). */
-  interface: GroveInterface;
   /** The resolved Orbit tokens from the host ({} on hosts that don't send them;
    *  the `--o-*` variables then come from the SDK's built-in fallback). */
   tokens: OrbitTokens;
@@ -506,7 +499,7 @@ const TOKEN_NAME = /^--o-[a-z0-9-]+$/;
 let currentTheme: GroveTheme | null = null;
 let appliedTokens: string[] = [];
 const themeListeners = new Set<(t: GroveTheme) => void>();
-// Accepts both the current payload and the old one (no interface / tokens).
+// Accepts both the current payload and the old one (no tokens).
 function applyTheme(raw: Partial<GroveTheme> & { colors?: Partial<ThemeColors> }) {
   const tokens: OrbitTokens = {};
   if (raw.tokens && typeof raw.tokens === "object") {
@@ -518,7 +511,6 @@ function applyTheme(raw: Partial<GroveTheme> & { colors?: Partial<ThemeColors> }
     id: String(raw.id ?? ""),
     isLight: raw.isLight ?? true,
     colors: (raw.colors ?? {}) as ThemeColors,
-    interface: raw.interface === "orbit" ? "orbit" : "workbench",
     tokens,
   };
   currentTheme = t;
@@ -533,7 +525,6 @@ function applyTheme(raw: Partial<GroveTheme> & { colors?: Partial<ThemeColors> }
   for (const name of appliedTokens) if (!(name in tokens)) root.style.removeProperty(name);
   for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value);
   appliedTokens = Object.keys(tokens);
-  root.dataset.groveInterface = t.interface; // <html data-grove-interface="orbit|workbench">
   root.dataset.groveTheme = t.isLight ? "light" : "dark";
   themeListeners.forEach((l) => l(t));
 }
@@ -742,16 +733,14 @@ export const grove = {
   util: { uuid: (): string => crypto.randomUUID() },
   // Grove's theme. The SDK applies it to your :root automatically, so
   // `var(--color-bg)` etc. and the Orbit tokens `var(--o-bg)`, `var(--o-radius)`
-  // ... match Grove and update live on theme or interface switch. <html> also
-  // carries data-grove-interface="orbit|workbench" and data-grove-theme="light|dark".
+  // ... match Grove and update live on theme switch. <html> also carries
+  // data-grove-theme="light|dark".
   theme: {
     getColors: (): ThemeColors | null => currentTheme?.colors ?? null,
     isLight: (): boolean => currentTheme?.isLight ?? true,
-    // "workbench" until the theme arrives, and on Grove builds that don't report it.
-    getInterface: (): GroveInterface => currentTheme?.interface ?? "workbench",
     // The host's resolved Orbit tokens ({} until the theme arrives or on older Grove).
     getTokens: (): OrbitTokens => ({ ...(currentTheme?.tokens ?? {}) }),
-    // Fires on every theme or interface change, with the full GroveTheme.
+    // Fires on every theme change, with the full GroveTheme.
     onChange: (cb: (t: GroveTheme) => void): (() => void) => {
       themeListeners.add(cb);
       return () => { themeListeners.delete(cb); };
@@ -1194,9 +1183,7 @@ import { STATE_KEY, type PluginState } from "./shared";
 
 // Styled with Grove's Orbit tokens (--o-*). The SDK applies the current theme
 // and tokens to :root and keeps them live, so this panel looks native in Orbit
-// and follows theme switches. The tokens derive from the theme, so it looks
-// right in the classic Workbench interface too; <html data-grove-interface>
-// says which one is showing if you want to tweak either.
+// and follows theme switches.
 const app = document.getElementById("app")!;
 app.innerHTML = `
   <style>
@@ -1228,8 +1215,6 @@ app.innerHTML = `
     .empty b { font-size: 13px; font-weight: 600; }
     .empty span { max-width: 300px; color: var(--o-muted); font-size: 12.5px; }
     code { font-family: var(--o-font-mono); font-size: 12px; padding: 1px 5px; border-radius: 4px; background: var(--o-selected); }
-    /* Workbench: primary buttons use the theme accent, like the rest of Workbench. */
-    [data-grove-interface="workbench"] .btn-primary { background: var(--color-highlight); color: #fff; }
   </style>
   <div class="page">
     <header class="head">
@@ -1269,9 +1254,9 @@ const infoEl = document.getElementById("info")!;
 const countEl = document.getElementById("count")!;
 const lookEl = document.getElementById("look")!;
 
-// The interface and theme are live: re-render whatever depends on them.
+// The theme is live: re-render whatever depends on it.
 const showLook = () => {
-  lookEl.textContent = `Interface: ${grove.theme.getInterface()} · ${grove.theme.isLight() ? "light" : "dark"} theme`;
+  lookEl.textContent = `${grove.theme.isLight() ? "Light" : "Dark"} theme`;
 };
 grove.theme.onChange(showLook);
 showLook();
@@ -1339,9 +1324,7 @@ The SDK puts Grove's theme on your `:root`: the `--color-*` palette and the
 Orbit design tokens (`--o-bg`, `--o-text`, `--o-muted`, `--o-border`,
 `--o-hover`, `--o-selected`, `--o-group`, `--o-radius*`, `--o-shadow-*`,
 `--o-font-sans`, ...), live on theme switch. Style with the `--o-*` tokens and
-the panel looks native in Orbit and still right in Workbench.
-`<html data-grove-interface="orbit|workbench">` and
-`grove.theme.getInterface()` tell you which interface is showing.
+the panel looks native in Grove.
 
 See `docs/plugin-development.md` for the full reference.
 "#;

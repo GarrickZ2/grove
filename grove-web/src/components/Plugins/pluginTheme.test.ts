@@ -12,10 +12,9 @@ const theme = {
 };
 
 describe("plugin theme payload", () => {
-  it("keeps the original fields and adds the interface and tokens", () => {
-    const payload = buildPluginThemePayload(theme, true, { "--o-bg": "#111" });
-    expect(payload).toEqual({ id: "dark-plus", isLight: false, colors: theme.colors, interface: "orbit", tokens: { "--o-bg": "#111" } });
-    expect(buildPluginThemePayload(theme, false, {}).interface).toBe("workbench");
+  it("keeps the original fields and adds the tokens", () => {
+    const payload = buildPluginThemePayload(theme, { "--o-bg": "#111" });
+    expect(payload).toEqual({ id: "dark-plus", isLight: false, colors: theme.colors, tokens: { "--o-bg": "#111" } });
   });
 
   it("reads every Orbit token by its CSS name and drops empty values", () => {

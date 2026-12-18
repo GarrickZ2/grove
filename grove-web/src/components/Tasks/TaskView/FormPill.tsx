@@ -7,12 +7,6 @@ import { blankAnswer, buildSubmittedMarkdown, answerValues, validationError, typ
  * stream only shows a chip the user can click to toggle this panel open.
  * Submit ships a markdown body via `onSubmit`; Cancel just dismisses the form
  * locally (no message sent to the agent).
- *
- * Layout (4 lines, per user spec):
- *   L1: [icon] Survey title           [Cancel] [Submit — last question only]
- *   L2: Question N of M: <title>      [Prev]   [Next]
- *   L3: question.description (small muted, optional)
- *   L4: question controls
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,10 +16,7 @@ import {
   ListChecks,
   Send,
   Star,
-  X,
 } from "lucide-react";
-import { Button } from "../../ui";
-import { useOrbitConversation } from "./conversation/OrbitConversationContext";
 import type {
   AskFormDefinition,
   FormQuestionDef,
@@ -131,157 +122,55 @@ export function FormPill({
     [isLast, onSubmitClick, total],
   );
 
-  const orbit = useOrbitConversation();
-  if (orbit) {
-    return (
-      <div className="ocv-decision oc-form" role="group" aria-label="Survey" onKeyDown={onKeyDown}>
-        <div className="ocv-decision-head">
-          <span className="ocv-decision-icon" aria-hidden="true"><ListChecks /></span>
-          <div className="ocv-decision-text">
-            <div className="ocv-decision-eyebrow">{agentName ? `${agentName} needs your input` : "Needs your input"}</div>
-            <div className="ocv-decision-title">{definition.title}</div>
-          </div>
-        </div>
-        {(error || externalError) && <p className="oc-tray-error" role="alert">{error || externalError}</p>}
-        {/* A long request message scrolls with the options instead of crowding them out. */}
-        <FormScrollBody resetKey={currentTab}>
-          {(requestMessage || definition.description && definition.description !== requestMessage) && (
-            <div className="oc-form-intro">
-              {requestMessage && <p className="oc-ask-body">{requestMessage}</p>}
-              {definition.description && definition.description !== requestMessage && <p className="oc-ask-body">{definition.description}</p>}
-            </div>
-          )}
-          {currentQuestion && (
-            <div className="oc-form-qhead">
-              <span className="oc-form-step">{currentTab + 1}/{total}</span>
-              <span className="oc-form-qtitle">{currentQuestion.title}</span>
-              {currentQuestion.required && <span className="oc-form-required">Required</span>}
-            </div>
-          )}
-          {currentQuestion && (
-            <div className="oc-form-question">
-              {currentQuestion.description && <p className="oc-ask-body">{currentQuestion.description}</p>}
-              <QuestionControls question={currentQuestion} answer={answers[currentQuestion.id]} onChange={(next) => updateAnswer(currentQuestion.id, next)} />
-            </div>
-          )}
-        </FormScrollBody>
-        <div className="ocv-decision-actions">
-          <button type="button" className="ocv-btn is-quiet" disabled={disabled} onClick={fireDismiss}>Cancel</button>
-          {onDecline && <button type="button" className="ocv-btn is-quiet" disabled={disabled} onClick={fireDecline}>Decline</button>}
-          <span className="ocv-decision-spacer" />
-          {total > 1 && <button type="button" className="ocv-btn" onClick={onPrev} disabled={currentTab === 0} aria-label="Previous question"><ChevronLeft className="oc-btn-ic" aria-hidden="true" />Prev</button>}
-          {/* Submit only on the last question, so it can't be sent before the rest are seen. */}
-          {isLast
-            ? <button type="button" className="ocv-btn is-primary" disabled={disabled} onClick={onSubmitClick}><Send className="oc-btn-ic" aria-hidden="true" />Submit</button>
-            : <button type="button" className="ocv-btn is-primary" onClick={onNext} aria-label="Next question">Next<ChevronRight className="oc-btn-ic is-end" aria-hidden="true" /></button>}
-        </div>
-      </div>
-    );
-  }
   return (
-    <div className="space-y-3" onKeyDown={onKeyDown}>
-      {/* Line 1: Survey title + Cancel / Submit */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <ListChecks className="w-4 h-4 text-[var(--color-highlight)] shrink-0" />
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-[var(--color-text)] truncate">
-              {agentName ? `${agentName} requests information` : definition.title}
-            </div>
-            {agentName && <div className="text-xs text-[var(--color-text-muted)] truncate">{definition.title}</div>}
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Button variant="ghost" size="sm" disabled={disabled} onClick={fireDismiss}>
-            <X className="w-3.5 h-3.5 mr-1" /> Cancel
-          </Button>
-          {onDecline && (
-            <Button variant="ghost" size="sm" disabled={disabled} onClick={fireDecline}>
-              Decline
-            </Button>
-          )}
-          {isLast && (
-            <Button variant="primary" size="sm" disabled={disabled} onClick={onSubmitClick}>
-              <Send className="w-3.5 h-3.5 mr-1" /> Submit
-            </Button>
-          )}
+    <div className="ocv-decision oc-form" role="group" aria-label="Survey" onKeyDown={onKeyDown}>
+      <div className="ocv-decision-head">
+        <span className="ocv-decision-icon" aria-hidden="true"><ListChecks /></span>
+        <div className="ocv-decision-text">
+          <div className="ocv-decision-eyebrow">{agentName ? `${agentName} needs your input` : "Needs your input"}</div>
+          <div className="ocv-decision-title">{definition.title}</div>
         </div>
       </div>
-
-      {requestMessage && (
-        <p className="text-xs text-[var(--color-text-muted)] whitespace-pre-wrap break-words">
-          {requestMessage}
-        </p>
-      )}
-      {definition.description && definition.description !== requestMessage && (
-        <p className="text-xs text-[var(--color-text-muted)] whitespace-pre-wrap break-words">
-          {definition.description}
-        </p>
-      )}
-
-      {(error || externalError) && (
-        <p className="text-xs text-[var(--color-error)]" role="alert">{error || externalError}</p>
-      )}
-
-      {currentQuestion && (
-        <>
-          {/* Line 2: Question N of M: title + Prev / Next */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex-1 min-w-0 leading-snug">
-              <span className="text-xs text-[var(--color-text-muted)]">
-                Question {currentTab + 1} of {total}:
-              </span>{" "}
-              <span className="text-[15px] font-semibold text-[var(--color-text)]">
-                {currentQuestion.title}
-              </span>
-              {currentQuestion.required && (
-                <span className="ml-1 text-xs font-medium text-[var(--color-error)]">Required</span>
-              )}
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onPrev}
-                disabled={currentTab === 0}
-              >
-                <ChevronLeft className="w-3.5 h-3.5 mr-1" /> Prev
-              </Button>
-              <Button
-                variant={isLast ? "ghost" : "primary"}
-                size="sm"
-                onClick={onNext}
-                disabled={isLast}
-              >
-                Next <ChevronRight className="w-3.5 h-3.5 ml-1" />
-              </Button>
-            </div>
+      {(error || externalError) && <p className="oc-tray-error" role="alert">{error || externalError}</p>}
+      {/* A long request message scrolls with the options instead of crowding them out. */}
+      <FormScrollBody resetKey={currentTab}>
+        {(requestMessage || definition.description && definition.description !== requestMessage) && (
+          <div className="oc-form-intro">
+            {requestMessage && <p className="oc-ask-body">{requestMessage}</p>}
+            {definition.description && definition.description !== requestMessage && <p className="oc-ask-body">{definition.description}</p>}
           </div>
-
-          {/* Line 3: question.description (optional) */}
-          {currentQuestion.description && (
-            <p className="text-xs text-[var(--color-text-muted)] whitespace-pre-wrap break-words">
-              {currentQuestion.description}
-            </p>
-          )}
-
-          {/* Line 4: controls */}
-          <div>
-            <QuestionControls
-              question={currentQuestion}
-              answer={answers[currentQuestion.id]}
-              onChange={(next) => updateAnswer(currentQuestion.id, next)}
-            />
+        )}
+        {currentQuestion && (
+          <div className="oc-form-qhead">
+            <span className="oc-form-step">{currentTab + 1}/{total}</span>
+            <span className="oc-form-qtitle">{currentQuestion.title}</span>
+            {currentQuestion.required && <span className="oc-form-required">Required</span>}
           </div>
-        </>
-      )}
+        )}
+        {currentQuestion && (
+          <div className="oc-form-question">
+            {currentQuestion.description && <p className="oc-ask-body">{currentQuestion.description}</p>}
+            <QuestionControls question={currentQuestion} answer={answers[currentQuestion.id]} onChange={(next) => updateAnswer(currentQuestion.id, next)} />
+          </div>
+        )}
+      </FormScrollBody>
+      <div className="ocv-decision-actions">
+        <button type="button" className="ocv-btn is-quiet" disabled={disabled} onClick={fireDismiss}>Cancel</button>
+        {onDecline && <button type="button" className="ocv-btn is-quiet" disabled={disabled} onClick={fireDecline}>Decline</button>}
+        <span className="ocv-decision-spacer" />
+        {total > 1 && <button type="button" className="ocv-btn" onClick={onPrev} disabled={currentTab === 0} aria-label="Previous question"><ChevronLeft className="oc-btn-ic" aria-hidden="true" />Prev</button>}
+        {/* Submit only on the last question, so it can't be sent before the rest are seen. */}
+        {isLast
+          ? <button type="button" className="ocv-btn is-primary" disabled={disabled} onClick={onSubmitClick}><Send className="oc-btn-ic" aria-hidden="true" />Submit</button>
+          : <button type="button" className="ocv-btn is-primary" onClick={onNext} aria-label="Next question">Next<ChevronRight className="oc-btn-ic is-end" aria-hidden="true" /></button>}
+      </div>
     </div>
   );
 }
 
-/* ────────────────── Scrolling middle (Orbit) ──────────────────────────── */
+/* ────────────────── Scrolling middle ─────────────────────────────────── */
 
-/** The only part of the Orbit form that scrolls: the head and the buttons
+/** The only part of the form that scrolls: the head and the buttons
  *  stay put. Marks which edges have more content so CSS can fade them. */
 function FormScrollBody({ resetKey, children }: { resetKey: number; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);

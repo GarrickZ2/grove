@@ -2,7 +2,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "../../../data/types";
-import { OrbitInterfaceContext } from "../../ui/interfaceContext";
 import { CommentsTab } from "../../../components/Tasks/TaskInfoPanel/tabs/CommentsTab";
 import { GitTab } from "../../../components/Tasks/TaskInfoPanel/tabs/GitTab";
 import { NotesTab } from "../../../components/Tasks/TaskInfoPanel/tabs/NotesTab";
@@ -64,9 +63,9 @@ describe("Orbit task panels", () => {
     vi.unstubAllGlobals();
   });
 
-  const render = async (node: React.ReactNode, orbit: boolean) => {
+  const render = async (node: React.ReactNode) => {
     await act(async () => {
-      root.render(<OrbitInterfaceContext.Provider value={orbit}>{node}</OrbitInterfaceContext.Provider>);
+      root.render(node);
     });
     await act(async () => { await Promise.resolve(); });
   };
@@ -76,7 +75,7 @@ describe("Orbit task panels", () => {
     const seen: unknown[] = [];
     const onOpen = (e: Event) => seen.push((e as CustomEvent).detail);
     window.addEventListener(OPEN_REVIEW_EVENT, onOpen);
-    await render(<CommentsTab projectId="p1" task={task} />, true);
+    await render(<CommentsTab projectId="p1" task={task} />);
     const open = [...container.querySelectorAll("button")].find((b) => b.textContent === "Open in Review");
     await act(async () => open!.click());
     window.removeEventListener(OPEN_REVIEW_EVENT, onOpen);
@@ -84,12 +83,12 @@ describe("Orbit task panels", () => {
     takeOpenReviewRequest("p1", "t1");
   });
 
-  it("Comments: Orbit opens on what's open; Workbench keeps its filter buttons", async () => {
+  it("Comments: opens on what's open", async () => {
     api.getReviewComments.mockResolvedValue({
       comments: [comment(1, "open"), comment(2, "outdated"), comment(3, "resolved", { comment_type: "project", file_path: undefined })],
       open_count: 1, resolved_count: 1, outdated_count: 1,
     });
-    await render(<CommentsTab projectId="p1" task={task} />, true);
+    await render(<CommentsTab projectId="p1" task={task} />);
     expect(container.querySelector(".owp")).not.toBeNull();
     const radios = [...container.querySelectorAll('[role="radio"]')];
     expect(radios.map((r) => r.textContent)).toEqual(["Open2", "All3", "Resolved1"]);
@@ -100,16 +99,11 @@ describe("Orbit task panels", () => {
     await act(async () => { (radios[2] as HTMLButtonElement).click(); });
     expect(container.querySelectorAll(".owp-cmt")).toHaveLength(1);
     expect(container.textContent).toContain("Whole change");
-
-    await render(<CommentsTab projectId="p1" task={task} />, false);
-    expect(container.querySelector(".owp")).toBeNull();
-    expect(container.textContent).toContain("3 All");
-    expect(container.textContent).toContain("2 Open");
   });
 
-  it("Comments: a failed load says so in Orbit and retries", async () => {
+  it("Comments: a failed load says so and retries", async () => {
     api.getReviewComments.mockRejectedValueOnce(new Error("Task not found"));
-    await render(<CommentsTab projectId="p1" task={task} />, true);
+    await render(<CommentsTab projectId="p1" task={task} />);
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Task not found");
     api.getReviewComments.mockResolvedValue({ comments: [], open_count: 0, resolved_count: 0, outdated_count: 0 });
     await act(async () => { container.querySelector<HTMLButtonElement>(".oui-panel-error-acts button")?.click(); });
@@ -121,7 +115,7 @@ describe("Orbit task panels", () => {
   it("Git: shows the branch flow, changed files and commits", async () => {
     api.getDiff.mockResolvedValue({ files: [{ path: "src/api/tasks.ts", status: "M", additions: 4, deletions: 1 }, { path: "README.md", status: "A", additions: 2, deletions: 0 }], total_additions: 6, total_deletions: 1 });
     api.getCommits.mockResolvedValue({ commits: [{ hash: "abcdef1234", message: "feat: paging", time_ago: "1h ago" }], total: 1, skip_versions: 0 });
-    await render(<GitTab projectId="p1" task={task} />, true);
+    await render(<GitTab projectId="p1" task={task} />);
     expect(container.querySelector(".owp-gflow")?.textContent).toContain("feat/paging");
     expect(container.querySelectorAll(".owp-chg")).toHaveLength(2);
     expect(container.querySelector(".owp-commit")?.textContent).toContain("abcdef1");
@@ -139,7 +133,7 @@ describe("Orbit task panels", () => {
         { path: "notes/todo.md", status: "untracked", staged: false, additions: 4, deletions: 0 },
       ],
     });
-    await render(<GitTab projectId="p1" task={task} />, true);
+    await render(<GitTab projectId="p1" task={task} />);
     await act(async () => { await Promise.resolve(); });
     const ab = container.querySelector(".owp-ab");
     expect(ab?.textContent).toBe("2 ahead1 behind");
@@ -153,7 +147,7 @@ describe("Orbit task panels", () => {
   it("Git: a backend without the status endpoint hides those parts silently", async () => {
     api.getDiff.mockResolvedValue({ files: [], total_additions: 0, total_deletions: 0 });
     api.getCommits.mockResolvedValue({ commits: [], total: 0, skip_versions: 0 });
-    await render(<GitTab projectId="p1" task={task} />, true);
+    await render(<GitTab projectId="p1" task={task} />);
     await act(async () => { await Promise.resolve(); });
     expect(api.getTaskGitStatus).toHaveBeenCalled();
     expect(container.querySelector(".owp-ab")).toBeNull();
@@ -161,33 +155,20 @@ describe("Orbit task panels", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("Git: Workbench GitTab doesn't ask for the status", async () => {
-    api.getDiff.mockResolvedValue({ files: [], total_additions: 0, total_deletions: 0 });
-    api.getCommits.mockResolvedValue({ commits: [], total: 0, skip_versions: 0 });
-    await render(<GitTab projectId="p1" task={task} />, false);
-    expect(container.querySelector(".owp")).toBeNull();
-    expect(api.getTaskGitStatus).not.toHaveBeenCalled();
-  });
-
-  it("Notes: empty notes offer to start one; Workbench keeps Add Notes", async () => {
+  it("Notes: empty notes offer to start one", async () => {
     api.getNotes.mockResolvedValue({ content: "" });
-    await render(<NotesTab projectId="p1" task={task} />, true);
+    await render(<NotesTab projectId="p1" task={task} />);
     const start = [...container.querySelectorAll("button")].find((b) => b.textContent === "Start a note");
     expect(start).toBeDefined();
     await act(async () => { start!.click(); });
     expect(container.querySelector(".owp-editor textarea")).not.toBeNull();
     expect(api.updateNotes).not.toHaveBeenCalled();
-
-    await render(<NotesTab projectId="p1" task={{ ...task, id: "t2" }} />, false);
-    await act(async () => { await Promise.resolve(); });
-    expect(container.querySelector(".owp")).toBeNull();
-    expect(container.textContent).toContain("Add Notes");
   });
 
   it("In a panel shell: Notes puts Edit in the header, Comments sets the header context", async () => {
     api.getNotes.mockResolvedValue({ content: "# Goal" });
     const shell = (node: React.ReactNode) => <PanelShell glyph={FileText} hue={PANEL_HUES.blue} title="Panel" context="default">{node}</PanelShell>;
-    await render(shell(<NotesTab projectId="p1" task={task} />), true);
+    await render(shell(<NotesTab projectId="p1" task={task} />));
     await act(async () => { await Promise.resolve(); });
     const edit = container.querySelector<HTMLButtonElement>('.oui-panel-actions [aria-label="Edit notes"]');
     expect(edit).not.toBeNull();
@@ -197,7 +178,7 @@ describe("Orbit task panels", () => {
     expect(container.querySelector('.oui-panel-actions [aria-label="Edit notes"]')).toBeNull();
 
     api.getReviewComments.mockResolvedValue({ comments: [comment(1, "open"), comment(2, "outdated")], open_count: 1, resolved_count: 0, outdated_count: 1 });
-    await render(shell(<CommentsTab projectId="p1" task={{ ...task, id: "t3" }} />), true);
+    await render(shell(<CommentsTab projectId="p1" task={{ ...task, id: "t3" }} />));
     await act(async () => { await Promise.resolve(); });
     expect(container.querySelector(".oui-panel-ctx-slot")?.textContent).toBe("2 open");
   });

@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { X, RotateCcw, MessageSquare, FileCode, CheckCircle2, AlertCircle, Info as InfoIcon, AlertTriangle, Palette } from "lucide-react";
-import { Button, DialogShell, Input } from "../ui";
+import { RotateCcw, MessageSquare, FileCode, CheckCircle2, AlertCircle, Info as InfoIcon, AlertTriangle } from "lucide-react";
+import { DialogShell } from "../ui";
 import { type Theme, builtInThemes, type ThemeColors } from "../../context/ThemeContext";
-import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
 import { Button as OrbitButton } from "../../orbit/ui/Button";
 import { DialogBody, DialogField, DialogFoot, DialogHead, DialogPanel } from "../../orbit/ui/Dialog";
 import { Segmented } from "../../orbit/ui/Segmented";
@@ -20,7 +19,6 @@ export function CustomThemeDialog({ isOpen, onClose, onSave }: CustomThemeDialog
   const [name, setName] = useState("");
   const [isLight, setIsLight] = useState(false);
   const [colors, setColors] = useState<ThemeColors>(builtInThemes.find(t => t.id === "dark")!.colors);
-  const orbit = useOrbitInterface();
 
   const handleBaseChange = (themeId: string) => {
     const base = builtInThemes.find(t => t.id === themeId);
@@ -203,156 +201,56 @@ export function CustomThemeDialog({ isOpen, onClose, onSave }: CustomThemeDialog
     </div>
   );
 
-  if (orbit) {
-    return (
-      <DialogShell isOpen={isOpen} onClose={onClose} maxWidth="max-w-4xl">
-        <DialogPanel>
-          <DialogHead title="Create custom theme" description="Design your own personalized color palette" />
-          <DialogBody className="oui-dlg-theme oui-dlg-scroll">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <div className="lg:col-span-4 oui-dlg-stack">
-                <DialogField label="Theme name">
-                  <input className="oui-field" placeholder="Name your creation..." value={name} onChange={e => setName(e.target.value)} />
-                </DialogField>
-                <DialogField label="Categorization" as="div">
-                  <Segmented
-                    value={isLight ? "light" : "dark"}
-                    options={[{ value: "light", label: "Light theme" }, { value: "dark", label: "Dark theme" }]}
-                    onChange={(value) => handleModeToggle(value === "light")}
-                    ariaLabel="Theme mode"
-                    block
-                  />
-                </DialogField>
-                <DialogField label="Base template" as="div">
-                  <div className="oui-dlg-chips">
-                    {builtInThemes.filter(t => t.isLight === isLight).map(t => (
-                      <button key={t.id} type="button" onClick={() => handleBaseChange(t.id)} className="oui-dlg-chip">
-                        <span className="oui-dlg-swatch" style={{ backgroundColor: t.colors.highlight }} />
-                        <span className="oui-truncate">{t.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                </DialogField>
-              </div>
-              {preview}
-            </div>
-            <div className="oui-dlg-section">
-              <div className="oui-dlg-section-head">
-                <div>
-                  <h3>Color management</h3>
-                  <p>Precision control over Grove&apos;s palette</p>
-                </div>
-                <OrbitButton variant="ghost" size="sm" onClick={() => handleBaseChange(isLight ? "light" : "dark")}>
-                  <RotateCcw /> Reset to template
-                </OrbitButton>
-              </div>
-              {colorGrid}
-            </div>
-          </DialogBody>
-          <DialogFoot>
-            <OrbitButton variant="ghost" onClick={onClose}>Cancel</OrbitButton>
-            <OrbitButton variant="primary" onClick={handleSave} disabled={!name.trim()}>Create theme</OrbitButton>
-          </DialogFoot>
-        </DialogPanel>
-      </DialogShell>
-    );
-  }
-
   return (
     <DialogShell isOpen={isOpen} onClose={onClose} maxWidth="max-w-4xl">
-      <div className="bg-[var(--color-bg)] rounded-xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-[var(--color-border)]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-[color-mix(in_srgb,var(--color-highlight)_10%,transparent)]">
-              <Palette className="w-4 h-4 text-[var(--color-highlight)]" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--color-text)]">Create Custom Theme</h2>
-              <p className="text-[11px] text-[var(--color-text-muted)]">Design your own personalized color palette</p>
-            </div>
-          </div>
-          <button onClick={onClose} className="p-1.5 hover:bg-[var(--color-bg-secondary)] rounded-lg transition-colors text-[var(--color-text-muted)]">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-6 space-y-8">
-          {/* Top Section: Form + Mini Preview */}
+      <DialogPanel>
+        <DialogHead title="Create custom theme" description="Design your own personalized color palette" />
+        <DialogBody className="oui-dlg-theme oui-dlg-scroll">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Form Side */}
-            <div className="lg:col-span-4 space-y-6">
-              <Input
-                label="Theme Name"
-                placeholder="Name your creation..."
-                value={name}
-                onChange={e => setName(e.target.value)}
-              />
-
-              <div className="space-y-3">
-                <label className="block text-[10px] font-bold text-[var(--color-text-muted)] uppercase tracking-tight">Categorization</label>
-                <div className="flex p-0.5 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-lg">
-                  {[
-                    { label: "Light Theme", value: true },
-                    { label: "Dark Theme", value: false },
-                  ].map(opt => (
-                    <button
-                      key={opt.label}
-                      onClick={() => handleModeToggle(opt.value)}
-                      className={`flex-1 py-1 px-2 rounded-md text-[10px] font-bold transition-all
-                        ${isLight === opt.value
-                          ? "bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm border border-[var(--color-border)]"
-                          : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                        }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <label className="block text-[10px] font-bold text-[var(--color-text-muted)] uppercase tracking-tight">Base Template</label>
-                <div className="grid grid-cols-2 gap-1">
+            <div className="lg:col-span-4 oui-dlg-stack">
+              <DialogField label="Theme name">
+                <input className="oui-field" placeholder="Name your creation..." value={name} onChange={e => setName(e.target.value)} />
+              </DialogField>
+              <DialogField label="Categorization" as="div">
+                <Segmented
+                  value={isLight ? "light" : "dark"}
+                  options={[{ value: "light", label: "Light theme" }, { value: "dark", label: "Dark theme" }]}
+                  onChange={(value) => handleModeToggle(value === "light")}
+                  ariaLabel="Theme mode"
+                  block
+                />
+              </DialogField>
+              <DialogField label="Base template" as="div">
+                <div className="oui-dlg-chips">
                   {builtInThemes.filter(t => t.isLight === isLight).map(t => (
-                    <button
-                      key={t.id}
-                      onClick={() => handleBaseChange(t.id)}
-                      className="px-2 py-1.5 rounded-lg bg-[var(--color-bg-secondary)] border border-[var(--color-border)] text-[9px] font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-all text-left truncate flex items-center gap-1.5"
-                    >
-                      <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: t.colors.highlight }} />
-                      {t.name}
+                    <button key={t.id} type="button" onClick={() => handleBaseChange(t.id)} className="oui-dlg-chip">
+                      <span className="oui-dlg-swatch" style={{ backgroundColor: t.colors.highlight }} />
+                      <span className="oui-truncate">{t.name}</span>
                     </button>
                   ))}
                 </div>
-              </div>
+              </DialogField>
             </div>
-
             {preview}
           </div>
-
-          <div className="space-y-6 pt-4 border-t border-[var(--color-border)]">
-            <div className="flex items-center justify-between">
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-[var(--color-text)]">Color Management</h3>
-                <p className="text-[11px] text-[var(--color-text-muted)]">Precision control over Grove's palette</p>
+          <div className="oui-dlg-section">
+            <div className="oui-dlg-section-head">
+              <div>
+                <h3>Color management</h3>
+                <p>Precision control over Grove&apos;s palette</p>
               </div>
-              <button 
-                onClick={() => handleBaseChange(isLight ? "light" : "dark")}
-                className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-[10px] font-bold text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-secondary)] border border-transparent hover:border-[var(--color-border)] transition-all"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> RESET TO TEMPLATE
-              </button>
+              <OrbitButton variant="ghost" size="sm" onClick={() => handleBaseChange(isLight ? "light" : "dark")}>
+                <RotateCcw /> Reset to template
+              </OrbitButton>
             </div>
-
             {colorGrid}
           </div>
-        </div>
-
-        <div className="px-5 py-3 bg-[var(--color-bg-secondary)] border-t border-[var(--color-border)] flex justify-end gap-2 shrink-0">
-          <Button variant="secondary" onClick={onClose} size="sm">Cancel</Button>
-          <Button variant="primary" onClick={handleSave} disabled={!name.trim()} size="sm">Create Theme</Button>
-        </div>
-      </div>
+        </DialogBody>
+        <DialogFoot>
+          <OrbitButton variant="ghost" onClick={onClose}>Cancel</OrbitButton>
+          <OrbitButton variant="primary" onClick={handleSave} disabled={!name.trim()}>Create theme</OrbitButton>
+        </DialogFoot>
+      </DialogPanel>
     </DialogShell>
   );
 }

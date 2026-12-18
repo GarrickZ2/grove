@@ -22,16 +22,12 @@ async function loadStorage() {
 describe("first-run flags", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it("remembers the interface for screens drawn before the config", async () => {
+  it("remembers a seen flag", async () => {
     stubStorage();
     const storage = await loadStorage();
-    expect(storage.readCachedOrbit()).toBe(true);
-    storage.writeCachedInterface("workbench");
-    expect(storage.readCachedOrbit()).toBe(false);
-    storage.writeCachedInterface("orbit");
-    expect(storage.readCachedOrbit()).toBe(true);
-    storage.writeCachedInterface("workbench");
-    expect(storage.readCachedOrbit()).toBe(false);
+    expect(storage.hasSeen("grove:test-flag")).toBe(false);
+    storage.markSeen("grove:test-flag");
+    expect(storage.hasSeen("grove:test-flag")).toBe(true);
   });
 });
 
@@ -79,13 +75,8 @@ describe("first-run overlays", () => {
   });
 
   // Imported per test: other tests reset the module registry.
-  async function renderWith(node: React.ReactNode, orbit = true) {
-    const ctx = await import("../ui/interfaceContext");
-    await act(async () => root.render(
-      <ctx.OrbitInterfaceKnownContext.Provider value>
-        <ctx.OrbitInterfaceContext.Provider value={orbit}>{node}</ctx.OrbitInterfaceContext.Provider>
-      </ctx.OrbitInterfaceKnownContext.Provider>,
-    ));
+  async function renderWith(node: React.ReactNode) {
+    await act(async () => root.render(node));
   }
 
   it("shows the Review then Notes bubbles after a finished turn, once", async () => {

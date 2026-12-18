@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { Check, ChevronDown, Link2 } from "lucide-react";
 import { useTheme } from "../../../context";
 import { getProjectStyle } from "../../../utils/projectStyle";
-import { useOrbitInterface } from "../../../orbit/ui/interfaceContext";
 import { useInPanelShell } from "../../../orbit/ui/panelSlots";
 import { LinkedProjectPicker } from "../TaskDetail/tabs/LinkedProjectPicker";
 import { NO_LINKABLE_PROJECTS, type ProjectLinker } from "./useProjectLinker";
@@ -48,9 +47,7 @@ export function ProjectSwitcher({
   const menuRef = useRef<HTMLDivElement>(null);
   // In Orbit the switcher sits in a header / tab strip that clips overflow,
   // so the menu is portaled and fixed under the trigger.
-  const orbitUi = useOrbitInterface();
-  const inShell = useInPanelShell();
-  const inOrbitShell = orbitUi && inShell;
+  const inOrbitShell = useInPanelShell();
   const portaled = portal || inOrbitShell;
   const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
   const own = targets.filter((t) => !t.linked);

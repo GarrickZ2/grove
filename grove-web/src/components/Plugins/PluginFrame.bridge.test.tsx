@@ -1,7 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OrbitInterfaceContext } from "../../orbit/ui/interfaceContext";
 import type { Plugin } from "../../api/plugins";
 
 const theme = vi.hoisted(() => ({
@@ -50,9 +49,9 @@ describe("PluginFrame bridge", () => {
     vi.unstubAllGlobals();
   });
 
-  const render = async (orbit: boolean) => {
+  const render = async () => {
     await act(async () => {
-      root.render(<OrbitInterfaceContext.Provider value={orbit}><PluginFrame plugin={plugin} contribution="panel" taskId="t1" /></OrbitInterfaceContext.Provider>);
+      root.render(<PluginFrame plugin={plugin} contribution="panel" taskId="t1" />);
     });
     const iframe = container.querySelector("iframe")!;
     expect(iframe).not.toBeNull();
@@ -71,33 +70,35 @@ describe("PluginFrame bridge", () => {
     return reply?.data as Record<string, unknown>;
   };
 
-  it("answers theme.get with the original fields plus interface and Orbit tokens", async () => {
-    const iframe = await render(true);
+  it("answers theme.get with the original fields plus Orbit tokens", async () => {
+    const iframe = await render();
     const data = await request(iframe, "theme.get");
-    expect(data).toEqual({ id: "light-a", isLight: true, colors: theme.current.colors, interface: "orbit", tokens: { "--o-bg": "#fff", "--o-radius": "8px" } });
-    expect((await request(iframe, "host.getInfo")).interface).toBe("orbit");
+    expect(data).toEqual({ id: "light-a", isLight: true, colors: theme.current.colors, tokens: { "--o-bg": "#fff", "--o-radius": "8px" } });
+    expect(await request(iframe, "host.getInfo")).not.toHaveProperty("interface");
   });
 
-  it("reports workbench outside Orbit and pushes grove:theme when the interface changes", async () => {
-    const iframe = await render(false);
-    expect((await request(iframe, "theme.get")).interface).toBe("workbench");
+  it("pushes grove:theme when the theme changes", async () => {
+    const iframe = await render();
     const frame = vi.fn((callback: FrameRequestCallback) => { callback(0); return 1; });
     vi.stubGlobal("requestAnimationFrame", frame);
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
-    // Switching interface remounts the Orbit chrome; spy on whichever window is live.
-    const spy = vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get");
-    const posted = vi.fn();
-    spy.mockReturnValue({ postMessage: posted } as unknown as Window);
-    await act(async () => {
-      root.render(<OrbitInterfaceContext.Provider value={true}><PluginFrame plugin={plugin} contribution="panel" taskId="t1" /></OrbitInterfaceContext.Provider>);
-    });
-    spy.mockRestore();
-    const pushes = posted.mock.calls.map(([message]) => message as { type: string; data?: { interface?: string; tokens?: unknown } }).filter((message) => message.type === "grove:theme");
-    expect(pushes.at(-1)?.data).toMatchObject({ id: "light-a", interface: "orbit", tokens: { "--o-bg": "#fff" } });
+    const posted = vi.spyOn(iframe.contentWindow!, "postMessage");
+    const previous = theme.current;
+    theme.current = { ...previous, id: "dark-b", isLight: false };
+    try {
+      await act(async () => {
+        root.render(<PluginFrame plugin={plugin} contribution="panel" taskId="t1" />);
+      });
+    } finally {
+      theme.current = previous;
+    }
+    const pushes = posted.mock.calls.map(([message]) => message as { type: string; data?: { tokens?: unknown } }).filter((message) => message.type === "grove:theme");
+    expect(pushes.at(-1)?.data).toMatchObject({ id: "dark-b", isLight: false, tokens: { "--o-bg": "#fff" } });
+    posted.mockRestore();
   });
 
   it("routes host.navigate to the shell for this plugin only, and ignores other windows", async () => {
-    const iframe = await render(true);
+    const iframe = await render();
     const target = iframe.contentWindow!;
     const seen: PluginNavigateDetail[] = [];
     const shell = (event: Event) => {
@@ -128,11 +129,11 @@ describe("PluginFrame bridge", () => {
     }
   });
 
-  it("uses Orbit states for loading in Orbit", async () => {
+  it("shows the Orbit loading state", async () => {
     const { ensurePluginAssetSession } = await import("./pluginAssetSession");
     vi.mocked(ensurePluginAssetSession).mockImplementationOnce(() => new Promise(() => {}));
     await act(async () => {
-      root.render(<OrbitInterfaceContext.Provider value={true}><PluginFrame plugin={plugin} contribution="panel" taskId="t1" /></OrbitInterfaceContext.Provider>);
+      root.render(<PluginFrame plugin={plugin} contribution="panel" taskId="t1" />);
     });
     expect(container.querySelector(".oplg-frame-host.orbit-ui")).not.toBeNull();
     expect(container.querySelector(".oplg-loading")?.textContent).toContain("Loading Demo");

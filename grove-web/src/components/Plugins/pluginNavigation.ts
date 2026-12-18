@@ -85,9 +85,8 @@ export function performPluginNavigation(
   detail: PluginNavigateDetail,
   deps: {
     pagePlugins: readonly Pick<Plugin, "id" | "contributes">[];
-    orbit: boolean;
     setActiveItem: (item: string) => void;
-    /** Open the Orbit settings page named by a `resolveSettingsTarget` id. */
+    /** Open the settings page named by a `resolveSettingsTarget` id. */
     openSettingsSection: (section: string) => void;
   },
 ): void {
@@ -102,8 +101,7 @@ export function performPluginNavigation(
     return;
   }
   deps.setActiveItem("settings");
-  // Workbench Settings is one scrolling page with no deep links: it opens at the top.
-  if (deps.orbit && target.section) deps.openSettingsSection(target.section);
+  if (target.section) deps.openSettingsSection(target.section);
   detail.handled = true;
 }
 

@@ -12,7 +12,6 @@ import { DesignPage } from "../Studio/DesignPage";
 import { SharedSketchPage } from "../Studio/SketchPage";
 import type { SharedSketches } from "../../api/sketches";
 import type { Task } from "../../data/types";
-import { OrbitInterfaceContext } from "../../orbit/ui/interfaceContext";
 import { ProjectSwitcher } from "../Tasks/TaskView/ProjectSwitcher";
 import { useProjectTarget, type ProjectTarget } from "../Tasks/TaskView/useProjectTarget";
 import { PanelShell, PANEL_HUES, Segmented } from "../../orbit/ui";
@@ -218,7 +217,7 @@ export function SharedTaskView({ source, shareKey, headerAside, onInfo }: Shared
     .filter(Boolean).join(" · ");
 
   return (
-    <OrbitInterfaceContext.Provider value>
+    <>
       <div className="shared-view">
         <header className="shared-head">
           <AgentAvatar agent={info.owner} size={30} person />
@@ -263,6 +262,6 @@ export function SharedTaskView({ source, shareKey, headerAside, onInfo }: Shared
           )}
         </div>
       </div>
-    </OrbitInterfaceContext.Provider>
+    </>
   );
 }

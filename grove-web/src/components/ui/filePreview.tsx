@@ -4,7 +4,6 @@ import { trackedDownload } from "../../transfers/download";
 /* eslint-disable react-refresh/only-export-components */
 import { useState, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { hasMacWindowControls } from "../../orbit/ui/windowControls";
-import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
 import "./file-preview.css";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
@@ -324,8 +323,6 @@ export function FilePreviewDrawer({
 
   // ── Search ─────────────────────────────────────────────────────────────
   const drawerRef = useRef<HTMLDivElement>(null);
-  // In Orbit the header matches the panel header above it.
-  const orbitLook = useOrbitInterface();
   // A full-screen preview that reaches the window's top-left corner keeps
   // its header clear of the macOS traffic lights. Grove fullscreen always
   // covers the window; panel fullscreen is measured once it has slid in,
@@ -651,7 +648,7 @@ export function FilePreviewDrawer({
         onAnimationComplete={measureCorner}
       >
         <div
-          className={orbitLook ? "file-preview-head orbit-ui" : "flex items-center justify-between px-4 py-3 shrink-0"}
+          className="file-preview-head orbit-ui"
           data-tauri-drag-region={clearsMacControls ? true : undefined}
           style={{
             borderBottom: "1px solid var(--color-border)",

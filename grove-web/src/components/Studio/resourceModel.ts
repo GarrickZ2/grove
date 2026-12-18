@@ -1,6 +1,5 @@
 // Pure helpers behind the Studio resource library (shared files, linked
-// folders, workspace instructions). Used by both the Workbench ResourcePage
-// and the Orbit Studio page.
+// folders, workspace instructions), used by the Orbit Studio page.
 import type { ResourceFile, WorkDirectoryEntry } from "../../api";
 import type { DisplayItem } from "../../api/studio-types";
 

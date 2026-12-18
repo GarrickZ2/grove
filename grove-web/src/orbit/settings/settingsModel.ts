@@ -92,9 +92,9 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
     subs: [
       { id: "apps", label: "Default apps" },
       { id: "window", label: "Window" },
-      { id: "interface", label: "Interface" },
+      { id: "workspace-layout", label: "Workspace layout" },
     ],
-    keywords: ["ide", "editor", "terminal app", "interface", "orbit", "workbench", "workspace layout", "window shortcut"],
+    keywords: ["ide", "editor", "terminal app", "workspace layout", "window shortcut"],
   },
   {
     id: "appearance",
@@ -209,8 +209,8 @@ export function isSettingsPageId(value: unknown): value is SettingsPageId {
   return typeof value === "string" && SETTINGS_PAGES.some((page) => page.id === value);
 }
 
-/** Workbench Settings section ids that moved in Orbit: Terminal merged into
- *  Workspace ("worktrees"), Browser Control folded into Agents. */
+/** Older Settings section ids that moved: Terminal merged into Workspace
+ *  ("worktrees"), Browser Control folded into Agents. Plugins may still link to them. */
 const LEGACY_SETTINGS_TARGETS: Record<string, { pageId: SettingsPageId; subId?: string }> = {
   terminal: { pageId: "worktrees", subId: "mode" },
   layout: { pageId: "worktrees", subId: "layout" },
@@ -224,8 +224,8 @@ const LEGACY_SETTINGS_TARGETS: Record<string, { pageId: SettingsPageId; subId?: 
   avoice: { pageId: "call" },
 };
 
-/** A settings link target (`#settings-<id>`): an Orbit page id, or a legacy
- *  Workbench section id mapped to where that section lives now. */
+/** A settings link target (`#settings-<id>`): a page id, or an older section
+ *  id mapped to where that section lives now. */
 export function resolveSettingsTarget(id: string): { pageId: SettingsPageId; subId?: string } | null {
   if (isSettingsPageId(id)) return { pageId: id };
   return Object.prototype.hasOwnProperty.call(LEGACY_SETTINGS_TARGETS, id) ? LEGACY_SETTINGS_TARGETS[id] : null;

@@ -3,7 +3,7 @@ import { FileLinkContext } from "../ui/fileLinkContext";
 import { resolveHostFile } from "../../api/hostFiles";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronLeft, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
-import { TabletAsDesktopContext, useIsMobile } from "../../hooks/useIsMobile";
+import { useIsMobile } from "../../hooks/useIsMobile";
 import { useBuddyBackSwipe } from "../../hooks/useBuddyBackSwipe";
 import { useEscapeScope } from "../../keyboard/useEscapeScope";
 import { useBuddies } from "../../hooks/useBuddies";
@@ -201,7 +201,7 @@ export function BuddyApp({ onExit = () => {}, request }: { onExit?: () => void; 
     return true;
   };
   const groupPanel = (closable: boolean, close: () => void) => group && <BuddyGroupPanel group={group} buddies={data.items} closable={closable} onChanged={groupsChanged} onDisband={() => setDisbandId(group.id)} onOpenBuddy={select} onClose={close} />;
-  return <TabletAsDesktopContext.Provider value={true}><FileLinkContext.Provider value={fileLink}><BuddyDelegationsContext.Provider value={delegationContext}><div className={`buddy-app${hasMacControls ? " has-mac-controls" : ""}${phone ? " is-phone" : ""}${showConversation || empty ? " is-conversation-open" : ""}${single ? " is-single" : ""}${collapsed ? " is-sidebar-collapsed" : ""}`}>
+  return <FileLinkContext.Provider value={fileLink}><BuddyDelegationsContext.Provider value={delegationContext}><div className={`buddy-app${hasMacControls ? " has-mac-controls" : ""}${phone ? " is-phone" : ""}${showConversation || empty ? " is-conversation-open" : ""}${single ? " is-single" : ""}${collapsed ? " is-sidebar-collapsed" : ""}`}>
     {!BUDDIES_MOCK_ENABLED && <BuddyEvents data={data} />}
     {listShown && <BuddySidebar machines={multiMachine ? machines : undefined} onOpenMachine={openOn} onCreateOnMachine={(section, kind) => (kind === "group" ? setGroupingOn : setCreatingOn)(section)} exit={exit} toggle={phone ? undefined : sidebarToggle(true)} loading={data.loading} error={phone && !conversationOpen ? error || data.error : null} onRetry={() => { setError(null); void data.refresh(); }} items={listed} unread={unread} selectedId={selectedId} viewingId={viewingId} phone={phone} onSelect={select} onCreate={() => createFrom()} onCreateGroup={data.items.length >= 2 ? () => setCreatingGroup(true) : undefined} onBuddySettings={openSettings} onDelete={(id) => { setError(null); if (isGroup(id)) setDisbandId(id); else setDeleteId(id); }} onPin={pin} onMarkRead={markRead} onMarkUnread={markUnread} onReorder={(ids) => { setOrder(ids); void data.reorder(ids).then(groupsChanged).catch((reason) => { setOrder(null); setError(errorMessage(reason)); }); }} />}
     <main ref={pageRef} className="buddy-main">{(error || data.error) && <div role="alert">{error || data.error}<button type="button" onClick={() => { setError(null); void data.refresh(); }}>Retry</button></div>}
@@ -225,5 +225,5 @@ export function BuddyApp({ onExit = () => {}, request }: { onExit?: () => void; 
     {creating && <CreateBuddyDialog template={template} onClose={() => setCreating(false)} onCreate={async (input) => { const buddy = await data.create(input); setArrivedId(buddy.id); setConversationOpen(true); return buddy; }} />}
     <DialogShell isOpen={deleteId !== null} onClose={() => { if (!removing) setDeleteId(null); }}><div className="buddy-dialog" role="alertdialog" aria-label={`Delete ${deleting?.name ?? "Buddy"}`}><h2>Delete {deleting?.name ?? "this Buddy"}?</h2><p>It leaves your Buddies and its Routines stop. Its conversations and memory stay on this computer.</p>{error && <p role="alert">{error}</p>}<div className="buddy-actions"><button type="button" className="buddy-button" disabled={removing} onClick={() => setDeleteId(null)}>Cancel</button><button type="button" className="buddy-button is-danger" disabled={removing} onClick={() => void remove()}>Delete</button></div></div></DialogShell>
     <DialogShell isOpen={archiveId !== null} onClose={() => { if (!archiving) setArchiveId(null); }}><div className="buddy-dialog"><h2>Archive Buddy?</h2><p>Your data and conversation history are kept. Routines and IM connections will not stop automatically.</p>{error && <p role="alert">{error}</p>}<div className="buddy-actions"><button type="button" className="buddy-button" disabled={archiving} onClick={() => setArchiveId(null)}>Cancel</button><button type="button" className="buddy-button is-danger" disabled={archiving} onClick={() => void archive()}>Archive Buddy</button></div></div></DialogShell>
-  </div></BuddyDelegationsContext.Provider></FileLinkContext.Provider></TabletAsDesktopContext.Provider>;
+  </div></BuddyDelegationsContext.Provider></FileLinkContext.Provider>;
 }

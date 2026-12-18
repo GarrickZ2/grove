@@ -441,7 +441,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
         </div>
       </div>}
       {!collapsed && <header className="orbit-header">
-        <span className="orbit-brand" aria-label="Grove"><LogoBrand mode="zen" icon={appIcon === "classic" ? undefined : <img src={appIconAssetUrl(appIcon, theme.isLight)} width={35} height={35} alt="" />} /></span>
+        <span className="orbit-brand" aria-label="Grove"><LogoBrand icon={appIcon === "classic" ? undefined : <img src={appIconAssetUrl(appIcon, theme.isLight)} width={35} height={35} alt="" />} /></span>
         <div className="orbit-header-actions">
           <button className="orbit-icon-button" type="button" title="Notifications" aria-label="Notifications" aria-expanded={notificationOpen} onMouseDown={(event) => event.stopPropagation()} onClick={() => setNotificationOpen((open) => !open)}><Bell size={17} />{unreadCount > 0 && <span className="orbit-unread" />}</button>
           <button className="orbit-icon-button" type="button" title="Search" aria-label="Search" onClick={onSearch}><Search size={17} /></button>

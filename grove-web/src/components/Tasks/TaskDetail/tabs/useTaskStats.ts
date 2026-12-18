@@ -20,7 +20,7 @@ import {
 export const USAGE_DAYS = 14;
 
 /**
- * Task Info data shared by the Workbench and Orbit renders: the branch diff,
+ * Task Info data for the Orbit info panel: the branch diff,
  * its commits and the task's agent usage (all time, plus the last
  * `USAGE_DAYS` days hourly for the chart). All best-effort: Studio tasks have
  * no diff or commits, and a task nobody has chatted in has no usage.

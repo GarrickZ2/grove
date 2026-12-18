@@ -29,37 +29,6 @@
 .orbit-workspace-toolbar.is-collapsed { left: 76px; }
 .orbit-workspace-toolbar.is-collapsed.has-mac-controls { left: 158px; }
 .orbit-toolbar-slot { flex: 1 1 auto; min-width: 0; height: 100%; }
-/* Keep the shared toolbar button styling; Orbit only positions its host. */
-.orbit-workspace-toolbar .ide-toolbar { width: 100%; height: 100%; padding: 0 8px; }
-.orbit-workspace-toolbar .ide-toolbar__group { height: 100%; align-items: center; gap: 2px; }
-/* Icon-only panel toggles; labels stay available through the title tooltip. */
-.orbit-workspace-toolbar .ide-toolbar__btn { width: 30px; height: 30px; padding: 0; justify-content: center; border: 0; border-radius: 7px; }
-/* Hide only the label; plugin icons (emoji / image) also render as a span, but always first. */
-.orbit-workspace-toolbar .ide-toolbar__btn > span:last-child:not(:first-child) { display: none; }
-.orbit-workspace-toolbar .ide-toolbar__btn svg { width: 16px; height: 16px; stroke-width: 1.6; }
-.orbit-workspace-toolbar .ide-toolbar__btn > :first-child { filter: grayscale(1); }
-.orbit-workspace-toolbar .ide-toolbar__btn:hover { color: var(--color-text); background: color-mix(in oklab, var(--color-text) 7%, transparent); }
-.orbit-workspace-toolbar .ide-toolbar__btn--active,
-.orbit-workspace-toolbar .ide-toolbar__btn--active:hover,
-.orbit-workspace-toolbar .ide-toolbar__btn:disabled:hover { color: var(--color-text); background: color-mix(in oklab, var(--color-text) 10%, transparent); }
-.orbit-workspace-toolbar .ide-toolbar__btn:disabled { opacity: 1; }
-/* The open panel keeps its name so it stays recognisable at a glance. */
-.orbit-workspace-toolbar .ide-toolbar__btn--active { width: auto; gap: 6px; padding: 0 10px 0 8px; }
-.orbit-workspace-toolbar .ide-toolbar__btn--active > span:last-child:not(:first-child) { display: inline; font-size: 12.5px; font-weight: 500; }
-.ide-toolbar__tip {
-  position: fixed;
-  z-index: 120;
-  transform: translateX(-50%);
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--color-text);
-  color: var(--color-bg);
-  font-size: 12px;
-  line-height: 1.3;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.orbit-workspace-toolbar .ide-toolbar__separator { height: 16px; margin: 0 4px; background: color-mix(in oklab, var(--color-border) 70%, transparent); }
 .ide-workbench.is-orbit { padding: 0; border: 0; border-radius: 0; background: var(--color-bg); box-shadow: none; }
 .ide-workbench.is-orbit .ide-chat-surface,
 .ide-workbench.is-orbit .ide-panel-slot { border: 0; border-radius: 0; box-shadow: none; }

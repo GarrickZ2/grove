@@ -117,7 +117,7 @@ describe("plugin asset authorization lifecycle", () => {
     vi.mocked(apiClient.post).mockRejectedValueOnce(new Error("offline"));
     await act(async () => root.render(<PluginFrame plugin={plugin} contribution="sidebar" />));
     expect(container.querySelector("iframe")).toBeNull();
-    const retry = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Retry")!;
+    const retry = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Try again")!;
     await act(async () => retry.click());
     expect(container.querySelector("iframe")!.src).toContain("/current-token/");
   });

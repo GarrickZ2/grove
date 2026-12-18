@@ -68,43 +68,36 @@ describe("dispatchPluginNavigation", () => {
 });
 
 describe("performPluginNavigation", () => {
-  const setup = (orbit: boolean, pagePlugins = [withPage]) => {
+  const setup = (pagePlugins = [withPage]) => {
     const setActiveItem = vi.fn();
     const openSettingsSection = vi.fn();
     const run = (target: PluginNavigateDetail["target"]) => {
       const detail: PluginNavigateDetail = { target, handled: false };
-      performPluginNavigation(detail, { pagePlugins, orbit, setActiveItem, openSettingsSection });
+      performPluginNavigation(detail, { pagePlugins, setActiveItem, openSettingsSection });
       return detail;
     };
     return { setActiveItem, openSettingsSection, run };
   };
 
   it("opens an installed plugin page", () => {
-    const { setActiveItem, run } = setup(true);
+    const { setActiveItem, run } = setup();
     expect(run({ kind: "plugin-page", pluginId: "demo", pageId: "plugin:demo" }).handled).toBe(true);
     expect(setActiveItem).toHaveBeenCalledWith("plugin:demo");
   });
 
   it("refuses a page that is no longer installed", () => {
-    const { setActiveItem, run } = setup(true, []);
+    const { setActiveItem, run } = setup([]);
     const detail = run({ kind: "plugin-page", pluginId: "demo", pageId: "plugin:demo" });
     expect(detail.handled).toBe(false);
     expect(detail.error?.code).toBe("not_found");
     expect(setActiveItem).not.toHaveBeenCalled();
   });
 
-  it("opens the Orbit settings section", () => {
-    const { setActiveItem, openSettingsSection, run } = setup(true);
+  it("opens the settings section", () => {
+    const { setActiveItem, openSettingsSection, run } = setup();
     expect(run({ kind: "settings", section: "appearance" }).handled).toBe(true);
     expect(setActiveItem).toHaveBeenCalledWith("settings");
     expect(openSettingsSection).toHaveBeenCalledWith("appearance");
-  });
-
-  it("opens Workbench settings at the top", () => {
-    const { setActiveItem, openSettingsSection, run } = setup(false);
-    expect(run({ kind: "settings", section: "appearance" }).handled).toBe(true);
-    expect(setActiveItem).toHaveBeenCalledWith("settings");
-    expect(openSettingsSection).not.toHaveBeenCalled();
   });
 });
 

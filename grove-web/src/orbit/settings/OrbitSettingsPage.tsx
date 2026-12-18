@@ -67,7 +67,7 @@ function renderPage(pageId: SettingsPageId, settings: SettingsState, onPreviewTh
 }
 
 export function OrbitSettingsPage() {
-  // Same scope as the Workbench page so `settings.close` (Escape) still works.
+  // The `settings` scope makes `settings.close` (Escape) work.
   useKeyboardScope("settings", true);
   const settings = useSettingsState();
   const { webTerminalMode, isTauriGui, depStates, isChecking, isTerminalAvailable, baseAgentsLoading, isChatAvailable } = settings;
@@ -233,7 +233,7 @@ export function OrbitSettingsPage() {
     const onHashChange = () => {
       const hash = window.location.hash;
       const target = hash === "#shortcuts" ? "shortcuts" : hash.startsWith("#settings-") ? hash.slice("#settings-".length) : null;
-      // Legacy Workbench section ids (terminal, browserControl, ...) land where they live now.
+      // Older section ids (terminal, browserControl, ...) land where they live now.
       const resolved = target ? resolveSettingsTarget(target) : null;
       if (!resolved) return;
       selectPage(resolved.pageId, resolved.subId);

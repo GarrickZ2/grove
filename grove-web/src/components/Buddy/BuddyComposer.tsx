@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
-import { ArrowUp, File as FileIcon, Loader2, Paperclip, Plus, Reply, Square, X } from "lucide-react";
+import { ArrowUp, File as FileIcon, Loader2, Paperclip, Reply, Square, X } from "lucide-react";
 import { withReply, type QuotedMessage } from "./buddyReplies";
 import type { BuddySummary } from "../../api/buddies";
 import { BuddyAvatar } from "./BuddyAvatar";
@@ -8,7 +8,6 @@ import type { PromptCapabilities } from "../../api/buddySessionConnection";
 import { useBuddyComposer, type ComposerTarget } from "../../hooks/useBuddyComposer";
 import { errorMessage } from "../../utils/errorMessage";
 import { readBuddyPreference, writeBuddyPreference } from "./buddyStorage";
-import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
 import { playTextareaSendOut } from "../Tasks/TaskView/composer/sendOut";
 import { attachmentErrorMessage, checkAttachable } from "../Tasks/TaskView/chatAttachments";
 import { readPastedContent } from "../Tasks/TaskView/composer/pastedContent";
@@ -51,12 +50,11 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
   const [text, setText] = useState(() => initialText || readBuddyPreference(draftKey));
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const orbit = useOrbitInterface();
   const [focused, setFocused] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
-  // Grow with the draft until the CSS max-height, then scroll inside (re-measured when the interface changes its padding).
+  // Grow with the draft until the CSS max-height, then scroll inside.
   useLayoutEffect(() => {
     const element = input.current;
     if (!element) return;
@@ -69,7 +67,7 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
     const observer = new ResizeObserver(() => { if (element.clientWidth !== width) { width = element.clientWidth; fit(); } });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [text, orbit]);
+  }, [text]);
   const session = useBuddyComposer(buddy, onSent, promptCaps);
   const { send, stop, sending, connected } = transport ?? session;
   const addFiles = (added: File[]) => {
@@ -123,8 +121,8 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
   const submit = async () => {
     if ((!text.trim() && !files.length) || sending || !connected) return;
     setError(null);
-    // Orbit: the typed text leaves the box while the send goes out (visual only).
-    const restore = orbit ? playTextareaSendOut(input.current) : () => {};
+    // The typed text leaves the box while the send goes out (visual only).
+    const restore = playTextareaSendOut(input.current);
     try { await send(transport ? text.trim() : withReply(withMentions(text.trim(), mentionable), quote), files); changeText(""); setFiles([]); setMention(null); onClearQuote?.(); }
     catch (reason) { setError(errorMessage(reason)); }
     finally { restore(); }
@@ -145,8 +143,8 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
         {candidate.id === EVERYONE_ID ? <span className="buddy-mention-everyone" aria-hidden="true">@</span> : <BuddyAvatar id={candidate.avatar_id ?? candidate.id} avatar={candidate.avatar} size={22} />}<span className="buddy-mention-name">{candidate.name}</span>{(candidate.machine || candidate.role) && <span className="buddy-mention-role">{[candidate.machine, candidate.role].filter(Boolean).join(" · ")}</span>}
       </li>;
     })}</ul>}
-    <form className={orbit ? `buddy-composer is-orbit${buddy.status === "working" ? " is-running" : ""}` : "buddy-composer"} aria-label={`Message ${buddy.name}`} onSubmit={(event) => { event.preventDefault(); void submit(); }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (!sending) addFiles(Array.from(event.dataTransfer.files)); }}>
-      {orbit && buddy.status === "working" && <span className="buddy-oc-orbit" aria-hidden="true"><i /></span>}
+    <form className={`buddy-composer is-orbit${buddy.status === "working" ? " is-running" : ""}`} aria-label={`Message ${buddy.name}`} onSubmit={(event) => { event.preventDefault(); void submit(); }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (!sending) addFiles(Array.from(event.dataTransfer.files)); }}>
+      {buddy.status === "working" && <span className="buddy-oc-orbit" aria-hidden="true"><i /></span>}
       <input ref={fileInput} type="file" multiple hidden aria-label="Attach files" onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
       <textarea ref={input} rows={1} aria-label={`Message ${buddy.name}`} placeholder={`Message ${buddy.name}`} value={text} disabled={sending} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setMention(null); }} onChange={(event) => { changeText(event.target.value); trackMention(event.target); }} onSelect={(event) => trackMention(event.currentTarget)} onScroll={(event) => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop; }} onPaste={paste} onKeyDown={(event) => {
         if (picking && !event.nativeEvent.isComposing) {
@@ -158,7 +156,7 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void submit(); }
       }} />
       {mentionable.length > 0 && text.includes("@") && <div ref={mirror} className="buddy-composer-mirror" aria-hidden="true">{mentionRuns(text, mentionable).map((run, index) => "buddy" in run ? <mark key={index}>@{run.buddy.name}</mark> : <span key={index}>{run.text}</span>)}<br /></div>}
-      {orbit ? <div className="buddy-composer-toolbar">
+      <div className="buddy-composer-toolbar">
         {/* Orbit composer look: a quiet attach tool, the typing hint and one send/stop orb whose icon morphs. */}
         <div className="buddy-oc-tools">
           <button type="button" className="buddy-oc-tool" aria-label="Add attachment" title="Add attachment" disabled={sending} onClick={() => fileInput.current?.click()}><Paperclip /></button>
@@ -169,11 +167,7 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
           <span className="buddy-oc-orb-ic is-stop"><Square /></span>
           <span className="buddy-oc-orb-ic is-spin"><Loader2 /></span>
         </button>
-      </div> : <div className="buddy-composer-toolbar">
-        <button type="button" className="buddy-composer-circle" aria-label="Add attachment" title="Add attachment" disabled={sending} onClick={() => fileInput.current?.click()}><Plus size={18} /></button>
-        {showStop ? <button type="button" className="buddy-composer-circle is-primary" aria-label="Stop response" title="Stop response" disabled={sending || !connected} onClick={() => void cancel()}><Square size={12} fill="currentColor" /></button>
-          : <button type="submit" className="buddy-composer-circle is-primary" aria-label="Send message" disabled={sending || !connected || !hasContent}><ArrowUp size={17} strokeWidth={2.25} /></button>}
-      </div>}
+      </div>
     </form>
   </div>;
 }

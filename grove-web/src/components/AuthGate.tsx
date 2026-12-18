@@ -10,11 +10,8 @@ import {
 } from '../api/auth';
 import { hmacSha256Hex } from '../api/hmac';
 import { handRemoteAuthToShell } from '../utils/tauriShell';
-import { GroveHeroBackground } from './Layout/GroveHeroBackground';
-import { GroveIcon } from './Layout/GroveIcon';
 import { GroveSplash } from './Layout/GroveSplash';
 import { OrbitSignIn } from '../orbit/firstrun/OrbitAuthScreens';
-import { useOrbitLook } from '../orbit/ui/interfaceContext';
 
 /** How long another machine gets to answer before the window says it can't reach it. */
 const MACHINE_TIMEOUT_MS = 8000;
@@ -50,8 +47,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [trusted, setTrusted] = useState(isIosClient);
   const [error, setError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
-  // Orbit presentation only: the accepted-key beat and the shake counter.
-  const orbit = useOrbitLook();
+  // The accepted-key beat and the shake counter.
   const [succeeded, setSucceeded] = useState(false);
   const [errorTick, setErrorTick] = useState(0);
   const successTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -213,10 +209,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       } else { await legacyLogin(skInput); }
       offeredSecret.current = null;
       const finish = () => { setSkInput(''); setSucceeded(false); setAuthState('authenticated'); };
-      if (orbit) {
-        setSucceeded(true);
-        successTimer.current = setTimeout(finish, ORBIT_SUCCESS_MS);
-      } else finish();
+      setSucceeded(true);
+      successTimer.current = setTimeout(finish, ORBIT_SUCCESS_MS);
     } catch (err) {
       setErrorTick(tick => tick + 1);
       if (err instanceof AuthRequestError && err.status === 401) {
@@ -237,7 +231,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   );
   if (authState === 'authenticated') return <>{children}</>;
 
-  if (orbit) return (
+  return (
     <OrbitSignIn
       mode={authState === 'connection_error' ? 'connection_error' : 'form'}
       secret={skInput}
@@ -254,45 +248,5 @@ export function AuthGate({ children }: { children: ReactNode }) {
       onLeave={leave}
       switchServerHref={isIosClient ? '/_grove/?pick=1' : undefined}
     />
-  );
-
-  return (
-    <div className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-[var(--color-bg)] p-4">
-      <GroveHeroBackground />
-      <div className="relative w-full max-w-sm">
-        <div className="mb-8 flex flex-col items-center text-center">
-          <GroveIcon size={96} grow />
-          <h1 className="mt-5 mb-2 text-2xl font-semibold tracking-tight text-[var(--color-text)]">Welcome back</h1>
-          <p className="text-sm text-[var(--color-text-muted)]">{authState === 'connection_error' ? 'Connection unavailable' : 'Enter the secret key to continue'}</p>
-        </div>
-        {authState === 'connection_error' ? (
-          <div className="space-y-4">
-            <p role="alert" className="text-sm text-[var(--color-text-muted)]">{error}</p>
-            <button onClick={() => { void initialize(); }} className="w-full py-3 bg-[var(--color-highlight)] hover:opacity-90 text-white rounded-lg text-sm">Retry connection</button>
-            {leave && <button onClick={leave} className="w-full py-3 text-sm text-[var(--color-text-muted)]">Back to this computer</button>}
-          </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <input type="password" name="password" autoComplete="current-password" value={skInput}
-              onChange={event => { setSkInput(event.target.value); setError(null); }}
-              placeholder="Secret key" aria-label="Secret key" autoFocus
-              className="w-full px-4 py-3 bg-[var(--color-bg-secondary)]/80 backdrop-blur-sm border border-[var(--color-border)] rounded-lg text-[var(--color-text)] placeholder-[var(--color-text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--color-highlight)] font-mono text-sm" />
-            {info?.required && (
-              // Native checkbox (as a switch) inside a label, so the whole card toggles it.
-              <label className="flex min-h-11 cursor-pointer select-none items-center justify-between gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)]/80 px-4 py-3 backdrop-blur-sm">
-                <span className="min-w-0 text-sm text-[var(--color-text)]">Remember this device</span>
-                <input type="checkbox" role="switch" checked={trusted} onChange={event => setTrusted(event.target.checked)} className="peer sr-only" />
-                <span aria-hidden className="relative h-5 w-9 flex-shrink-0 rounded-full bg-[var(--color-bg-tertiary)] ring-1 ring-inset ring-[var(--color-border)] transition-colors peer-checked:bg-[var(--color-highlight)] peer-checked:ring-transparent peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--color-highlight)]/40 after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-4" />
-              </label>
-            )}
-            {error && <p role="alert" className="text-[var(--color-error)] text-xs">{error}</p>}
-            <button type="submit" disabled={!skInput || verifying} className="w-full py-3 bg-[var(--color-highlight)] hover:opacity-90 disabled:opacity-40 text-white rounded-lg font-medium text-sm transition-opacity">
-              {verifying ? 'Connecting…' : 'Connect'}
-            </button>
-          </form>
-        )}
-        {isIosClient && <a href="/_grove/?pick=1" className="mt-5 block py-3 text-center text-sm text-[var(--color-text-muted)]">Switch or add server</a>}
-      </div>
-    </div>
   );
 }

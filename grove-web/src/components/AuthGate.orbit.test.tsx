@@ -18,12 +18,12 @@ const device = {
   created_at: 100, last_used_at: 100,
 };
 
-describe('AuthGate in Orbit', () => {
+describe('AuthGate Orbit sign-in', () => {
   let container: HTMLDivElement;
   let root: Root;
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    const stored = new Map<string, string>([['grove:interface', 'orbit']]);
+    const stored = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => { stored.set(key, value); },
@@ -54,7 +54,7 @@ describe('AuthGate in Orbit', () => {
     await act(async () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   }
 
-  it('uses the Orbit sign-in when Orbit was the last interface', async () => {
+  it('draws the Orbit sign-in', async () => {
     await act(async () => root.render(<AuthGate><div>Signed in</div></AuthGate>));
     expect(container.querySelector('.oas')).not.toBeNull();
     expect(container.querySelector('input[role="switch"]')).not.toBeNull();

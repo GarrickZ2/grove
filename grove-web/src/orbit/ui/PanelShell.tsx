@@ -58,7 +58,7 @@ import "./panel-shell.css";
  *
  *   useInPanelShell()
  *       True when rendered inside a PanelShell (all three above are no-ops
- *       outside one, e.g. in Workbench).
+ *       outside one, e.g. on the standalone /review page).
  *
  * Content states, so every panel reads the same:
  *   <PanelEmpty icon title action>why this panel exists</PanelEmpty>

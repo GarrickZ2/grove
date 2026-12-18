@@ -2,8 +2,6 @@
    convenience: storage that throws or comes back empty only means a first-run
    element shows (or the Orbit look is used), never that the app breaks. */
 
-/** Last interface the config reported, so screens drawn before the config loads (sign-in, splash) can match it. */
-export const INTERFACE_KEY = "grove:interface";
 /** The Review / Notes hint bubbles after the first finished turn have been shown. */
 export const TURN_HINTS_SEEN_KEY = "grove:firstrun.turn-hints";
 /** A first message was sent from the New page; starter prompts stop showing. */
@@ -23,13 +21,4 @@ export function hasSeen(key: string): boolean {
 
 export function markSeen(key: string): void {
   write(key, "1");
-}
-
-/** With nothing remembered (new browser, cleared storage) this is Orbit, the default for new installs. */
-export function readCachedOrbit(): boolean {
-  return read(INTERFACE_KEY) !== "workbench";
-}
-
-export function writeCachedInterface(value: "orbit" | "workbench"): void {
-  if (read(INTERFACE_KEY) !== value) write(INTERFACE_KEY, value);
 }

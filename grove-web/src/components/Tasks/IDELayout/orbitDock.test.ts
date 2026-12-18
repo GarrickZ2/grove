@@ -83,7 +83,7 @@ describe("migrateToOrbitSlots", () => {
       .toMatchObject({ auxType: null, auxVisible: false, bottomVisible: true });
   });
 
-  it("moves an open Workbench terminal to the bottom dock", () => {
+  it("moves a saved left-column terminal to the bottom dock", () => {
     expect(migrateToOrbitSlots({ ...base, auxType: "terminal", auxVisible: true }))
       .toMatchObject({ auxType: null, auxVisible: false, bottomVisible: true });
   });
@@ -131,16 +131,13 @@ describe("Agent visibility", () => {
     // Desktop: Agent + Artifacts + Graph dock. Narrowing collapsed to Artifacts only.
     const desktop = { auxType: "artifacts", auxVisible: true, chatVisible: true, infoVisible: true };
     const collapsed = { auxType: "artifacts", auxVisible: true, chatVisible: false, infoVisible: false };
-    expect(visibilityToPersist(collapsed, desktop, true, true)).toEqual(desktop);
-    expect(visibilityToPersist(collapsed, desktop, true, false)).toEqual(desktop);
+    expect(visibilityToPersist(collapsed, desktop, true)).toEqual(desktop);
   });
 
-  it("saves the user's own desktop choice, with the Agent rule in Orbit only", () => {
+  it("saves the user's own desktop choice, with the Agent rule", () => {
     const hidden = { auxType: "artifacts", auxVisible: true, chatVisible: false, infoVisible: false };
-    expect(visibilityToPersist(hidden, hidden, false, true)).toEqual(hidden);
+    expect(visibilityToPersist(hidden, hidden, false)).toEqual(hidden);
     const infoOnly = { auxType: null, auxVisible: false, chatVisible: false, infoVisible: true };
-    expect(visibilityToPersist(infoOnly, infoOnly, false, true).chatVisible).toBe(true);
-    // Workbench keeps its old rule (Agent may hide next to an info panel).
-    expect(visibilityToPersist(infoOnly, infoOnly, false, false).chatVisible).toBe(false);
+    expect(visibilityToPersist(infoOnly, infoOnly, false).chatVisible).toBe(true);
   });
 });

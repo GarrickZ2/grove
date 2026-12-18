@@ -16,7 +16,6 @@ import { AuthRequiredPanel } from "../Tasks/TaskView/AuthRequiredPanel";
 import { BuddyTimeline } from "./timeline/BuddyTimeline";
 import type { BuddyTimelineState } from "./timeline/buddyTimelineState";
 import { SentPopContext, sentPops } from "../Tasks/TaskView/conversation/sentPop";
-import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
 import { useBuddyCall } from "./useBuddyCall";
 import { CallBar } from "../Tasks/TaskView/call/CallBar";
 import { CallConnect } from "../Tasks/TaskView/call/CallConnect";
@@ -56,7 +55,6 @@ export function BuddyConversation({ buddy, onChanged, arriving = false, others =
     if (open && !wasOpen.current && error) reconnect();
     wasOpen.current = open;
   }, [open, error, reconnect]);
-  const orbit = useOrbitInterface();
   const current = { ...buddy, status: session.state.busy ? "working" as const : buddy.status };
   const sent = () => { session.refreshMock(); onChanged(); };
   const composer = useBuddyComposer(current, onChanged, session.promptCaps);
@@ -80,7 +78,7 @@ export function BuddyConversation({ buddy, onChanged, arriving = false, others =
     stop: () => { try { composer.stop(); } catch { /* the alert above already says the session is away */ } },
     respond: handlers.respond,
   });
-  return <SentPopContext.Provider value={orbit ? sentPops : null}><div className="buddy-conversation">
+  return <SentPopContext.Provider value={sentPops}><div className="buddy-conversation">
     {session.error && <div role="alert" className="buddy-alert"><AlertCircle size={14} aria-hidden="true" /><span>{session.error}</span><button type="button" onClick={session.reconnect}>Reconnect</button></div>}
     <BuddyTimeline others={everyone} arriving={arriving} hasEarlier={session.hasEarlier} loadingEarlier={session.loadingEarlier} onLoadEarlier={() => { void session.loadEarlier(); }} buddy={current} state={session.state} connected={session.connected} loading={session.loading}
       onRespond={handlers.respond} onAnswer={handlers.answer} onSkip={handlers.skip} onOpenQuestion={handlers.open} onSendText={text => { void composer.send(text, []); }}

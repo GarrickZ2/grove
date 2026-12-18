@@ -5,7 +5,7 @@ import { buildMentionItems, filterMentionItems } from "../../../../utils/fileMen
 
 /**
  * Task notes: load, edit, save/cancel, auto-save when leaving mid-edit, and
- * the textarea's @ file-mention menu. Shared by the Workbench and Orbit renders.
+ * the textarea's @ file-mention menu.
  */
 export function useTaskNotes(projectId: string | undefined, taskId: string) {
   const { selectedProject } = useProject();
@@ -16,7 +16,7 @@ export function useTaskNotes(projectId: string | undefined, taskId: string) {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** The last load failed (Workbench shows the empty state; Orbit offers a retry). */
+  /** The last load failed (the panel offers a retry). */
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const resolvedProjectIdRef = useRef(resolvedProjectId);

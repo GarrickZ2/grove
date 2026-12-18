@@ -21,7 +21,5 @@ export { useNow } from "./useNow";
 export { LOCALE, agoText, formatClock, formatDate, formatDateTime, formatDay, relativeText, shortAgo } from "./format";
 export { OrbitDialogLayer, DialogPanel, DialogHead, DialogBody, DialogFoot, DialogField, HoldButton, type DialogTone } from "./Dialog";
 export { OrbitCommandPalette, PaletteGroup, PaletteItem, PaletteEmpty, PaletteKeys, type PaletteHint } from "./CommandPalette";
-export { OrbitInterfaceContext, useOrbitInterface } from "./interfaceContext";
-export { OrbitInterfaceProvider } from "./OrbitInterfaceProvider";
 export { PanelShell, PanelMenuButton, PanelEmpty, PanelLoading, PanelError, PanelHeaderActions, PanelHeaderContext, PanelHeaderLeading, type PanelShellProps } from "./PanelShell";
 export { usePanelMenuItems, useInPanelShell, PANEL_HUES, type PanelHue, type PanelMenuItem } from "./panelSlots";

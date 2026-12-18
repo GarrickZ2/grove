@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+- **Workbench** — Orbit is now Grove's only interface. The Workbench UI (the Zen task list, Blitz, the Dynamic Island sidebar and the Workbench settings pages) and the Settings → General → Interface choice are gone, along with the `web.interface` setting and the task group HTTP routes only Blitz used. Plugins: `grove.theme.getInterface()`, `data-grove-interface` and the `interface` field of `host.getInfo` / the theme payload are removed; run **Update SDK** to pick up the new SDK.
+
 ## [0.16.4] - 2026-12-08
 
 ### Added

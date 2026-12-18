@@ -84,9 +84,8 @@ export const CHAT_COMMANDS: CommandDef[] = [
     name: "Scroll to Latest",
     category: "Session",
     description: "Jump to the latest message in the session",
-    // No default key: Mod+Alt+ArrowDown clashed with workspace.nav.cycleNext
-    // (same workspace scope). Auto-scroll + the jump-to-latest button already
-    // cover this; configurable in Settings for anyone who wants a key.
+    // No default key: auto-scroll + the jump-to-latest button already cover
+    // this; configurable in Settings for anyone who wants a key.
     scope: "workspace",
     defaultWhen: "chatPanelActive",
   },

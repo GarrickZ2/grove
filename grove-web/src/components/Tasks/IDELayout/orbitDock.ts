@@ -8,7 +8,7 @@
 //            the left column instead, where it takes turns with the other
 //            left panels.
 //
-// Workbench (and Orbit on a phone) keep the classic three columns.
+// A phone keeps one surface at a time instead.
 
 import type { PanelCategory } from "../PanelSystem/panelRegistry";
 
@@ -59,8 +59,9 @@ export function openOrbitPanel<S extends OrbitDockState>(state: S, key: string, 
   return isOrbitPanelOpen(state, key, slot) ? state : toggleOrbitPanel(state, key, slot);
 }
 
-/** Layout state moved to the Orbit slots: what Workbench saved (terminal / graph
- *  in the left column), or an open terminal when its position setting changed. */
+/** Layout state moved to the Orbit slots: a saved layout with the terminal or
+ *  graph in the left column (older versions, or a phone), or an open terminal
+ *  when its position setting changed. */
 export function migrateToOrbitSlots<S extends OrbitDockState>(state: S, terminal: TerminalPosition = "bottom"): S {
   if (terminal === "left") {
     if (state.bottomVisible && !(state.auxVisible && state.auxType)) return { ...state, bottomVisible: false, auxType: "terminal", auxVisible: true };
@@ -119,14 +120,12 @@ export type SurfaceVisibility = Pick<OrbitDockState, "auxType" | "auxVisible" | 
 /**
  * What the layout saves. While the window is stacked (narrow), surfaces are
  * collapsed to one automatically — that is not the user's choice, so the
- * last desktop arrangement is saved instead. In Orbit the Agent rule applies.
+ * last desktop arrangement is saved instead. The Agent rule applies.
  */
 export function visibilityToPersist(
   current: SurfaceVisibility,
   lastDesktop: SurfaceVisibility,
   stacked: boolean,
-  orbit: boolean,
 ): SurfaceVisibility {
-  const v = stacked ? lastDesktop : current;
-  return orbit ? withAgentRule(v) : v;
+  return withAgentRule(stacked ? lastDesktop : current);
 }

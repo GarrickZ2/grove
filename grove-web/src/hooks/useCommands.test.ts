@@ -15,7 +15,7 @@ describe("Studio Work commands", () => {
         selectedTask: { id: "_local", name: "Work", status: "active", isLocal: true, branch: "", target: "", createdAt: new Date(), updatedAt: new Date(), multiplexer: "tmux" } as Task,
         inWorkspace: true, isStudio: true,
         opsHandlers: {} as NonNullable<UseCommandsOptions["taskActions"]>["opsHandlers"],
-        onEnterWorkspace: vi.fn(), onOpenPanel: vi.fn(), onSwitchInfoTab: vi.fn(), onRefresh: vi.fn(),
+        onOpenPanel: vi.fn(), onRefresh: vi.fn(),
       },
     };
     const commands = buildCommands(options);

@@ -10,7 +10,6 @@ vi.mock("../../hooks/useBuddySession", () => ({ useBuddySession: () => session }
 vi.mock("../../hooks/useBuddyComposer", () => ({ useBuddyComposer: () => ({ send: async () => {} }) }));
 vi.mock("./BuddyComposer", () => ({ BuddyComposer: () => null }));
 vi.mock("./timeline/BuddyTimeline", () => ({ BuddyTimeline: () => null }));
-vi.mock("../../orbit/ui/interfaceContext", () => ({ useOrbitInterface: () => false }));
 
 it("reconnects a connection lost out of sight when it is reopened", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

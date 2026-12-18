@@ -31,7 +31,6 @@ import { OPEN_DESIGN_EVENT, type OpenDesignDetail } from '../../Studio/DesignPag
 import { OPEN_BROWSER_EVENT, type OpenBrowserDetail } from '../../../api/browser';
 import { ContextMenu, type ContextMenuItem } from '../../ui/ContextMenu';
 import { useConfig, useProject } from '../../../context';
-import { useIsMobile } from '../../../hooks';
 import { listActivePlugins, type Plugin } from '../../../api/plugins';
 import { useLinkedReviewProjects } from '../../../hooks/useLinkedReviewProjects';
 import { useOpenReviewRequests, type OpenReviewRequest } from '../../../orbit/workspace/openReview';
@@ -290,7 +289,8 @@ const ORBIT_GLOBALS = {
   tabSetMinHeight: ORBIT_FREE_MIN_HEIGHT,
 };
 
-/** The globals Orbit overrides, as the saved layout (or FlexLayout's defaults) had them. */
+/** The globals Orbit overrides, as the saved layout (or FlexLayout's defaults)
+ *  had them: written back on save so the Orbit-only values are never stored. */
 function savedGlobals(json: IJsonModel) {
   return {
     splitterSize: json.global?.splitterSize ?? 4,
@@ -304,9 +304,7 @@ export const FlexLayoutContainer = forwardRef<
   FlexLayoutContainerHandle,
   FlexLayoutContainerProps
 >(({ task, projectId, initialLayout, onLayoutChange, fullscreen = false, onToggleFullscreen, isActive = true, toolbarLeading, toolbarTrailing, toolbarMenu }, ref) => {
-  const { terminalAvailable, config } = useConfig();
-  const { isMobile } = useIsMobile();
-  const orbit = !isMobile && config?.web?.interface === 'orbit';
+  const { terminalAvailable } = useConfig();
   const { selectedProject, projects } = useProject();
   // Resolve project from the task's projectId, not the globally-selected one:
   // Blitz can open a task from a different project than the sidebar selection.
@@ -319,8 +317,8 @@ export const FlexLayoutContainer = forwardRef<
   const layoutStorageKey = flexLayoutStorageKey(projectId, task.id);
 
   const writingNew = useNewSession(projectId, task.id);
-  // Orbit: the workspace toolbar lives in the window header slot.
-  const orbitToolbarSlot = useSlotElement(orbit ? 'orbit-workspace-toolbar' : null, isActive);
+  // The workspace toolbar lives in the window header slot.
+  const orbitToolbarSlot = useSlotElement('orbit-workspace-toolbar', isActive);
 
   // Compute the initial layout once. Doing this in a lazy useState
   // initializer means we never read or write a ref during render (which
@@ -394,7 +392,7 @@ export const FlexLayoutContainer = forwardRef<
   const [model] = useState<Model>(() => {
     const restored = Model.fromJson({
       ...initialLayoutJson,
-      global: { ...initialLayoutJson.global, ...(orbit ? ORBIT_GLOBALS : {}) },
+      global: { ...initialLayoutJson.global, ...ORBIT_GLOBALS },
     });
     // Update saved default labels while preserving user-renamed panels.
     restored.visitNodes((node) => {
@@ -406,9 +404,6 @@ export const FlexLayoutContainer = forwardRef<
     });
     return restored;
   });
-  useEffect(() => {
-    model.doAction(Actions.updateModelAttributes(orbit ? ORBIT_GLOBALS : savedGlobals(initialLayoutJson)));
-  }, [model, orbit, initialLayoutJson]);
 
   // Installed plugins that contribute a workspace panel — the dynamic part of
   // the panel registry. Loaded once; the [+] menu lists them and the factory
@@ -841,17 +836,6 @@ export const FlexLayoutContainer = forwardRef<
     ];
   }, [getAllTabs, handleCloseTab, handleCloseOthers, handleCloseAll]);
 
-  // Get panel icon and color by type
-  const getPanelIconAndColor = (type: string): { icon: typeof Terminal; color: string } => {
-    // All plugin tabs share the component name 'plugin' — generic puzzle icon.
-    if (type === 'plugin') return { icon: Puzzle, color: 'var(--color-highlight)' };
-    const d = getPanelDescriptor(type);
-    return {
-      icon: (d?.icon ?? Terminal) as typeof Terminal,
-      color: d?.color ?? 'var(--color-text-muted)',
-    };
-  };
-
   // Custom tab rendering (supports double-click rename)
   const renameBlurTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -869,12 +853,12 @@ export const FlexLayoutContainer = forwardRef<
   );
   const onRenderTab = useCallback((node: TabNode, renderValues: ITabRenderValues) => {
     const component = node.getComponent() || 'terminal';
-    const iconAndColor = getPanelIconAndColor(component);
-    // Orbit: a plugin tab shows its plugin's own icon (resolved by the id in its config).
+    // A plugin tab shows its plugin's own icon (resolved by the id in its config).
     const pluginKey = component === 'plugin' ? `${PLUGIN_PANEL_PREFIX}${(node.getConfig() as TabNodeConfig | undefined)?.pluginId ?? ''}` : null;
-    const orbitDescriptor = orbit ? (pluginKey ? getPanelDescriptor(pluginKey, plugins) : getPanelDescriptor(component)) : undefined;
-    const Icon = orbitDescriptor ? panelGlyph(orbitDescriptor, true) as typeof Terminal : iconAndColor.icon;
-    const color = orbit ? 'currentColor' : iconAndColor.color;
+    const descriptor = pluginKey ? getPanelDescriptor(pluginKey, plugins) : getPanelDescriptor(component);
+    const Icon = descriptor
+      ? panelGlyph(descriptor) as typeof Terminal
+      : component === 'plugin' ? Puzzle : Terminal;
     const tabId = node.getId();
     const isEditing = editingTabId === tabId;
 
@@ -903,7 +887,7 @@ export const FlexLayoutContainer = forwardRef<
           setEditingTabId(tabId);
         }}
       >
-        <Icon size={14} style={{ color, flexShrink: 0 }} />
+        <Icon size={14} style={{ color: 'currentColor', flexShrink: 0 }} />
         {isEditing ? (
           <input
             autoFocus
@@ -944,11 +928,11 @@ export const FlexLayoutContainer = forwardRef<
             }}
           />
         ) : (
-          <span style={{ fontSize: orbit ? '12.5px' : '13px' }}>{orbit ? orbitTabTitle(node.getName(), sameKindCount(node, getAllTabs())) : node.getName()}</span>
+          <span style={{ fontSize: '12.5px' }}>{orbitTabTitle(node.getName(), sameKindCount(node, getAllTabs()))}</span>
         )}
       </div>
     );
-  }, [editingTabId, model, orbit, getAllTabs, plugins]);
+  }, [editingTabId, model, getAllTabs, plugins]);
 
   // Build dropdown items for [+] Add Panel button
   // Derived entirely from the shared panel catalog — adding a panel/plugin in
@@ -956,21 +940,14 @@ export const FlexLayoutContainer = forwardRef<
   const addPanelItems = useCallback((): DropdownItem[] => {
     const catalog = buildPanelCatalog(plugins, { isStudio, terminalAvailable });
     const panels = catalog.filter((d) => d.key !== 'chat');
-    // Orbit lists them as its toolbar does; Workbench in catalog order, by category.
-    const groups = orbit
-      ? [catalog.filter((d) => d.key === 'chat'), ...panelOrder.group(panelOrder.order(panels))]
-      : catalog.reduce<(typeof catalog)[]>((all, d) => {
-        const last = all[all.length - 1];
-        if (last?.[0].category === d.category) last.push(d);
-        else all.push([d]);
-        return all;
-      }, []);
+    // Listed as the toolbar lists them.
+    const groups = [catalog.filter((d) => d.key === 'chat'), ...panelOrder.group(panelOrder.order(panels))];
     return groups.flatMap((group, gi) => group.map((d, i) => {
       const isPlugin = d.key.startsWith(PLUGIN_PANEL_PREFIX);
       return {
         id: d.key,
         label: d.label,
-        icon: panelGlyph(d, orbit) as typeof Plus,
+        icon: panelGlyph(d) as typeof Plus,
         shortcut: panelShortcutDisplay(d.key),
         separator: gi > 0 && i === 0,
         onClick: () => {
@@ -983,10 +960,10 @@ export const FlexLayoutContainer = forwardRef<
         },
       };
     }));
-  }, [plugins, isStudio, terminalAvailable, addPanel, addPluginPanel, orbit, panelOrder]);
+  }, [plugins, isStudio, terminalAvailable, addPanel, addPluginPanel, panelOrder]);
 
   // Custom TabSet rendering ([+] add panel + maximize button)
-  // Orbit: one element per tab in its tabset's strip, where that tab's
+  // One element per tab in its tabset's strip, where that tab's
   // PanelShell portals its actions. Only the selected tab's slot shows.
   const [tabActionSlots, setTabActionSlots] = useState<Record<string, HTMLElement>>({});
   const registerTabActionSlot = useCallback((id: string, el: HTMLElement | null) => {
@@ -1005,7 +982,7 @@ export const FlexLayoutContainer = forwardRef<
 
     renderValues.buttons = renderValues.buttons || [];
 
-    if (orbit && tabSetNode.getType() === 'tabset') {
+    if (tabSetNode.getType() === 'tabset') {
       const selectedId = (tabSetNode as TabSetNode).getSelectedNode()?.getId();
       renderValues.buttons.push(
         <span key="panel-actions" className="ofl-tab-actions">
@@ -1054,7 +1031,7 @@ export const FlexLayoutContainer = forwardRef<
         {isMaximized ? <Minimize2 size={13} /> : <Maximize size={13} />}
       </button>
     );
-  }, [addPanelItems, model, fullscreenPanelId, onToggleFullscreen, orbit, registerTabActionSlot]);
+  }, [addPanelItems, model, fullscreenPanelId, onToggleFullscreen, registerTabActionSlot]);
 
   // Factory: render panel content from the shared registry (the single source
   // of truth both layouts use). Terminal is layout-specific (per-tab here), so
@@ -1071,7 +1048,7 @@ export const FlexLayoutContainer = forwardRef<
       isStudio,
       isGitRepo: taskIsGitRepo,
       terminalAvailable,
-      orbitHeader: orbit && isActive,
+      orbitHeader: isActive,
       onClose: () => model.doAction(Actions.deleteTab(node.getId())),
       navigateToFile,
       fileNavRequest,
@@ -1096,8 +1073,8 @@ export const FlexLayoutContainer = forwardRef<
       plugins,
       linkedReviewProjects,
     };
-    if (orbit && key !== 'chat') {
-      // Orbit: every panel but the Agent sits in the shared PanelShell. The tab
+    if (key !== 'chat') {
+      // Every panel but the Agent sits in the shared PanelShell. The tab
       // strip already shows glyph + title, so the shell is headless and puts its
       // own actions into this tab's slot in the strip (see TabActionSlot).
       return (
@@ -1107,7 +1084,7 @@ export const FlexLayoutContainer = forwardRef<
       );
     }
     return <div style={flexWrapStyle(key)}>{renderPanel(key, ctx)}</div>;
-  }, [projectId, task, model, isStudio, terminalAvailable, orbit, isActive, closeTabById, navigateToFile, fileNavRequest, artifactPreviewRequest, editorOpenRequest, hostFileRequest, lastChatIdleAt, isChatBusy, handleChatBecameIdle, handleBusyStateChange, taskIsGitRepo, plugins, linkedReviewProjects, tabActionSlots]);
+  }, [projectId, task, model, isStudio, terminalAvailable, isActive, closeTabById, navigateToFile, fileNavRequest, artifactPreviewRequest, editorOpenRequest, hostFileRequest, lastChatIdleAt, isChatBusy, handleChatBecameIdle, handleBusyStateChange, taskIsGitRepo, plugins, linkedReviewProjects, tabActionSlots]);
 
   // Track empty state
   const [isEmpty, setIsEmpty] = useState(() => getAllTabs().length === 0);
@@ -1120,10 +1097,8 @@ export const FlexLayoutContainer = forwardRef<
   // outside the try block to satisfy React Compiler's value-blocks rule.
   const handleModelChange = useCallback((m: Model) => {
     const json = m.toJson();
-    if (orbit) {
-      json.global = { ...json.global, ...savedGlobals(initialLayoutJson) };
-      stripTabsetMins(json.layout);
-    }
+    json.global = { ...json.global, ...savedGlobals(initialLayoutJson) };
+    stripTabsetMins(json.layout);
     stripMaximizedNodes(json.layout);
     let serialized: string | null = null;
     try {
@@ -1141,12 +1116,11 @@ export const FlexLayoutContainer = forwardRef<
     if (onLayoutChange) onLayoutChange(json);
     setIsEmpty(getAllTabs().length === 0);
     setModelVersion((v) => v + 1);
-  }, [layoutStorageKey, onLayoutChange, getAllTabs, orbit, initialLayoutJson]);
+  }, [layoutStorageKey, onLayoutChange, getAllTabs, initialLayoutJson]);
 
-  // Orbit: a tabset holding an Agent keeps the Agent's minimum width, wherever
-  // it is dragged; the rest take the global minimum.
+  // A tabset holding an Agent keeps the Agent's minimum width, wherever it is
+  // dragged; the rest take the global minimum.
   useEffect(() => {
-    if (!orbit) return;
     void modelVersion;
     model.visitNodes((node) => {
       if (node.getType() !== 'tabset') return;
@@ -1154,12 +1128,12 @@ export const FlexLayoutContainer = forwardRef<
       const want = tabsetHoldsAgent(tabset.getChildren().map((t) => ({ component: (t as TabNode).getComponent() }))) ? ORBIT_CHAT_MIN : ORBIT_FREE_MIN_WIDTH;
       if (tabset.getMinWidth() !== want) model.doAction(Actions.updateNodeAttributes(tabset.getId(), { minWidth: want }));
     });
-  }, [model, orbit, modelVersion]);
+  }, [model, modelVersion]);
 
-  // Orbit header toolbar: a raised button for each panel with an open tab.
+  // Header toolbar: a raised button for each panel with an open tab.
   // Clicking selects (or adds) that panel; clicking the selected one closes it.
   const orbitBar = (() => {
-    if (!orbit || !isActive || !orbitToolbarSlot) return null;
+    if (!isActive || !orbitToolbarSlot) return null;
     // The model changes in place. The compiler keeps this result until a value
     // it reads changes, so the version has to be read, not just mentioned.
     const tabs = modelVersion >= 0 ? getAllTabs() : [];
@@ -1176,7 +1150,7 @@ export const FlexLayoutContainer = forwardRef<
         key: d.key,
         label: d.label,
         name: panelShortLabel(d),
-        icon: panelGlyph(d, true),
+        icon: panelGlyph(d),
         shortcut: panelShortcutDisplay(d.key),
         active: open.length > 0,
         onToggle: () => {
@@ -1223,7 +1197,7 @@ export const FlexLayoutContainer = forwardRef<
     const fullscreenTabSet = model.getNodeById(fullscreenPanelId);
     if (fullscreenTabSet && fullscreenTabSet.getType() === 'tabset') {
       return (
-        <div className={`absolute inset-0 bg-[var(--color-bg)]${orbit ? ' orbit-free-layout' : ''}`}>
+        <div className="absolute inset-0 bg-[var(--color-bg)] orbit-free-layout">
           <Layout
             model={model}
             factory={factory}
@@ -1240,7 +1214,7 @@ export const FlexLayoutContainer = forwardRef<
   return (
     <>
       {orbitBar}
-      <div className={`absolute inset-0${orbit ? ' orbit-free-layout' : ''}`}>
+      <div className="absolute inset-0 orbit-free-layout">
         <Layout
           model={model}
           factory={factory}

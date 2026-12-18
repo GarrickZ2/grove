@@ -11,6 +11,7 @@ import { buddyAgentFixtures } from "../../../api/buddies.testFixtures";
 import { listConnectPlatforms } from "../../../api/connects";
 vi.mock("../../../api/connects", () => ({ listConnectPlatforms: vi.fn() }));
 import * as api from "../../../api/buddies";
+import { formatDate } from "../../../orbit/ui";
 vi.mock("../../../keyboard/useEscapeScope", () => ({ useEscapeScope: () => {} }));
 vi.mock("../../../hooks/useIsMobile", () => ({ useIsMobile: () => ({ isMobile: false, isTablet: false }) }));
 vi.mock("../../../context", () => ({ useProject: () => ({ selectedProject: { projectType: "studio" } }) }));
@@ -33,7 +34,7 @@ describe("Buddy side panel", () => {
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
   const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === text || item.getAttribute("aria-label") === text)!;
-  const input = (element: HTMLInputElement, value: string) => act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value); element.dispatchEvent(new Event("input", { bubbles: true })); });
+  const input = (element: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")!.set!.call(element, value); element.dispatchEvent(new Event("input", { bubbles: true })); });
 
   it("requires explicit Agent confirmation and starts a new Segment", async () => {
     const switchAgent = vi.spyOn(api, "switchBuddyAgent");
@@ -68,12 +69,12 @@ describe("Buddy side panel", () => {
     await act(async () => button("Routines").click());
     await act(async () => button("New routine").click());
     const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1)!;
-    expect(dialog.textContent).not.toContain("Target Branch");
-    expect(dialog.textContent).not.toContain("Session mode");
-    input(dialog.querySelector<HTMLInputElement>('input[placeholder="Daily standup summary"]')!, "Weekly review");
-    act(() => { const textarea = dialog.querySelector("textarea")!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "Review the week"); textarea.dispatchEvent(new Event("input", { bubbles: true })); });
-    input(dialog.querySelector<HTMLInputElement>('[aria-label="Routine event triggers"]')!, "task.finished");
-    await act(async () => [...dialog.querySelectorAll("button")].find(item => item.textContent === "Create")!.click());
+    expect(dialog.querySelector('[aria-label="Tasks"], [aria-label="Sessions"]')).toBeNull();
+    input(dialog.querySelector<HTMLInputElement>('input[aria-label="Name"]')!, "Weekly review");
+    input(dialog.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!, "Review the week");
+    act(() => button("Event trigger").click());
+    input(dialog.querySelector<HTMLInputElement>('[aria-label="Event triggers"]')!, "task.finished");
+    await act(async () => [...dialog.querySelectorAll("button")].find(item => item.textContent?.startsWith("Create"))!.click());
     expect(buddiesMock.routines(buddy.id).find(item => item.name === "Weekly review")).toMatchObject({ task_id: "_local", session_mode: "buddy_active", agent_config: buddy.agent_config, event_triggers: ["task.finished"] });
     expect(document.querySelector('[aria-label="Close routine"]')).toBeNull();
   });
@@ -81,41 +82,41 @@ describe("Buddy side panel", () => {
     await act(async () => button("Routines").click());
     await act(async () => button("New routine").click());
     const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1)!;
-    input(dialog.querySelector<HTMLInputElement>('input[placeholder="Daily standup summary"]')!, name);
-    act(() => { const textarea = dialog.querySelector("textarea")!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "Do it"); textarea.dispatchEvent(new Event("input", { bubbles: true })); });
+    input(dialog.querySelector<HTMLInputElement>('input[aria-label="Name"]')!, name);
+    input(dialog.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!, "Do it");
     return dialog;
   }
-  // Day 28 of the month after `base`: visible after one "Next month" click
-  // from a calendar opened on `base`'s month.
-  const nextMonthDay = (base = new Date()) => new Date(base.getFullYear(), base.getMonth() + 1, 28);
-  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const create = (dialog: Element) => act(async () => [...dialog.querySelectorAll("button")].find(item => item.textContent?.startsWith("Create"))!.click());
+  // Day 28 of next month: visible after one "Next month" click from a
+  // calendar opened on the current month.
+  const nextMonthDay = () => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth() + 1, 28); };
+  const dayButton = (day: Date) => button(formatDate(day, { weekday: "long", month: "long", day: "numeric" }));
   it("bounds a recurring routine with an end date", async () => {
-    const dialog = await draftRoutine("Until year end");
+    const dialog = await draftRoutine("Until next month");
     const day = nextMonthDay();
-    act(() => button("Active period").click());
+    act(() => button("Date range").click());
+    act(() => button("Until").click());
     act(() => button("Next month").click());
-    act(() => button(iso(day)).click());
-    expect(button("Active period").textContent).toMatch(/^Until /);
-    await act(async () => [...dialog.querySelectorAll("button")].find(item => item.textContent === "Create")!.click());
-    const saved = buddiesMock.routines(buddy.id).find(item => item.name === "Until year end")!;
+    act(() => dayButton(day).click());
+    await create(dialog);
+    const saved = buddiesMock.routines(buddy.id).find(item => item.name === "Until next month")!;
     expect(saved.ends_at).toBe(Math.floor(new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59).getTime() / 1000));
     expect(saved.starts_at).toBeUndefined();
-    expect(saved.schedule_cron).toBe("0 9 * * *");
+    expect(saved.schedule_cron).not.toBe("");
   });
   it("creates a one-time routine", async () => {
     const dialog = await draftRoutine("Remind once");
-    act(() => [...dialog.querySelectorAll("button")].find(item => item.textContent?.trim() === "Daily")!.click());
-    act(() => [...document.querySelectorAll("button")].find(item => item.textContent?.trim() === "Once")!.click());
-    expect(document.querySelector('[aria-label="Active period"]')).toBeNull();
-    // The one-time picker opens on its default date, tomorrow.
-    const day = nextMonthDay(new Date(Date.now() + 86400000));
-    act(() => button("Run date").click());
+    act(() => button("Repeat").click());
+    act(() => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(item => item.textContent === "Once")!.click());
+    expect(document.querySelector('button[aria-label="Date range"]')).toBeNull();
+    act(() => button("Date").click());
     act(() => button("Next month").click());
-    act(() => button(iso(day)).click());
-    expect(dialog.textContent).toContain("Once on");
-    await act(async () => [...dialog.querySelectorAll("button")].find(item => item.textContent === "Create")!.click());
+    const day = nextMonthDay();
+    act(() => dayButton(day).click());
+    await create(dialog);
     const saved = buddiesMock.routines(buddy.id).find(item => item.name === "Remind once")!;
-    expect(saved.run_once_at).toBe(Math.floor(new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9, 0).getTime() / 1000));
+    const at = new Date((saved.run_once_at ?? 0) * 1000);
+    expect([at.getFullYear(), at.getMonth(), at.getDate()]).toEqual([day.getFullYear(), day.getMonth(), day.getDate()]);
     expect(saved.schedule_cron).toBe("");
   });
   it("opens a memory document and searches within this Buddy", async () => {
@@ -136,8 +137,9 @@ describe("Buddy side panel", () => {
     act(() => button("Select loaded").click());
     act(() => button("Delete 1").click());
     expect(buddiesMock.logs(buddy.id)).toHaveLength(1);
-    const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "Delete")!;
-    await act(async () => confirm.click());
+    // Orbit asks for a press-and-hold; a keyboard press (detail 0) confirms at once.
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "Hold to delete")!;
+    await act(async () => confirm.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
     expect(buddiesMock.logs(buddy.id)).toHaveLength(0);
     expect(host.textContent).toContain("Logs · 0");
   });

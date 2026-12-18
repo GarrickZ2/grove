@@ -13,7 +13,6 @@ import { historyComposerPlans, planDocumentTitle, reducePlanDocumentEvent, sessi
 import { PlanDocumentsPanel, type PlanMarkdownOptions } from "./PlanDocumentsPanel";
 import { buildRenderItems, buildSequentialRenderItems, buildToolTimelineRows, backgroundToolLabel, timelineToolLabel, finalFailedTool, toolTimelineLegacyDiff, toolTimelineExpansionKey, toggleToolTimelineDetail, toolTimelineRowState, shellTimelineDisplay, toolTimelineWindow, type ToolTimelineRow, type RenderItem, type WorkSummaryItem, type ToolSectionItem } from "./chatRenderItems";
 import { SubagentsPanel } from "./SubagentsPanel";
-import { SubagentAvatar } from "./SubagentAvatar";
 import { OrbitLaptopBench } from "./OrbitLaptopBench";
 import { LaptopBenchContext } from "../IDELayout/LaptopBenchContext";
 import { SubagentCard } from "./SubagentCard";
@@ -60,10 +59,8 @@ import {
   Send,
   Loader2,
   CheckCircle2,
-  Check,
   Circle,
   CircleAlert,
-  Brain,
   ListTodo,
   Slash,
   X,
@@ -71,7 +68,6 @@ import {
   ShieldX,
   AlertTriangle,
   Plus,
-  ListPlus,
   Trash2,
   GitFork,
   MoreHorizontal,
@@ -80,7 +76,6 @@ import {
   RefreshCw,
   RotateCw,
   Pencil,
-  Square,
   Paperclip,
   Mic,
   Sparkle,
@@ -88,7 +83,6 @@ import {
   Globe,
   Terminal,
   Eye,
-  BookOpen,
   ArrowDown,
   Sparkles,
   Plug,
@@ -98,18 +92,14 @@ import {
   Bookmark,
   Search,
   User,
-  ListChecks,
   Download,
   ArrowRightLeft,
-  Box,
   Database,
   Archive,
   ArchiveRestore,
   Pin,
   PinOff,
-  AudioWaveform,
 } from "lucide-react";
-import { VoiceIdentityIcon } from "../../AI/components/VoiceIdentityIcon";
 import {
   Button,
   ImageLightbox,
@@ -123,7 +113,7 @@ import { invalidateAgentCatalog } from "../../../api/agentCatalogChanges";
 import { createClientMessageId } from "../../../utils/clientMessageId";
 import { setOrbitFirstMessage, takeOrbitFirstMessage } from "../../Orbit/orbitFirstMessage";
 import { attachmentErrorMessage, attachmentLabel, prepareFileAttachment, readFileAsBase64, type Attachment } from "./chatAttachments";
-import { DropdownSelect, SessionSettingsMenu, type ChatDropdownOption } from "./ChatConfigMenus";
+import { type ChatDropdownOption } from "./ChatConfigMenus";
 import {
   buildMentionItems,
   buildStudioMentionItems,
@@ -164,11 +154,9 @@ import {
   markAgentVoiceInstructionPending,
   saveAgentVoiceState,
   shouldPlayAgentVoiceAudio,
-  subscribeAgentVoicePlayback,
   unlockAgentVoiceAudio,
   type AgentVoiceAudioEvent,
   type AgentVoiceErrorEvent,
-  type AgentVoicePlaybackStatus,
   type AgentVoiceSessionState,
 } from "../../../utils/agentVoice";
 import type { SessionConfigOption } from "../../../api/tasks";
@@ -262,11 +250,9 @@ import { perfMark } from "../../../perf/marks";
 import { useReportDebugId } from "../../../perf/debugIdsStore";
 import { getApiHost, appendHmacToUrl } from "../../../api/client";
 import { useAgentQuota, useRadioEvents } from "../../../hooks";
-import { AgentQuotaCard, AgentQuotaPopover } from "./AgentQuotaPopover";
-import { ContextUsageDetails, ContextUsagePill } from "./ContextUsagePill";
+import { AgentQuotaCard } from "./AgentQuotaPopover";
+import { ContextUsageDetails } from "./ContextUsagePill";
 import { contextUsagePercent } from "./contextUsage";
-import { ChatComposerPanel } from "./ChatComposerPanel";
-import { useOrbitInterface } from "../../../orbit/ui/interfaceContext";
 import { OrbitComposer, OrbitPlanSteps, OrbitSendOrb, OrbitStatusBar, OrbitTrayHead } from "./composer/OrbitComposer";
 import { OrbitBackgroundTray, OrbitCommentsTray, OrbitMemoryTray, OrbitQueueTray } from "./composer/OrbitTrays";
 import { OrbitComposerSheet } from "./composer/OrbitSheet";
@@ -274,15 +260,9 @@ import { readPastedContent } from "./composer/pastedContent";
 import { OrbitSetupChip, type SetupField, type SetupToggle } from "./composer/OrbitSetupChip";
 import { OrbitUsageRing } from "./composer/OrbitUsageRing";
 import { orbitTrayForPanel, resolveOrbAction, useComposerStatus, type AskKind, type OrbitTray } from "./composer/composerStatus";
-import { MobileComposerStatus } from "./MobileComposerStatus";
-import { mobileComposerPanelTitles, type MobileComposerPanel } from "./mobileComposerPanels";
+import { type MobileComposerPanel } from "./mobileComposerPanels";
 import { normalizeBackgroundWork, type BackgroundWorkItem } from "./backgroundWork";
 import { collectReadMemoryIds } from "./memoryRead";
-import {
-  quotaBadgePercent,
-  quotaBatteryIcon,
-  quotaHealthColor,
-} from "./quotaColors";
 import {
   getConfig,
   listChats,
@@ -2571,7 +2551,6 @@ export function TaskChat({
   }, [orbitHeader, activeChatId]);
   // Orbit on a phone: no chat header; the visible Session titles the app's top bar.
   const orbitPhone = orbitHeader && isPhoneLayout;
-  const orbitUi = useOrbitInterface();
   const [orbitPhoneTitleTarget, setOrbitPhoneTitleTarget] = useState<HTMLElement | null>(null);
   useEffect(() => {
     setOrbitPhoneTitleTarget(orbitPhone && pageActive ? document.getElementById(ORBIT_PHONE_TITLE_SLOT) : null);
@@ -2818,19 +2797,12 @@ export function TaskChat({
   const [pendingConfigIds, setPendingConfigIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const [showSessionSettings, setShowSessionSettings] = useState(false);
-  const [showThoughtLevelMenu, setShowThoughtLevelMenu] = useState(false);
-  const [showModelMenu, setShowModelMenu] = useState(false);
-  const [showPermMenu, setShowPermMenu] = useState(false);
-  const [showAgentVoiceMenu, setShowAgentVoiceMenu] = useState(false);
-  const agentVoiceMenuRef = useRef<HTMLDivElement>(null);
   const [speakingProfiles, setSpeakingProfiles] = useState<SpeakingProfile[]>([]);
   const [speakingProfilesLoaded, setSpeakingProfilesLoaded] = useState(false);
   const [agentVoiceState, setAgentVoiceState] = useState<AgentVoiceSessionState>({
     enabled: false,
     speakingProfileId: null,
   });
-  const [agentVoicePlayback, setAgentVoicePlayback] = useState<AgentVoicePlaybackStatus>("idle");
   const [planEntries, setPlanEntries] = useState<PlanEntry[]>([]);
   const [showPlan, setShowPlan] = useState(false);
   // Latest ACP `usage_update` for the current chat. `null` until the agent
@@ -3202,10 +3174,6 @@ export function TaskChat({
     showThinking: false,
   });
   const editableRef = useRef<HTMLDivElement>(null);
-  const modelMenuRef = useRef<HTMLDivElement>(null);
-  const permMenuRef = useRef<HTMLDivElement>(null);
-  const thoughtLevelMenuRef = useRef<HTMLDivElement>(null);
-  const sessionSettingsRef = useRef<HTMLDivElement>(null);
   const slashMenuRef = useRef<HTMLDivElement>(null);
   const slashItemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [taskFiles, setTaskFiles] = useState<string[]>([]);
@@ -3498,49 +3466,10 @@ export function TaskChat({
   }, [messages.length]);
   const inputAreaRef = useRef<HTMLDivElement>(null);
   const chatboxContainerRef = useRef<HTMLDivElement>(null);
-  // The composer mounts only once a chat is loaded; mirror it in state so the
-  // width watcher below attaches when it appears, not just on first render.
-  const [chatboxElement, setChatboxElement] = useState<HTMLDivElement | null>(null);
   const setChatboxContainer = useCallback((node: HTMLDivElement | null) => {
     chatboxContainerRef.current = node;
-    setChatboxElement(node);
   }, []);
   const taskChatRootRef = useRef<HTMLDivElement>(null);
-  // Composer width budget — when the chat panel is squeezed (e.g. opened
-  // alongside a Graph / Editor split), move the quick settings into the
-  // settings menu so the Send button doesn't get clipped. Collapse one item
-  // at a time so a narrower composer still keeps as much context visible as
-  // possible: Thinking first, then Mode, and Model only at the smallest size.
-  const COMPOSER_HIDE_ALL_WIDTH = 480;
-  const COMPOSER_HIDE_MODE_WIDTH = 680;
-  const COMPOSER_HIDE_THINKING_WIDTH = 820;
-  const [composerNarrow, setComposerNarrow] = useState(false);
-  const [composerHideMode, setComposerHideMode] = useState(false);
-  const [composerHideThinking, setComposerHideThinking] = useState(false);
-  const settingsSessionConfigOptions = useMemo(() => {
-    const compactQuickOptions = composerNarrow
-      ? [
-          matchedSessionConfig.model,
-          matchedSessionConfig.mode,
-          matchedSessionConfig.thinking,
-        ]
-      : [
-          composerHideMode ? matchedSessionConfig.mode : undefined,
-          composerHideThinking ? matchedSessionConfig.thinking : undefined,
-        ];
-    return [
-      ...compactQuickOptions.filter(
-        (option): option is SessionConfigOption => !!option,
-      ),
-      ...additionalSessionConfigOptions,
-    ];
-  }, [
-    additionalSessionConfigOptions,
-    composerHideMode,
-    composerHideThinking,
-    composerNarrow,
-    matchedSessionConfig,
-  ]);
 
   // ─── Read-only observation mode state ──────────────────────────────────
   const [isRemoteSession, setIsRemoteSession] = useState(false);
@@ -3584,27 +3513,10 @@ export function TaskChat({
   useEffect(() => {
     if (!activeChatId) {
       setAgentVoiceState({ enabled: false, speakingProfileId: null });
-      setAgentVoicePlayback("idle");
       return;
     }
     setAgentVoiceState(loadAgentVoiceState(projectId, taskId, activeChatId));
-    setShowAgentVoiceMenu(false);
   }, [activeChatId, projectId, taskId]);
-
-  useEffect(() => {
-    if (!activeChatId) return;
-    return subscribeAgentVoicePlayback(activeChatId, setAgentVoicePlayback);
-  }, [activeChatId]);
-
-  useEffect(() => {
-    const close = (event: MouseEvent) => {
-      if (!agentVoiceMenuRef.current?.contains(event.target as Node)) {
-        setShowAgentVoiceMenu(false);
-      }
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, []);
 
   const sendAgentVoiceState = useCallback((
     chatId: string,
@@ -3686,9 +3598,6 @@ export function TaskChat({
     refreshing: quotaRefreshing,
     refresh: refreshAgentQuota,
   } = useAgentQuota(activeChat?.agent ?? null, isBusy, selectedModel || undefined);
-  const quotaBadgePercentRemaining = agentQuota
-    ? quotaBadgePercent(agentQuota)
-    : null;
   const orderedChats = chats;
   const displayedPlanEntries = useMemo(
     () => sortPlanEntries(planEntries),
@@ -3839,24 +3748,11 @@ export function TaskChat({
       activeComposerPanel === "auth" ||
       activeComposerPanel === "ask_form");
   const mobileDetailsPanelOpen = isPhoneLayout && composerPanelOpen && !mobileActionPanelOpen;
-  // Orbit keeps the full composer docked on phones, matching its New page.
-  const showMobileComposerPill =
-    isPhoneLayout &&
-    !orbitPhone &&
-    !orbitUi &&
-    !mobileComposerOpen &&
-    (!composerPanelOpen || mobileDetailsPanelOpen) &&
-    !activePermissionMessage &&
-    !activeSurveyMessage &&
-    !activeAuthMessage &&
-    !isRemoteSession;
   const openMobileDetails = useCallback((panel: MobileComposerPanel) => {
     if (!activeChatId || mobileActionPanelOpen) return;
     const editable = editableRef.current;
     if (editable) saveChatDraft(activeChatId, pendingQueueEditRef.current?.draft.html ?? editable.innerHTML);
     setMobileDetails({ chatId: activeChatId, panel });
-    setShowSessionSettings(false);
-    setShowAgentVoiceMenu(false);
     setShowSlashMenu(false);
     setShowFileMenu(false);
     editable?.blur();
@@ -3878,15 +3774,12 @@ export function TaskChat({
   }, [activeChatId, isPhoneLayout, openMobileDetails]);
   const subagentLink = useMemo(() => ({ open: openSubagentPanel, titles: new Map(subagents.map((agent) => [agent.sessionId, agent.title ?? ""])) }), [openSubagentPanel, subagents]);
 
-  // ─── Orbit composer (desktop) ─────────────────────────────────────────
-  // Same panel state as Workbench, presented as one status zone with trays.
-  // Phones keep their existing composer.
+  // ─── Orbit composer ────────────────────────────────────────────────────
+  // Panel state presented as one status zone with trays.
   // The conversation's Orbit presentation stays desktop-only; the composer is
   // Orbit on phones too (trays, setup and usage as bottom sheets).
-  const orbitComposer = orbitUi && !isPhoneLayout;
-  const orbitShell = orbitUi;
-  const orbitPhoneShell = orbitUi && isPhoneLayout;
-  const orbitActiveTray = orbitShell ? orbitTrayForPanel(activeComposerPanel) : null;
+  const orbitComposer = !isPhoneLayout;
+  const orbitActiveTray = orbitTrayForPanel(activeComposerPanel);
   const setOrbitTray = useCallback((tray: OrbitTray | null) => {
     if (isPhoneLayout && tray !== "ask") {
       // Phone: a tray is the existing details sheet for that panel.
@@ -3932,7 +3825,7 @@ export function TaskChat({
       : activeSurveyMessage
         ? activeSurveyMessage.type === "elicitation" && activeSurveyMessage.snapshot.request.mode === "url" ? "external" : "survey"
         : null;
-  const orbitComposerStatus = useComposerStatus(orbitShell && !isReadOnlyHistory ? {
+  const orbitComposerStatus = useComposerStatus(!isReadOnlyHistory ? {
     running: isBusy,
     planEntries: displayedPlanEntries,
     planDocTitle: nativePlans.length > 0
@@ -3945,7 +3838,7 @@ export function TaskChat({
     commentCount: taskPreviewCommentDrafts.length,
     ask: orbitAskKind,
   } : null);
-  // Same handlers as the Workbench footer menus.
+  // Setup chip handlers.
   const selectOrbitModel = useCallback((value: string) => {
     if (matchedSessionConfig.model) requestConfigOptionChange(matchedSessionConfig.model, value);
     else setSelectedModel(value);
@@ -3961,7 +3854,6 @@ export function TaskChat({
   const orbitSetup = useMemo(() => {
     const fields: SetupField[] = [];
     const toggles: SetupToggle[] = [];
-    if (!orbitShell) return { fields, toggles };
     if (modelOptions.length > 0) {
       fields.push({ id: "model", kind: "model", label: matchedSessionConfig.model?.name ?? "Model", options: modelOptions, value: selectedModel, loading: !!matchedSessionConfig.model && pendingConfigIds.has(matchedSessionConfig.model.id), onSelect: selectOrbitModel });
     }
@@ -3983,7 +3875,7 @@ export function TaskChat({
       }
     }
     return { fields, toggles };
-  }, [orbitShell, modelOptions, modeOptions, thoughtLevelOptions, thoughtLevelConfigId, matchedSessionConfig, selectedModel, permissionLevel, thoughtLevel, pendingConfigIds, additionalSessionConfigOptions, selectOrbitModel, selectOrbitMode, selectOrbitThinking, requestConfigOptionChange]);
+  }, [modelOptions, modeOptions, thoughtLevelOptions, thoughtLevelConfigId, matchedSessionConfig, selectedModel, permissionLevel, thoughtLevel, pendingConfigIds, additionalSessionConfigOptions, selectOrbitModel, selectOrbitMode, selectOrbitThinking, requestConfigOptionChange]);
 
   // When a permission message appears, force the permission panel open and
   // close any rival panels. When it goes away, close the panel. Done via
@@ -4435,89 +4327,6 @@ export function TaskChat({
     };
   }, [activeChatId]);
 
-  // Watch the chatbox container width — flip to narrow mode when the
-  // composer can't comfortably fit the Model / Mode / Thinking dropdowns
-  // alongside the input + Send button.
-  // Orbit on a phone measures instead: label-less chips vary with their
-  // values, so keep as many as actually fit next to Send (Model first, then
-  // Mode, then Thinking) and fold the rest into the settings menu.
-  const quickChipWidthsRef = useRef({ model: 0, mode: 0, thinking: 0 });
-  useEffect(() => {
-    const el = chatboxElement;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const fitPhoneQuickOptions = () => {
-      const footer = el.querySelector<HTMLElement>(".chatbox-footer");
-      const right = footer?.querySelector<HTMLElement>(".chatbox-footer-right");
-      if (!footer || !right) return;
-      const chips = [
-        ["model", modelMenuRef.current, composerNarrow],
-        ["mode", permMenuRef.current, composerHideMode],
-        ["thinking", thoughtLevelMenuRef.current, composerHideThinking],
-      ] as const;
-      const widths = quickChipWidthsRef.current;
-      // A folded chip keeps its last measured width; one the Agent doesn't offer takes none.
-      for (const [key, chip, folded] of chips) {
-        if (chip?.isConnected) widths[key] = chip.offsetWidth;
-        else if (!folded) widths[key] = 0;
-      }
-      const GAP = 6;
-      // Send sits in a `display: contents` wrapper while there's a draft; measure what it lays out.
-      const boxWidth = (element: Element): number => getComputedStyle(element).display === "contents"
-        ? Array.from(element.children).reduce((sum, child) => sum + boxWidth(child), 0)
-        : (element as HTMLElement).offsetWidth;
-      const others = Array.from(right.children).filter((child) => !chips.some(([, chip]) => chip === child));
-      // The settings button appears once something is folded; reserve its room up front.
-      const settingsReserve = right.querySelector(".chatbox-session-settings") ? 0 : 40 + GAP;
-      const left = footer.querySelector<HTMLElement>(".chatbox-footer-left");
-      let budget = footer.clientWidth - (left?.offsetWidth ?? 0) - 8
-        - others.reduce((sum, child) => sum + boxWidth(child) + GAP, 0) - settingsReserve;
-      let kept = 0;
-      for (const [key] of chips) {
-        const width = widths[key];
-        if (width > 0 && width + GAP > budget) break;
-        budget -= width > 0 ? width + GAP : 0;
-        kept += 1;
-      }
-      setComposerNarrow(kept < 1);
-      setComposerHideMode(kept < 2);
-      setComposerHideThinking(kept < 3);
-    };
-    const ro = new ResizeObserver(() => {
-      if (orbitPhone) {
-        fitPhoneQuickOptions();
-        return;
-      }
-      const w = el.getBoundingClientRect().width;
-      setComposerNarrow(w > 0 && w < COMPOSER_HIDE_ALL_WIDTH);
-      setComposerHideMode(w > 0 && w < COMPOSER_HIDE_MODE_WIDTH);
-      setComposerHideThinking(w > 0 && w < COMPOSER_HIDE_THINKING_WIDTH);
-    });
-    ro.observe(el);
-    if (!orbitPhone) return () => ro.disconnect();
-    // A chip's width follows its value (e.g. switching Model), so watch the visible ones too.
-    const watchChips = () => {
-      for (const chip of [modelMenuRef.current, permMenuRef.current, thoughtLevelMenuRef.current]) if (chip) ro.observe(chip);
-    };
-    watchChips();
-    // Chips can also appear later (an Agent's options arrive once it connects) or change label
-    // without resizing the composer box, since the footer just overflows; refit on any change.
-    let frame = 0;
-    const footer = el.querySelector(".chatbox-footer");
-    const mo = new MutationObserver(() => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        watchChips();
-        fitPhoneQuickOptions();
-      });
-    });
-    if (footer) mo.observe(footer, { childList: true, subtree: true, characterData: true });
-    return () => {
-      ro.disconnect();
-      mo.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, [chatboxElement, orbitPhone, composerNarrow, composerHideMode, composerHideThinking]);
 
   // Set while a programmatic scrollToIndex is in flight. Virtuoso fires
   // isScrolling(true) for ANY scroll (including ours), which would
@@ -4839,30 +4648,6 @@ export function TaskChat({
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
-      if (
-        modelMenuRef.current &&
-        !modelMenuRef.current.contains(e.target as Node)
-      )
-        setShowModelMenu(false);
-      if (
-        permMenuRef.current &&
-        !permMenuRef.current.contains(e.target as Node)
-      )
-        setShowPermMenu(false);
-      if (
-        thoughtLevelMenuRef.current &&
-        !thoughtLevelMenuRef.current.contains(e.target as Node)
-      )
-        setShowThoughtLevelMenu(false);
-      if (
-        sessionSettingsRef.current &&
-        !sessionSettingsRef.current.contains(e.target as Node) &&
-        !(
-          e.target instanceof Element &&
-          e.target.closest("[data-session-settings-menu]")
-        )
-      )
-        setShowSessionSettings(false);
       if (
         chatMenuRef.current &&
         !chatMenuRef.current.contains(e.target as Node)
@@ -7964,8 +7749,7 @@ export function TaskChat({
       // the next render can promote the composer back to its banner/pill.
       el.blur();
       setMobileComposerOpen(false);
-      setShowSessionSettings(false);
-      return;
+        return;
     }
     // Desktop keeps the existing rapid-send workflow: send, then keep the
     // composer ready for the next prompt.
@@ -10819,26 +10603,8 @@ export function TaskChat({
     );
   }
 
-  const mobileStatus = isPhoneLayout ? (
-    <MobileComposerStatus
-      subagentCount={subagents.length}
-      pendingCount={pendingQueueRows.length}
-      failedCount={pendingQueueRows.filter((row) => row.input?.status === "failed").length}
-      completedTodos={planEntries.filter((entry) => entry.status === "completed").length}
-      totalTodos={planEntries.length}
-      quotaPercent={quotaBadgePercentRemaining === null ? null : Math.round(quotaBadgePercentRemaining)}
-      quotaOutdated={agentQuota?.outdated ?? false}
-      contextPercent={contextUsage && contextUsage.size > 0 ? contextUsagePercent(contextUsage) : null}
-      memoryCount={readMemories.length}
-      hasPlan={hasPlanPanel}
-      commentCount={taskPreviewCommentDrafts.length}
-      activePanel={requestedMobilePanel}
-      disabled={mobileActionPanelOpen}
-      onOpen={openMobileDetails}
-    />
-  ) : null;
 
-  // Composer panel bodies, shared by the Workbench panel and the Orbit trays.
+  // Composer panel bodies, shown in the Orbit trays.
   const planDocumentBody = nativePlans.length > 0 ? (
                         <PlanDocumentsPanel key={activeChatId} plans={nativePlans} allowLocalFiles={!isRemoteSession} onFileClick={onNavigateToFile} fileContext={{ projectId, taskId }} markdownProps={{ onImageClick: setLightboxUrl, onMermaidClick: setLightboxSvg, onD2Click: setLightboxSvg, sketchContext: isStudioProject ? { projectId, taskId } : undefined }} />
                       ) : (
@@ -10875,7 +10641,7 @@ export function TaskChat({
   );
 
   const composerPanelBody = (
-                    <div className={`${orbitShell && activeComposerPanel === "ask_form" ? `flex flex-col overflow-hidden ${isPhoneLayout ? "max-h-[calc(min(60dvh,520px)-22px)]" : "max-h-[min(360px,48vh)]"}` : activeComposerPanel === "permission" ? "flex max-h-[min(360px,48vh)] flex-col overflow-hidden" : mobileDetailsPanelOpen ? "mobile-composer-sheet-content" : orbitActiveTray === "subagents" ? "" /* .oc-tray scrolls */ : activeComposerPanel === "subagents" && selectedSubagentId ? "max-h-[min(560px,58vh)] overflow-y-auto overscroll-contain" : "max-h-[min(360px,48vh)] overflow-y-auto overscroll-contain"} ${activeComposerPanel === "previewComments" || activeComposerPanel === "subagents" ? "" : activeComposerPanel === "pending" ? "px-2.5 py-1.5" : "px-3 py-3"}`}>
+                    <div className={`${activeComposerPanel === "ask_form" ? `flex flex-col overflow-hidden ${isPhoneLayout ? "max-h-[calc(min(60dvh,520px)-22px)]" : "max-h-[min(360px,48vh)]"}` : activeComposerPanel === "permission" ? "flex max-h-[min(360px,48vh)] flex-col overflow-hidden" : mobileDetailsPanelOpen ? "mobile-composer-sheet-content" : orbitActiveTray === "subagents" ? "" /* .oc-tray scrolls */ : activeComposerPanel === "subagents" && selectedSubagentId ? "max-h-[min(560px,58vh)] overflow-y-auto overscroll-contain" : "max-h-[min(360px,48vh)] overflow-y-auto overscroll-contain"} ${activeComposerPanel === "previewComments" || activeComposerPanel === "subagents" ? "" : activeComposerPanel === "pending" ? "px-2.5 py-1.5" : "px-3 py-3"}`}>
                       {activeComposerPanel === "quota" && (
                         agentQuota ? <AgentQuotaCard usage={agentQuota} refreshing={quotaRefreshing} onRefresh={refreshAgentQuota} /> : <p className="py-4 text-center text-sm text-[var(--color-text-muted)]">Quota data is unavailable.</p>
                       )}
@@ -11267,9 +11033,7 @@ export function TaskChat({
 
                       {activeComposerPanel === "permission" &&
                         activePermissionMessage && (
-                          orbitShell
-                            ? <OrbitPermissionRequest key={activePermissionMessage.id} message={activePermissionMessage} onRespond={handlePermissionResponse} />
-                            : <PermissionCard key={activePermissionMessage.id} message={activePermissionMessage} onRespond={handlePermissionResponse} composer isPhoneLayout={isPhoneLayout} />
+                          <OrbitPermissionRequest key={activePermissionMessage.id} message={activePermissionMessage} onRespond={handlePermissionResponse} />
                         )}
                       {activeComposerPanel === "ask_form" &&
                         activeSurveyMessage && (
@@ -11335,7 +11099,7 @@ export function TaskChat({
                     </div>
   );
 
-  // Composer pieces shared by the Workbench bubble and the Orbit composer.
+  // Composer pieces for the Orbit composer.
   const composerDropOverlay = isDragging && (
                   <div className="chatbox-drop-overlay" aria-hidden>
                     <div className="chatbox-drop-overlay-inner">
@@ -11343,112 +11107,6 @@ export function TaskChat({
                       <span>{dragFileCount > 1 ? `Drop ${dragFileCount} files` : "Drop to mention this file"}</span>
                     </div>
                   </div>
-  );
-  const agentVoiceControl = (
-                      <div className="agent-voice-menu-root relative shrink-0" ref={agentVoiceMenuRef}>
-                        <div className={`inline-flex h-7 items-center overflow-hidden rounded-full border border-transparent bg-[var(--color-bg)] transition-colors ${agentVoiceState.enabled ? "text-[var(--color-text)]" : "text-[var(--color-text-muted)]"}`}>
-                          <button
-                            type="button"
-                            onClick={() => setShowAgentVoiceMenu((visible) => !visible)}
-                            disabled={!isConnected}
-                            aria-pressed={agentVoiceState.enabled}
-                            aria-label={agentVoiceState.enabled
-                              ? `Agent Voice enabled with ${activeSpeakingProfile?.name ?? "selected profile"}`
-                              : "Configure Agent Voice for this Session"}
-                            className={`inline-flex h-full min-w-0 items-center justify-center gap-1.5 transition-colors hover:bg-[var(--color-bg-tertiary)] disabled:opacity-45 ${agentVoiceState.enabled ? "max-w-36 px-2" : "w-7 px-0"}`}
-                            title={agentVoiceState.enabled
-                              ? `Agent Voice: ${activeSpeakingProfile?.name ?? "On"}`
-                              : "Agent Voice"}
-                          >
-                            {agentVoicePlayback === "queued" ? (
-                              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--color-highlight)]" />
-                            ) : agentVoicePlayback === "playing" ? (
-                              <AudioWaveform className="h-3.5 w-3.5 shrink-0 animate-pulse text-[var(--color-highlight)]" strokeWidth={2} />
-                            ) : agentVoiceState.enabled && activeSpeakingProfile ? (
-                              <VoiceIdentityIcon kind="profile" id={activeSpeakingProfile.id} size="xs" />
-                            ) : (
-                              <AudioWaveform className="h-3.5 w-3.5" strokeWidth={1.8} />
-                            )}
-                            {agentVoiceState.enabled && (
-                              <span className="min-w-0 truncate text-xs font-medium">
-                                {agentVoicePlayback === "queued" ? "Preparing…" : activeSpeakingProfile?.name ?? "Voice"}
-                              </span>
-                            )}
-                          </button>
-                          {agentVoicePlayback === "playing" && activeChatId && (
-                            <button
-                              type="button"
-                              aria-label="Stop Agent Voice playback"
-                              title="Stop speaking"
-                              onClick={() => {
-                                cancelAgentVoiceForSession(activeChatId);
-                                setShowAgentVoiceMenu(false);
-                              }}
-                              className="flex h-4 w-7 shrink-0 items-center justify-center border-l border-[var(--color-border)] text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-error)]"
-                            >
-                              <Square className="h-2.5 w-2.5 fill-current" />
-                            </button>
-                          )}
-                        </div>
-                        {showAgentVoiceMenu && (
-                          <div data-agent-voice-menu className="absolute bottom-full left-0 z-50 mb-2 w-72 overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-xl">
-                            <div className="border-b border-[var(--color-border)] px-3 py-2.5">
-                              <div className="text-xs font-semibold text-[var(--color-text)]">Agent Voice</div>
-                              <div className="mt-0.5 text-[10px] text-[var(--color-text-muted)]">Session-specific voice output</div>
-                            </div>
-                            <div className="max-h-64 overflow-y-auto p-1.5">
-                              {speakingProfiles.length === 0 ? (
-                                <div className="px-3 py-4 text-center">
-                                  <div className="mx-auto flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-bg-secondary)] text-[var(--color-text-muted)]">
-                                    <AudioWaveform className="h-4 w-4" strokeWidth={1.8} />
-                                  </div>
-                                  <div className="mt-2 text-xs font-medium text-[var(--color-text)]">No Speaking Profiles</div>
-                                  <div className="mt-1 text-[10px] leading-4 text-[var(--color-text-muted)]">Create a voice setup before enabling Agent Voice.</div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setShowAgentVoiceMenu(false);
-                                      window.sessionStorage.setItem("grove:ai-settings-tab", "agent_voice");
-                                      window.dispatchEvent(new CustomEvent("grove:open-ai-settings"));
-                                    }}
-                                    className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-1.5 text-[11px] font-medium text-[var(--color-text)] transition-colors hover:border-[var(--color-highlight)] hover:text-[var(--color-highlight)]"
-                                  >
-                                    Configure Agent Voice
-                                  </button>
-                                </div>
-                              ) : speakingProfiles.map((profile) => (
-                                <button
-                                  key={profile.id}
-                                  type="button"
-                                  onClick={() => {
-                                    updateAgentVoiceState({ enabled: true, speakingProfileId: profile.id });
-                                    setShowAgentVoiceMenu(false);
-                                  }}
-                                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${agentVoiceState.enabled && profile.id === agentVoiceState.speakingProfileId ? "bg-[var(--color-highlight)]/10 text-[var(--color-highlight)]" : "text-[var(--color-text)] hover:bg-[var(--color-bg-secondary)]"}`}
-                                >
-                                  <VoiceIdentityIcon kind="profile" id={profile.id} size="xs" />
-                                  <span className="min-w-0 flex-1 truncate">{profile.name}</span>
-                                  <span className="text-[10px] text-[var(--color-text-muted)]">{profile.maxCharacters} chars</span>
-                                </button>
-                              ))}
-                            </div>
-                            {agentVoiceState.enabled && (
-                              <div className="border-t border-[var(--color-border)] p-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    updateAgentVoiceState({ enabled: false, speakingProfileId: agentVoiceState.speakingProfileId });
-                                    setShowAgentVoiceMenu(false);
-                                  }}
-                                  className="w-full rounded-lg px-2.5 py-2 text-left text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-bg-secondary)] hover:text-[var(--color-text)]"
-                                >
-                                  Turn off for this Session
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
   );
   const composerAttachments = (
     <>
@@ -11654,7 +11312,7 @@ export function TaskChat({
       }}
     />
   ) : orbitActiveTray && orbitActiveTray !== "ask" ? composerPanelBody : null;
-  const orbitComposerTools = orbitShell ? (
+  const orbitComposerTools = (
     <>
       {!activePermissionMessage && (promptCaps.image || promptCaps.audio) && (
         <button type="button" className="oc-tool" onClick={() => fileInputRef.current?.click()} disabled={isSavingPendingEdit} title="Attach file" aria-label="Attach file">
@@ -11681,12 +11339,12 @@ export function TaskChat({
       </button>}
       {isTerminalMode && <span className="oc-tag is-shell"><Terminal className="h-3 w-3" />Shell</span>}
     </>
-  ) : null;
+  );
   // Only while typing; the permanent "Enter send" label is gone.
   const orbitComposerHint = hasContent && isInputFocused && !activePermissionMessage
     ? isInputExpanded ? `${MOD_KEY_PREFIX}⏎ send · ⏎ newline` : `⏎ ${isBusy && !editingPendingId && !interruptOnSend ? "queue" : "send"} · ⇧⏎ newline`
     : null;
-  // One button for send and stop — same cases as the Workbench buttons.
+  // One button for send and stop.
   const orbitOrbAction = resolveOrbAction({ editing: !!editingPendingId, permissionPending: !!activePermissionMessage, busy: isBusy, hasContent, pendingCount: pendingMessages.length, interrupt: interruptOnSend });
   const orbitOrbDisabled = orbitOrbAction === "save"
     ? !hasContent || !isConnected || isSavingPendingEdit || pendingEditImporting || pendingEditGone || !!activePermissionMessage
@@ -11721,7 +11379,7 @@ export function TaskChat({
   return (
     <OrbitConversationContext.Provider value={orbitComposer}>
     <SubagentLinkContext.Provider value={subagentLink}>
-    <SentPopContext.Provider value={orbitShell ? sentPops : null}>
+    <SentPopContext.Provider value={sentPops}>
     <ToolTimelineExpansionContext.Provider value={timelineExpansion}>
     <motion.div
       ref={taskChatRootRef}
@@ -12484,7 +12142,7 @@ export function TaskChat({
               className="pointer-events-none absolute inset-x-0 z-10 px-3 pb-4 pt-2"
               style={{ bottom: "max(var(--grove-kb-inset, 0px), var(--grove-safe-bottom,env(safe-area-inset-bottom)))" }}
             >
-              {orbitShell && activeReadOnly && activeChat ? (
+              {activeReadOnly && activeChat ? (
                 <>
                   {orbitComposer && <div className="ocv-fade" aria-hidden="true" />}
                   <div className="pointer-events-auto relative mx-auto w-full max-w-[920px]">
@@ -12513,27 +12171,6 @@ export function TaskChat({
                       ? `${readOnlyCopy(activeReadOnly, activeAgentName).title} · Read-only history`
                       : "Run finished · Read-only history"}
                 </span>
-                {activeReadOnly && activeChat && canManageSessions && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={(event) => continueFromChat(activeChat, event.currentTarget)}
-                      className="ml-1 flex shrink-0 items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--color-highlight)_30%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-highlight)_9%,transparent)] px-2 py-0.5 font-medium text-[var(--color-highlight)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-highlight)_16%,transparent)]"
-                      title="Start a new session with this history shared"
-                    >
-                      <span>Continue in new session</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleArchiveChat(activeChat.id)}
-                      className="flex shrink-0 items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 font-medium transition-colors hover:text-[var(--color-text)]"
-                      title="Archive session"
-                    >
-                      <Archive className="h-3 w-3" />
-                      <span>Archive</span>
-                    </button>
-                  </>
-                )}
                 {isViewingArchived && activeChat && (
                   <button
                     type="button"
@@ -12554,91 +12191,30 @@ export function TaskChat({
             data-sent-pop-cover={orbitComposer || undefined}
             onPointerDownCapture={markComposerInteraction}
             onFocusCapture={markComposerInteraction}
-            className={`task-chat-input-area pointer-events-none absolute inset-x-0 z-10 px-3 pt-2 ${showMobileComposerPill || orbitPhoneShell ? "pb-2" : "pb-4"}`}
+            className={`task-chat-input-area pointer-events-none absolute inset-x-0 z-10 px-3 pt-2 ${isPhoneLayout ? "pb-2" : "pb-4"}`}
             style={{
-              bottom: showMobileComposerPill
-                ? "0px"
-                : "max(var(--grove-kb-inset, 0px), var(--grove-safe-bottom,env(safe-area-inset-bottom)))",
+              bottom: "max(var(--grove-kb-inset, 0px), var(--grove-safe-bottom,env(safe-area-inset-bottom)))",
             }}
           >
             {orbitComposer ? (
               <div className="ocv-fade" aria-hidden="true" />
-            ) : !showMobileComposerPill && (
+            ) : (
               <div className="task-chat-input-scrim pointer-events-none absolute inset-x-0 h-24 bg-[linear-gradient(to_top,color-mix(in_srgb,var(--color-bg)_96%,transparent),transparent)]" />
             )}
 
-            <AnimatePresence initial={false}>
-            {showMobileComposerPill && (
-              <motion.button
-                key="mobile-composer"
-                initial={{ opacity: 0, y: 8, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                type="button"
-                onPointerDown={(event) => {
-                  if (event.pointerType !== "touch") return;
-                  // Keep the editor rendered (though visually transparent)
-                  // and focus it before changing layout. iOS refuses focus on
-                  // visibility:hidden/display:none contenteditables, even if
-                  // they become visible later in the same event.
-                  event.preventDefault();
-                  requestBottom("auto");
-                  const editable = editableRef.current;
-                  editable?.focus({ preventScroll: true });
-                  flushSync(() => setMobileComposerOpen(true));
-                }}
-                onClick={() => {
-                  requestBottom("auto");
-                  // iOS only opens its software keyboard when focus happens
-                  // synchronously inside the trusted tap event. Commit the
-                  // expanded composer first, then focus it before returning
-                  // from this handler; an rAF/setTimeout focus is ignored.
-                  editableRef.current?.focus({ preventScroll: true });
-                  flushSync(() => setMobileComposerOpen(true));
-                }}
-                className={`mobile-composer-pill pointer-events-auto relative mx-auto flex h-11 items-center gap-2 overflow-hidden rounded-full border px-2.5 text-left shadow-[0_10px_30px_rgba(0,0,0,0.16)] backdrop-blur-xl ${
-                  isBusy
-                    ? "mobile-composer-pill-running border-transparent"
-                    : "border-[color-mix(in_srgb,var(--color-border)_70%,transparent)]"
-                }`}
-                aria-label={`Message ${agentLabel}`}
-              >
-                <span className="mobile-composer-spark relative flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-highlight)_13%,var(--color-bg))] text-[var(--color-highlight)]">
-                  {AgentIcon ? <AgentIcon size={13} /> : <Sparkles className="h-3 w-3" />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className={`mobile-composer-label block truncate text-xs font-medium text-[var(--color-text-secondary)] ${isBusy ? "mobile-composer-label-running" : ""}`}>
-                    {hasContent ? "Draft ready" : isBusy ? `${agentLabel} working…` : `Ask ${agentLabel}…`}
-                  </span>
-                </span>
-                {isBusy && (
-                  <span className="mobile-composer-activity" aria-hidden="true">
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                )}
-                <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-[var(--color-highlight)] text-white">
-                  <ChevronUp className="h-3 w-3" />
-                </span>
-              </motion.button>
-            )}
-            </AnimatePresence>
             <motion.div
               initial={false}
               animate={{
-                opacity: showMobileComposerPill ? 0 : 1,
-                y: showMobileComposerPill ? 12 : 0,
-                scale: showMobileComposerPill ? 0.92 : 1,
+                opacity: 1,
+                y: 0,
+                scale: 1,
                 // Opacity hides the editor without a second clip/compositing layer.
                 clipPath: "none",
               }}
               transition={isPhoneLayout
                 ? { type: "spring", stiffness: 390, damping: 34, mass: 0.82 }
                 : { duration: 0 }}
-              aria-hidden={showMobileComposerPill || undefined}
-              className={`chatbox-cq-root mx-auto w-full max-w-[920px] ${isPhoneLayout && !orbitShell ? "task-chat-mobile-composer" : ""}${orbitPhone && !orbitShell ? " is-orbit-phone" : ""}${orbitPhoneShell ? " oc-phone-dock" : ""} ${showMobileComposerPill ? "mobile-composer-expanded-hidden pointer-events-none absolute inset-x-0 bottom-0" : "pointer-events-auto relative"}`}
+              className={`chatbox-cq-root mx-auto w-full max-w-[920px]${isPhoneLayout ? " oc-phone-dock" : ""} pointer-events-auto relative`}
             >
               {isRemoteSession && (
                 <div className="absolute inset-x-0 bottom-full z-20 mb-3">
@@ -12665,16 +12241,6 @@ export function TaskChat({
                   </div>
                 </div>
               )}
-              {!orbitShell && <ChatComposerPanel
-                    open={composerPanelOpen}
-                    mobileSheet={isPhoneLayout && !mobileActionPanelOpen}
-                    title={mobileComposerPanelTitles[requestedMobilePanel ?? "pending"]}
-                    onClose={closeMobileDetails}
-                    onSheetClosed={closeMobileDetails}
-                    className={`mb-3 overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--color-border)_62%,transparent)] bg-[color-mix(in_srgb,var(--color-bg-secondary)_92%,transparent)] shadow-[0_12px_32px_rgba(0,0,0,0.14)] backdrop-blur-md ${mobileActionPanelOpen ? `mobile-action-sheet mobile-action-sheet-${activeComposerPanel}` : ""}`}
-                  >
-                    {composerPanelBody}
-              </ChatComposerPanel>}
 
               <AnimatePresence>
                 {showScrollToBottom && (
@@ -12695,10 +12261,10 @@ export function TaskChat({
                         beginBottomReattachment("auto");
                       }}
                       aria-label="Scroll to bottom"
-                      className={`pointer-events-auto group inline-flex ${orbitPhoneShell ? "grove-glass h-10 w-10 justify-center" : "h-8 gap-1.5 px-3"} items-center rounded-full border border-[color-mix(in_srgb,var(--color-border)_72%,transparent)] bg-[color-mix(in_srgb,var(--color-bg)_86%,transparent)] text-xs font-medium text-[var(--color-text-muted)] shadow-[0_1px_2px_rgba(0,0,0,0.08),0_6px_20px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-[color,background-color,border-color,box-shadow,transform] duration-150 hover:-translate-y-px hover:border-[color-mix(in_srgb,var(--color-highlight)_24%,var(--color-border))] hover:bg-[var(--color-bg)] hover:text-[var(--color-text)] hover:shadow-[0_2px_4px_rgba(0,0,0,0.10),0_8px_24px_rgba(0,0,0,0.14)] active:translate-y-0 select-none`}
+                      className={`pointer-events-auto group inline-flex ${isPhoneLayout ? "grove-glass h-10 w-10 justify-center" : "h-8 gap-1.5 px-3"} items-center rounded-full border border-[color-mix(in_srgb,var(--color-border)_72%,transparent)] bg-[color-mix(in_srgb,var(--color-bg)_86%,transparent)] text-xs font-medium text-[var(--color-text-muted)] shadow-[0_1px_2px_rgba(0,0,0,0.08),0_6px_20px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-[color,background-color,border-color,box-shadow,transform] duration-150 hover:-translate-y-px hover:border-[color-mix(in_srgb,var(--color-highlight)_24%,var(--color-border))] hover:bg-[var(--color-bg)] hover:text-[var(--color-text)] hover:shadow-[0_2px_4px_rgba(0,0,0,0.10),0_8px_24px_rgba(0,0,0,0.14)] active:translate-y-0 select-none`}
                     >
                       <ArrowDown className="h-3.5 w-3.5 text-[var(--color-highlight)] transition-transform duration-150 group-hover:translate-y-0.5" />
-                      {!orbitPhoneShell && <span>Scroll to bottom</span>}
+                      {!isPhoneLayout && <span>Scroll to bottom</span>}
                     </button>
                   </motion.div>
                 )}
@@ -12768,9 +12334,8 @@ export function TaskChat({
                 onChange={handleFileSelect}
               />
 
-              {orbitShell ? (
                 <OrbitConversationContext.Provider value>
-                {laptopBench && orbitPhoneShell && !isReadOnlyHistory && createPortal(
+                {laptopBench && isPhoneLayout && !isReadOnlyHistory && createPortal(
                   <OrbitLaptopBench
                     bench={laptopBench}
                     planEntries={displayedPlanEntries}
@@ -12794,20 +12359,20 @@ export function TaskChat({
                 <OrbitComposer
                   shellRef={setChatboxContainer}
                   className="chatbox-bubble"
-                  phone={orbitPhoneShell}
+                  phone={isPhoneLayout}
                   running={isBusy}
                   dragging={isDragging}
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
                   onDrop={handleDrop}
                   statusBar={<OrbitStatusBar status={orbitComposerStatus} activeTray={orbitActiveTray} onTrayChange={setOrbitTray} />}
-                  tray={orbitPhoneShell ? null : orbitTrayBody}
+                  tray={isPhoneLayout ? null : orbitTrayBody}
                   sessionApproval={<SessionApprovalRequest projectId={projectId} taskId={taskId} chatId={activeChatId ?? null} />}
                   ask={orbitActiveTray === "ask" ? composerPanelBody : null}
                   tools={orbitComposerTools}
-                  hint={orbitPhoneShell ? null : orbitComposerHint}
-                  setup={<OrbitSetupChip agentLabel={agentLabel} agentIconType={AgentIcon} fields={orbitSetup.fields} toggles={orbitSetup.toggles} disabled={!isConnected} sheet={orbitPhoneShell} />}
-                  usage={<OrbitUsageRing contextUsage={contextUsage} quota={agentQuota} quotaRefreshing={quotaRefreshing} onRefreshQuota={refreshAgentQuota} hasCompactCommand={hasCompactCommand} onCompact={handleCompact} sheet={orbitPhoneShell} />}
+                  hint={isPhoneLayout ? null : orbitComposerHint}
+                  setup={<OrbitSetupChip agentLabel={agentLabel} agentIconType={AgentIcon} fields={orbitSetup.fields} toggles={orbitSetup.toggles} disabled={!isConnected} sheet={isPhoneLayout} />}
+                  usage={<OrbitUsageRing contextUsage={contextUsage} quota={agentQuota} quotaRefreshing={quotaRefreshing} onRefreshQuota={refreshAgentQuota} hasCompactCommand={hasCompactCommand} onCompact={handleCompact} sheet={isPhoneLayout} />}
                   orb={callEnabled && orbitOrbAction === "idle" && !isReadOnlyHistory && !activePermissionMessage
                     ? <CallOrb disabled={!isConnected || !activeChatId} onStart={() => void agentCall.start()} />
                     : <OrbitSendOrb action={orbitOrbAction} steer={steers} disabled={orbitOrbDisabled} busy={orbitOrbBusy} onSend={handleSendButtonClick} onStop={handleStopAgent} onSendNow={handleSendNow} onPointerDown={handleSendButtonPointerDown} />}
@@ -12822,571 +12387,12 @@ export function TaskChat({
                   {composerAttachments}
                   {composerEditor}
                 </OrbitComposer>
-                {orbitPhoneShell && (
+                {isPhoneLayout && (
                   <OrbitComposerSheet open={!!orbitActiveTray && orbitActiveTray !== "ask"} onClose={() => setOrbitTray(null)} label="Session details">
                     {orbitTrayBody}
                   </OrbitComposerSheet>
                 )}
                 </OrbitConversationContext.Provider>
-              ) : (
-              <div
-                ref={setChatboxContainer}
-                className={`chatbox-bubble relative min-w-0 rounded-[30px] border bg-[color-mix(in_srgb,var(--color-bg-secondary)_78%,transparent)] px-3 pt-2 pb-3 shadow-[0_22px_60px_rgba(0,0,0,0.18)] backdrop-blur-md transition-all ${
-                  isBusy
-                    ? "chatbox-busy-border border-transparent focus-within:border-transparent"
-                    : isTerminalMode
-                      ? "focus-within:border-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-border)_62%,transparent)]"
-                      : "focus-within:border-[color-mix(in_srgb,var(--color-highlight)_82%,white_8%)] border-[color-mix(in_srgb,var(--color-border)_62%,transparent)]"
-                } ${isDragging ? "chatbox-drop-active" : ""} ${mobileActionPanelOpen ? "hidden" : ""} select-none`}
-                style={{ transform: "translateY(-6px)" }}
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-              >
-                {/* Localized drop overlay — only fires inside the composer */}
-                {composerDropOverlay}
-                {/* Orbit on a phone folds the status into the Agent row below. */}
-                {!showMobileComposerPill && !orbitPhone && mobileStatus}
-                <div className="chatbox-header mb-2 flex items-center justify-between gap-2 pr-10 select-none">
-                  <div className="flex min-w-0 items-center gap-2 select-none">
-                    <div className="chatbox-agent-pill inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-[var(--color-bg)] px-2.5 py-1 text-[11px] text-[var(--color-text)]">
-                      {AgentIcon ? (
-                        <AgentIcon
-                          size={12}
-                          className="shrink-0 text-[var(--color-highlight)]"
-                        />
-                      ) : (
-                        <Sparkle className="w-3 h-3 shrink-0 text-[var(--color-highlight)]" />
-                      )}
-                      <span className="chatbox-agent-static-label shrink-0 text-[var(--color-text-muted)]">
-                        Agent
-                      </span>
-                      <span className="chatbox-agent-name truncate font-medium">{agentLabel}</span>
-                      {agentQuota && (
-                        <AgentQuotaPopover
-                          usage={agentQuota}
-                          refreshing={quotaRefreshing}
-                          onRefresh={refreshAgentQuota}
-                          anchorRef={chatboxContainerRef}
-                        >
-                          <button
-                            type="button"
-                            onClick={refreshAgentQuota}
-                            disabled={quotaRefreshing}
-                            aria-label={`Agent quota: ${Math.round(
-                              quotaBadgePercentRemaining ?? 0,
-                            )}% remaining${
-                              agentQuota.plan ? ` on ${agentQuota.plan}` : ""
-                            }${agentQuota.outdated ? ". Data may be outdated." : ""}. Click to refresh.`}
-                            title={`${Math.round(
-                              quotaBadgePercentRemaining ?? 0,
-                            )}% remaining${agentQuota.outdated ? " — outdated" : ""} — click to refresh`}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 text-[10px] font-semibold leading-[16px] transition-opacity hover:opacity-80 disabled:opacity-50"
-                            style={{
-                              color: quotaHealthColor(quotaBadgePercentRemaining ?? 0),
-                              // Subtle health-tinted pill so the status is
-                              // legible even at a glance: healthy green,
-                              // warning amber, critical red.
-                              backgroundColor: `color-mix(in srgb, ${quotaHealthColor(
-                                quotaBadgePercentRemaining ?? 0,
-                              )} 12%, transparent)`,
-                              borderColor: `color-mix(in srgb, ${quotaHealthColor(
-                                quotaBadgePercentRemaining ?? 0,
-                              )} 40%, transparent)`,
-                            }}
-                          >
-                            {(() => {
-                              const Icon = quotaBatteryIcon(
-                                quotaBadgePercentRemaining ?? 0,
-                              );
-                              return <Icon size={10} />;
-                            })()}
-                            {Math.round(quotaBadgePercentRemaining ?? 0)}%
-                          </button>
-                        </AgentQuotaPopover>
-                      )}
-                      {contextUsage && (
-                        <ContextUsagePill
-                          usage={contextUsage}
-                          anchorRef={chatboxContainerRef}
-                          hasCompactCommand={hasCompactCommand}
-                          onCompact={handleCompact}
-                        />
-                      )}
-                    </div>
-                    {!isViewingArchived && (
-                      agentVoiceControl
-                    )}
-                    {isTerminalMode && (
-                      <div className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-2 py-1 text-[10px] font-medium text-[var(--color-warning)]">
-                        <Terminal className="w-3 h-3" />
-                        Shell
-                      </div>
-                    )}
-                    {orbitPhone && mobileStatus}
-                  </div>
-                  <div className="chatbox-header-actions flex shrink-0 items-center gap-1.5 select-none">
-                    {hasMemoryPanel && (
-                      <button
-                        onClick={() => {
-                          const next = !showMemoryPanel;
-                          setShowMemoryPanel(next);
-                          if (next) {
-                            setShowAuthPanel(false);
-                            setShowPermissionPanel(false);
-                            setShowFormPanel(false);
-                            setShowPlan(false);
-                            setShowPlanFile(false);
-                            setShowPendingQueue(false);
-                            setShowSubagents(false);
-                            setShowPreviewComments(false);
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] transition-colors ${
-                          activeComposerPanel === "memory"
-                            ? "bg-[color-mix(in_srgb,var(--color-highlight)_14%,transparent)] text-[var(--color-highlight)]"
-                            : "bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                        }`}
-                        title="Memory read by the agent in this turn"
-                      >
-                        <Database className="h-3 w-3" />
-                        <span className="chatbox-header-pill-label">Memory</span>
-                        <span className="opacity-70">{readMemories.length}</span>
-                      </button>
-                    )}
-                    {hasTodoPanel && (
-                      <button
-                        onClick={() => {
-                          const next = !showPlan;
-                          setShowPlan(next);
-                          if (next) {
-                            setShowPermissionPanel(false);
-                            setShowFormPanel(false);
-                            setShowPlanFile(false);
-                            setShowPendingQueue(false);
-                            setShowSubagents(false);
-                            setShowPreviewComments(false);
-                            setShowMemoryPanel(false);
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] transition-colors ${
-                          activeComposerPanel === "todo"
-                            ? "bg-[color-mix(in_srgb,var(--color-highlight)_14%,transparent)] text-[var(--color-highlight)]"
-                            : "bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                        }`}
-                      >
-                        <ListTodo className="h-3 w-3" />
-                        <span className="chatbox-header-pill-label">Todo</span>
-                        <span className="opacity-70">
-                          {
-                            planEntries.filter((e) => e.status === "completed")
-                              .length
-                          }
-                          /{planEntries.length}
-                        </span>
-                      </button>
-                    )}
-                    {hasPlanPanel && (
-                      <button
-                        onClick={() => {
-                          const next = !showPlanFile;
-                          setShowPlanFile(next);
-                          if (next) {
-                            setShowPermissionPanel(false);
-                            setShowFormPanel(false);
-                            setShowPlan(false);
-                            setShowPendingQueue(false);
-                            setShowSubagents(false);
-                            setShowPreviewComments(false);
-                            setShowMemoryPanel(false);
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] transition-colors ${
-                          activeComposerPanel === "plan"
-                            ? "bg-[color-mix(in_srgb,var(--color-highlight)_14%,transparent)] text-[var(--color-highlight)]"
-                            : "bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                        }`}
-                      >
-                        <BookOpen className="h-3 w-3" />
-                        <span className="chatbox-header-pill-label">Plan</span>
-                      </button>
-                    )}
-                    {hasSubagentsPanel && (
-                      <button type="button" aria-label={`Subagents · ${subagents.length}`} aria-expanded={activeComposerPanel === "subagents"}
-                        onClick={() => { if (activeComposerPanel === "subagents") { setShowSubagents(false); closeMobileDetails(); } else { openSubagentPanel(); } }}
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] transition-colors ${activeComposerPanel === "subagents" ? "bg-[color-mix(in_srgb,var(--color-highlight)_14%,transparent)] text-[var(--color-highlight)]" : "bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
-                        <span className="flex -space-x-1">{subagents.slice(0, 3).map((agent) => <SubagentAvatar key={agent.sessionId} sessionId={agent.sessionId} size={16} />)}</span>
-                        <span className="chatbox-header-pill-label">Subagents</span><span className="tabular-nums opacity-65">{subagents.length}</span>
-                      </button>
-                    )}
-                    {hasPendingPanel && (
-                      <button
-                        onClick={() => {
-                          const next = !showPendingQueue;
-                          setShowPendingQueue(next);
-                          if (next) {
-                            setShowSubagents(false);
-                            setShowPermissionPanel(false);
-                            setShowFormPanel(false);
-                            setShowPlan(false);
-                            setShowPlanFile(false);
-                            setShowPreviewComments(false);
-                            setShowMemoryPanel(false);
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] transition-colors ${
-                          activeComposerPanel === "pending"
-                            ? "bg-[color-mix(in_srgb,var(--color-highlight)_14%,transparent)] text-[var(--color-highlight)]"
-                            : "bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                        }`}
-                      >
-                        <ListPlus className="h-3 w-3" />
-                        <span className="chatbox-header-pill-label">Pending</span>
-                      </button>
-                    )}
-                    {activePermissionMessage && (
-                      <button
-                        onClick={() => {
-                          const next = !showPermissionPanel;
-                          setShowPermissionPanel(next);
-                          if (next) {
-                            setShowPlan(false);
-                            setShowPlanFile(false);
-                            setShowPendingQueue(false);
-                            setShowSubagents(false);
-                            setShowPreviewComments(false);
-                            setShowMemoryPanel(false);
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] transition-colors ${
-                          activeComposerPanel === "permission"
-                            ? "bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] text-[var(--color-warning)]"
-                            : "border border-[color-mix(in_srgb,var(--color-warning)_24%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] text-[color-mix(in_srgb,var(--color-warning)_96%,white_8%)] hover:bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]"
-                        }`}
-                      >
-                        <ShieldCheck className="h-3 w-3" />
-                        <span className="chatbox-header-pill-label">Permission Request</span>
-                      </button>
-                    )}
-                    {activeSurveyMessage && (
-                      <button
-                        onClick={() => {
-                          const next = !showFormPanel;
-                          setShowFormPanel(next);
-                          if (next) {
-                            // auth + permission outrank ask_form in
-                            // activeComposerPanel — clear them too, otherwise
-                            // the form pane silently queues open and pops
-                            // unexpectedly once the higher-priority panel
-                            // closes.
-                            setShowAuthPanel(false);
-                            setShowPermissionPanel(false);
-                            setShowPlan(false);
-                            setShowPlanFile(false);
-                            setShowPendingQueue(false);
-                            setShowSubagents(false);
-                            setShowPreviewComments(false);
-                            setShowMemoryPanel(false);
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] transition-colors ${
-                          activeComposerPanel === "ask_form"
-                            ? "bg-[color-mix(in_srgb,var(--color-highlight)_18%,transparent)] text-[var(--color-highlight)]"
-                            : "border border-[color-mix(in_srgb,var(--color-highlight)_24%,transparent)] bg-[color-mix(in_srgb,var(--color-highlight)_6%,transparent)] text-[color-mix(in_srgb,var(--color-highlight)_96%,white_8%)] hover:bg-[color-mix(in_srgb,var(--color-highlight)_12%,transparent)]"
-                        }`}
-                      >
-                        {activeSurveyMessage.type === "elicitation"
-                          && activeSurveyMessage.snapshot.request.mode === "url"
-                          ? <ExternalLink className="h-3 w-3" />
-                          : <ListChecks className="h-3 w-3" />}
-                        <span className="chatbox-header-pill-label">
-                          {activeSurveyMessage.type === "elicitation"
-                            && activeSurveyMessage.snapshot.request.mode === "url"
-                            ? "External Request"
-                            : "Survey"}
-                        </span>
-                      </button>
-                    )}
-                    {hasPreviewCommentsPanel && (
-                      <button
-                        onClick={() => {
-                          const next = !showPreviewComments;
-                          setShowPreviewComments(next);
-                          if (next) {
-                            setShowPermissionPanel(false);
-                            setShowFormPanel(false);
-                            setShowPlan(false);
-                            setShowPlanFile(false);
-                            setShowPendingQueue(false);
-                            setShowSubagents(false);
-                            setShowMemoryPanel(false);
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] transition-colors ${
-                          activeComposerPanel === "previewComments"
-                            ? "bg-[color-mix(in_srgb,var(--color-highlight)_14%,transparent)] text-[var(--color-highlight)]"
-                            : "bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                        }`}
-                      >
-                        <MessageSquarePlus className="h-3 w-3" />
-                        <span className="chatbox-header-pill-label">Comments</span>
-                        <span className="opacity-70">{taskPreviewCommentDrafts.length}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {composerAttachments}
-
-                {!orbitPhone && <button
-                  onClick={() => {
-                    if (isPhoneLayout) {
-                      editableRef.current?.blur();
-                      setMobileComposerOpen(false);
-                      setShowSessionSettings(false);
-                      return;
-                    }
-                    setIsInputExpanded((v) => {
-                      if (!v) {
-                        setShowPlan(false);
-                        setShowPlanFile(false);
-                      }
-                      return !v;
-                    });
-                    setTimeout(() => editableRef.current?.focus(), 0);
-                  }}
-                  className="chatbox-collapse-button absolute right-3 top-2.5 p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] rounded-lg transition-colors z-10"
-                  title={
-                    isPhoneLayout
-                      ? "Collapse composer"
-                      : isInputExpanded ? "Collapse input (Esc)" : "Expand input"
-                  }
-                >
-                  {isPhoneLayout || isInputExpanded ? (
-                    <Minimize2 className="w-3.5 h-3.5" />
-                  ) : (
-                    <Maximize2 className="w-3.5 h-3.5" />
-                  )}
-                </button>}
-
-                {composerEditor}
-
-                <div className="chatbox-footer mt-2 flex items-center justify-between gap-2 select-none">
-                  <div className="chatbox-footer-left flex items-center gap-2 min-w-0 select-none">
-                    {!activePermissionMessage &&
-                      (promptCaps.image || promptCaps.audio) && (
-                        <button
-                          onClick={() => fileInputRef.current?.click()}
-                          disabled={isSavingPendingEdit}
-                          className="h-9 w-9 flex items-center justify-center rounded-xl bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors shrink-0"
-                          title="Attach file"
-                        >
-                          <Paperclip className="w-4 h-4" />
-                        </button>
-                      )}
-                    <span className="truncate text-[10px] text-[var(--color-text-muted)]">
-                      {activePermissionMessage
-                        ? "Permission required"
-                        : !isConnected
-                          ? "Offline"
-                          : isBusy
-                            ? hasContent
-                              ? "Ready to queue"
-                              : pendingQueueRows.length > 0
-                                ? `${pendingQueueRows.length} pending`
-                                : "Agent running"
-                            : isInputExpanded
-                              ? "\u2318\u21A9 send \u00b7 \u21A9 newline"
-                              : "Enter send"}
-                    </span>
-                  </div>
-                  <div className="chatbox-footer-right flex items-center gap-2 shrink-0 select-none">
-                    {!composerNarrow && modelOptions.length > 0 && (
-                      <DropdownSelect
-                        ref={modelMenuRef}
-                        label={matchedSessionConfig.model?.name ?? "Model"}
-                        icon={<Box className="h-3 w-3" />}
-                        options={modelOptions}
-                        value={selectedModel}
-                        open={showModelMenu}
-                        disabled={!isConnected}
-                        loading={
-                          !!matchedSessionConfig.model &&
-                          pendingConfigIds.has(matchedSessionConfig.model.id)
-                        }
-                        onToggle={() => {
-                          setShowModelMenu(!showModelMenu);
-                          setShowPermMenu(false);
-                          setShowThoughtLevelMenu(false);
-                        }}
-                        onSelect={(v) => {
-                          if (matchedSessionConfig.model) {
-                            requestConfigOptionChange(matchedSessionConfig.model, v);
-                          } else {
-                            setSelectedModel(v);
-                          }
-                          setShowModelMenu(false);
-                        }}
-                      />
-                    )}
-                    {!composerHideMode && modeOptions.length > 0 && (
-                      <DropdownSelect
-                        ref={permMenuRef}
-                        label={matchedSessionConfig.mode?.name ?? "Mode"}
-                        icon={<ShieldCheck className="h-3 w-3" />}
-                        options={modeOptions}
-                        value={permissionLevel}
-                        open={showPermMenu}
-                        disabled={!isConnected}
-                        loading={
-                          matchedSessionConfig.mode
-                            ? pendingConfigIds.has(matchedSessionConfig.mode.id)
-                            : pendingConfigIds.has("__legacy_mode")
-                        }
-                        onToggle={() => {
-                          setShowPermMenu(!showPermMenu);
-                          setShowModelMenu(false);
-                          setShowThoughtLevelMenu(false);
-                        }}
-                        onSelect={(v) => {
-                          if (matchedSessionConfig.mode) {
-                            requestConfigOptionChange(matchedSessionConfig.mode, v);
-                          } else {
-                            requestLegacyModeChange(v);
-                          }
-                          setShowPermMenu(false);
-                        }}
-                      />
-                    )}
-                    {!composerHideThinking && thoughtLevelOptions.length > 0 && thoughtLevelConfigId && (
-                      <DropdownSelect
-                        ref={thoughtLevelMenuRef}
-                        label={matchedSessionConfig.thinking?.name ?? "Thinking"}
-                        icon={<Brain className="h-3 w-3" />}
-                        options={thoughtLevelOptions}
-                        value={thoughtLevel}
-                        open={showThoughtLevelMenu}
-                        disabled={!isConnected}
-                        loading={
-                          !!matchedSessionConfig.thinking &&
-                          pendingConfigIds.has(matchedSessionConfig.thinking.id)
-                        }
-                        onToggle={() => {
-                          setShowThoughtLevelMenu(!showThoughtLevelMenu);
-                          setShowModelMenu(false);
-                          setShowPermMenu(false);
-                        }}
-                        onSelect={(v) => {
-                          if (matchedSessionConfig.thinking) {
-                            requestConfigOptionChange(matchedSessionConfig.thinking, v);
-                          } else {
-                            setThoughtLevel(v);
-                          }
-                          setShowThoughtLevelMenu(false);
-                        }}
-                      />
-                    )}
-                    {settingsSessionConfigOptions.length > 0 && (
-                      <span className="chatbox-session-settings">
-                      <SessionSettingsMenu
-                        ref={sessionSettingsRef}
-                        options={settingsSessionConfigOptions}
-                        open={showSessionSettings}
-                        disabled={!isConnected}
-                        pendingConfigIds={pendingConfigIds}
-                        onToggle={() => {
-                          setShowSessionSettings(!showSessionSettings);
-                          setShowModelMenu(false);
-                          setShowPermMenu(false);
-                          setShowThoughtLevelMenu(false);
-                        }}
-                        onSelect={requestConfigOptionChange}
-                      />
-                      </span>
-                    )}
-                    {editingPendingId ? (
-                      <span onPointerDown={handleSendButtonPointerDown} className="contents">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="h-9 w-9 !p-0 rounded-xl"
-                          onClick={handleSendButtonClick}
-                          disabled={!hasContent || !isConnected || isSavingPendingEdit || pendingEditImporting || pendingEditGone || !!activePermissionMessage}
-                          title={pendingEditImporting ? "Preparing attachments…" : "Save pending message (Enter)"}
-                          aria-label={isSavingPendingEdit ? "Saving pending message" : "Save pending message"}
-                        >
-                          {isSavingPendingEdit ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                        </Button>
-                      </span>
-                    ) : activePermissionMessage && isBusy ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className="h-9 w-9 !p-0 rounded-xl"
-                        onClick={handleStopAgent}
-                        disabled={isCancelling}
-                      >
-                        {isCancelling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Square className="w-3.5 h-3.5" />}
-                      </Button>
-                    ) : !activePermissionMessage && !isBusy && hasContent ? (
-                      <span onPointerDown={handleSendButtonPointerDown} className="contents">
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          className="h-9 w-9 !p-0 rounded-xl shadow-sm"
-                          onClick={handleSendButtonClick}
-                          disabled={!isConnected && isTerminalMode}
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                        </Button>
-                      </span>
-                    ) : !activePermissionMessage && isBusy && hasContent ? (
-                      <span onPointerDown={handleSendButtonPointerDown} className="contents">
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          className="h-9 w-9 !p-0 rounded-xl shadow-sm"
-                          onClick={handleSendButtonClick}
-                        >
-                          <ListPlus className="w-3.5 h-3.5" />
-                        </Button>
-                      </span>
-                    ) : !activePermissionMessage && isBusy && !hasContent ? (
-                      pendingMessages.length > 0 ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="h-9 w-9 !p-0 rounded-xl"
-                          onClick={handleSendNow}
-                          disabled={isCancelling}
-                        >
-                          {isCancelling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="h-9 w-9 !p-0 rounded-xl"
-                          onClick={handleStopAgent}
-                          disabled={isCancelling}
-                        >
-                          {isCancelling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Square className="w-3.5 h-3.5" />}
-                        </Button>
-                      )
-                    ) : (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        className="h-9 w-9 !p-0 rounded-xl shadow-sm"
-                        disabled
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </div>
-              )}
             </motion.div>
           </div>
           )}
@@ -14399,13 +13405,9 @@ const MessageItem = memo(function MessageItem({
 function PermissionCard({
   message,
   onRespond,
-  composer = false,
-  isPhoneLayout = false,
 }: {
   message: PermissionMessage;
   onRespond?: (optionId: string, requestId: string) => boolean | void;
-  composer?: boolean;
-  isPhoneLayout?: boolean;
 }) {
   // One answer per request (by message identity, so id-less legacy requests
   // work too): a double click must not send a second, stale response.
@@ -14455,44 +13457,6 @@ function PermissionCard({
         >
           {message.resolved}
         </span>
-      </div>
-    );
-  }
-
-  if (composer) {
-    return (
-      <div className={`flex min-h-0 flex-col gap-3 ${isPhoneLayout ? "mobile-permission-content" : ""}`}>
-        <div className="min-h-0 overflow-y-auto overscroll-contain" role="region" aria-label="Permission request details" tabIndex={0}>
-          <div className="flex items-start gap-2">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
-            <div className="min-w-0 flex-1">
-              <div className="max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-sm font-medium text-[var(--color-text)]" tabIndex={0}>
-                {message.title || message.description}
-              </div>
-              {message.detail && message.detail.trim() !== (message.title || message.description).trim() && (
-                <div className="mt-2 max-h-36 overflow-y-auto rounded-lg bg-[var(--color-bg)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)] whitespace-pre-wrap break-words" tabIndex={0}>
-                  {message.detail}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-        <div className="shrink-0 space-y-2 border-t border-[var(--color-border)] pt-3">
-          {message.options.map((opt) => (
-            <button
-              key={opt.option_id}
-              onClick={() =>
-                respondOnce(opt.option_id)
-              }
-              className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-colors ${opt.kind.startsWith("reject") ? "border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-bg-tertiary)]" : "border-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_7%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]"}`}
-            >
-              <span className="text-sm font-medium text-[var(--color-text)]">
-                {opt.name}
-              </span>
-              <ChevronRight className="h-4 w-4 text-[var(--color-warning)]" />
-            </button>
-          ))}
-        </div>
       </div>
     );
   }

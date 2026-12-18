@@ -6,20 +6,15 @@ import { invokeQuiet, isTauriShell as inTauriShell } from "./utils/tauriShell";
 import { IosLiveActivity } from "./ios/IosLiveActivity";
 import { isIosClient } from "./utils/platform";
 import { useState, useContext, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, type CSSProperties } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import type { ShortcutHandler } from "@tauri-apps/plugin-global-shortcut";
-import { Sidebar } from "./components/Layout/Sidebar";
-import { PluginFrame } from "./components/Plugins/PluginFrame";
 import { PluginIcon } from "./components/Plugins/PluginIcon";
 import { OrbitPluginPage } from "./components/Plugins/OrbitPluginPage";
 import { findPluginPage, pluginPageEntries, pluginPageTitle } from "./components/Plugins/pluginPages";
 import { performPluginNavigation, PLUGIN_NAVIGATE_EVENT, type PluginNavigateDetail } from "./components/Plugins/pluginNavigation";
 import { listActivePlugins, PLUGINS_CHANGED_EVENT, type Plugin } from "./api/plugins";
-import { MobileHeader } from "./components/Layout/MobileHeader";
-import { MobileDrawer } from "./components/Layout/MobileDrawer";
-import { NotificationPopover } from "./components/Layout/NotificationPopover";
 import { OrbitSidebar } from "./components/Layout/OrbitSidebar";
 import { TransferDock } from "./transfers/TransferDock";
 import { GroveSplash } from "./components/Layout/GroveSplash";
@@ -36,31 +31,22 @@ import { OrbitStatisticsPage } from "./orbit/statistics/OrbitStatisticsPage";
 import { OrbitMemoryPage } from "./orbit/memory/OrbitMemoryPage";
 import { OrbitExtensionsPage } from "./orbit/extensions/OrbitExtensionsPage";
 import { OrbitAutomationPage } from "./orbit/automation/OrbitAutomationPage";
-import { ConnectDialog, SettingsPage } from "./components/Config";
-import { DashboardPage } from "./components/Dashboard";
-import { BlitzPage } from "./components/Blitz";
+import { ConnectDialog } from "./components/Config";
 import { TasksPage } from "./components/Tasks/TasksPage";
-import { ResourcePage } from "./components/Studio";
 import { OrbitStudioPage } from "./orbit/studio/OrbitStudioPage";
 import { OrbitProjectsPage } from "./orbit/projects/OrbitProjectsPage";
 import { WorkPage } from "./components/Work";
-import { ProjectsPage } from "./components/Projects";
 import { MissingProjectState } from "./components/Projects/MissingProjectState";
 import { AddProjectDialog } from "./components/Projects/AddProjectDialog";
 import { WelcomePage } from "./components/Welcome";
 import type { WelcomeAction } from "./components/Welcome/WelcomePage";
 import type { CodingTab } from "./components/Projects/AddProjectDialog";
-import { InterfaceChoiceDialog } from "./components/Orbit/InterfaceChoiceDialog";
 import { StandaloneReviewPage } from "./components/Review";
 import { PublicSharePage } from "./components/Share/PublicSharePage";
 import { SharedTaskPage } from "./components/Share/SharedTaskPage";
 import { ShareOpener } from "./components/Share/ShareOpener";
 import { HelpOverlay } from "./components/Tasks/HelpOverlay";
-import { SkillsPage } from "./components/Skills";
-import { AIPage, GlobalAgentVoiceRuntime, GlobalAudioRecorder } from "./components/AI";
-import { AutomationPage } from "./components/Automation/AutomationPage";
-import { MemoryPage } from "./components/Memory";
-import { ProjectStatsPage } from "./components/Stats/ProjectStatsPage";
+import { GlobalAgentVoiceRuntime, GlobalAudioRecorder } from "./components/AI";
 import { UpdateBanner } from "./components/ui/UpdateBanner";
 import { CommandPalette } from "./components/ui/CommandPalette";
 import { ProjectCommandPalette } from "./components/ui/ProjectCommandPalette";
@@ -77,7 +63,6 @@ import { getMachineApiBase, subscribeMachineApiBase } from "./api/client";
 import { listMarketplace } from "./api/marketplace";
 import { setMarketplaceIcons } from "./utils/agentIcon";
 import { useIsMobile, buildCommands, useAddLibraryHashHandler } from "./hooks";
-import { TabletAsDesktopContext } from "./hooks/useIsMobile";
 import { useDuoRail, useDuoTopStrip } from "./hooks/useDuoRail";
 import { OrbitDuoRail } from "./components/Layout/OrbitDuoRail";
 import { OrbitTentView } from "./components/Layout/OrbitTentView";
@@ -90,10 +75,7 @@ import { updateView } from "./utils/viewReporter";
 import { fuzzyFindByName } from "./utils/fuzzySearch";
 import { useCommand, useContextKey, commandRegistry } from "./keyboard";
 import { ActionCommandPalette } from "./components/Palette/ActionCommandPalette";
-import { OrbitInterfaceProvider } from "./orbit/ui/OrbitInterfaceProvider";
 import { OrbitFirstRun } from "./orbit/firstrun/OrbitFirstRun";
-
-export type TasksMode = "zen" | "blitz";
 
 const isTauriShellForTrafficLights = !isIosClient && typeof window !== "undefined" && (
   "__TAURI__" in window ||
@@ -105,12 +87,8 @@ const isMacForTrafficLights = typeof navigator !== "undefined" && (
   /Mac|iPhone|iPad/i.test(navigator.platform || "")
 );
 
-// Island mode floats the sidebar away from the top-left corner, so the IDE
-// toolbar becomes the top-left-most thing on screen and shares the traffic
-// lights' row instead of sitting below them like every other page does.
-// Matches the pattern used elsewhere (e.g. Tasks page): give main extra top
-// clearance in island mode instead of squeezing the toolbar sideways.
-const shouldAvoidTrafficLightsInIsland = isTauriShellForTrafficLights && isMacForTrafficLights;
+// The macOS traffic lights sit in the window header's top-left corner.
+const hasMacTrafficLights = isTauriShellForTrafficLights && isMacForTrafficLights;
 
 // Register a process-global hotkey that survives a webview reload (Cmd+R).
 // The native registration lives on the Rust side and lingers after a reload
@@ -203,13 +181,8 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   const [connectOpen, setConnectOpen] = useState(false);
   const { isMobile: viewportMobile, isTablet } = useIsMobile();
   const { config: globalConfig } = useConfig();
-  const orbit = globalConfig?.web.interface === "orbit";
-  // Orbit folds the AI page into Settings → Voice & AI; Workbench keeps the page.
+  // The AI page lives in Settings → Voice & AI.
   const openAISettings = useCallback(() => {
-    if (!orbit) {
-      setActiveItem("ai");
-      return;
-    }
     const tab = window.sessionStorage.getItem("grove:ai-settings-tab");
     window.sessionStorage.removeItem("grove:ai-settings-tab");
     const page = tab === "agent_voice" ? "call" : tab === "providers" ? "providers" : "voice";
@@ -218,14 +191,14 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     setTimeout(() => {
       window.location.hash = `#settings-${page}`;
     }, 50);
-  }, [orbit]);
-  // Orbit keeps its desktop layout on tablets; only phones get the mobile one.
-  const isMobile = viewportMobile && !(orbit && isTablet);
-  const orbitPhone = orbit && isMobile;
+  }, []);
+  // Tablets keep the desktop layout; only phones get the mobile one.
+  const isMobile = viewportMobile && !isTablet;
+  const orbitPhone = isMobile;
   const laptopFold = useLaptopFold();
-  const laptopFolded = !!laptopFold && orbit && !isMobile;
+  const laptopFolded = !!laptopFold && !isMobile;
   // iPhone Duo in the iOS app: Grove's controls move onto the column beside the screen.
-  const duoRail = useDuoRail() && orbit && !laptopFolded;
+  const duoRail = useDuoRail() && !laptopFolded;
   // iPhone Duo's inner screen upright: its column is a strip across the top;
   // the phone header moves up into it instead of starting below it.
   const duoTopStrip = useDuoTopStrip() && orbitPhone;
@@ -237,30 +210,10 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // sideways iPhone's Dynamic Island and iPhone Duo's column; the page's own
   // background still fills them.
   const foldGrabY = useRef(0);
-  const [preferredTasksMode, setTasksMode] = useState<TasksMode>(restoredNavigation?.tasksMode ?? "zen");
-  const tasksMode: TasksMode = isMobile || orbit ? "zen" : preferredTasksMode;
-  // Ref mirror of tasksMode for use inside stable callbacks (e.g. the
-  // tray:navigate listener) that capture the initial closure and would
-  // otherwise see a stale mode. Sync via effect — refs cannot be
-  // mutated during render.
-  const tasksModeRef = useRef(tasksMode);
-  useEffect(() => {
-    tasksModeRef.current = tasksMode;
-  }, [tasksMode]);
-  const [tasksExitSignal, setTasksExitSignal] = useState(0);
+  // A sidebar saved in the old "island" mode opens expanded.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem("grove:sidebar.mode") === "collapsed";
-    } catch {
-      return false;
-    }
-  });
-  // Three-state sidebar mode: full → collapsed → island (Dynamic Island).
-  // Kept in addition to `sidebarCollapsed` for the legacy Mod+B toggle path —
-  // `effectiveSidebarMode` derives a single SSoT below.
-  const [sidebarIsland, setSidebarIsland] = useState(() => {
-    try {
-      return window.localStorage.getItem("grove:sidebar.mode") === "island";
     } catch {
       return false;
     }
@@ -270,35 +223,12 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     try {
       window.localStorage.setItem(
         "grove:sidebar.mode",
-        sidebarIsland ? "island" : (sidebarCollapsed ? "collapsed" : "expanded")
+        sidebarCollapsed ? "collapsed" : "expanded"
       );
     } catch {
       /* ignore */
     }
-  }, [sidebarIsland, sidebarCollapsed]);
-  // Approximate native macOS "scroll bars: when scrolling" behavior. Listen
-  // for any scroll event in capture phase and flip a body class so the
-  // .blitz-area scrollbar thumb appears for ~900ms after the last scroll,
-  // then fades away. CSS-only :hover proved unreliable (webkit pseudo-
-  // elements don't always honor ancestor hover state for scrollbar
-  // visibility), so this is the standard escape hatch.
-  useEffect(() => {
-    let hideTimer: ReturnType<typeof setTimeout> | undefined;
-    const onScroll = () => {
-      document.body.classList.add("grove-scrolling");
-      if (hideTimer) clearTimeout(hideTimer);
-      hideTimer = setTimeout(() => {
-        document.body.classList.remove("grove-scrolling");
-      }, 900);
-    };
-    document.addEventListener("scroll", onScroll, true);
-    return () => {
-      document.removeEventListener("scroll", onScroll, true);
-      if (hideTimer) clearTimeout(hideTimer);
-      document.body.classList.remove("grove-scrolling");
-    };
-  }, []);
-
+  }, [sidebarCollapsed]);
   // Drag fallback for externally loaded Tauri webviews. Only handle the
   // first press: Tauri owns double-click maximization, which runs on mouseup
   // on macOS. Starting another native drag on the second press consumes it.
@@ -334,15 +264,12 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   }, []);
 
   // Desktop sidebar mode follows the user's choice at every window width.
-  const effectiveSidebarMode: "expanded" | "collapsed" | "island" = sidebarIsland
-    ? "island"
-    : (sidebarCollapsed ? "collapsed" : "expanded");
-  const setSidebarMode = useCallback((next: "expanded" | "collapsed" | "island") => {
-    setSidebarIsland(next === "island");
+  const effectiveSidebarMode: "expanded" | "collapsed" = sidebarCollapsed ? "collapsed" : "expanded";
+  const setSidebarMode = useCallback((next: "expanded" | "collapsed") => {
     setSidebarCollapsed(next === "collapsed");
   }, []);
   // A book fold gives each screen to the workspace; flattening brings the sidebar back.
-  const folded = (!!useBookFold() && orbit && !isMobile) || laptopFolded;
+  const folded = (!!useBookFold() && !isMobile) || laptopFolded;
   const sidebarBeforeFoldRef = useRef<typeof effectiveSidebarMode | null>(null);
   useEffect(() => {
     if (folded && !sidebarBeforeFoldRef.current) {
@@ -359,7 +286,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     return () => window.removeEventListener(ORBIT_FOLD_MENU_EVENT, open);
   }, [setSidebarMode]);
   const setSidebarCollapsedBySwipe = useCallback((next: boolean) => setSidebarMode(next ? "collapsed" : "expanded"), [setSidebarMode]);
-  useOrbitSidebarSwipe({ enabled: orbit && !isMobile, collapsed: effectiveSidebarMode === "collapsed", onCollapsedChange: setSidebarCollapsedBySwipe });
+  useOrbitSidebarSwipe({ enabled: !isMobile, collapsed: effectiveSidebarMode === "collapsed", onCollapsedChange: setSidebarCollapsedBySwipe });
   const [hasExitedWelcome, setHasExitedWelcome] = useState(restoredNavigation?.hasExitedWelcome ?? false);
   const [navigationData, setNavigationData] = useState(() => restoredTaskNavigation(restoredNavigation));
 
@@ -409,7 +336,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   const orbitStageRef = useRef<HTMLDivElement>(null);
   const orbitScrimRef = useRef<HTMLButtonElement>(null);
   useOrbitDrawerSwipe({ enabled: orbitPhone, open: drawerOpen, onOpenChange: setDrawerOpen, drawerRef: orbitDrawerRef, pageRef: orbitStageRef, scrimRef: orbitScrimRef });
-  const [mobileNotifOpen, setMobileNotifOpen] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const {
     open: openCommandPalette,
@@ -436,16 +362,21 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       if (nextItem) setActiveItem(nextItem);
     }
   }, [activeItem, navItems]);
+  // The AI page lives in Settings: any route to "ai" (keyboard, tray, a saved place) opens it there.
+  useEffect(() => {
+    if (activeItem !== "ai") return;
+    let cancelled = false;
+    Promise.resolve().then(() => { if (!cancelled) openAISettings(); });
+    return () => { cancelled = true; };
+  }, [activeItem, openAISettings]);
 
   // Global context keys — feed catalog `when` expressions for nav.* /
   // project.* / mode.* etc. Last-write-wins; we own these four at the
   // App level.
   useContextKey("projectSelected", !!selectedProject);
   useContextKey("studioProject", selectedProject?.projectType === "studio");
-  useContextKey("inZenMode", tasksMode === "zen");
-  useContextKey("inBlitzMode", tasksMode === "blitz");
 
-  // Allow any page's "help" button (e.g. Blitz toolbar) to open the same
+  // Allow any page's "help" button to open the same
   // overlay by dispatching a custom event instead of duplicating state.
   useEffect(() => {
     const open = () => setShowHelp(true);
@@ -464,7 +395,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     const onPluginNavigate = (event: Event) => {
       performPluginNavigation((event as CustomEvent<PluginNavigateDetail>).detail, {
         pagePlugins: sidebarPlugins,
-        orbit,
         setActiveItem,
         // OrbitSettingsPage opens the page named by #settings-<id>.
         openSettingsSection: (section) => {
@@ -476,7 +406,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     };
     window.addEventListener(PLUGIN_NAVIGATE_EVENT, onPluginNavigate);
     return () => window.removeEventListener(PLUGIN_NAVIGATE_EVENT, onPluginNavigate);
-  }, [sidebarPlugins, orbit]);
+  }, [sidebarPlugins]);
 
   // Mobile virtual-keyboard tracker: exposes the keyboard height as a global
   // CSS variable (--grove-kb-inset). Bottom-anchored UI uses
@@ -656,12 +586,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     globalConfig?.web?.show_hide_window_shortcut,
   ]);
 
-  const handleSwitchToZen = useCallback(() => {
-    setTasksMode("zen");
-    refreshProjects();
-    refreshSelectedProject();
-  }, [refreshProjects, refreshSelectedProject]);
-
   const navigateToProjectDashboard = useCallback(() => {
     setActiveItem("dashboard");
     setNavigationData(null);
@@ -700,8 +624,8 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
 
   useEffect(() => {
     if (isLoading || (projects.length > 0 && !selectedProject)) return;
-    writeNavigationState({ page: activeItem, projectId: selectedProject?.id ?? null, tasksMode, hasExitedWelcome });
-  }, [isLoading, projects.length, selectedProject, activeItem, tasksMode, hasExitedWelcome]);
+    writeNavigationState({ page: activeItem, projectId: selectedProject?.id ?? null, hasExitedWelcome });
+  }, [isLoading, projects.length, selectedProject, activeItem, hasExitedWelcome]);
 
   // Initialize agent configuration on app startup
   useEffect(() => {
@@ -807,7 +731,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   };
 
   // First-run setup shows until this machine has finished or skipped it, whatever
-  // the interface or projects; past that, Welcome is only for a Grove with no project.
+  // the projects; past that, Welcome is only for a Grove with no project.
   const setupPending = !!globalConfig && globalConfig.web?.setup_done !== true;
   const shouldShowWelcome = projects.length === 0 || setupPending;
 
@@ -846,7 +770,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   const [restoredProjectChecked, setRestoredProjectChecked] = useState(false);
   if (!isLoading && !restoredProjectChecked) {
     setRestoredProjectChecked(true);
-    if (restoredNavigation?.projectId && restoredNavigation.projectId !== selectedProject?.id && tasksMode === "zen") {
+    if (restoredNavigation?.projectId && restoredNavigation.projectId !== selectedProject?.id) {
       setNavigationData(null);
       if (!["settings", "projects", "skills", "ai"].includes(activeItem)) setActiveItem("dashboard");
     }
@@ -862,19 +786,14 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     const saved = readLastProjectView(currentProjectId);
     setActiveItem(saved && saved !== "connect" ? saved : "dashboard");
   }
-  // The New page is Orbit-only; leaving Orbit (or restoring it under Workbench) falls back to the dashboard.
-  // Wait for the config so Orbit's own restore isn't bounced before the interface is known.
-  if (globalConfig && !orbit && activeItem === "new") {
-    setActiveItem("dashboard");
-  }
   // Orbit's home is the New page: a fresh launch opens there, once per app
   // load, after the project restore above has settled. A reload in the same
   // window keeps its place (restored navigation). A phone browser always opens
   // on New like a chat app; an installed app reopens where it was left.
   const [orbitPhoneLandingChecked, setOrbitPhoneLandingChecked] = useState(false);
-  if (!orbitPhoneLandingChecked && globalConfig && !isLoading && selectedProject) {
+  if (!orbitPhoneLandingChecked && !isLoading && selectedProject) {
     setOrbitPhoneLandingChecked(true);
-    if (orbit && ((orbitPhone && !isStandaloneDisplay()) || !restoredNavigation) && activeItem !== "new") {
+    if (((orbitPhone && !isStandaloneDisplay()) || !restoredNavigation) && activeItem !== "new") {
       setActiveItem("new");
       setNavigationData(null);
     }
@@ -889,7 +808,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   const [workEverVisited, setWorkEverVisited] = useState(false);
   // Orbit desktop: a new Session is written in its Task's workspace, panels at
   // hand. The New page is the Local Task's.
-  const orbitTaskDrafts = orbit && !orbitPhone && tasksMode === "zen";
+  const orbitTaskDrafts = !orbitPhone;
   const localProjectId = orbitTaskDrafts && selectedProject?.exists
     && (selectedProject.projectType === "studio" ? selectedProject.localTask : resolveLocalTask(selectedProject))
     ? selectedProject.id : "";
@@ -955,7 +874,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       "projects",
     ]);
     const applyNavigate = (p: NavigatePayload) => {
-      console.log("[BlitzNav] applyNavigate (tray/Radio)", p, { tasksMode: tasksModeRef.current });
       const { route, project_id, task_id, chat_id } = p;
       const buddy = buddiesRef.current.items.find((item) => item.project_hash === project_id);
       if (buddy) { buddiesRef.current.open(buddy.id); return; }
@@ -969,20 +887,14 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       // Local tasks always have id "_local" (backend constant LOCAL_TASK_ID).
       // The projects list uses convertProjectListItem which sets localTask: null,
       // so we cannot rely on project.localTask here — check the id directly.
-      // Skip the redirect in Blitz mode: BlitzPage shows local tasks in the
-      // "Local" group and consumes the navigation data itself. Routing to
-      // "work" would set navigationData=null and leave the notification
-      // click with no visible effect.
       let effectiveRoute = route;
-      if (task_id && route === "tasks" && tasksModeRef.current !== "blitz") {
+      if (task_id && route === "tasks") {
         const task = project?.tasks?.find((t) => t.id === task_id);
         const isLocalTask =
           task?.isLocal || task_id === "_local";
         if (isLocalTask) {
           effectiveRoute = "work";
         }
-      } else if (task_id && route === "tasks" && task_id === "_local") {
-        console.log("[BlitzNav] applyNavigate: Blitz mode, skipping local-task→work redirect");
       }
 
       // Guard against typos / future nav-id renames so the tray can't
@@ -993,21 +905,12 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
         setActiveItem(allowedRoutes.has(effectiveRoute) ? effectiveRoute : "dashboard");
       }
       if (task_id && effectiveRoute !== "work") {
-        // viewMode "terminal" makes TasksPage drop into Workspace mode
-        // (chat / terminal panes) — what the user expects when clicking
-        // Open from the tray.
-        // projectId is plumbed in for the Blitz consumer: the local task
-        // always has id "_local", so a project-less lookup would
-        // ambiguous-match the first local task in the project list and
-        // route the user to the wrong project. Same flow for
-        // handleNavigate (notification) — its data already carries
-        // projectId from NotificationPopover.
-        console.log("[BlitzNav] applyNavigate: setNavigationData", { taskId: task_id, projectId: project_id, chatId: chat_id, viewMode: "terminal" });
+        // Opening a task drops TasksPage straight into its Workspace —
+        // what the user expects when clicking Open from the tray.
         setNavigationData({
           taskId: task_id,
           projectId: project_id ?? undefined,
           chatId: chat_id ?? undefined,
-          viewMode: "terminal",
         });
       } else {
         setNavigationData(null);
@@ -1100,7 +1003,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     return () => window.clearTimeout(timer);
   }, [orbitHandoffAt]);
   const handleNavigate = (page: string, data?: Record<string, unknown>) => {
-    console.log("[BlitzNav] handleNavigate (notification)", { page, data, tasksMode });
     // A Buddy's own Project never opens in the shell; show that Buddy instead.
     const buddy = buddies.items.find((item) => item.project_hash === data?.projectId);
     if (buddy) { buddies.open(buddy.id); return; }
@@ -1124,7 +1026,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     if (targetProject && draftTask) {
       beginNewSession(targetProject.id, draftTask.id);
       setActiveItem("tasks");
-      setNavigationData({ taskId: draftTask.id, viewMode: "terminal" });
+      setNavigationData({ taskId: draftTask.id });
       return;
     }
     if (page === "tasks" && targetProject && data?.taskId && data.chatId) {
@@ -1132,7 +1034,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     }
     // Orbit has no Tasks list page: a Tasks target without a known Task (or a
     // new-task request) lands on the New page instead of the Classic list.
-    if (orbit && page === "tasks" && !data?.openNewTask) {
+    if (page === "tasks" && !data?.openNewTask) {
       const known = data?.taskKnown === true || data?.taskId === "_local" || targetProject?.tasks?.some((task) => task.id === data?.taskId);
       if (!known) {
         setActiveItem("new");
@@ -1149,7 +1051,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     }
     setActiveItem(effectivePage);
     if (orbitPhone && data?.chatId) window.dispatchEvent(new CustomEvent(ORBIT_PHONE_SHOW_CHAT_EVENT));
-    console.log("[BlitzNav] handleNavigate: setNavigationData", { effectivePage, data });
     setNavigationData(data ?? null);
     if (data?.orbitHandoff) setOrbitHandoffAt(Date.now());
   };
@@ -1199,37 +1100,9 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   }, []);
 
   // Register global commands for the command palette
-  const toggleMode = useCallback(() => {
-    if (!isMobile) setTasksMode((prev) => (prev === "zen" ? "blitz" : "zen"));
-  }, [isMobile]);
   const toggleSidebar = useCallback(() => {
-    if (orbit) {
-      setSidebarMode(effectiveSidebarMode === "collapsed" ? "expanded" : "collapsed");
-      return;
-    }
-    // Mod+B: binary expanded ⇄ collapsed. If currently in island mode,
-    // first leave the island — Mod+B shouldn't drop you into collapsed
-    // when you were already in a "hidden" state.
-    if (sidebarIsland) {
-      setSidebarIsland(false);
-      setSidebarCollapsed(false);
-      return;
-    }
-    setSidebarCollapsed((prev) => !prev);
-  }, [orbit, effectiveSidebarMode, setSidebarMode, sidebarIsland]);
-  const archiveSidebar = useCallback(() => {
-    if (orbit) {
-      setSidebarMode(effectiveSidebarMode === "collapsed" ? "expanded" : "collapsed");
-      return;
-    }
-    // Mod+. : three-state cycle.
-    //   expanded → collapsed → island → expanded
-    // Anchored on the current mode, so repeated presses always walk the same
-    // loop in the same order — easier to remember than forward/backward.
-    setSidebarMode(
-      sidebarIsland ? "expanded" : (sidebarCollapsed ? "island" : "collapsed")
-    );
-  }, [orbit, effectiveSidebarMode, sidebarIsland, sidebarCollapsed, setSidebarMode]);
+    setSidebarMode(effectiveSidebarMode === "collapsed" ? "expanded" : "collapsed");
+  }, [effectiveSidebarMode, setSidebarMode]);
   const handleOpenIDE = useCallback(() => {
     if (selectedProject) openIDE(selectedProject.id);
   }, [selectedProject]);
@@ -1341,9 +1214,8 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     [selectedProject],
   );
 
-  // View — sidebar toggle, archive (Dynamic Island), zoom, density
+  // View — sidebar toggle, zoom, density
   useCommand("view.sidebar.toggle", toggleSidebar, [toggleSidebar]);
-  useCommand("view.sidebar.archive", archiveSidebar, [archiveSidebar]);
 
   const setZoom = useCallback((z: number) => {
     if (typeof document === "undefined") return;
@@ -1398,7 +1270,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   useCommand("view.density.cozy", () => setDensity("cozy"), [setDensity]);
   useCommand("view.density.spacious", () => setDensity("spacious"), [setDensity]);
 
-  // Mode — theme + zen/blitz
+  // Mode — theme
   useCommand(
     "mode.theme.toggle",
     () => {
@@ -1407,19 +1279,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     },
     [themeMode, setAppearance],
   );
-  useCommand(
-    "mode.zen.activate",
-    () => setTasksMode("zen"),
-    { enabled: () => tasksMode !== "zen" },
-    [tasksMode],
-  );
-  useCommand(
-    "mode.blitz.activate",
-    () => setTasksMode("blitz"),
-    { enabled: () => !isMobile && !orbit && tasksMode !== "blitz" },
-    [isMobile, orbit, tasksMode],
-  );
-
   // Help / Settings
   useCommand("help.toggle", () => setShowHelp((v) => !v), []);
   useCommand("help.openShortcutSettings", () => {
@@ -1453,9 +1312,8 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       console.log("[grove] selectedProject:", selectedProject);
       console.log("[grove] activeItem:", activeItem);
       console.log("[grove] themeMode:", themeMode);
-      console.log("[grove] tasksMode:", tasksMode);
     },
-    [selectedProject, activeItem, themeMode, tasksMode],
+    [selectedProject, activeItem, themeMode],
   );
   useCommand("debug.commandRegistry.list", () => {
     const all = commandRegistry.listCommands();
@@ -1508,13 +1366,10 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   const nextGlobalOptions: UseCommandsOptions = {
     buddies,
     navigation: {
-      // ⌘K "Go to AI" goes to Settings → Voice & AI in Orbit.
+      // ⌘K "Go to AI" goes to Settings → Voice & AI.
       onNavigate: (page: string) => (page === "ai" ? openAISettings() : setActiveItem(page)),
       activeItem,
-      // Orbit lists plugin pages in ⌘K (Workbench reaches them from its sidebar).
-      pluginPages: orbit
-        ? pluginPageEntries(sidebarPlugins).map(({ id, label, plugin }) => ({ id, label, icon: <PluginIcon plugin={plugin} className="h-3.5 w-3.5" size={13} /> }))
-        : undefined,
+      pluginPages: pluginPageEntries(sidebarPlugins).map(({ id, label, plugin }) => ({ id, label, icon: <PluginIcon plugin={plugin} className="h-3.5 w-3.5" size={13} /> })),
     },
     project: {
       projects,
@@ -1529,9 +1384,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       accentPalette: theme.accentPalette,
     },
     mode: {
-      tasksMode,
-      allowBlitz: !orbit,
-      onToggleMode: toggleMode,
       onToggleSidebar: toggleSidebar,
     },
     palettes: {
@@ -1563,12 +1415,10 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       buddies.open();
     } else if (item === "connect") {
       setConnectOpen(true);
-    } else if (item === "tasks" && activeItem === "tasks" && inWorkspace) {
-      setTasksExitSignal(prev => prev + 1);
     } else {
       setActiveItem(item);
     }
-  }, [activeItem, inWorkspace, buddies]);
+  }, [buddies]);
 
   const addProjectDialog = (
     <AddProjectDialog
@@ -1596,7 +1446,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   if (shouldShowWelcome) {
     return (
       <>
-        <WelcomePage onAction={handleWelcomeAction} setupPending={setupPending} />
+        <WelcomePage onAction={handleWelcomeAction} />
         {addProjectDialog}
       </>
     );
@@ -1605,20 +1455,16 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   const renderContent = () => {
     switch (activeItem) {
       case "dashboard":
-        return orbit ? <OrbitDashboardPage onNavigate={handleNavigate} /> : <DashboardPage onNavigate={handleNavigate} />;
+        return <OrbitDashboardPage onNavigate={handleNavigate} />;
       case "projects":
-        return orbit
-          ? <OrbitProjectsPage onNavigate={handleNavigate} key={"projects-" + (navigationData?.tab ?? "coding")} initialTab={navigationData?.tab as "coding" | "studio" | undefined} />
-          : <ProjectsPage onNavigate={setActiveItem} key={"projects-" + (navigationData?.tab ?? "coding")} initialTab={navigationData?.tab as "coding" | "studio" | undefined} />;
+        return <OrbitProjectsPage onNavigate={handleNavigate} key={"projects-" + (navigationData?.tab ?? "coding")} initialTab={navigationData?.tab as "coding" | "studio" | undefined} />;
       // NOTE: "work" is NOT rendered here — WorkPage is keep-alive (mirroring
       // TasksPage) and lives in its own display:none host in the layout below.
       case "resource":
-        return orbit ? <OrbitStudioPage /> : <ResourcePage />;
+        return <OrbitStudioPage />;
       case "automation": {
-        // Same props either way; Orbit only swaps the presentation.
-        const AutomationView = orbit ? OrbitAutomationPage : AutomationPage;
         return (
-          <AutomationView
+          <OrbitAutomationPage
             onOpenManagedAutomation={(handlerKey) => {
               if (handlerKey === "grove.memory.organization") {
                 setActiveItem("memory");
@@ -1658,8 +1504,8 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                     detail: { projectId, taskId, chatId },
                   }),
                 );
-              } else if (orbit && !selectedProject?.tasks.some((task) => task.id === taskId)) {
-                // Orbit has no Tasks list page to fall back to.
+              } else if (!selectedProject?.tasks.some((task) => task.id === taskId)) {
+                // There is no Tasks list page to fall back to.
                 setActiveItem("new");
                 setNavigationData(null);
               } else {
@@ -1671,18 +1517,13 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
         );
       }
       case "memory":
-        return orbit
-          ? <OrbitMemoryPage key={(navigationData?.memoryRunChatId as string | undefined) ?? "memory"} initialRunChatId={navigationData?.memoryRunChatId as string | undefined} />
-          : <MemoryPage key={(navigationData?.memoryRunChatId as string | undefined) ?? "memory"} initialRunChatId={navigationData?.memoryRunChatId as string | undefined} />;
+        return <OrbitMemoryPage key={(navigationData?.memoryRunChatId as string | undefined) ?? "memory"} initialRunChatId={navigationData?.memoryRunChatId as string | undefined} />;
       case "skills":
-        return orbit ? <OrbitExtensionsPage /> : <SkillsPage />;
-      case "ai":
-        return <AIPage />;
+        return <OrbitExtensionsPage />;
       case "statistics":
-        return orbit ? <OrbitStatisticsPage onNavigate={handleNavigate} /> : <ProjectStatsPage projectId={selectedProject?.id} />;
-      // Orbit forks presentation per page; Workbench keeps the legacy UI.
+        return <OrbitStatisticsPage onNavigate={handleNavigate} />;
       case "settings":
-        return orbit ? <OrbitSettingsPage /> : <SettingsPage />;
+        return <OrbitSettingsPage />;
       case "new":
         return <OrbitNewChat key={(navigationData?.taskId as string | undefined) ?? "_local"} initialTaskId={navigationData?.taskId as string | undefined} onNavigate={handleNavigate} />;
       default: {
@@ -1694,16 +1535,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
         if (activeItem.startsWith("plugin:")) {
           const pluginId = activeItem.slice("plugin:".length);
           const plugin = sidebarPlugins.find((p) => p.id === pluginId);
-          if (plugin) {
-            if (orbit) return <OrbitPluginPage plugin={plugin} projectId={selectedProject?.id ?? null} />;
-            return (
-              <PluginFrame
-                plugin={plugin}
-                contribution="sidebar"
-                projectId={selectedProject?.id ?? null}
-              />
-            );
-          }
+          if (plugin) return <OrbitPluginPage plugin={plugin} projectId={selectedProject?.id ?? null} />;
         }
         return (
           <div className="flex items-center justify-center h-full min-h-[60vh]">
@@ -1729,14 +1561,13 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   const laptopWorkspace = laptopFolded && inWorkspace && (activeItem === "tasks" || workShown);
   const orbitHeaderVisible = !laptopWorkspace && (activeItem === "tasks" || workShown || effectiveSidebarMode === "collapsed");
   // Orbit pages that own their whole surface (own scroll, no outer padding).
-  const isOrbitEdgeToEdgePage = orbit && (activeItem === "settings" || activeItem === "dashboard" || activeItem === "skills" || activeItem === "memory" || activeItem === "automation" || activeItem === "statistics" || activeItem === "resource" || activeItem === "projects" || activeItem.startsWith("plugin:") || activeItem.startsWith("shared:"));
+  const isOrbitEdgeToEdgePage = (activeItem === "settings" || activeItem === "dashboard" || activeItem === "skills" || activeItem === "memory" || activeItem === "automation" || activeItem === "statistics" || activeItem === "resource" || activeItem === "projects" || activeItem.startsWith("plugin:") || activeItem.startsWith("shared:"));
   const isFullWidthPage =
     isOrbitEdgeToEdgePage ||
     isDashboardPage ||
     activeItem === "projects" ||
     activeItem === "work" ||
     activeItem === "skills" ||
-    activeItem === "ai" ||
     activeItem === "resource" ||
     activeItem === "memory" ||
     activeItem === "automation" ||
@@ -1745,27 +1576,11 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     activeItem.startsWith("plugin:") ||
     activeItem.startsWith("shared:");
 
-  const sidebarProps = {
-    activeItem,
-    connectOpen,
-    onItemClick: handleItemClick,
-    mode: effectiveSidebarMode,
-    onSetMode: setSidebarMode,
-    onManageProjects: (tab?: "coding" | "studio") => handleNavigate("projects", { tab }),
-    onAddProject: (studioMode?: "studio") => {
-      setAddProjectInitialMode(studioMode === "studio" ? "studio" : "coding");
-      setAddProjectInitialTab("existing");
-      setShowAddProject(true);
-    },
-    onNavigate: handleNavigate,
-    tasksMode,
-    onTasksModeChange: setTasksMode,
-    onProjectSwitch: handleProjectSwitch,
-    onSearch: openCommandPalette,
-    tasks: selectedProject?.tasks ?? [],
-    onTaskSelect: handleTaskSelectFromPalette,
-    inWorkspace,
-    sidebarPlugins,
+  const onManageProjects = (tab?: "coding" | "studio") => handleNavigate("projects", { tab });
+  const onAddProject = (studioMode?: "studio") => {
+    setAddProjectInitialMode(studioMode === "studio" ? "studio" : "coding");
+    setAddProjectInitialTab("existing");
+    setShowAddProject(true);
   };
 
   // Add-library dialog — surfaces both the install confirmation and any
@@ -1861,7 +1676,6 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
 
   // One page tree across breakpoints keeps task/workspace state alive.
   return (
-    <TabletAsDesktopContext.Provider value={orbit}>
     <div className={isMobile ? "grove-app-shell flex flex-col bg-[var(--color-bg)] overflow-hidden pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" : "grove-desktop-shell flex h-screen bg-[var(--color-bg)] overflow-hidden pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"}>
       {/* Invisible top-edge drag strip — Tauri Overlay title-bar mode hides
           the OS title bar, so the user expects to drag the window from
@@ -1880,16 +1694,11 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
             listener in the parent useEffect to trigger startDragging(). */}
       <div
         className={`fixed top-0 left-0 right-0 h-6 z-[45] ${isMobile ? "hidden" : ""}`}
-        style={!isMobile && orbit && globalConfig?.web.workspace_layout === "flex" && !orbitHeaderVisible ? { right: "auto", width: "var(--orbit-sidebar-width, 256px)" } : undefined}
+        style={!isMobile && globalConfig?.web.workspace_layout === "flex" && !orbitHeaderVisible ? { right: "auto", width: "var(--orbit-sidebar-width, 256px)" } : undefined}
         data-tauri-drag-region="deep"
         data-window-drag-strip
       />
       <UpdateBanner />
-      {isMobile && !orbitPhone && <MobileHeader onMenuOpen={() => setDrawerOpen(true)} onNotificationOpen={() => setMobileNotifOpen(true)} />}
-      <NotificationPopover isOpen={isMobile && !orbitPhone && mobileNotifOpen} onClose={() => setMobileNotifOpen(false)} onNavigate={handleNavigate} />
-      <MobileDrawer isOpen={isMobile && !orbitPhone && drawerOpen} onClose={() => setDrawerOpen(false)}>
-        <Sidebar {...sidebarProps} drawerMode onDrawerClose={() => setDrawerOpen(false)} />
-      </MobileDrawer>
       {/* Orbit on a phone: the sidebar slides in over the page, which dims behind it. */}
       {orbitPhone && (
         <div ref={orbitDrawerRef} className={`orbit-phone-drawer${drawerOpen ? " is-open" : ""}`} inert={!drawerOpen}>
@@ -1902,8 +1711,8 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
             onNavigate={(page, data) => { setDrawerOpen(false); handleNavigate(page, data); }}
             onSearch={() => { setDrawerOpen(false); openCommandPalette(); }}
             onProjectSwitch={handleProjectSwitch}
-            onManageProjects={(tab) => { setDrawerOpen(false); sidebarProps.onManageProjects(tab); }}
-            onAddProject={(mode) => { setDrawerOpen(false); sidebarProps.onAddProject(mode); }}
+            onManageProjects={(tab) => { setDrawerOpen(false); onManageProjects(tab); }}
+            onAddProject={(mode) => { setDrawerOpen(false); onAddProject(mode); }}
             plugins={sidebarPlugins}
           />
         </div>
@@ -1929,39 +1738,9 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       )}
       {/* Always present so a swipe can fade it in with the drawer. */}
       {orbitPhone && <button ref={orbitScrimRef} type="button" className={`orbit-phone-scrim${drawerOpen ? " is-open" : ""}`} aria-label="Close menu" tabIndex={drawerOpen ? undefined : -1} aria-hidden={!drawerOpen || undefined} onClick={() => setDrawerOpen(false)} />}
-      <AnimatePresence key="app-content" mode="wait">
-        {tasksMode === "blitz" ? (
-          <motion.div
-            key="blitz"
-            className={isMobile ? "flex w-full min-h-0 flex-1" : "flex w-full h-full"}
-            initial={{ opacity: 0, x: 40 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 40 }}
-            transition={{ duration: 0.3, ease: [0.25, 1, 0.5, 1] }}
-          >
-            <BlitzPage
-              onSwitchToZen={handleSwitchToZen}
-              onNavigate={setActiveItem}
-              initialTaskId={navigationData?.taskId as string | undefined}
-              initialProjectId={navigationData?.projectId as string | undefined}
-              initialChatId={navigationData?.chatId as string | undefined}
-              initialViewMode={navigationData?.viewMode as string | undefined}
-              initialShowDetail={navigationData?.showDetail as boolean | undefined}
-              restoringNavigation={navigationData?.restore === true}
-              onNavigationConsumed={() => setNavigationData(null)}
-            />
-          </motion.div>
-        ) : (
-          <motion.div
-            key="zen"
-            className={isMobile ? "flex w-full min-h-0 flex-1" : "flex w-full h-full"}
-            initial={{ opacity: 0, x: -40 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -40 }}
-            transition={{ duration: 0.3, ease: [0.25, 1, 0.5, 1] }}
-          >
-            {!isMobile && orbit && <div className={`orbit-window-header${shouldAvoidTrafficLightsInIsland ? " has-mac-controls" : ""}${orbitHeaderVisible ? "" : " is-hidden"}`}>
-              <div className={`orbit-workspace-toolbar${effectiveSidebarMode === "collapsed" ? " is-collapsed" : ""}${shouldAvoidTrafficLightsInIsland ? " has-mac-controls" : ""}`} data-tauri-drag-region="deep" data-window-drag-strip>
+      <div className={isMobile ? "flex w-full min-h-0 flex-1" : "flex w-full h-full"}>
+            {!isMobile && <div className={`orbit-window-header${hasMacTrafficLights ? " has-mac-controls" : ""}${orbitHeaderVisible ? "" : " is-hidden"}`}>
+              <div className={`orbit-workspace-toolbar${effectiveSidebarMode === "collapsed" ? " is-collapsed" : ""}${hasMacTrafficLights ? " has-mac-controls" : ""}`} data-tauri-drag-region="deep" data-window-drag-strip>
                 <div id="orbit-workspace-toolbar" className="orbit-toolbar-slot" />
               </div>
             </div>}
@@ -1979,38 +1758,22 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                 <div className="orbit-fold-scrim" aria-hidden="true" onClick={() => setSidebarMode("collapsed")} />
                 <button type="button" className="orbit-fold-grab" aria-label="Close sidebar" onClick={() => setSidebarMode("collapsed")} onTouchStart={(event) => { foldGrabY.current = event.touches[0].clientY; }} onTouchMove={(event) => { if (event.touches[0].clientY - foldGrabY.current > 40) setSidebarMode("collapsed"); }} />
               </>}
-              {!isMobile && (orbit ? <OrbitSidebar activeItem={activeItem} collapsed={effectiveSidebarMode === "collapsed"} onCollapse={() => {
+              {!isMobile && <OrbitSidebar activeItem={activeItem} collapsed={effectiveSidebarMode === "collapsed"} onCollapse={() => {
                 setSidebarMode(effectiveSidebarMode === "collapsed" ? "expanded" : "collapsed");
-              }} onItemClick={handleItemClick} onNavigate={handleNavigate} onSearch={openCommandPalette} onProjectSwitch={handleProjectSwitch} onManageProjects={sidebarProps.onManageProjects} onAddProject={sidebarProps.onAddProject} plugins={sidebarPlugins} /> : <Sidebar {...sidebarProps} />)}</div>
-            {/* Floating main card — mirrors the sidebar's "floating panel"
-               language so the chrome reads as a single design system:
-               two cards on a desktop, 12px gap between them and to all
-               window edges. left tracks the sidebar collapsed state so
-               the gap stays visually consistent in both modes. */}
+              }} onItemClick={handleItemClick} onNavigate={handleNavigate} onSearch={openCommandPalette} onProjectSwitch={handleProjectSwitch} onManageProjects={onManageProjects} onAddProject={onAddProject} plugins={sidebarPlugins} />}</div>
             <main
-              className={isMobile ? `relative min-h-0 flex-1${orbitPhone ? ` orbit-phone-main${activeItem === "tasks" || activeItem === "work" ? " is-workspace" : ""}` : ""} ${activeItem === "tasks" || activeItem === "work" || activeItem === "ai" || activeItem === "new" ? "overflow-hidden" : "overflow-y-auto"}` : `fixed ${orbit ? "inset-y-0 right-0" : "top-3 right-3 bottom-3 rounded-2xl"} bg-[var(--color-bg)] transition-[left] duration-200 ease-in-out ${isFullWidthPage && !isDashboardPage ? "overflow-hidden" : "overflow-y-auto"}`}
+              className={isMobile ? `relative min-h-0 flex-1 orbit-phone-main${activeItem === "tasks" || activeItem === "work" ? " is-workspace" : ""} ${activeItem === "tasks" || activeItem === "work" || activeItem === "new" ? "overflow-hidden" : "overflow-y-auto"}` : `fixed inset-y-0 right-0 bg-[var(--color-bg)] transition-[left] duration-200 ease-in-out ${isFullWidthPage && !isDashboardPage ? "overflow-hidden" : "overflow-y-auto"}`}
               style={isMobile ? undefined : {
-                // Three-tier left: island → 12px (pill is at top-center, sidebar is
-                // effectively absent on the left edge so main uses full width);
-                // collapsed → 96px; expanded → 280px. Matches the visual gap of the
-                // sidebar's left:12 in both expanded/collapsed modes, so the
-                // floating-panel language stays consistent.
-                left: orbit ? (effectiveSidebarMode === "collapsed" || laptopFolded ? "0px" : "var(--orbit-sidebar-width, 256px)") : effectiveSidebarMode === "island"
-                  ? "12px"
-                  : (effectiveSidebarMode === "collapsed" ? "96px" : "280px"),
-                boxShadow: orbit ? "none" :
-                  "0 1px 3px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06), 0 0 0 1px color-mix(in oklab, var(--color-border) 35%, transparent)",
-                top: orbit ? `calc(${orbitHeaderVisible ? (shouldAvoidTrafficLightsInIsland ? "54px" : "var(--orbit-header-height, 40px)") : "0px"} + env(safe-area-inset-top))` : undefined,
+                left: effectiveSidebarMode === "collapsed" || laptopFolded ? "0px" : "var(--orbit-sidebar-width, 256px)",
+                top: `calc(${orbitHeaderVisible ? (hasMacTrafficLights ? "54px" : "var(--orbit-header-height, 40px)") : "0px"} + env(safe-area-inset-top))`,
                 // A full-bleed iOS window: stay clear of iPhone Duo's column and the home indicator.
-                ...(orbit ? { right: "env(safe-area-inset-right)", bottom: "var(--grove-safe-bottom,env(safe-area-inset-bottom))" } : {}),
+                right: "env(safe-area-inset-right)",
+                bottom: "var(--grove-safe-bottom,env(safe-area-inset-bottom))",
               }}
             >
-              {/* TasksPage always mounted to preserve workspace state across tab switches.
-                  No padding when in a workspace: the IDE toolbar's own rounded card
-                  (.ide-workbench) now matches main's rounded-2xl corners exactly, so
-                  an extra p-2 here would just reintroduce a redundant border gap. */}
+              {/* TasksPage always mounted to preserve workspace state across tab switches. */}
               <div
-                className={`h-full transition-[padding] duration-300 ease-out ${isMobile ? (orbitPhone ? "" : "p-3") : orbit || inWorkspace ? "" : "p-6"} ${!isMobile && inWorkspace && effectiveSidebarMode === "island" && shouldAvoidTrafficLightsInIsland ? "ide-traffic-light-clearance" : ""}${orbitHandoffAt ? " orbit-handoff-enter" : ""}`}
+                className={`h-full${orbitHandoffAt ? " orbit-handoff-enter" : ""}`}
                 style={{ display: activeItem === "tasks" ? "block" : "none" }}
               >
                 <TasksPage
@@ -2018,19 +1781,15 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                   initialTaskId={activeItem === "tasks" ? navigationData?.taskId as string | undefined : undefined}
                   initialChatId={activeItem === "tasks" ? navigationData?.chatId as string | undefined : undefined}
                   initialViewMode={activeItem === "tasks" ? navigationData?.viewMode as string | undefined : undefined}
-                  initialTaskFilter={activeItem === "tasks" ? navigationData?.taskFilter as "active" | "archived" | undefined : undefined}
-                  initialShowDetail={activeItem === "tasks" ? navigationData?.showDetail as boolean | undefined : undefined}
                   restoringNavigation={activeItem === "tasks" && navigationData?.restore === true}
                   initialOpenNewTask={activeItem === "tasks" ? navigationData?.openNewTask as boolean | undefined : undefined}
                   onNavigationConsumed={() => setNavigationData(null)}
-                  onNavByIndex={navigateSidebar}
-                  exitWorkspaceSignal={tasksExitSignal}
                 />
               </div>
               {/* WorkPage keep-alive — mirrors the TasksPage host above: mounts
                   on first visit, then only `display` flips across nav switches. */}
               <div
-                className={`h-full ${isMobile && !orbitPhone ? "p-3" : ""} ${!isMobile && workShown && effectiveSidebarMode === "island" && shouldAvoidTrafficLightsInIsland ? "ide-traffic-light-clearance" : ""}${orbitHandoffAt ? " orbit-handoff-enter" : ""}`}
+                className={`h-full${orbitHandoffAt ? " orbit-handoff-enter" : ""}`}
                 style={{ display: workShown ? "block" : "none" }}
               >
                 {workEverVisited && !draftPending && (
@@ -2042,11 +1801,11 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                 )}
               </div>
               {activeItem !== "tasks" && !workShown && (
-                <div className={`${isOrbitEdgeToEdgePage ? "h-full" : isMobile ? orbitPhone && activeItem === "new" ? "h-full" : activeItem === "ai" ? "h-full p-3" : isFullWidthPage ? "min-h-full p-3" : "max-w-5xl mx-auto p-3" : isFullWidthPage ? "h-full transition-[padding] duration-300 ease-out p-6" : "max-w-5xl mx-auto p-6"}${orbit ? " orbit-ui" : ""}`}>
+                <div className={`${isOrbitEdgeToEdgePage ? "h-full" : isMobile ? activeItem === "new" ? "h-full" : isFullWidthPage ? "min-h-full p-3" : "max-w-5xl mx-auto p-3" : isFullWidthPage ? "h-full p-6" : "max-w-5xl mx-auto p-6"} orbit-ui`}>
                   {/* One shared enter transition for every routed page (pages don't animate their own root). */}
                   <motion.div
                     key={activeItem}
-                    className={isFullWidthPage || activeItem === "ai" ? "h-full" : undefined}
+                    className={isFullWidthPage ? "h-full" : undefined}
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.22, ease: [0.25, 1, 0.5, 1] }}
@@ -2062,9 +1821,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                   </div>
                 )}
             </main>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      </div>
       </div>
       {addProjectDialog}
       <ConnectDialog isOpen={connectOpen} onClose={() => setConnectOpen(false)} />
@@ -2085,10 +1842,8 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       />
       <GlobalAudioRecorder projectId={selectedProject?.id ?? null} />
       <HelpOverlay isOpen={!isMobile && showHelp} onClose={() => setShowHelp(false)} />
-      {!isMobile && selectedProject && <InterfaceChoiceDialog />}
       {addLibraryDialog}
     </div>
-    </TabletAsDesktopContext.Provider>
   );
 }
 
@@ -2140,7 +1895,6 @@ function App() {
         {/* Keyed by machine: everything below holds that server's data. */}
         <AuthGate key={machine ?? "home"}>
           <ConfigProvider>
-            <OrbitInterfaceProvider>
             <TerminalThemeProvider>
               <ProjectProvider>
                 <NotificationProvider>
@@ -2159,7 +1913,6 @@ function App() {
                 </NotificationProvider>
               </ProjectProvider>
             </TerminalThemeProvider>
-            </OrbitInterfaceProvider>
           </ConfigProvider>
         </AuthGate>
       </BannerProvider>

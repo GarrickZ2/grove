@@ -13,7 +13,6 @@ import { DelegationCard } from "./DelegationCard";
 import { BuddyHello } from "./BuddyHello";
 import { visibleRows } from "./visibleRows";
 import { useSentPop } from "../../Tasks/TaskView/conversation/sentPop";
-import { useOrbitInterface } from "../../../orbit/ui/interfaceContext";
 import { MessageActions } from "../../Tasks/TaskView/MessageActionsBar";
 import type { BuddyRow, BuddyTimelineState, DelegationRow, Question } from "./buddyTimelineState";
 import { useBuddyDelegationsContext } from "../delegations/buddyDelegationsContext";
@@ -55,7 +54,7 @@ function TimelineImage({ data, mimeType, name, onOpen }: { data?: string; mimeTy
   return <button type="button" className="buddy-image" aria-label={`Open ${name}`} onClick={() => onOpen(url)}><img src={url} alt={name} loading="lazy" /></button>;
 }
 
-/** The user's bubble; under Orbit a just-sent one pops in (see sentPop). */
+/** The user's bubble; a just-sent one pops in (see sentPop). */
 function UserBubble({ clientMessageId, children }: { clientMessageId?: string; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useSentPop(ref, clientMessageId);
@@ -86,7 +85,6 @@ function sayEffects(state: BuddyTimelineState) {
 }
 
 export function BuddyTimeline({ buddy, state, connected, loading = false, onRespond, onAnswer, onSkip, onOpenQuestion, onSendText, onReact, onReply, onLook, arriving = false, hasEarlier = false, loadingEarlier = false, onLoadEarlier, others = [], callsOpenable = true }: { callsOpenable?: boolean; onSendText?: (text: string) => void; onLook?: (avatar: string | null) => Promise<void>; onReact?: (messageId: string, emoji: string | null) => void; onReply?: (quote: QuotedMessage) => void; arriving?: boolean; others?: BuddySummary[]; hasEarlier?: boolean; loadingEarlier?: boolean; onLoadEarlier?: () => void; buddy: Buddy; state: BuddyTimelineState; connected: boolean; loading?: boolean; onRespond: (id: string, option: string) => void; onAnswer: (question: Question, answers: SurveyAnswers, markdown: string) => Promise<void>; onSkip: (question: Question) => void; onOpenQuestion: (question: Question) => void }) {
-  const orbit = useOrbitInterface();
   const scroll = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const delegations = useBuddyDelegationsContext();
@@ -130,7 +128,7 @@ export function BuddyTimeline({ buddy, state, connected, loading = false, onResp
   const [now, setNow] = useState(() => Date.now());
   const touch = () => setNow(Date.now());
   const [lightbox, setLightbox] = useState<string | null>(null);
-  return <div className="buddy-timeline" aria-label="Conversation" data-sent-pop-pane={orbit || undefined} ref={scroll} onScroll={event => { const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80; if (node.scrollTop < 160) loadEarlier(); }}><div className="buddy-timeline-content">
+  return <div className="buddy-timeline" aria-label="Conversation" data-sent-pop-pane ref={scroll} onScroll={event => { const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80; if (node.scrollTop < 160) loadEarlier(); }}><div className="buddy-timeline-content">
     {hasEarlier && <p className="buddy-earlier" role="status">{loadingEarlier ? <><span className="buddy-earlier-spinner" aria-hidden="true" />Loading earlier messages</> : <button type="button" onClick={loadEarlier}>Load earlier messages</button>}</p>}
     {state.rows.length === 0 && <BuddyHello buddy={buddy} arriving={arriving && !loading} loading={loading} />}
     {shown.map(row => {

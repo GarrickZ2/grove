@@ -12,7 +12,6 @@ import { DiffReviewPage } from "../../Review";
 import type { FileNavRequest } from "../../Review";
 import { useProject } from "../../../context";
 import type { LinkedReviewProject } from "../../../hooks/useLinkedReviewProjects";
-import { useOrbitInterface } from "../../../orbit/ui/interfaceContext";
 import { PanelEmpty } from "../../../orbit/ui/PanelShell";
 import { useInPanelShell } from "../../../orbit/ui/panelSlots";
 import { LinkedProjectPicker } from "../TaskDetail/tabs/LinkedProjectPicker";
@@ -105,9 +104,7 @@ export function TaskCodeReview({
   const showSwitcher = (linkedProjects?.length ?? 0) > 0;
   // In an Orbit panel shell the shell header is the title (and owns close);
   // Review puts its controls in that header (see Review/OrbitReviewChrome).
-  const orbit = useOrbitInterface();
-  const inShell = useInPanelShell();
-  const shellOwnsHeader = orbit && inShell;
+  const shellOwnsHeader = useInPanelShell();
 
   const containerClass = `h-full min-h-0 flex-1 flex flex-col bg-[var(--color-bg-secondary)] overflow-hidden ${fullscreen || shellOwnsHeader ? '' : 'rounded-lg border border-[var(--color-border)]'}`;
 

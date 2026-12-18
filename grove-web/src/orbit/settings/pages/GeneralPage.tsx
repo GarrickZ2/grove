@@ -1,7 +1,6 @@
 import { AppPicker, ideAppOptions, terminalAppOptions } from "../../../components/ui";
 import { hasAppDetection, isIdeApp, isTerminalApp } from "../../../components/Config/settingsConstants";
 import { useBuddyMotionSetting } from "../../../components/Config/useBuddyMotionSetting";
-import { useInterfaceSetting } from "../../../components/Config/useInterfaceSetting";
 import { useEffect, useState } from "react";
 import { Group, KeyRecorder, Row, SavedChip, Segmented } from "../../ui";
 import { getShareProfile, shareErrorMessage, updateShareProfile } from "../../../api/shares";
@@ -26,7 +25,6 @@ export function GeneralPage({ settings }: SettingsPageProps) {
     setIsRecordingWindowShortcut,
     isTauriGui,
   } = settings;
-  const { current: currentInterface, switchTo: switchInterface } = useInterfaceSetting();
   const { motion, setMotion } = useBuddyMotionSetting();
 
   return (
@@ -99,23 +97,7 @@ export function GeneralPage({ settings }: SettingsPageProps) {
         </Group>
       ) : null}
 
-      <Group title="Interface" anchorId="interface">
-        <Row
-          title="Interface"
-          description={currentInterface === "orbit"
-            ? "Start with a conversation and follow your work."
-            : "Projects, tasks, and panels in a flexible workspace."}
-        >
-          <Segmented
-            ariaLabel="Interface"
-            value={currentInterface}
-            options={[
-              { value: "orbit", label: "Orbit" },
-              { value: "workbench", label: "Workbench" },
-            ]}
-            onChange={switchInterface}
-          />
-        </Row>
+      <Group title="Layout" anchorId="workspace-layout">
         <Row
           title="Workspace layout"
           description={workspaceLayout === "ide" ? "Fixed panels with a chat-centric view." : "Drag and arrange panels freely."}

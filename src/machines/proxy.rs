@@ -37,8 +37,7 @@ use crate::storage::machines as store;
 /// `/config` sections that follow the person.
 const PERSONAL_SECTIONS: [&str; 4] = ["theme", "layout", "hooks", "notifications"];
 /// `/config` `web` fields that follow the person; the rest belong to a machine.
-const PERSONAL_WEB_FIELDS: [&str; 9] = [
-    "interface",
+const PERSONAL_WEB_FIELDS: [&str; 8] = [
     "buddy_motion",
     "send_mode",
     "terminal_position",
@@ -486,12 +485,12 @@ mod tests {
         let personal = json!({
             "theme": {"name": "mine"},
             "notifications": {"tray_enabled": false},
-            "web": {"interface": "orbit", "ide": "my-ide"},
+            "web": {"send_mode": "queue", "ide": "my-ide"},
             "acp": {"agent_command": "mine"},
         });
         let machine = json!({
             "theme": {"name": "theirs"},
-            "web": {"interface": "workbench", "ide": "their-ide", "terminal": "kitty"},
+            "web": {"send_mode": "steer", "ide": "their-ide", "terminal": "kitty"},
             "acp": {"agent_command": "theirs"},
             "platform": "linux",
         });
@@ -500,7 +499,7 @@ mod tests {
             json!({
                 "theme": {"name": "mine"},
                 "notifications": {"tray_enabled": false},
-                "web": {"interface": "orbit", "ide": "their-ide", "terminal": "kitty"},
+                "web": {"send_mode": "queue", "ide": "their-ide", "terminal": "kitty"},
                 "acp": {"agent_command": "theirs"},
                 "platform": "linux",
             })
@@ -528,12 +527,12 @@ mod tests {
     fn a_patch_splits_by_who_owns_each_field() {
         let (personal, machine) = split_patch(json!({
             "theme": {"name": "new"},
-            "web": {"interface": "orbit", "ide": "zed"},
+            "web": {"send_mode": "queue", "ide": "zed"},
             "acp": {"agent_command": "x"},
         }));
         assert_eq!(
             Value::Object(personal),
-            json!({"theme": {"name": "new"}, "web": {"interface": "orbit"}})
+            json!({"theme": {"name": "new"}, "web": {"send_mode": "queue"}})
         );
         assert_eq!(
             Value::Object(machine),

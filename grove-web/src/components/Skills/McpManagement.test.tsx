@@ -588,13 +588,13 @@ describe("MCP add and management", () => {
     await selectAgent("One");
     await click("Add & enable");
     expect(host.textContent).toContain("Agent access could not be enabled");
-    expect(host.textContent).not.toContain("MCP Server added");
+    expect(host.textContent).not.toContain("MCP server added");
     expect(onCreated).not.toHaveBeenCalled();
     expect(button("Change").disabled).toBe(true);
     await click("Retry enabling");
     expect(api.createManagedMcp).toHaveBeenCalledOnce();
     expect(api.installMcp).toHaveBeenCalledTimes(2);
-    expect(host.textContent).toContain("MCP Server added");
+    expect(host.textContent).toContain("MCP server added");
   });
 
   it("cannot finish without installed Agents and can recover an Agent-list error", async () => {

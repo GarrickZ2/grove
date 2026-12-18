@@ -49,7 +49,7 @@ describe("project selection on reload", () => {
   });
 
   it("reloads the current tab's project instead of the server's startup project", async () => {
-    writeNavigationState({ page: "tasks", projectId: "project-b", tasksMode: "zen", hasExitedWelcome: true });
+    writeNavigationState({ page: "tasks", projectId: "project-b", hasExitedWelcome: true });
     await act(async () => root.render(<ProjectProvider><Status /></ProjectProvider>));
     expect(container.textContent).toBe("project-b");
     expect(getProject).toHaveBeenCalledWith("project-b");
@@ -66,7 +66,7 @@ describe("project selection on reload", () => {
   });
 
   it("falls back to the startup project when the saved project no longer exists", async () => {
-    writeNavigationState({ page: "tasks", projectId: "deleted", tasksMode: "zen", hasExitedWelcome: true });
+    writeNavigationState({ page: "tasks", projectId: "deleted", hasExitedWelcome: true });
     await act(async () => root.render(<ProjectProvider><Status /></ProjectProvider>));
     expect(container.textContent).toBe("project-a");
     expect(getProject).not.toHaveBeenCalledWith("deleted");

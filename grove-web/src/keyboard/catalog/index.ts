@@ -22,7 +22,6 @@ import { HELP_COMMANDS } from "./help";
 import { VIEW_COMMANDS } from "./view";
 import { DEBUG_COMMANDS } from "./debug";
 import { AUTOMATION_COMMANDS } from "./automation";
-import { BLITZ_COMMANDS } from "./blitz";
 import { RADIO_COMMANDS } from "./radio";
 import { WINDOW_COMMANDS } from "./window";
 
@@ -55,7 +54,6 @@ export const COMMAND_CATALOG: CommandDef[] = [
   ...VIEW_COMMANDS,
   ...DEBUG_COMMANDS,
   ...AUTOMATION_COMMANDS,
-  ...BLITZ_COMMANDS,
   ...RADIO_COMMANDS,
   ...WINDOW_COMMANDS,
 ];
@@ -84,7 +82,6 @@ export {
   VIEW_COMMANDS,
   DEBUG_COMMANDS,
   AUTOMATION_COMMANDS,
-  BLITZ_COMMANDS,
   RADIO_COMMANDS,
   WINDOW_COMMANDS,
 };

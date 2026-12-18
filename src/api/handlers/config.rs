@@ -108,7 +108,6 @@ pub struct WebConfigDto {
     pub terminal: Option<String>,
     pub terminal_mode: Option<String>,
     pub workspace_layout: Option<String>,
-    pub interface: Option<String>,
     pub buddy_motion: Option<String>,
     pub send_mode: Option<String>,
     pub terminal_position: Option<String>,
@@ -173,7 +172,6 @@ impl From<&Config> for ConfigResponse {
                 terminal: config.web.terminal.clone(),
                 terminal_mode: Some(config.web.effective_terminal_mode().to_string()),
                 workspace_layout: config.web.workspace_layout.clone(),
-                interface: config.web.interface.clone(),
                 buddy_motion: config.web.buddy_motion.clone(),
                 send_mode: config.web.send_mode.clone(),
                 terminal_position: config.web.terminal_position.clone(),
@@ -345,7 +343,6 @@ pub struct WebConfigPatch {
     pub terminal: Option<String>,
     pub terminal_mode: Option<String>,
     pub workspace_layout: Option<String>,
-    pub interface: Option<String>,
     pub buddy_motion: Option<String>,
     pub terminal_position: Option<String>,
     pub panel_order_coding: Option<Vec<String>>,
@@ -371,14 +368,6 @@ pub async fn get_config() -> Json<ConfigResponse> {
 pub async fn patch_config(
     Json(patch): Json<ConfigPatchRequest>,
 ) -> Result<Json<ConfigResponse>, StatusCode> {
-    if patch
-        .web
-        .as_ref()
-        .and_then(|web| web.interface.as_deref())
-        .is_some_and(|interface| !matches!(interface, "workbench" | "orbit"))
-    {
-        return Err(StatusCode::BAD_REQUEST);
-    }
     if patch
         .web
         .as_ref()
@@ -495,9 +484,6 @@ pub async fn patch_config(
         }
         if web_patch.workspace_layout.is_some() {
             config.web.workspace_layout = web_patch.workspace_layout;
-        }
-        if let Some(interface) = web_patch.interface {
-            config.web.interface = Some(interface);
         }
         if let Some(motion) = web_patch.buddy_motion {
             config.web.buddy_motion = Some(motion);
@@ -1224,38 +1210,5 @@ mod tests {
             config::load_config().web.buddy_motion.as_deref(),
             Some("standard")
         );
-    }
-
-    #[tokio::test]
-    async fn web_interface_accepts_workbench_and_orbit_but_rejects_buddy_without_writing() {
-        let _lock = database::test_lock().lock().await;
-        let _store = Store::new();
-        for interface in ["workbench", "orbit"] {
-            let request =
-                serde_json::from_value(serde_json::json!({"web":{"interface":interface}})).unwrap();
-            let response = patch_config(Json(request)).await.unwrap();
-            assert_eq!(response.0.web.interface.as_deref(), Some(interface));
-            assert_eq!(
-                config::load_config().web.interface.as_deref(),
-                Some(interface)
-            );
-        }
-        let path = crate::storage::grove_dir().join("config.toml");
-        let before = std::fs::read(&path).unwrap();
-        for interface in ["buddy", "unknown"] {
-            let request = serde_json::from_value(
-                serde_json::json!({"web":{"interface":interface,"terminal":"must-not-persist"}}),
-            )
-            .unwrap();
-            assert_eq!(
-                patch_config(Json(request)).await.unwrap_err(),
-                StatusCode::BAD_REQUEST
-            );
-            assert_eq!(std::fs::read(&path).unwrap(), before);
-            assert_eq!(
-                config::load_config().web.interface.as_deref(),
-                Some("orbit")
-            );
-        }
     }
 }

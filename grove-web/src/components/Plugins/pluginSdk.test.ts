@@ -19,9 +19,8 @@ interface Sdk {
   theme: {
     getColors(): Record<string, string> | null;
     isLight(): boolean;
-    getInterface(): "orbit" | "workbench";
     getTokens(): Record<string, string>;
-    onChange(cb: (theme: { interface: string; tokens: Record<string, string> }) => void): () => void;
+    onChange(cb: (theme: { tokens: Record<string, string> }) => void): () => void;
   };
 }
 
@@ -51,7 +50,6 @@ describe("panel SDK theme", () => {
     // Requests go to the parent (this window in jsdom); nothing answers them.
     vi.spyOn(window, "postMessage").mockImplementation(() => {});
     root.removeAttribute("style");
-    delete root.dataset.groveInterface;
     document.getElementById("grove-orbit-fallback")?.remove();
   });
   afterEach(() => {
@@ -59,36 +57,31 @@ describe("panel SDK theme", () => {
     vi.restoreAllMocks();
   });
 
-  it("applies the interface flag and Orbit tokens from a current host, live", () => {
+  it("applies the Orbit tokens from a current host, live", () => {
     const grove = loadSdk();
     const seen: string[] = [];
-    grove.theme.onChange((t) => seen.push(`${t.interface}:${t.tokens["--o-radius"] ?? "-"}`));
-    push({ type: "grove:theme", data: { id: "d", isLight: false, colors, interface: "orbit", tokens: { "--o-bg": "#101010", "--o-radius": "8px", "--o-hover": "color-mix(in oklab, #f5f5f5 4.5%, transparent)", "not-a-token": "x", "--o-bad": 3 } } });
+    grove.theme.onChange((t) => seen.push(t.tokens["--o-radius"] ?? "-"));
+    push({ type: "grove:theme", data: { id: "d", isLight: false, colors, tokens: { "--o-bg": "#101010", "--o-radius": "8px", "--o-hover": "color-mix(in oklab, #f5f5f5 4.5%, transparent)", "not-a-token": "x", "--o-bad": 3 } } });
     expect(root.style.getPropertyValue("--color-bg")).toBe("#101010");
     expect(root.style.getPropertyValue("--o-radius")).toBe("8px");
     expect(root.style.getPropertyValue("--o-hover")).toContain("color-mix");
     expect(root.style.getPropertyValue("not-a-token")).toBe("");
-    expect(root.dataset.groveInterface).toBe("orbit");
-    expect(grove.theme.getInterface()).toBe("orbit");
     expect(grove.theme.getTokens()).toEqual({ "--o-bg": "#101010", "--o-radius": "8px", "--o-hover": "color-mix(in oklab, #f5f5f5 4.5%, transparent)" });
 
-    // Interface switch: a token the host stops sending is removed, so the fallback applies again.
-    push({ type: "grove:theme", data: { id: "d", isLight: false, colors, interface: "workbench", tokens: { "--o-bg": "#101010" } } });
+    // A token the host stops sending is removed, so the fallback applies again.
+    push({ type: "grove:theme", data: { id: "d", isLight: false, colors, tokens: { "--o-bg": "#101010" } } });
     expect(root.style.getPropertyValue("--o-radius")).toBe("");
-    expect(root.dataset.groveInterface).toBe("workbench");
-    expect(seen).toEqual(["orbit:8px", "workbench:-"]);
+    expect(seen).toEqual(["8px", "-"]);
   });
 
   it("degrades on an old host that sends only id, isLight and colors", () => {
     const grove = loadSdk();
-    let received: { interface: string; tokens: Record<string, string> } | null = null;
+    let received: { tokens: Record<string, string> } | null = null;
     grove.theme.onChange((t) => { received = t; });
     push({ type: "grove:theme", data: { id: "old", isLight: true, colors } });
-    expect(received).toMatchObject({ interface: "workbench", tokens: {} });
-    expect(grove.theme.getInterface()).toBe("workbench");
+    expect(received).toMatchObject({ tokens: {} });
     expect(grove.theme.getColors()).toEqual(colors);
     expect(root.style.getPropertyValue("--color-text")).toBe("#f5f5f5");
-    expect(root.dataset.groveInterface).toBe("workbench");
     // The built-in fallback derives every --o-* token from --color-*.
     const fallback = document.getElementById("grove-orbit-fallback");
     expect(fallback?.textContent).toContain("--o-bg:var(--color-bg)");
@@ -96,9 +89,8 @@ describe("panel SDK theme", () => {
     expect(document.head.firstElementChild).toBe(fallback);
   });
 
-  it("reports workbench and no tokens before the theme arrives", () => {
+  it("reports no tokens before the theme arrives", () => {
     const grove = loadSdk();
-    expect(grove.theme.getInterface()).toBe("workbench");
     expect(grove.theme.getTokens()).toEqual({});
     expect(window.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "plugin-api:request", method: "theme.get" }), "*");
   });
@@ -121,7 +113,7 @@ describe("panel SDK theme", () => {
   it("ships a scaffold panel styled with the Orbit tokens", () => {
     const main = scaffold("SCAFFOLD_MAIN_TS");
     for (const token of ["--o-bg", "--o-text", "--o-border", "--o-group", "--o-radius-lg", "--o-hover", "--o-ink", "--o-font-sans"]) expect(main).toContain(`var(${token})`);
-    expect(main).toContain('[data-grove-interface="workbench"]');
-    expect(main).toContain("grove.theme.getInterface()");
+    expect(main).not.toContain("data-grove-interface");
+    expect(main).not.toContain("getInterface");
   });
 });

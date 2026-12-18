@@ -92,7 +92,7 @@ describe("detectConflicts", () => {
 
   // Regression: a global binding shadowed by a scoped one on the same key is
   // the intended scope-stack layering, NOT a conflict. A previous cross-scope
-  // rule mis-flagged every nav.* (global) against blitz.* (tasks) on Mod+1..0.
+  // rule mis-flagged a global nav.* against a tasks-scoped command on the same key.
   it("global vs scoped on same key = no conflict (scope stack shadows)", () => {
     expect(
       detectConflicts([
@@ -100,10 +100,10 @@ describe("detectConflicts", () => {
           defaultBindings: [{ key: "Mod+1" }],
           defaultWhen: "!inWorkspace",
         }),
-        cmd("blitz.task.jump1", {
+        cmd("task.jump1", {
           defaultBindings: [{ key: "Mod+1" }],
           scope: "tasks",
-          defaultWhen: "inBlitzMode",
+          defaultWhen: "taskSelected",
         }),
       ]),
     ).toEqual([]);

@@ -150,13 +150,9 @@ Terminal · Chat · Review · Editor · Stats · Git · Notes · Comments · Art
 ### 4.6 Themes
 11 themes (Dracula / Nord / Gruvbox / Tokyo Night / Catppuccin / …) with auto dark/light detection.
 
-### 4.7 Zen vs Blitz modes
-- **Zen** — single-project focus
-- **Blitz** — all tasks across all projects in one view
-
-### 4.8 Command palette
+### 4.7 Command palette
 - Context-aware ranking by page context and usage intent
-- ⌘K shortcut on Tasks and Blitz pages
+- ⌘K shortcut everywhere
 
 ---
 
@@ -212,7 +208,7 @@ Terminal · Chat · Review · Editor · Stats · Git · Notes · Comments · Art
 
 ### 7.1 Walkie-talkie dispatch
 - TaskGroup-based channel grid with frequency bands
-- `_main` group always shown first (matches Blitz sidebar order)
+- `_main` group always shown first
 - Real-time WebSocket sync
 
 ### 7.2 Voice input
@@ -221,8 +217,7 @@ Terminal · Chat · Review · Editor · Stats · Git · Notes · Comments · Art
 - Transcription routed to **Chat** session or **Terminal** (per-slot mode toggle)
 - Voice → Terminal uses cached WebSocket with carriage-return handling
 
-### 7.3 Live sync with Blitz
-- Radio mode / session changes pre-emptively switch the Blitz desktop panel (chat tab / terminal tab / specific chat session) via `SetTarget`
+### 7.3 Live sync
 - ACP busy/idle transitions broadcast `RadioEvent::TaskBusy` for instant status-light updates (replaces 2-second polling)
 - `grove:switch-chat` CustomEvent keeps chat panels in sync
 
@@ -387,7 +382,7 @@ LAN access with HMAC auth — see §8.
 - Smart launch resume
 - Command palette context-aware ranking
 - Image / SVG / Mermaid / D2 previews everywhere
-- Smooth crossfade when switching tasks in Zen/Blitz
+- Smooth crossfade when switching tasks
 - CJK path support (git octal-escape decoding) across all git ops
 - IME composition safety (Chinese/Japanese input doesn't trigger hotkeys)
 - ⌘+Shift+[/] workspace tab switching

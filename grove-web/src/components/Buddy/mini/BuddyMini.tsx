@@ -9,8 +9,6 @@ import { getBuddy, listBuddies, type Buddy, type BuddyStatus, type BuddySummary 
 import { getBuddyGroup, GROUP_REF_PREFIX, listBuddyGroupMessages, listBuddyGroups, type BuddyGroup } from "../../../api/buddyGroups";
 import { useShellAuth } from "../../../hooks/useShellAuth";
 import { ConfigProvider } from "../../../context";
-import { OrbitInterfaceProvider } from "../../../orbit/ui/OrbitInterfaceProvider";
-import { useOrbitInterface } from "../../../orbit/ui/interfaceContext";
 import "../../../orbit/tokens.css";
 import { useConfig } from "../../../context";
 import { useRadioEvents } from "../../../hooks/useRadioEvents";
@@ -46,13 +44,12 @@ type Peek = { kind: "typing" } | { kind: "reply" | "waiting"; text: string; more
  */
 export function BuddyMini() {
   const { authReady } = useShellAuth();
-  // Config (and so the Orbit look the main window uses) loads once signed in.
+  // Config loads once signed in.
   if (!authReady) return null;
-  return <ConfigProvider><OrbitInterfaceProvider><MiniWindow /></OrbitInterfaceProvider></ConfigProvider>;
+  return <ConfigProvider><MiniWindow /></ConfigProvider>;
 }
 
 function MiniWindow() {
-  const orbit = useOrbitInterface();
   const { config } = useConfig();
   const [motion, setMotion] = useState<BuddyMotion | null>(null);
   const [id, setId] = useState(() => new URLSearchParams(location.search).get("id") ?? "");
@@ -162,7 +159,7 @@ function MiniWindow() {
   const color = lead ? resolveBuddyAvatar(lead.id, lead.avatar).color : undefined;
   return <>{isCollapsed && <Bubble name={subject?.name ?? "Buddy"} face={face(56)} arriving={arriving && !!subject} color={color} onArrived={() => setArriving(false)} tone={tone} peek={peek} activity={subject?.last_activity_at} lively={(motion ?? config?.web.buddy_motion) !== "standard"} unread={!!subject?.last_activity_at && subject.last_activity_at !== seenAt}
     onOpen={() => { setReply(null); expand(); }} onDismissReply={dismissReply} />}
-  <div ref={panel} className={`buddy-app buddy-mini${orbit ? " orbit-ui" : ""}${phase === "closing" ? " is-closing" : ""}${isCollapsed ? " is-collapsed" : ""}`} style={isCollapsed ? heldSize : undefined}
+  <div ref={panel} className={`buddy-app buddy-mini orbit-ui${phase === "closing" ? " is-closing" : ""}${isCollapsed ? " is-collapsed" : ""}`} style={isCollapsed ? heldSize : undefined}
     onAnimationEnd={(event) => { if (event.target === event.currentTarget && phase === "closing") collapsed(); }}
     onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && !switching) collapse(); }}>
     <header className="buddy-mini-header" data-tauri-drag-region>

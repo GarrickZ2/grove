@@ -1,10 +1,3 @@
-import {
-  BatteryFull,
-  BatteryLow,
-  BatteryMedium,
-  BatteryWarning,
-} from "lucide-react";
-import type { ComponentType } from "react";
 import type { AgentUsage } from "../../../api/agentUsage";
 
 /**
@@ -48,17 +41,4 @@ export function contextHealthColor(percentUsed: number): string {
   if (percentUsed >= 70) return "var(--color-error)";
   if (percentUsed >= 50) return "var(--color-warning)";
   return "var(--color-success)";
-}
-
-type IconComponent = ComponentType<{ size?: number; className?: string }>;
-
-/**
- * Pick a Battery lucide icon based on quota *remaining* percentage.
- * Mirrors device battery semantics — full → warning as the bar drains.
- */
-export function quotaBatteryIcon(percentRemaining: number): IconComponent {
-  if (percentRemaining < 20) return BatteryWarning;
-  if (percentRemaining < 50) return BatteryLow;
-  if (percentRemaining < 80) return BatteryMedium;
-  return BatteryFull;
 }

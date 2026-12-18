@@ -11,7 +11,7 @@ import { resolveLocalTask } from "../../utils/localTask";
 interface WorkPageProps {
   /** Deep-link to a specific chat session under the Local Task — e.g. from
    *  a notification, tray, or the Dynamic Island live-activity alert.
-   *  TasksPage/BlitzPage have had this for worktree tasks for a while;
+   *  TasksPage has had this for worktree tasks for a while;
    *  Work never did, so clicking a Local Task notification silently did
    *  nothing beyond landing on the page. */
   initialChatId?: string;
@@ -123,13 +123,7 @@ export function WorkPage({ initialChatId, onNavigationConsumed, pageVisible = tr
             isStudio: selectedProject?.projectType === "studio",
             inWorkspace: true,
             opsHandlers,
-            onEnterWorkspace: () => {
-              // Already in workspace; no-op
-            },
             onOpenPanel: (panel) => handleAddPanel(panel as PanelType),
-            onSwitchInfoTab: () => {
-              // Work has no info panel side — tab switch opens as panel instead
-            },
             onRefresh: refreshSelectedProject,
           }
         : undefined,
@@ -174,7 +168,6 @@ export function WorkPage({ initialChatId, onNavigationConsumed, pageVisible = tr
           isActive={pageVisible}
           projectId={selectedProject.id}
           task={localTask}
-          projectName={selectedProject.name}
           fullscreen={isFullscreen}
           onFullscreenChange={setIsFullscreen}
           // onBack intentionally omitted — Work has no list to go back to

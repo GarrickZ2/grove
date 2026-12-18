@@ -45,7 +45,6 @@ pub mod skills;
 pub mod statistics;
 pub mod studio_common;
 pub mod symbols;
-pub mod taskgroups;
 pub mod tasks;
 pub mod terminal;
 pub mod update;

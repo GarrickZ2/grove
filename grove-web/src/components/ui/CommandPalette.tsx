@@ -1,14 +1,11 @@
 import { useEscapeScope } from "../../keyboard/useEscapeScope";
 import { Fragment, useState, useRef, useEffect, useMemo, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Link2, Search } from "lucide-react";
+import { Link2 } from "lucide-react";
 import { isShareLink } from "../../api/shares";
 import { openShareLink } from "../Share/shareEvents";
 import { useCommandPalette } from "../../context/CommandPaletteContext";
 import type { Command } from "../../context/CommandPaletteContext";
-import { KeyBadge } from "./KeyBadge";
 import { rankCommands, type CommandUsageMap } from "../../utils/commandPaletteRanking";
-import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
 import { OrbitCommandPalette, PaletteEmpty, PaletteGroup, PaletteItem, PaletteKeys } from "../../orbit/ui/CommandPalette";
 
 interface CommandGroup {
@@ -22,7 +19,6 @@ const COMMAND_PALETTE_USAGE_KEY = "grove.command-palette.usage";
 export function CommandPalette() {
   const { isOpen, close, getCommands, pageContext } = useCommandPalette();
   useEscapeScope(isOpen, close);
-  const orbit = useOrbitInterface();
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [usageStats, setUsageStats] = useState<CommandUsageMap>({});
@@ -205,167 +201,48 @@ export function CommandPalette() {
     }
   }
 
-  if (orbit) {
-    return (
-      <OrbitCommandPalette
-        open={isOpen}
-        onClose={close}
-        label="Command palette"
-        query={searchQuery}
-        onQueryChange={setSearchQuery}
-        placeholder="Type a command…"
-        inputRef={inputRef}
-        onKeyDown={handleKeyDown}
-        listRef={listRef}
-        hints={[
-          { keys: ["↑", "↓"], label: "Navigate" },
-          { keys: ["↵"], label: "Select" },
-          { keys: ["Esc"], label: "Close" },
-        ]}
-      >
-        {flatCommands.length === 0 ? (
-          <PaletteEmpty>No commands found</PaletteEmpty>
-        ) : (
-          groups.map((group, groupIdx) => (
-            <Fragment key={group.key}>
-              <PaletteGroup>{group.category}</PaletteGroup>
-              {group.commands.map((cmd, cmdIdx) => {
-                const idx = groupStartIndices[groupIdx] + cmdIdx;
-                const Icon = cmd.icon;
-                return (
-                  <PaletteItem
-                    key={cmd.id}
-                    data-cmd-item
-                    active={idx === highlightedIndex}
-                    icon={cmd.iconElement ?? (Icon ? <Icon aria-hidden="true" /> : undefined)}
-                    title={cmd.name}
-                    trailing={cmd.shortcut ? <PaletteKeys keys={[cmd.shortcut]} /> : undefined}
-                    onClick={() => handleSelect(cmd)}
-                    onMouseEnter={() => setHighlightedIndex(idx)}
-                  />
-                );
-              })}
-            </Fragment>
-          ))
-        )}
-      </OrbitCommandPalette>
-    );
-  }
-
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            onClick={close}
-            className="fixed inset-0 bg-black/50 z-50"
-            data-hotkeys-dialog
-          />
-
-          {/* Palette */}
-          <motion.div
-            initial={{ opacity: 0, y: -20, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -20, scale: 0.98 }}
-            transition={{ duration: 0.15 }}
-            className="fixed left-1/2 top-[15%] -translate-x-1/2 z-50 w-full max-w-lg"
-            onKeyDown={handleKeyDown}
-          >
-            <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-xl shadow-2xl overflow-hidden">
-              {/* Search Input */}
-              <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--color-border)]">
-                <Search className="w-4 h-4 text-[var(--color-text-muted)] flex-shrink-0" />
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Type a command..."
-                  className="flex-1 bg-transparent text-sm text-[var(--color-text)] placeholder-[var(--color-text-muted)] outline-none"
+    <OrbitCommandPalette
+      open={isOpen}
+      onClose={close}
+      label="Command palette"
+      query={searchQuery}
+      onQueryChange={setSearchQuery}
+      placeholder="Type a command…"
+      inputRef={inputRef}
+      onKeyDown={handleKeyDown}
+      listRef={listRef}
+      hints={[
+        { keys: ["↑", "↓"], label: "Navigate" },
+        { keys: ["↵"], label: "Select" },
+        { keys: ["Esc"], label: "Close" },
+      ]}
+    >
+      {flatCommands.length === 0 ? (
+        <PaletteEmpty>No commands found</PaletteEmpty>
+      ) : (
+        groups.map((group, groupIdx) => (
+          <Fragment key={group.key}>
+            <PaletteGroup>{group.category}</PaletteGroup>
+            {group.commands.map((cmd, cmdIdx) => {
+              const idx = groupStartIndices[groupIdx] + cmdIdx;
+              const Icon = cmd.icon;
+              return (
+                <PaletteItem
+                  key={cmd.id}
+                  data-cmd-item
+                  active={idx === highlightedIndex}
+                  icon={cmd.iconElement ?? (Icon ? <Icon aria-hidden="true" /> : undefined)}
+                  title={cmd.name}
+                  trailing={cmd.shortcut ? <PaletteKeys keys={[cmd.shortcut]} /> : undefined}
+                  onClick={() => handleSelect(cmd)}
+                  onMouseEnter={() => setHighlightedIndex(idx)}
                 />
-                <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-text-muted)] bg-[var(--color-bg)] border border-[var(--color-border)] rounded">
-                  ESC
-                </kbd>
-              </div>
-
-              {/* Command List */}
-              <div ref={listRef} className="max-h-80 overflow-y-auto py-1">
-                {flatCommands.length === 0 ? (
-                  <div className="px-4 py-8 text-center text-sm text-[var(--color-text-muted)]">
-                    No commands found
-                  </div>
-                ) : (
-                  groups.map((group, groupIdx) => (
-                    <div key={group.key}>
-                      {/* Category Header */}
-                      <div className="px-4 pt-2 pb-1">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                          {group.category}
-                        </span>
-                      </div>
-                      {/* Commands */}
-                      {group.commands.map((cmd, cmdIdx) => {
-                        const idx = groupStartIndices[groupIdx] + cmdIdx;
-                        const Icon = cmd.icon;
-                        return (
-                          <button
-                            key={cmd.id}
-                            data-cmd-item
-                            onClick={() => handleSelect(cmd)}
-                            onMouseEnter={() => setHighlightedIndex(idx)}
-                            className={`w-full flex items-center gap-3 px-4 py-2 transition-colors ${
-                              idx === highlightedIndex
-                                ? "bg-[var(--color-highlight)]/10"
-                                : "hover:bg-[var(--color-bg-tertiary)]"
-                            }`}
-                          >
-                            {Icon && (
-                              <Icon className="w-4 h-4 text-[var(--color-text-muted)] flex-shrink-0" />
-                            )}
-                            <span className="flex-1 text-left text-sm text-[var(--color-text)]">
-                              {cmd.name}
-                            </span>
-                            {cmd.shortcut && (
-                              <KeyBadge>{cmd.shortcut}</KeyBadge>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* Footer */}
-              <div className="flex items-center gap-3 px-4 py-2 border-t border-[var(--color-border)] text-[10px] text-[var(--color-text-muted)]">
-                <span className="flex items-center gap-1">
-                  <kbd className="inline-flex items-center px-1 py-0.5 font-medium bg-[var(--color-bg)] border border-[var(--color-border)] rounded">
-                    &uarr;&darr;
-                  </kbd>
-                  navigate
-                </span>
-                <span className="flex items-center gap-1">
-                  <kbd className="inline-flex items-center px-1 py-0.5 font-medium bg-[var(--color-bg)] border border-[var(--color-border)] rounded">
-                    &crarr;
-                  </kbd>
-                  select
-                </span>
-                <span className="flex items-center gap-1">
-                  <kbd className="inline-flex items-center px-1 py-0.5 font-medium bg-[var(--color-bg)] border border-[var(--color-border)] rounded">
-                    esc
-                  </kbd>
-                  close
-                </span>
-              </div>
-            </div>
-          </motion.div>
-        </>
+              );
+            })}
+          </Fragment>
+        ))
       )}
-    </AnimatePresence>
+    </OrbitCommandPalette>
   );
 }

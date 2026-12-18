@@ -55,7 +55,6 @@ import {
   type Definition,
 } from "./mcpSetupTypes";
 import { PackageAddForm, PackageManagedConnection } from "./McpPackageSetup";
-import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
 import { Button as OrbitButton } from "../../orbit/ui/Button";
 import { DialogHead } from "../../orbit/ui/Dialog";
 import { Segmented } from "../../orbit/ui/Segmented";
@@ -80,7 +79,6 @@ export function AddMcpDialog({
   const [runtime, setRuntime] = useState<Runtime>("remote");
   const [remoteSetupActive, setRemoteSetupActive] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const orbit = useOrbitInterface();
   const created = useRef<ManagedMcpServer | null>(null);
   const [definitionLocked, setDefinitionLocked] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -196,39 +194,15 @@ export function AddMcpDialog({
     <DialogShell isOpen onClose={close} maxWidth="max-w-[620px]">
       <div
         ref={root}
-        className={orbit ? "oui-dlg oui-dlg-wizard" : "flex max-h-[min(88dvh,760px)] flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)] shadow-2xl"}
+        className="oui-dlg oui-dlg-wizard"
       >
-        {orbit ? (
-          <DialogHead
-            title={completed ? "MCP server added" : "Add MCP server"}
-            description={completed
-              ? "Server and Agent access have been saved."
-              : "Connect a server, then choose where your Agents can use it."}
-            aside={<OrbitButton variant="ghost" iconOnly size="sm" aria-label="Close" onClick={close} disabled={saving}><X /></OrbitButton>}
-          />
-        ) : (
-        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-[var(--color-border)] px-6 py-5">
-          <div>
-            <h2 className="text-lg font-semibold">
-              {completed ? "MCP Server added" : "Add MCP Server"}
-            </h2>
-            <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">
-              {completed
-                ? "Server and Agent access have been saved."
-                : "Connect a server, then choose where your Agents can use it."}
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Close"
-            className={mcpIconButtonClass}
-            onClick={close}
-            disabled={saving}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </header>
-        )}
+        <DialogHead
+          title={completed ? "MCP server added" : "Add MCP server"}
+          description={completed
+            ? "Server and Agent access have been saved."
+            : "Connect a server, then choose where your Agents can use it."}
+          aside={<OrbitButton variant="ghost" iconOnly size="sm" aria-label="Close" onClick={close} disabled={saving}><X /></OrbitButton>}
+        />
         {completed ? (
           <>
             <div
@@ -259,7 +233,7 @@ export function AddMcpDialog({
                     ? "All projects"
                     : completed.scope === "buddy"
                       ? "Selected Buddies"
-                      : orbit && projectPath?.startsWith("studio://") ? "This project" : projectPath}
+                      : projectPath?.startsWith("studio://") ? "This project" : projectPath}
                 </p>
               </div>
               <div className="divide-y divide-[var(--color-border)] rounded-xl border border-[var(--color-border)]">
@@ -285,7 +259,7 @@ export function AddMcpDialog({
           </>
         ) : (
           <>
-            {!remoteSetupActive && orbit && (
+            {!remoteSetupActive && (
               <div className="oui-dlg-wizard-seg">
                 <Segmented
                   value={runtime}
@@ -294,27 +268,6 @@ export function AddMcpDialog({
                   ariaLabel="Server runtime"
                   block
                 />
-              </div>
-            )}
-            {!remoteSetupActive && !orbit && (
-              <div className="shrink-0 px-6 pt-5">
-                <div
-                  className="flex rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)]/50 p-1"
-                  aria-label="Server runtime"
-                >
-                  {(["remote", "npm", "pypi", "oci"] as const).map((type) => (
-                    <button
-                      key={type}
-                      type="button"
-                      aria-pressed={runtime === type}
-                      disabled={saving || definitionLocked}
-                      onClick={() => setRuntime(type)}
-                      className={`min-w-0 flex-1 rounded-md px-2 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-highlight)] disabled:opacity-50 ${runtime === type ? "bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}
-                    >
-                      {runtimeLabel(type)}
-                    </button>
-                  ))}
-                </div>
               </div>
             )}
             {(["remote", "npm", "pypi", "oci"] as const).map((type) => (

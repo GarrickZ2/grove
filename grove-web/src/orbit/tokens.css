@@ -1,4 +1,4 @@
-/* Orbit design tokens. Scoped to `.orbit-ui` so Workbench never sees them;
+/* Orbit design tokens, scoped to `.orbit-ui`;
    every color derives from the active theme's --color-* variables. */
 .orbit-ui {
   --o-bg: var(--color-bg);

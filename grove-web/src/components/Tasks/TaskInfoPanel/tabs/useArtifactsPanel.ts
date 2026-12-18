@@ -39,7 +39,7 @@ export interface ArtifactsPanelOptions {
    *  opens, so the layout can bring that file's section / folder into view. */
   onRevealTarget?: (file: ArtifactFile) => void;
   /** Upload files one request each with per-file progress (`pendingUploadItems`).
-   *  Off by default so the Workbench keeps its single batch upload. */
+   *  Off by default: one batch upload. */
   /** A Task someone shared: only its output files, read only. Leave
    *  `projectId` out with it, so nothing that changes files is offered. */
   shared?: SharedArtifacts;
@@ -107,8 +107,7 @@ export interface ArtifactSyncConflict {
  * Everything behind the task Artifacts panel: the input (uploads) / output
  * (agent downloads) listings, linked work directories, uploads, links,
  * preview (with live refresh while the agent works), preview comments and
- * the open / reveal / sync / delete actions. Shared by the Workbench tab and
- * the Orbit body; each renders its own layout.
+ * the open / reveal / sync / delete actions, for the Orbit artifacts body.
  */
 export function useArtifactsPanel({ projectId, task, previewRequest, lastChatIdleAt, isChatBusy, onRevealTarget, shared }: ArtifactsPanelOptions) {
   const readable = !!projectId || !!shared;

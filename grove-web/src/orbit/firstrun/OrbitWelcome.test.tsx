@@ -4,7 +4,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OrbitWelcome } from "./OrbitWelcome";
 
 const state = vi.hoisted(() => ({
-  orbit: true,
   config: { web: {} } as { web: { setup_done?: boolean } } | null,
   loading: false,
   patchConfig: vi.fn(async () => ({})),
@@ -14,7 +13,6 @@ const state = vi.hoisted(() => ({
 vi.mock("../../api", () => ({ getVersion: vi.fn(async () => ({ version: "1.0.0" })), patchConfig: state.patchConfig }));
 vi.mock("../../context", () => ({ useConfig: () => ({ config: state.config, loading: state.loading, refresh: state.refresh }), useProject: () => ({ projects: [] }) }));
 vi.mock("../../utils/tauriShell", () => ({ invokeQuiet: state.invokeQuiet }));
-vi.mock("../ui/interfaceContext", () => ({ useOrbitInterface: () => state.orbit }));
 vi.mock("./useDetectedAgents", () => ({
   useDetectedAgents: () => ({ detection: { status: "ready", agents: [] }, checking: false, recheck: vi.fn() }),
 }));
@@ -31,7 +29,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  Object.assign(state, { orbit: true, config: { web: {} }, loading: false });
+  Object.assign(state, { config: { web: {} }, loading: false });
   state.patchConfig.mockClear();
   state.invokeQuiet.mockClear();
   host = document.createElement("div");
@@ -103,10 +101,4 @@ it("opens the Marketplace only when asked", async () => {
   expect(marketplace()).toBeNull();
   act(() => button("Browse agents")!.click());
   expect(marketplace()).not.toBeNull();
-});
-
-it("runs setup on Workbench too", async () => {
-  state.orbit = false;
-  await render();
-  expect(setup()).not.toBeNull();
 });

@@ -1,13 +1,11 @@
 import { useState, useRef, useEffect } from "react";
 import { motion } from "framer-motion";
-import { X, Plus, FolderOpen, GitBranch, Sparkles, Code2, Globe } from "lucide-react";
-import { Button } from "../ui";
+import { Plus, FolderOpen, Sparkles, Code2, Globe } from "lucide-react";
 import { DialogShell } from "../ui/DialogShell";
 import { useBrowseFolder } from "./useBrowseFolder";
 import { useIsMobile } from "../../hooks";
 import { filesystemBasename, isAbsoluteFilesystemPath, joinFilesystemPath } from "../../utils/filesystemPath";
 import { useCommand, useKeyboardScope } from "../../keyboard";
-import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
 import { Button as OrbitButton } from "../../orbit/ui/Button";
 import { DialogBody, DialogField, DialogFoot, DialogHead, DialogPanel } from "../../orbit/ui/Dialog";
 import { Segmented } from "../../orbit/ui/Segmented";
@@ -110,7 +108,6 @@ export function AddProjectDialog({
 }: AddProjectDialogProps) {
   const [mode, setMode] = useState<ProjectMode>(initialMode);
   const [codingTab, setCodingTab] = useState<CodingTab>("existing");
-  const orbit = useOrbitInterface();
 
   // Existing-tab state. `existingNameTouched` flips to true once the user
   // edits the name field; until then, we keep auto-syncing it from the path.
@@ -324,492 +321,190 @@ export function AddProjectDialog({
   // would be live.
   useKeyboardScope("dialog.addProject", isOpen);
 
-  if (orbit) {
-    const shownError = error || externalError;
-    const browse = (onClick: () => void) => !isMobile && (
-      <OrbitButton variant="secondary" onClick={onClick}>
-        <FolderOpen aria-hidden="true" />
-        Browse
-      </OrbitButton>
-    );
-    return (
-      <>
-        <DialogShell isOpen={isOpen} onClose={resetAndClose} maxWidth="max-w-[500px]">
-          {isOpen && (
-            <AddProjectDialogBindings onClose={resetAndClose} onSubmit={handleSubmit} />
-          )}
-          <DialogPanel>
-            <DialogHead title="New project" />
+  const shownError = error || externalError;
+  const browse = (onClick: () => void) => !isMobile && (
+    <OrbitButton variant="secondary" onClick={onClick}>
+      <FolderOpen aria-hidden="true" />
+      Browse
+    </OrbitButton>
+  );
+  return (
+    <>
+      <DialogShell isOpen={isOpen} onClose={resetAndClose} maxWidth="max-w-[500px]">
+        {isOpen && (
+          <AddProjectDialogBindings onClose={resetAndClose} onSubmit={handleSubmit} />
+        )}
+        <DialogPanel>
+          <DialogHead title="New project" />
+          <DialogBody>
+            <div className="oui-dlg-modes is-cards" role="radiogroup" aria-label="Project type">
+              {([
+                { id: "coding", icon: Code2, title: "Coding", description: "Git repos & local folders" },
+                { id: "studio", icon: Sparkles, title: "Studio", description: "AI agent workspace" },
+              ] as const).map((card) => (
+                <button
+                  key={card.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === card.id}
+                  onClick={() => { setMode(card.id); setError(""); }}
+                  className={`oui-dlg-mode${mode === card.id ? " is-selected" : ""}`}
+                >
+                  <span className={`oui-dlg-mode-ic is-${card.id}`}><card.icon aria-hidden="true" /></span>
+                  <span>
+                    <b>{card.title}</b>
+                    <small>{card.description}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </DialogBody>
+          <FormArea mode={mode} codingTab={codingTab}>
             <DialogBody>
-              <div className="oui-dlg-modes is-cards" role="radiogroup" aria-label="Project type">
-                {([
-                  { id: "coding", icon: Code2, title: "Coding", description: "Git repos & local folders" },
-                  { id: "studio", icon: Sparkles, title: "Studio", description: "AI agent workspace" },
-                ] as const).map((card) => (
-                  <button
-                    key={card.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={mode === card.id}
-                    onClick={() => { setMode(card.id); setError(""); }}
-                    className={`oui-dlg-mode${mode === card.id ? " is-selected" : ""}`}
-                  >
-                    <span className={`oui-dlg-mode-ic is-${card.id}`}><card.icon aria-hidden="true" /></span>
-                    <span>
-                      <b>{card.title}</b>
-                      <small>{card.description}</small>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </DialogBody>
-            <FormArea mode={mode} codingTab={codingTab}>
-              <DialogBody>
-                {mode === "studio" ? (
-                  <DialogField label="Studio name">
-                    <input
-                      type="text"
-                      value={studioName}
-                      onChange={(e) => { setStudioName(e.target.value); setError(""); }}
-                      placeholder="My AI Workspace"
-                      className={`oui-field${error ? " is-invalid" : ""}`}
-                    />
-                  </DialogField>
-                ) : (
-                  <>
-                    <Segmented
-                      value={codingTab}
-                      options={[
-                        { value: "existing", label: "Add existing" },
-                        { value: "new", label: "Create new" },
-                        { value: "git", label: "From Git" },
-                      ]}
-                      onChange={(tab) => { setCodingTab(tab); setError(""); }}
-                      ariaLabel="How to add the project"
-                      block
-                    />
-                    {codingTab === "git" ? (
-                      <>
-                        <DialogField label="Git URL">
+              {mode === "studio" ? (
+                <DialogField label="Studio name">
+                  <input
+                    type="text"
+                    value={studioName}
+                    onChange={(e) => { setStudioName(e.target.value); setError(""); }}
+                    placeholder="My AI Workspace"
+                    className={`oui-field${error ? " is-invalid" : ""}`}
+                  />
+                </DialogField>
+              ) : (
+                <>
+                  <Segmented
+                    value={codingTab}
+                    options={[
+                      { value: "existing", label: "Add existing" },
+                      { value: "new", label: "Create new" },
+                      { value: "git", label: "From Git" },
+                    ]}
+                    onChange={(tab) => { setCodingTab(tab); setError(""); }}
+                    ariaLabel="How to add the project"
+                    block
+                  />
+                  {codingTab === "git" ? (
+                    <>
+                      <DialogField label="Git URL">
+                        <input
+                          type="text"
+                          value={gitUrl}
+                          onChange={(e) => { setGitUrl(e.target.value); setError(""); }}
+                          onBlur={handleGitUrlBlur}
+                          placeholder="https://github.com/user/repo.git"
+                          spellCheck={false}
+                          className={`oui-field oui-mono${error ? " is-invalid" : ""}`}
+                        />
+                      </DialogField>
+                      <DialogField label="Project name">
+                        <input
+                          type="text"
+                          value={displayedGitName}
+                          onChange={(e) => {
+                            setGitName(e.target.value);
+                            setGitNameTouched(true);
+                            setError("");
+                          }}
+                          placeholder="Auto-derived from URL"
+                          className="oui-field"
+                        />
+                      </DialogField>
+                      <p className="oui-dlg-callout">
+                        <Globe aria-hidden="true" />
+                        <span>
+                          Clones into <code>~/.grove/cloned/</code>. SSH URLs need the key
+                          loaded in <code>ssh-agent</code>.
+                        </span>
+                      </p>
+                    </>
+                  ) : codingTab === "existing" ? (
+                    <>
+                      <DialogField label="Project path" as="div">
+                        <span className="oui-dlg-inline">
                           <input
                             type="text"
-                            value={gitUrl}
-                            onChange={(e) => { setGitUrl(e.target.value); setError(""); }}
-                            onBlur={handleGitUrlBlur}
-                            placeholder="https://github.com/user/repo.git"
+                            aria-label="Project path"
+                            value={path}
+                            onChange={(e) => { setPath(e.target.value); setError(""); }}
+                            placeholder="/path/to/your/project"
                             spellCheck={false}
                             className={`oui-field oui-mono${error ? " is-invalid" : ""}`}
                           />
-                        </DialogField>
-                        <DialogField label="Project name">
+                          {browse(handleBrowseExisting)}
+                        </span>
+                      </DialogField>
+                      <DialogField label="Project name">
+                        <input
+                          type="text"
+                          value={displayedExistingName}
+                          onChange={(e) => {
+                            setExistingName(e.target.value);
+                            setExistingNameTouched(true);
+                            setError("");
+                          }}
+                          placeholder="Auto-derived from path"
+                          className="oui-field"
+                        />
+                      </DialogField>
+                    </>
+                  ) : (
+                    <>
+                      <DialogField label="Parent directory" as="div">
+                        <span className="oui-dlg-inline">
                           <input
                             type="text"
-                            value={displayedGitName}
-                            onChange={(e) => {
-                              setGitName(e.target.value);
-                              setGitNameTouched(true);
-                              setError("");
-                            }}
-                            placeholder="Auto-derived from URL"
-                            className="oui-field"
+                            aria-label="Parent directory"
+                            value={parentDir}
+                            onChange={(e) => { setParentDir(e.target.value); setError(""); }}
+                            placeholder="/Users/you/code"
+                            spellCheck={false}
+                            className="oui-field oui-mono"
                           />
-                        </DialogField>
-                        <p className="oui-dlg-callout">
-                          <Globe aria-hidden="true" />
-                          <span>
-                            Clones into <code>~/.grove/cloned/</code>. SSH URLs need the key
-                            loaded in <code>ssh-agent</code>.
-                          </span>
-                        </p>
-                      </>
-                    ) : codingTab === "existing" ? (
-                      <>
-                        <DialogField label="Project path" as="div">
-                          <span className="oui-dlg-inline">
-                            <input
-                              type="text"
-                              aria-label="Project path"
-                              value={path}
-                              onChange={(e) => { setPath(e.target.value); setError(""); }}
-                              placeholder="/path/to/your/project"
-                              spellCheck={false}
-                              className={`oui-field oui-mono${error ? " is-invalid" : ""}`}
-                            />
-                            {browse(handleBrowseExisting)}
-                          </span>
-                        </DialogField>
-                        <DialogField label="Project name">
-                          <input
-                            type="text"
-                            value={displayedExistingName}
-                            onChange={(e) => {
-                              setExistingName(e.target.value);
-                              setExistingNameTouched(true);
-                              setError("");
-                            }}
-                            placeholder="Auto-derived from path"
-                            className="oui-field"
-                          />
-                        </DialogField>
-                      </>
-                    ) : (
-                      <>
-                        <DialogField label="Parent directory" as="div">
-                          <span className="oui-dlg-inline">
-                            <input
-                              type="text"
-                              aria-label="Parent directory"
-                              value={parentDir}
-                              onChange={(e) => { setParentDir(e.target.value); setError(""); }}
-                              placeholder="/Users/you/code"
-                              spellCheck={false}
-                              className="oui-field oui-mono"
-                            />
-                            {browse(handleBrowseParent)}
-                          </span>
-                        </DialogField>
-                        <DialogField label="Project name">
-                          <input
-                            type="text"
-                            value={name}
-                            onChange={(e) => { setName(e.target.value); setError(""); }}
-                            placeholder="my-new-project"
-                            className="oui-field"
-                          />
-                        </DialogField>
-                        {fullPath && (
-                          <div className="oui-dlg-facts">
-                            <div>
-                              <span className="oui-dlg-label">Full path</span>
-                              <code>{fullPath}</code>
-                            </div>
-                          </div>
-                        )}
-                        <div className="oui-dlg-opt">
+                          {browse(handleBrowseParent)}
+                        </span>
+                      </DialogField>
+                      <DialogField label="Project name">
+                        <input
+                          type="text"
+                          value={name}
+                          onChange={(e) => { setName(e.target.value); setError(""); }}
+                          placeholder="my-new-project"
+                          className="oui-field"
+                        />
+                      </DialogField>
+                      {fullPath && (
+                        <div className="oui-dlg-facts">
                           <div>
-                            Initialize as Git repository
-                            <span>Runs <code>git init</code> with an empty initial commit.</span>
+                            <span className="oui-dlg-label">Full path</span>
+                            <code>{fullPath}</code>
                           </div>
-                          <Toggle checked={initGit} onChange={setInitGit} label="Initialize as Git repository" />
                         </div>
-                      </>
-                    )}
-                  </>
-                )}
-                {shownError && <p className="oui-dlg-error" role="alert">{shownError}</p>}
-              </DialogBody>
-            </FormArea>
-            <DialogFoot>
-              <OrbitButton variant="ghost" onClick={resetAndClose} disabled={isLoading}>Cancel</OrbitButton>
-              <OrbitButton variant="primary" onClick={() => void handleSubmit()} disabled={isLoading}>
-                <Plus aria-hidden="true" />
-                {submitLabel()}
-              </OrbitButton>
-            </DialogFoot>
-          </DialogPanel>
-        </DialogShell>
-        {folderPicker}
-      </>
-    );
-  }
-
-  return (
-    <>
-    <DialogShell isOpen={isOpen} onClose={resetAndClose}>
-      {isOpen && (
-        <AddProjectDialogBindings
-          onClose={resetAndClose}
-          onSubmit={handleSubmit}
-        />
-      )}
-      <div
-        className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-xl shadow-xl overflow-hidden w-[480px] max-w-[95vw]"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--color-border)]">
-          <h2 className="text-lg font-semibold text-[var(--color-text)]">New Project</h2>
-          <button
-            onClick={resetAndClose}
-            disabled={isLoading}
-            className="p-1.5 rounded-lg hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-muted)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Mode cards */}
-        <div className="px-5 pt-4 pb-2">
-          <div className="grid grid-cols-2 gap-3">
-            <ModeCard
-              active={mode === "coding"}
-              onClick={() => { setMode("coding"); setError(""); }}
-              icon={<Code2 className="w-5 h-5" />}
-              iconBg="bg-blue-500/10"
-              iconColor="text-blue-400"
-              title="Coding"
-              description="Git repos & local folders"
-            />
-            <ModeCard
-              active={mode === "studio"}
-              onClick={() => { setMode("studio"); setError(""); }}
-              icon={<Sparkles className="w-5 h-5" />}
-              iconBg="bg-[var(--color-highlight)]/10"
-              iconColor="text-[var(--color-highlight)]"
-              title="Studio"
-              description="AI agent workspace"
-            />
-          </div>
-        </div>
-
-        {/* Form area — animated height with min-height to prevent jarring shrinks */}
-        <FormArea mode={mode} codingTab={codingTab}>
-        {mode === "studio" ? (
-          <div className="px-5 py-4 space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-[var(--color-text-muted)] mb-2">
-                Studio Name
-              </label>
-              <input
-                type="text"
-                value={studioName}
-                onChange={(e) => { setStudioName(e.target.value); setError(""); }}
-                placeholder="My AI Workspace"
-                className={`w-full px-3 py-2.5 bg-[var(--color-bg)] border rounded-lg
-                  text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-muted)]
-                  focus:outline-none focus:ring-1 transition-all duration-200
-                  ${error
-                    ? "border-[var(--color-error)] focus:border-[var(--color-error)] focus:ring-[var(--color-error)]"
-                    : "border-[var(--color-border)] focus:border-[var(--color-highlight)] focus:ring-[var(--color-highlight)]"
-                  }`}
-              />
-            </div>
-            <div className="flex items-start gap-3 p-3 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)]">
-              <Sparkles className="w-4 h-4 text-[var(--color-highlight)] mt-0.5 flex-shrink-0" />
-              <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
-                Upload files, chat with AI agents, and get results — perfect for data
-                analysis, document processing, and report generation.
-              </p>
-            </div>
-            {(error || externalError) && (
-              <p className="text-xs text-[var(--color-error)]">{error || externalError}</p>
-            )}
-          </div>
-        ) : (
-          <>
-            {/* Coding sub-tabs */}
-            <div className="flex border-b border-[var(--color-border)] px-5">
-              <TabButton
-                active={codingTab === "existing"}
-                onClick={() => { setCodingTab("existing"); setError(""); }}
-                label="Add Existing"
-              />
-              <TabButton
-                active={codingTab === "new"}
-                onClick={() => { setCodingTab("new"); setError(""); }}
-                label="Create New"
-              />
-              <TabButton
-                active={codingTab === "git"}
-                onClick={() => { setCodingTab("git"); setError(""); }}
-                label="From Git"
-              />
-            </div>
-
-            <div className="px-5 py-4 space-y-4">
-              {codingTab === "git" ? (
-                <>
-                  <div>
-                    <label className="block text-sm font-medium text-[var(--color-text-muted)] mb-2">
-                      Git URL
-                    </label>
-                    <input
-                      type="text"
-                      value={gitUrl}
-                      onChange={(e) => { setGitUrl(e.target.value); setError(""); }}
-                      onBlur={handleGitUrlBlur}
-                      placeholder="https://github.com/user/repo.git"
-                      className={`w-full px-3 py-2 bg-[var(--color-bg)] border rounded-lg
-                        text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-muted)]
-                        focus:outline-none focus:ring-1 transition-all duration-200
-                        ${error
-                          ? "border-[var(--color-error)] focus:border-[var(--color-error)] focus:ring-[var(--color-error)]"
-                          : "border-[var(--color-border)] focus:border-[var(--color-highlight)] focus:ring-[var(--color-highlight)]"
-                        }`}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-[var(--color-text-muted)] mb-2">
-                      Project Name
-                    </label>
-                    <input
-                      type="text"
-                      value={displayedGitName}
-                      onChange={(e) => {
-                        setGitName(e.target.value);
-                        setGitNameTouched(true);
-                        setError("");
-                      }}
-                      placeholder="Auto-derived from URL"
-                      className="w-full px-3 py-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-lg
-                        text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-muted)]
-                        focus:outline-none focus:border-[var(--color-highlight)] focus:ring-1 focus:ring-[var(--color-highlight)]
-                        transition-all duration-200"
-                    />
-                  </div>
-                  <div className="flex items-start gap-3 p-3 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)]">
-                    <Globe className="w-4 h-4 text-[var(--color-highlight)] mt-0.5 flex-shrink-0" />
-                    <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
-                      Clones into <code className="text-[var(--color-text)]">~/.grove/cloned/</code> and registers
-                      it as a Grove project. HTTPS works with public repos; SSH URLs
-                      require an active <code className="text-[var(--color-text)]">ssh-agent</code> with the
-                      key loaded (interactive prompts are disabled and will fail fast).
-                      Times out after 5 minutes.
-                    </p>
-                  </div>
-                </>
-              ) : codingTab === "existing" ? (
-                <>
-                  <div>
-                    <label className="block text-sm font-medium text-[var(--color-text-muted)] mb-2">
-                      Project Path
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={path}
-                        onChange={(e) => { setPath(e.target.value); setError(""); }}
-                        placeholder="/path/to/your/project"
-                        className={`flex-1 px-3 py-2 bg-[var(--color-bg)] border rounded-lg
-                          text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-muted)]
-                          focus:outline-none focus:ring-1 transition-all duration-200
-                          ${error
-                            ? "border-[var(--color-error)] focus:border-[var(--color-error)] focus:ring-[var(--color-error)]"
-                            : "border-[var(--color-border)] focus:border-[var(--color-highlight)] focus:ring-[var(--color-highlight)]"
-                          }`}
-                      />
-                      {!isMobile && (
-                        <Button variant="secondary" onClick={handleBrowseExisting} type="button">
-                          <FolderOpen className="w-4 h-4 mr-1.5" />
-                          Browse
-                        </Button>
                       )}
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-[var(--color-text-muted)] mb-2">
-                      Project Name
-                    </label>
-                    <input
-                      type="text"
-                      value={displayedExistingName}
-                      onChange={(e) => {
-                        setExistingName(e.target.value);
-                        setExistingNameTouched(true);
-                        setError("");
-                      }}
-                      placeholder="Auto-derived from path"
-                      className="w-full px-3 py-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-lg
-                        text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-muted)]
-                        focus:outline-none focus:border-[var(--color-highlight)] focus:ring-1 focus:ring-[var(--color-highlight)]
-                        transition-all duration-200"
-                    />
-                  </div>
-                  <div className="p-3 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)]">
-                    <p className="text-xs text-[var(--color-text-muted)]">
-                      Register an existing folder as a Grove project. Git repositories get full
-                      task support; non-git folders can be initialized later.
-                    </p>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div>
-                    <label className="block text-sm font-medium text-[var(--color-text-muted)] mb-2">
-                      Parent Directory
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={parentDir}
-                        onChange={(e) => { setParentDir(e.target.value); setError(""); }}
-                        placeholder="/Users/you/code"
-                        className="flex-1 px-3 py-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-lg
-                          text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-muted)]
-                          focus:outline-none focus:border-[var(--color-highlight)] focus:ring-1 focus:ring-[var(--color-highlight)]
-                          transition-all duration-200"
-                      />
-                      {!isMobile && (
-                        <Button variant="secondary" onClick={handleBrowseParent} type="button">
-                          <FolderOpen className="w-4 h-4 mr-1.5" />
-                          Browse
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-[var(--color-text-muted)] mb-2">
-                      Project Name
-                    </label>
-                    <input
-                      type="text"
-                      value={name}
-                      onChange={(e) => { setName(e.target.value); setError(""); }}
-                      placeholder="my-new-project"
-                      className="w-full px-3 py-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-lg
-                        text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-muted)]
-                        focus:outline-none focus:border-[var(--color-highlight)] focus:ring-1 focus:ring-[var(--color-highlight)]
-                        transition-all duration-200"
-                    />
-                    <p className="text-xs text-[var(--color-text-muted)] mt-1.5">
-                      Used as both the directory name and the Grove project name.
-                    </p>
-                  </div>
-                  {fullPath && (
-                    <div className="p-3 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)]">
-                      <p className="text-xs text-[var(--color-text-muted)] mb-1">Full path</p>
-                      <p className="text-sm text-[var(--color-text)] font-mono break-all">{fullPath}</p>
-                    </div>
-                  )}
-                  <label className="flex items-start gap-3 p-3 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] cursor-pointer hover:border-[var(--color-highlight)]/50 transition-colors">
-                    <input
-                      type="checkbox"
-                      checked={initGit}
-                      onChange={(e) => setInitGit(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 accent-[var(--color-highlight)] cursor-pointer"
-                    />
-                    <div className="flex-1">
-                      <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--color-text)]">
-                        <GitBranch className="w-3.5 h-3.5" />
-                        Initialize as Git repository
+                      <div className="oui-dlg-opt">
+                        <div>
+                          Initialize as Git repository
+                          <span>Runs <code>git init</code> with an empty initial commit.</span>
+                        </div>
+                        <Toggle checked={initGit} onChange={setInitGit} label="Initialize as Git repository" />
                       </div>
-                      <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                        Runs <code className="text-[var(--color-text)]">git init</code> with an empty initial commit.
-                      </p>
-                    </div>
-                  </label>
+                    </>
+                  )}
                 </>
               )}
-              {(error || externalError) && (
-                <p className="text-xs text-[var(--color-error)]">{error || externalError}</p>
-              )}
-            </div>
-          </>
-        )}
-        </FormArea>
-
-        {/* Actions */}
-        <div className="flex justify-end gap-3 px-5 py-4 bg-[var(--color-bg)] border-t border-[var(--color-border)]">
-          <Button variant="secondary" onClick={resetAndClose} disabled={isLoading}>
-            Cancel
-          </Button>
-          <Button onClick={handleSubmit} disabled={isLoading}>
-            <Plus className="w-4 h-4 mr-1.5" />
-            {submitLabel()}
-          </Button>
-        </div>
-      </div>
-    </DialogShell>
-    {folderPicker}
+              {shownError && <p className="oui-dlg-error" role="alert">{shownError}</p>}
+            </DialogBody>
+          </FormArea>
+          <DialogFoot>
+            <OrbitButton variant="ghost" onClick={resetAndClose} disabled={isLoading}>Cancel</OrbitButton>
+            <OrbitButton variant="primary" onClick={() => void handleSubmit()} disabled={isLoading}>
+              <Plus aria-hidden="true" />
+              {submitLabel()}
+            </OrbitButton>
+          </DialogFoot>
+        </DialogPanel>
+      </DialogShell>
+      {folderPicker}
     </>
   );
 }
@@ -871,70 +566,5 @@ function FormArea({
         {children}
       </div>
     </motion.div>
-  );
-}
-
-function ModeCard({
-  active,
-  onClick,
-  icon,
-  iconBg,
-  iconColor,
-  title,
-  description,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: React.ReactNode;
-  iconBg: string;
-  iconColor: string;
-  title: string;
-  description: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`text-left p-3.5 rounded-xl border transition-all duration-200 cursor-pointer flex items-center gap-3
-        ${active
-          ? "border-[var(--color-highlight)] bg-[var(--color-highlight)]/5 ring-1 ring-[var(--color-highlight)]"
-          : "border-[var(--color-border)] bg-[var(--color-bg)] hover:border-[var(--color-text-muted)]/30"
-        }`}
-    >
-      <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${iconBg}`}>
-        <span className={iconColor}>{icon}</span>
-      </div>
-      <div className="min-w-0">
-        <div className="font-medium text-sm text-[var(--color-text)]">{title}</div>
-        <p className="text-xs text-[var(--color-text-muted)] truncate">{description}</p>
-      </div>
-    </button>
-  );
-}
-
-function TabButton({
-  active,
-  onClick,
-  label,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`px-4 py-2.5 text-sm font-medium transition-colors relative ${
-        active
-          ? "text-[var(--color-text)]"
-          : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-      }`}
-    >
-      {label}
-      {active && (
-        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--color-highlight)]" />
-      )}
-    </button>
   );
 }

@@ -9,20 +9,19 @@ const task: Task = {
   status: "active", createdAt: new Date(), updatedAt: new Date(), multiplexer: "tmux",
 };
 
-describe("task navigation by viewport", () => {
+describe("task page state", () => {
   let container: HTMLDivElement;
   let root: Root;
 
-  function Page({ mobile, archived = false, orbit = false }: { mobile: boolean; archived?: boolean; orbit?: boolean }) {
-    const [state, handlers] = useTaskPageState(mobile, orbit);
-    const view = state.inWorkspace ? "workspace" : state.selectedTask && !mobile ? "overview" : "list";
+  function Page() {
+    const [state, handlers] = useTaskPageState();
     return (
       <div>
-        <output>{view}</output>
-        <button data-select onClick={() => handlers.handleSelectTask(archived ? { ...task, status: "archived" } : task)}>Task A</button>
-        <button data-open onClick={() => handlers.handleDoubleClickTask(task)}>Open Workspace</button>
-        <button data-back onClick={handlers.handleCloseTask}>Back</button>
-        <button data-restore-overview onClick={() => { handlers.setSelectedTask(task); handlers.setInWorkspace(false); }}>Restore saved overview</button>
+        <output>{state.inWorkspace ? "workspace" : "empty"}</output>
+        <span data-message>{state.operationMessage ?? ""}</span>
+        <button data-select onClick={() => handlers.setSelectedTask(task)}>Task A</button>
+        <button data-clear onClick={() => handlers.setSelectedTask(null)}>Clear</button>
+        <button data-message-btn onClick={() => handlers.showMessage("Done")}>Message</button>
       </div>
     );
   }
@@ -41,66 +40,25 @@ describe("task navigation by viewport", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
-  it("opens Workspace immediately on a single mobile click", () => {
-    act(() => root.render(<Page mobile />));
+  it("opens a selected task directly in its workspace", () => {
+    act(() => root.render(<Page />));
+    expect(container.querySelector("output")!.textContent).toBe("empty");
     click("[data-select]");
     expect(container.querySelector("output")!.textContent).toBe("workspace");
+    click("[data-clear]");
+    expect(container.querySelector("output")!.textContent).toBe("empty");
   });
 
-  it("returns straight to the mobile list", () => {
-    act(() => root.render(<Page mobile />));
-    click("[data-select]");
-    click("[data-back]");
-    expect(container.querySelector("output")!.textContent).toBe("list");
-    click("[data-select]");
-    expect(container.querySelector("output")!.textContent).toBe("workspace");
-  });
-
-  it("keeps Overview and double-click navigation on desktop", () => {
-    act(() => root.render(<Page mobile={false} />));
-    click("[data-select]");
-    expect(container.querySelector("output")!.textContent).toBe("overview");
-    click("[data-open]");
-    expect(container.querySelector("output")!.textContent).toBe("workspace");
-    click("[data-back]");
-    expect(container.querySelector("output")!.textContent).toBe("overview");
-  });
-
-  it("applies mobile selection after a viewport change", () => {
-    act(() => root.render(<Page mobile={false} />));
-    act(() => root.render(<Page mobile />));
-    click("[data-select]");
-    expect(container.querySelector("output")!.textContent).toBe("workspace");
-  });
-
-  it("has no mobile Overview step for archived tasks either", () => {
-    act(() => root.render(<Page mobile archived />));
-    click("[data-select]");
-    expect(container.querySelector("output")!.textContent).toBe("workspace");
-  });
-
-  it("opens an Orbit task directly in Workspace and cannot return to the list", () => {
-    act(() => root.render(<Page mobile={false} orbit />));
-    click("[data-select]");
-    expect(container.querySelector("output")!.textContent).toBe("workspace");
-    click("[data-back]");
-    expect(container.querySelector("output")!.textContent).toBe("workspace");
-  });
-
-  it("restores an old Overview location as Workspace in Orbit", () => {
-    act(() => root.render(<Page mobile={false} orbit />));
-    click("[data-restore-overview]");
-    expect(container.querySelector("output")!.textContent).toBe("workspace");
-  });
-
-  it("enters Workspace when switching a selected Workbench task to Orbit", () => {
-    act(() => root.render(<Page mobile={false} />));
-    click("[data-select]");
-    expect(container.querySelector("output")!.textContent).toBe("overview");
-    act(() => root.render(<Page mobile={false} orbit />));
-    expect(container.querySelector("output")!.textContent).toBe("workspace");
+  it("clears a toast message after three seconds", () => {
+    vi.useFakeTimers();
+    act(() => root.render(<Page />));
+    click("[data-message-btn]");
+    expect(container.querySelector("[data-message]")!.textContent).toBe("Done");
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(container.querySelector("[data-message]")!.textContent).toBe("");
   });
 });

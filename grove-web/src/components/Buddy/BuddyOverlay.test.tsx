@@ -7,8 +7,7 @@ import { useBuddyOpen } from "../../hooks/useBuddyOpen";
 import { useCommand } from "../../keyboard/useCommand";
 import { commandRegistry } from "../../keyboard/CommandRegistry";
 import { buildCommands } from "../../hooks/useCommands";
-import { OrbitInterfaceContext, OrbitInterfaceKnownContext } from "../../orbit/ui/interfaceContext";
-vi.mock("../../context", () => ({ useConfig: () => ({ config: { web: { interface: "orbit" } } }), useProject: () => ({ applySelectedProject: vi.fn() }) }));
+vi.mock("../../context", () => ({ useConfig: () => ({ config: { web: {} } }), useProject: () => ({ applySelectedProject: vi.fn() }) }));
 vi.mock("../../hooks/useBuddies", () => ({ useBuddies: () => ({ items: [], refresh: vi.fn() }) }));
 vi.mock("../../hooks/useRadioEvents", () => ({ useRadioEvents: () => {} }));
 vi.mock("./BuddyApp", () => ({ BuddyApp: ({ onExit }: { onExit: () => void }) => <button onClick={onExit}>Back to Grove</button> }));
@@ -59,10 +58,8 @@ it("provides open, leave, new and individual Buddy commands", () => {
   buildCommands({ buddies: { open, leave, items: [] } })[0].handler();
   expect(leave).toHaveBeenCalledOnce();
 });
-it("carries the Orbit tokens only under the Orbit interface", async () => {
+it("carries the Orbit tokens", async () => {
   localStorage.setItem("grove-buddy-open", "true");
-  await act(async () => root.render(<OrbitInterfaceKnownContext.Provider value><Harness /></OrbitInterfaceKnownContext.Provider>));
-  expect(host.querySelector(".buddy-overlay")?.classList.contains("orbit-ui")).toBe(false);
-  await act(async () => root.render(<OrbitInterfaceKnownContext.Provider value><OrbitInterfaceContext.Provider value><Harness /></OrbitInterfaceContext.Provider></OrbitInterfaceKnownContext.Provider>));
+  await act(async () => root.render(<Harness />));
   expect(host.querySelector(".buddy-overlay")?.classList.contains("orbit-ui")).toBe(true);
 });

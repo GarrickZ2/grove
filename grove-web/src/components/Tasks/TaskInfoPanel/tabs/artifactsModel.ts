@@ -1,5 +1,4 @@
-// Pure helpers behind the task Artifacts panel. Shared by the Workbench
-// ArtifactsTab and the Orbit artifacts body.
+// Pure helpers behind the task Artifacts panel.
 import { listArtifacts, type ArtifactFile } from "../../../../api";
 
 import { dragCarriesGroveFiles } from "../../../../utils/groveFileDrag";

@@ -9,7 +9,6 @@ import {
   type AppUpdateProgress,
 } from "../../api";
 import { DialogShell } from "./DialogShell";
-import { useOrbitInterface } from "../../orbit/ui/interfaceContext";
 import { Button as OrbitButton } from "../../orbit/ui/Button";
 import { DialogFoot, DialogHead, DialogPanel } from "../../orbit/ui/Dialog";
 
@@ -23,7 +22,6 @@ export function UpdateBanner({ onClose }: UpdateBannerProps) {
   const [isDismissed, setIsDismissed] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<AppUpdateProgress | null>(null);
   const [showRestartDialog, setShowRestartDialog] = useState(false);
-  const orbit = useOrbitInterface();
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopPolling = () => {
@@ -267,53 +265,16 @@ export function UpdateBanner({ onClose }: UpdateBannerProps) {
         onClose={handleRestartLater}
         maxWidth="max-w-sm"
       >
-        {orbit ? (
-          <DialogPanel size="sm">
-            <DialogHead
-              title="Restart now?"
-              description={<p>Grove {downloadProgress?.version ?? updateInfo.latest_version} has been downloaded. Restart the app to apply the update.</p>}
-            />
-            <DialogFoot>
-              <OrbitButton variant="ghost" onClick={handleRestartLater}>Later</OrbitButton>
-              <OrbitButton variant="primary" onClick={handleRestartNow}>Restart now</OrbitButton>
-            </DialogFoot>
-          </DialogPanel>
-        ) : (
-        <div className="p-5">
-          <h3
-            className="text-sm font-semibold mb-2"
-            style={{ color: "var(--color-text)" }}
-          >
-            Restart Now?
-          </h3>
-          <p
-            className="text-xs mb-4"
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            Grove {downloadProgress?.version ?? updateInfo.latest_version} has been downloaded.
-            Restart the app to apply the update.
-          </p>
-          <div className="flex gap-2 justify-end">
-            <button
-              onClick={handleRestartLater}
-              className="px-3 py-1.5 text-xs rounded transition-all hover:bg-[var(--color-bg-tertiary)]"
-              style={{ color: "var(--color-text-muted)" }}
-            >
-              Later
-            </button>
-            <button
-              onClick={handleRestartNow}
-              className="px-3 py-1.5 text-xs rounded font-medium transition-all hover:opacity-80"
-              style={{
-                backgroundColor: "var(--color-highlight)",
-                color: "var(--color-bg-primary, #1a1a1a)",
-              }}
-            >
-              Restart Now
-            </button>
-          </div>
-        </div>
-        )}
+        <DialogPanel size="sm">
+          <DialogHead
+            title="Restart now?"
+            description={<p>Grove {downloadProgress?.version ?? updateInfo.latest_version} has been downloaded. Restart the app to apply the update.</p>}
+          />
+          <DialogFoot>
+            <OrbitButton variant="ghost" onClick={handleRestartLater}>Later</OrbitButton>
+            <OrbitButton variant="primary" onClick={handleRestartNow}>Restart now</OrbitButton>
+          </DialogFoot>
+        </DialogPanel>
       </DialogShell>
     </>
   );

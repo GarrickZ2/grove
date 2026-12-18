@@ -30,18 +30,16 @@ describe("FormPill", () => {
   const button = (name: string) =>
     [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === name);
 
-  for (const orbit of [true, false]) {
-    it(`offers Submit only on the last question (${orbit ? "Orbit" : "Workbench"})`, () => {
-      const onSubmit = vi.fn();
-      act(() => root.render(
-        <OrbitConversationContext.Provider value={orbit}>
-          <FormPill definition={form} onSubmit={onSubmit} onDismiss={() => {}} />
-        </OrbitConversationContext.Provider>,
-      ));
-      expect(button("Submit")).toBeUndefined();
-      act(() => button("Next")!.click());
-      act(() => button("Submit")!.click());
-      expect(onSubmit).toHaveBeenCalledTimes(1);
-    });
-  }
+  it("offers Submit only on the last question", () => {
+    const onSubmit = vi.fn();
+    act(() => root.render(
+      <OrbitConversationContext.Provider value>
+        <FormPill definition={form} onSubmit={onSubmit} onDismiss={() => {}} />
+      </OrbitConversationContext.Provider>,
+    ));
+    expect(button("Submit")).toBeUndefined();
+    act(() => button("Next")!.click());
+    act(() => button("Submit")!.click());
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
 });

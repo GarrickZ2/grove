@@ -101,7 +101,7 @@ grove-web/src/
 ├── main.tsx               # React entry
 ├── App.tsx                # Root component, theme/auth/project providers
 ├── api/                   # Backend API clients
-├── components/            # React components (Tasks, Blitz, Studio, Editor, ...)
+├── components/            # React components (Tasks, Studio, Editor, ...)
 │   └── Tasks/TaskView/TaskChat.tsx  # ⚠ ~7000 LOC, hot path for perf work
 ├── context/               # React contexts
 ├── hooks/                 # useTaskPageState, useTaskOperations, ...
@@ -189,10 +189,9 @@ The Rust binary embeds `grove-web/dist`. In **debug builds** (`cargo run`) the e
 
 ### Hooks Architecture
 
-`grove-web/src/hooks/` centralizes shared task-page logic so Blitz mode (`BlitzPage.tsx`) and Zen mode (`TasksPage.tsx`) don't duplicate code:
+`grove-web/src/hooks/` holds the task-page logic shared by `TasksPage.tsx` (worktree tasks) and `WorkPage.tsx` (the Local Task):
 
-- `useTaskPageState` — selection, panels, search, messages
-- `useTaskNavigation` — j/k navigation, context menu positioning
+- `useTaskPageState` — selection, pending panel, messages (TasksPage only)
 - `useTaskOperations` — commit / merge / archive / sync / rebase / reset / clean
 - `usePostMergeArchive` — post-merge archive workflow
 

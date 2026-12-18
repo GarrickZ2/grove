@@ -1,14 +1,10 @@
-import { useState, useCallback, useRef, forwardRef, useImperativeHandle, useEffect, useMemo, useLayoutEffect, useSyncExternalStore, Fragment } from "react";
+import { useState, useCallback, useRef, forwardRef, useImperativeHandle, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import { OPEN_CALLS_EVENT, type OpenCallsDetail } from "../TaskView/call/callStore";
 import { createPortal } from "react-dom";
-import { userKeymapStore, commandRegistry } from "../../../keyboard";
 import {
-  X,
   Terminal,
   BarChart3,
-  MessageSquare,
   Puzzle,
-  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
@@ -86,7 +82,8 @@ import {
 const CHAT_COL_MIN = 420;
 const AUX_COL_FLOOR = 280;
 const INFO_COL_FLOOR = 320;
-const RESIZER_PX = 8;
+/** Hairline resizers between a phone's split / fold panes. */
+const RESIZER_PX = 1;
 // Orbit desktop dock defaults (Workspace board).
 const ORBIT_AUX_DEFAULT = 520;
 const ORBIT_DOCK_DEFAULT = 384;
@@ -168,331 +165,14 @@ interface IDELayoutInternalState {
   visitedBottom: boolean;
 }
 
-type ToolbarItem = { d: PanelDescriptor; kind: "aux" | "info" };
-
-function Toolbar({
-  state,
-  update,
-  isMobile,
-  auxPanels,
-  infoPanels,
-  leading,
-  trailing,
-  compact = false,
-}: {
-  state: IDELayoutInternalState;
-  update: (partial: Partial<IDELayoutInternalState>) => void;
-  isMobile: boolean;
-  // Already filtered by availability + category, from the shared catalog.
-  auxPanels: PanelDescriptor[];
-  infoPanels: PanelDescriptor[];
-  leading?: React.ReactNode;
-  trailing?: React.ReactNode;
-  /** Orbit: inactive buttons are icon-only (CSS), so names come from an instant tooltip. */
-  compact?: boolean;
-}) {
-  const hasOpenPanel = state.auxVisible || state.infoVisible;
-  const [tip, setTip] = useState<{ text: string; left: number; top: number } | null>(null);
-  const tipProps = (text: string) => compact ? {
-    "aria-label": text,
-    onMouseEnter: (e: React.MouseEvent<HTMLElement>) => {
-      const r = e.currentTarget.getBoundingClientRect();
-      setTip({ text, left: r.left + r.width / 2, top: r.bottom + 6 });
-    },
-    onMouseLeave: () => setTip(null),
-  } : { title: text };
-
-  // Real keybinding hints: resolve each panel's `panel.<key>.open` command from
-  // the catalog + the user's keymap overrides (NOT a hardcoded guess), and
-  // re-render live when the user edits their shortcuts. Plugins have no command
-  // → no hint.
-  useSyncExternalStore(
-    (cb) => userKeymapStore.subscribe(cb),
-    () => userKeymapStore.getVersion(),
-  );
-  useSyncExternalStore(
-    (cb) => commandRegistry.subscribe(cb),
-    () => commandRegistry.listCommands().length,
-  );
-  const shortcutFor = panelShortcutDisplay;
-
-  // Aux + info panels share one responsive row (chat stays pinned). As panels
-  // grow or the screen narrows, whatever doesn't fit collapses into ⋯ More.
-  const items: ToolbarItem[] = useMemo(
-    () => [
-      ...auxPanels.map((d) => ({ d, kind: "aux" as const })),
-      ...infoPanels.map((d) => ({ d, kind: "info" as const })),
-    ],
-    [auxPanels, infoPanels],
-  );
-
-  const isItemActive = (item: ToolbarItem) =>
-    item.kind === "aux"
-      ? state.auxVisible && state.auxType === item.d.key
-      : state.infoVisible && state.infoType === item.d.key;
-
-  const activate = (item: ToolbarItem) => {
-    const active = isItemActive(item);
-    if (item.kind === "aux") {
-      if (isMobile) {
-        update(active
-          ? { auxVisible: false, chatVisible: true }
-          : { auxType: item.d.key, auxVisible: true, chatVisible: false, infoVisible: false });
-      } else {
-        update(active ? { auxVisible: false } : { auxType: item.d.key, auxVisible: true });
-      }
-    } else {
-      const key = item.d.key;
-      if (isMobile) {
-        update(active
-          ? { infoVisible: false, chatVisible: true }
-          : { infoType: key, infoVisible: true, chatVisible: false, auxVisible: false });
-      } else {
-        update(active ? { infoVisible: false } : { infoType: key, infoVisible: true });
-      }
-    }
-  };
-
-  // Measure each button's width in a hidden row, then fit as many as the
-  // visible row allows; remainder goes to the ⋯ overflow menu.
-  const rowRef = useRef<HTMLDivElement>(null);
-  const measureRef = useRef<HTMLDivElement>(null);
-  const moreBtnRef = useRef<HTMLButtonElement>(null);
-  const [visibleCount, setVisibleCount] = useState(items.length);
-  const [menuOpen, setMenuOpen] = useState(false);
-  // Portal-positioned (fixed) so the menu escapes the row's overflow:hidden
-  // clip and any stacking context below it.
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const MENU_W = 220;
-  const toggleMenu = () => {
-    if (menuOpen) { setMenuOpen(false); return; }
-    const r = moreBtnRef.current?.getBoundingClientRect();
-    if (r) setMenuPos({ top: r.bottom + 4, left: Math.max(8, r.right - MENU_W) });
-    setMenuOpen(true);
-  };
-
-  useLayoutEffect(() => {
-    const compute = () => {
-      const row = rowRef.current;
-      const measure = measureRef.current;
-      if (!row || !measure) return;
-      // Reserve space for the aux↕info divider shown between the two groups.
-      const hasBoth = items.some((i) => i.kind === "aux") && items.some((i) => i.kind === "info");
-      const avail = row.clientWidth - (hasBoth ? 13 : 0);
-      const widths = Array.from(measure.children).map((c) => (c as HTMLElement).offsetWidth + 4);
-      const MORE_W = 44;
-      let used = 0;
-      let n = 0;
-      for (let i = 0; i < widths.length; i++) {
-        used += widths[i];
-        const needMore = i < widths.length - 1;
-        if (used + (needMore ? MORE_W : 0) > avail) break;
-        n++;
-      }
-      setVisibleCount(n);
-    };
-    compute();
-    const ro = new ResizeObserver(compute);
-    if (rowRef.current) ro.observe(rowRef.current);
-    // Button widths change when Orbit reveals the active panel's label.
-    for (const child of Array.from(measureRef.current?.children ?? [])) ro.observe(child);
-    return () => ro.disconnect();
-  }, [items]);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = () => setMenuOpen(false);
-    window.addEventListener("pointerdown", close);
-    // A fixed-positioned menu would detach on scroll/resize — just close it.
-    window.addEventListener("resize", close);
-    window.addEventListener("scroll", close, true);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", close, true);
-    };
-  }, [menuOpen]);
-
-  const visible = items.slice(0, visibleCount);
-  const overflow = items.slice(visibleCount);
-
-  // Horizontal toolbar button (icon + label via the shared class).
-  const renderBtn = (item: ToolbarItem) => {
-    const Icon = item.d.icon;
-    const sc = shortcutFor(item.d.key);
-    const active = isItemActive(item);
-    return (
-      <button
-        key={item.d.key}
-        onClick={() => { activate(item); setTip(null); }}
-        className={`ide-toolbar__btn ${active ? "ide-toolbar__btn--active" : ""}`}
-        {...tipProps(sc ? `${item.d.label} (${sc})` : item.d.label)}
-      >
-        <Icon size={13} />
-        <span>{item.d.label}</span>
-      </button>
-    );
-  };
-
-  // Overflow-menu row: icon + name + shortcut, left-aligned and readable.
-  const renderMenuRow = (item: ToolbarItem) => {
-    const Icon = item.d.icon;
-    const sc = shortcutFor(item.d.key);
-    const active = isItemActive(item);
-    const hot = hoveredKey === item.d.key;
-    return (
-      <button
-        key={item.d.key}
-        onMouseEnter={() => setHoveredKey(item.d.key)}
-        onMouseLeave={() => setHoveredKey(null)}
-        onClick={() => { activate(item); setMenuOpen(false); }}
-        style={{
-          display: "flex", alignItems: "center", gap: 8, width: "100%",
-          padding: "6px 10px", border: "none", borderRadius: 6, cursor: "pointer",
-          fontSize: 13, textAlign: "left",
-          background: active
-            ? "color-mix(in oklab, var(--color-highlight) 16%, transparent)"
-            : hot ? "var(--color-bg-tertiary)" : "transparent",
-          color: active ? "var(--color-highlight)" : "var(--color-text)",
-        }}
-      >
-        <Icon size={14} style={{ flexShrink: 0 }} />
-        <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {item.d.label}
-        </span>
-        {sc && (
-          <kbd style={{ fontSize: 10, color: "var(--color-text-muted)", fontFamily: "monospace" }}>{sc}</kbd>
-        )}
-      </button>
-    );
-  };
-
-  const menuHeader = (text: string) => (
-    <div style={{
-      padding: "4px 10px 2px", fontSize: 10, fontWeight: 600, letterSpacing: "0.04em",
-      color: "var(--color-text-muted)", textTransform: "uppercase",
-    }}>{text}</div>
-  );
-
-  return (
-    <div className="ide-toolbar">
-      {leading && <div className="ide-toolbar__leading">{leading}</div>}
-
-      {(() => {
-        // On mobile, chat / aux / info are mutually exclusive (they all
-        // collapse onto the same grid cell). The button shows active
-        // only when chat is the panel actually being rendered. On
-        // desktop the panels can coexist, so chat is "active" any time
-        // it's visible.
-        const chatActive = isMobile
-          ? state.chatVisible && !state.auxVisible && !state.infoVisible
-          : state.chatVisible;
-        return (
-      <button
-        onClick={() => {
-          if (isMobile) {
-            update({ chatVisible: true, auxVisible: false, infoVisible: false });
-          } else {
-            update({ chatVisible: state.chatVisible ? !hasOpenPanel : true });
-          }
-        }}
-        disabled={!isMobile && state.chatVisible && !hasOpenPanel}
-        className={`ide-toolbar__btn ide-toolbar__btn--chat ${chatActive ? "ide-toolbar__btn--active" : ""}`}
-        {...tipProps(hasOpenPanel ? "Toggle Agent" : "Agent stays visible until another panel is open")}
-      >
-        <MessageSquare size={13} />
-        <span>Agent</span>
-      </button>
-        );
-      })()}
-      <div className="ide-toolbar__separator" />
-
-      <div
-        ref={rowRef}
-        className="ide-toolbar__group"
-        style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", position: "relative" }}
-      >
-        {visible.map((item, i) => {
-          const prev = visible[i - 1];
-          const sep = prev && prev.kind === "aux" && item.kind === "info";
-          return (
-            <Fragment key={item.d.key}>
-              {sep && <div className="ide-toolbar__separator" />}
-              {renderBtn(item)}
-            </Fragment>
-          );
-        })}
-        {overflow.length > 0 && (
-          <button
-            ref={moreBtnRef}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={toggleMenu}
-            className={`ide-toolbar__btn ${overflow.some(isItemActive) ? "ide-toolbar__btn--active" : ""}`}
-            {...tipProps("More panels")}
-          >
-            <MoreHorizontal size={13} />
-          </button>
-        )}
-        {menuOpen && menuPos && overflow.length > 0 && createPortal(
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            style={{
-              position: "fixed", top: menuPos.top, left: menuPos.left, width: MENU_W, zIndex: 9999,
-              display: "flex", flexDirection: "column", gap: 1, padding: 4,
-              background: "var(--color-bg-secondary)", border: "1px solid var(--color-border)",
-              borderRadius: 8, boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
-            }}
-          >
-            {(() => {
-              const auxItems = overflow.filter((i) => i.kind === "aux");
-              const infoItems = overflow.filter((i) => i.kind === "info");
-              return (
-                <>
-                  {auxItems.length > 0 && menuHeader("Left panel")}
-                  {auxItems.map(renderMenuRow)}
-                  {auxItems.length > 0 && infoItems.length > 0 && (
-                    <div style={{ height: 1, margin: "4px 6px", background: "var(--color-border)" }} />
-                  )}
-                  {infoItems.length > 0 && menuHeader("Right panel")}
-                  {infoItems.map(renderMenuRow)}
-                </>
-              );
-            })()}
-          </div>,
-          document.body,
-        )}
-        {/* Hidden measurement row — always all items, for stable widths. */}
-        <div
-          ref={measureRef}
-          aria-hidden
-          style={{ position: "absolute", left: 0, top: 0, display: "flex", visibility: "hidden", pointerEvents: "none" }}
-        >
-          {items.map(renderBtn)}
-        </div>
-      </div>
-
-      {trailing && (
-        <>
-          <div className="ide-toolbar__spacer" />
-          <div className="ide-toolbar__trailing">{trailing}</div>
-        </>
-      )}
-      {tip && createPortal(<div className="ide-toolbar__tip" style={{ left: tip.left, top: tip.top }}>{tip.text}</div>, document.body)}
-    </div>
-  );
-}
-
 function PanelSlot({
   title,
   icon: Icon,
-  onClose,
   side,
   children,
 }: {
   title: string;
   icon: typeof Terminal;
-  onClose?: () => void;
   side: "left" | "right";
   children: React.ReactNode;
 }) {
@@ -502,13 +182,6 @@ function PanelSlot({
         <Icon size={14} className="text-[var(--color-text-muted)]" />
         <span className="ide-panel-slot__title">{title}</span>
         <div className="ide-panel-slot__spacer" />
-        {onClose && (
-          <div className="ide-panel-slot__actions">
-            <button onClick={onClose} title="Close">
-              <X size={14} />
-            </button>
-          </div>
-        )}
       </div>
       <div className="ide-panel-slot__body">{children}</div>
     </div>
@@ -553,14 +226,10 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
     const { selectedProject, projects } = useProject();
     const { terminalAvailable, config } = useConfig();
     const { isMobile } = useIsMobile();
-    // Orbit styling depends only on the interface, never on visibility: a
-    // keep-alive page that drops it while hidden flashes Classic chrome for a
-    // frame when shown again. Visibility only decides who owns the toolbar slot.
-    // On a phone Orbit swaps the toolbar for the header's panel sheet.
-    const orbitLayout = config?.web?.interface === "orbit";
-    const orbitPhone = orbitLayout && isMobile;
-    // Orbit on a desktop: Agent in the centre, a right dock, the terminal below.
-    const orbitDesk = orbitLayout && !isMobile;
+    // A phone gets the header's panel sheet and one surface at a time.
+    const orbitPhone = isMobile;
+    // A desktop: Agent in the centre, a right dock, the terminal below.
+    const orbitDesk = !isMobile;
     // A phone half-folded like a book keeps this desktop layout, split at the
     // crease. It has no room for a bottom dock, so the terminal takes the left
     // screen; the slot migration below moves it there and back.
@@ -584,13 +253,12 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
     const orbitSlotId = orbitPhone ? (duoRail ? ORBIT_DUO_RAIL_SLOT : ORBIT_PHONE_ACTIONS_SLOT) : "orbit-workspace-toolbar";
     // The header slot can mount after this layout (config / page transitions):
     // keep resolving it until it exists.
-    const orbitToolbarSlot = useSlotElement(orbitLayout ? orbitSlotId : null, isActive);
-    const orbitToolbarTarget = orbitLayout && isActive ? orbitToolbarSlot : null;
+    const orbitToolbarSlot = useSlotElement(orbitSlotId, isActive);
+    const orbitToolbarTarget = isActive ? orbitToolbarSlot : null;
     const duoRailSlot = useSlotElement(orbitDesk && duoRail ? ORBIT_DUO_RAIL_SLOT : null, isActive);
     const duoRailTarget = orbitDesk && duoRail && isActive && !foldLaptop ? duoRailSlot : null;
-    const resizerWidth = orbitLayout ? 1 : RESIZER_PX;
     // Resolve the project this task actually belongs to by its projectId,
-    // not the globally-selected project. Blitz lets the user open a task
+    // not the globally-selected project. A task can be opened from a project
     // from any project while sidebar still shows a different one; using
     // `selectedProject` here mis-classifies Studio tasks as Coding and
     // surfaces Code Review / Git / Comments tabs that don't apply.
@@ -634,11 +302,11 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           : terminalTabs[0].id;
       // Orbit on a phone always opens on the chat.
       const auxVisible = !orbitPhone && (persisted.auxVisible ?? false);
-      const infoVisible = !orbitPhone && (persisted.infoVisible ?? false) && (!isMobile || !auxVisible);
+      const infoVisible = !orbitPhone && (persisted.infoVisible ?? false);
       let initial: IDELayoutInternalState = {
         auxType: persisted.auxType ?? null,
         auxVisible,
-        chatVisible: isMobile ? !auxVisible && !infoVisible : persisted.chatVisible ?? true,
+        chatVisible: orbitPhone || (persisted.chatVisible ?? true),
         infoType: persisted.infoType ?? null,
         infoVisible,
         fileNavRequest: null,
@@ -818,30 +486,8 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       },
       [setStateTagged],
     );
-    // Most recently used surface — opened via toolbar/shortcut or clicked into.
-    // Decides which one survives when the window narrows into the stacked
-    // single-pane layout.
-    const lastSurfaceRef = useRef<"aux" | "info" | "chat">("chat");
-    const prevSurfacesRef = useRef(state);
-    useEffect(() => {
-      const prev = prevSurfacesRef.current;
-      prevSurfacesRef.current = state;
-      if (state.auxVisible && (!prev.auxVisible || prev.auxType !== state.auxType)) {
-        lastSurfaceRef.current = "aux";
-      } else if (state.infoVisible && (!prev.infoVisible || prev.infoType !== state.infoType)) {
-        lastSurfaceRef.current = "info";
-      } else if (state.chatVisible && !prev.chatVisible) {
-        lastSurfaceRef.current = "chat";
-      }
-    }, [state]);
-
-    // Below the desktop breakpoint ide-layout.css stacks every surface in one
-    // grid cell and relies on state to keep exactly one visible. Mount and the
-    // toolbar enforce that, but narrowing a desktop window with several
-    // surfaces open did not — they painted on top of each other. Collapse to
-    // the last-used surface (falling back to chat) on that transition.
     // The last arrangement the user chose on a desktop-width window (seeded
-    // from what was saved). The stacked collapse below is automatic, so it is
+    // from what was saved). The phone's single surface is automatic, so it is
     // never saved, and widening the window again brings that arrangement back.
     const desktopVisibilityRef = useRef<SurfaceVisibility>({
       auxType: persisted.auxType ?? null,
@@ -853,7 +499,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
     useEffect(() => {
       const wasMobile = wasMobileRef.current;
       wasMobileRef.current = isMobile;
-      if (!isMobile && wasMobile && !orbitPhone) {
+      if (!isMobile && wasMobile) {
         const desktop = desktopVisibilityRef.current;
         setStateTagged((prev) => ({
           ...prev,
@@ -864,31 +510,11 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         return;
       }
       if (!isMobile || wasMobile) return;
-      // Orbit on a phone always comes back on the chat, as it opens. iOS can
-      // report a wider window for a moment when the app is switched away and
-      // back; the desktop arrangement restored meanwhile must not stick.
-      if (orbitPhone) {
-        setStateTagged((prev) => ({ ...prev, chatVisible: true, auxVisible: false, infoVisible: false }));
-        return;
-      }
-      setStateTagged((prev) => {
-        const aux = prev.auxVisible && !!prev.auxType;
-        const info = prev.infoVisible && !!prev.infoType;
-        const chat = prev.chatVisible || (!aux && !info);
-        if (Number(aux) + Number(info) + Number(chat) <= 1) return prev;
-        const last = lastSurfaceRef.current;
-        const keep = last === "aux" && aux ? "aux"
-          : last === "info" && info ? "info"
-          : chat ? "chat"
-          : aux ? "aux" : "info";
-        return {
-          ...prev,
-          auxVisible: keep === "aux",
-          infoVisible: keep === "info",
-          chatVisible: keep === "chat",
-        };
-      });
-    }, [isMobile, orbitPhone, setStateTagged]);
+      // A phone always comes back on the chat, as it opens. iOS can report a
+      // wider window for a moment when the app is switched away and back; the
+      // desktop arrangement restored meanwhile must not stick.
+      setStateTagged((prev) => ({ ...prev, chatVisible: true, auxVisible: false, infoVisible: false }));
+    }, [isMobile, setStateTagged]);
 
     useEffect(() => {
       if (!orbitPhone) return;
@@ -1105,8 +731,8 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         : Boolean(s.auxVisible && s.auxType);
       const otherFloor = otherSide === "info" ? INFO_COL_FLOOR : AUX_COL_FLOOR;
       const maxSide = otherVisible
-        ? sw - CHAT_COL_MIN - resizerWidth * 2 - otherFloor
-        : sw - CHAT_COL_MIN - resizerWidth;
+        ? sw - CHAT_COL_MIN - RESIZER_PX * 2 - otherFloor
+        : sw - CHAT_COL_MIN - RESIZER_PX;
       const maxSideWidth = Math.max(side === "aux" ? AUX_COL_FLOOR : INFO_COL_FLOOR, Math.floor(maxSide));
 
       // Use the actually-rendered panel width as the baseline. When the layout
@@ -1163,7 +789,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       document.addEventListener("pointerup", handlePointerUp);
       // A touch the system takes over ends in pointercancel, not pointerup.
       document.addEventListener("pointercancel", handlePointerUp);
-    }, [auxWidth, infoWidth, resizerWidth]);
+    }, [auxWidth, infoWidth]);
 
     // Persist layout state whenever relevant fields change
     useEffect(() => {
@@ -1173,7 +799,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       const putAway = putAwayRef.current;
       if (putAway) Object.assign(current, { auxVisible: putAway.auxVisible, infoVisible: putAway.infoVisible, chatVisible: putAway.chatVisible });
       if (!isMobile) desktopVisibilityRef.current = current;
-      const saved = visibilityToPersist(current, desktopVisibilityRef.current, isMobile, orbitLayout);
+      const saved = visibilityToPersist(current, desktopVisibilityRef.current, isMobile);
       // The File panel is opened by a chat link alone; it is not reopened on reload.
       const transient = state.auxType === "file";
       savePersistedState(projectId, task.id, {
@@ -1194,7 +820,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       state.auxType, state.auxVisible, state.chatVisible,
       state.infoType, state.infoVisible,
       state.terminalTabs, state.terminalActiveId,
-      auxWidth, infoWidth, state.bottomVisible, bottomHeight, isMobile, orbitLayout, writingNew,
+      auxWidth, infoWidth, state.bottomVisible, bottomHeight, isMobile, writingNew,
     ]);
 
     const slotOf = useCallback((key: string): OrbitSlot =>
@@ -1214,27 +840,18 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           });
         },
         focusAuxPanel: (type: AuxPanelType) => {
-          // Toggle semantics — must match the toolbar button EXACTLY, including
-          // its mobile/desktop split (see `activate`). On mobile the surfaces
-          // are STACKED (chat overlays aux/info), so opening one must hide the
-          // others — omitting `chatVisible: false` here is what made the
-          // shortcut render Chat overlaid on top of Review. On desktop they sit
-          // side by side, so Chat is intentionally left untouched.
           if (orbitDesk) {
-            // Orbit: terminal docks below, graph in the right dock.
+            // Terminal docks below, graph in the right dock.
             setStateTagged((prev) => toggleOrbitPanel(prev, type, slotOf(type)));
             return;
           }
+          // A phone's surfaces are stacked (chat overlays aux/info), so opening
+          // one must hide the others.
           setStateTagged((prev) => {
             const active = prev.auxVisible && prev.auxType === type;
-            if (isMobile) {
-              return active
-                ? { ...prev, auxVisible: false, chatVisible: true }
-                : { ...prev, auxType: type, auxVisible: true, chatVisible: false, infoVisible: false };
-            }
             return active
-              ? { ...prev, auxVisible: false }
-              : { ...prev, auxType: type, auxVisible: true };
+              ? { ...prev, auxVisible: false, chatVisible: true }
+              : { ...prev, auxType: type, auxVisible: true, chatVisible: false, infoVisible: false };
           });
         },
         focusInfoPanel: (type: InfoTabType) => {
@@ -1244,14 +861,9 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           }
           setStateTagged((prev) => {
             const active = prev.infoVisible && prev.infoType === type;
-            if (isMobile) {
-              return active
-                ? { ...prev, infoVisible: false, chatVisible: true }
-                : { ...prev, infoType: type, infoVisible: true, chatVisible: false, auxVisible: false };
-            }
             return active
-              ? { ...prev, infoVisible: false }
-              : { ...prev, infoType: type, infoVisible: true };
+              ? { ...prev, infoVisible: false, chatVisible: true }
+              : { ...prev, infoType: type, infoVisible: true, chatVisible: false, auxVisible: false };
           });
         },
         focusChat: () => {
@@ -1282,7 +894,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
             (type !== "sketch" || isStudio) &&
             (type !== "design" || isStudio) &&
             (type !== "terminal" || terminalAvailable) &&
-            // Orbit docks these outside the left column.
+            // The desktop docks these outside the left column.
             (!orbitDesk || slotOf(type) === "aux")
           );
           if (auxTypes.length === 0) return false;
@@ -1368,7 +980,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           });
         },
       }),
-      [isStudio, terminalAvailable, setStateTagged, isMobile, orbitDesk, terminalPosition, slotOf],
+      [isStudio, terminalAvailable, setStateTagged, orbitDesk, terminalPosition, slotOf],
     );
 
     // Shared render context (registry-driven). onClose differs per column;
@@ -1380,7 +992,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       isStudio,
       isGitRepo,
       terminalAvailable,
-      orbitHeader: orbitLayout,
+      orbitHeader: true,
       isActive,
       onClose,
       fileNavRequest: state.fileNavRequest,
@@ -1405,7 +1017,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       ),
       plugins: panelPlugins,
       linkedReviewProjects,
-    }), [projectId, task, isStudio, isGitRepo, terminalAvailable, orbitLayout, isActive, state.fileNavRequest, state.artifactPreviewRequest, state.editorOpenRequest, state.hostFileRequest, state.lastChatIdleAt, state.isChatBusy, handleChatBecameIdle, handleBusyStateChange, state.terminalTabs, state.terminalActiveId, update, panelPlugins, linkedReviewProjects, orbitPhone]);
+    }), [projectId, task, isStudio, isGitRepo, terminalAvailable, isActive, state.fileNavRequest, state.artifactPreviewRequest, state.editorOpenRequest, state.hostFileRequest, state.lastChatIdleAt, state.isChatBusy, handleChatBecameIdle, handleBusyStateChange, state.terminalTabs, state.terminalActiveId, update, panelPlugins, linkedReviewProjects, orbitPhone]);
 
     // Aux column. Terminal renders its own multi-tab header (no slot);
     // everything else is wrapped in PanelSlot with the registry's label/icon.
@@ -1418,12 +1030,11 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           title={d?.label ?? "Panel"}
           icon={(d?.icon ?? Puzzle) as typeof Terminal}
           side="left"
-          onClose={orbitPhone ? undefined : closeAux}
         >
           {renderPanel(type, buildCtx(closeAux))}
         </PanelSlot>
       );
-    }, [buildCtx, panelPlugins, update, orbitPhone]);
+    }, [buildCtx, panelPlugins, update]);
 
     // Chat is the only panel that needs file navigation — inject it here (kept
     // out of the shared ctx so aux/info panels don't capture the ref-reader).
@@ -1440,12 +1051,11 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           title={d?.label ?? "Panel"}
           icon={(d?.icon ?? BarChart3) as typeof Terminal}
           side="right"
-          onClose={orbitPhone ? undefined : closeInfo}
         >
           <div className="ide-info-content">{renderPanel(type, buildCtx(closeInfo))}</div>
         </PanelSlot>
       );
-    }, [buildCtx, panelPlugins, update, orbitPhone]);
+    }, [buildCtx, panelPlugins, update]);
 
     const panelAux = Boolean(state.auxVisible && state.auxType);
     const panelInfo = Boolean(state.infoVisible && state.infoType);
@@ -1470,12 +1080,12 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
 
     const auxMaxCSS = (() => {
       if (useDefaultAuxPairRatio || !showChat) return `${auxWidth}px`;
-      const reserved = CHAT_COL_MIN + resizerWidth + (showInfo ? resizerWidth + INFO_COL_FLOOR : 0);
+      const reserved = CHAT_COL_MIN + RESIZER_PX + (showInfo ? RESIZER_PX + INFO_COL_FLOOR : 0);
       return `min(${auxWidth}px, calc(100% - ${reserved}px))`;
     })();
     const infoMaxCSS = (() => {
       if (useDefaultInfoPairRatio || !showChat) return `${infoWidth}px`;
-      const reserved = CHAT_COL_MIN + resizerWidth + (showAux ? resizerWidth + AUX_COL_FLOOR : 0);
+      const reserved = CHAT_COL_MIN + RESIZER_PX + (showAux ? RESIZER_PX + AUX_COL_FLOOR : 0);
       return `min(${infoWidth}px, calc(100% - ${reserved}px))`;
     })();
 
@@ -1496,27 +1106,15 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         : "minmax(360px, 1fr)";
     const gridColumns = [
       showAux ? auxColumn : null,
-      showAux && (showChat || showInfo) ? `${resizerWidth}px` : null,
+      showAux && (showChat || showInfo) ? `${RESIZER_PX}px` : null,
       showChat ? chatColumn : null,
-      showChat && showInfo ? `${resizerWidth}px` : null,
+      showChat && showInfo ? `${RESIZER_PX}px` : null,
       showInfo ? infoColumn : null,
     ].filter(Boolean).join(" ");
-    // Toolbar buttons come straight from the shared catalog, split by column.
+    // Panel buttons come straight from the shared catalog, split by column.
     const catalog = buildPanelCatalog(panelPlugins, { isStudio, terminalAvailable });
     const auxPanels = catalog.filter((d) => d.category === "aux");
     const infoPanels = catalog.filter((d) => d.category === "info");
-    const toolbar = (
-      <Toolbar
-        state={state}
-        update={update}
-        isMobile={isMobile}
-        auxPanels={auxPanels}
-        infoPanels={infoPanels}
-        leading={toolbarLeading}
-        trailing={toolbarTrailing}
-        compact={orbitLayout}
-      />
-    );
 
     const phonePanelList: OrbitPhonePanel[] = panelOrder
       .order([...auxPanels, ...infoPanels])
@@ -1526,7 +1124,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       : state.infoVisible && state.infoType === panel.d.key)
       // The File panel has no button of its own, but it is the one showing.
       ?? (state.auxVisible && state.auxType === FILE_PANEL.key ? { d: FILE_PANEL, kind: "aux" } : null);
-    // Same mutually-exclusive switching the mobile toolbar does.
+    // One surface at a time.
     const openPhonePanel = (panel: OrbitPhonePanel) => update(panel.kind === "aux"
       ? { auxType: panel.d.key, auxVisible: true, chatVisible: false, infoVisible: false }
       : { infoType: panel.d.key, infoVisible: true, chatVisible: false, auxVisible: false });
@@ -1537,7 +1135,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         actions={phoneActions}
         onShowChat={() => update({ chatVisible: true, auxVisible: false, infoVisible: false })}
         onOpen={openPhonePanel}
-        compact={orbitPhone && duoRail}
+        compact={duoRail}
         layout={wideSplit ? { mode: splitMode, onChange: setSplitMode } : undefined}
       />
     );
@@ -1550,7 +1148,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           key: d.key,
           label: d.label,
           name: panelShortLabel(d),
-          icon: panelGlyph(d, true),
+          icon: panelGlyph(d),
           shortcut: panelShortcutDisplay(d.key),
           active: (foldBook || foldLaptop) && slot === "dock" ? orbitShowDock && state.infoType === d.key : isOrbitPanelOpen(state, d.key, slot),
           onToggle: () => {
@@ -1606,7 +1204,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         key: "chat",
         label: "Agent",
         tip: foldLaptop ? "Agent" : !orbitShowAux ? "Agent · open a left panel to hide it" : orbitShowChat ? "Hide Agent" : "Show Agent",
-        icon: panelGlyph(chatDescriptor, true),
+        icon: panelGlyph(chatDescriptor),
         shortcut: panelShortcutDisplay("chat"),
         active: foldLaptop ? !orbitShowAux && !orbitShowDock : orbitShowChat,
         disabled: foldLaptop ? false : !orbitShowAux,
@@ -1714,8 +1312,8 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
                 <OrbitDock open={orbitShowAux || foldPicker} axis="x" size={auxSize} resizing={orbitResizing === "aux" || !shellSize.w} className="is-left">
                   <div
                     className="ows-pane"
-                    onFocusCapture={() => { lastFocusedSideRef.current = "aux"; lastSurfaceRef.current = "aux"; }}
-                    onMouseDownCapture={() => { lastFocusedSideRef.current = "aux"; lastSurfaceRef.current = "aux"; }}
+                    onFocusCapture={() => { lastFocusedSideRef.current = "aux"; }}
+                    onMouseDownCapture={() => { lastFocusedSideRef.current = "aux"; }}
                   >
                     {state.visitedAux.filter((type) => slotOf(type) === "aux").map((type) => (
                       <div key={type} className="ows-pane" style={{ display: state.auxType === type ? "flex" : "none" }}>
@@ -1733,8 +1331,6 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
                 <div
                   className="ide-chat-surface"
                   style={{ display: orbitShowChat ? "block" : "none" }}
-                  onFocusCapture={() => { lastSurfaceRef.current = "chat"; }}
-                  onMouseDownCapture={() => { lastSurfaceRef.current = "chat"; }}
                 >
                   {renderChat()}
                 </div>
@@ -1760,8 +1356,8 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
             <OrbitDock open={orbitShowDock} axis="x" size={dockSize} resizing={orbitResizing === "dock" || !shellSize.w} className="is-right">
               <div
                 className="ows-pane"
-                onFocusCapture={() => { lastFocusedSideRef.current = "info"; lastSurfaceRef.current = "info"; }}
-                onMouseDownCapture={() => { lastFocusedSideRef.current = "info"; lastSurfaceRef.current = "info"; }}
+                onFocusCapture={() => { lastFocusedSideRef.current = "info"; }}
+                onMouseDownCapture={() => { lastFocusedSideRef.current = "info"; }}
               >
                 {state.visitedInfo.map((type) => (
                   <div key={type} className="ows-pane" style={{ display: state.infoType === type ? "flex" : "none" }}>
@@ -1782,16 +1378,16 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
     return (
       <LaptopBenchContext.Provider value={laptopBench}>
       <div
-        className={`ide-workbench${orbitLayout ? " is-orbit" : ""}${orbitPhone ? " is-phone" : ""}${orbitPhone && duoRail ? " is-rail" : ""}${isMobile ? " is-stacked" : ""}${phoneBook ? " is-fold-book" : ""}${phoneLaptop ? " is-fold-laptop" : ""}${phoneLaptop && !showAux && !showInfo ? " is-laptop-idle" : ""}${splitOn ? " is-split" : ""}${isActive ? " is-shown" : ""}`}
+        className={`ide-workbench is-orbit is-phone is-stacked${duoRail ? " is-rail" : ""}${phoneBook ? " is-fold-book" : ""}${phoneLaptop ? " is-fold-laptop" : ""}${phoneLaptop && !showAux && !showInfo ? " is-laptop-idle" : ""}${splitOn ? " is-split" : ""}${isActive ? " is-shown" : ""}`}
         style={phoneBook
           ? ({ "--fold-left": `${Math.max(0, phoneBook.left - shellOrigin.x)}px`, "--fold-gap": `${phoneBook.gap}px` } as React.CSSProperties)
           : phoneLaptop
             ? ({ "--fold-top": `${Math.max(0, phoneLaptop.top - shellOrigin.y)}px`, "--fold-gap": `${phoneLaptop.gap}px`, "--fold-deck-top": `${phoneLaptop.top + phoneLaptop.gap}px` } as React.CSSProperties)
             : undefined}
       >
-        {/* In Orbit the toolbar lives in the window header; a hidden page renders none. */}
+        {/* The panel sheet lives in the header; a hidden page renders none. */}
         {/* Laptop fold: the panels live in the lower screen's work bar, not the header. */}
-        {orbitLayout ? orbitToolbarTarget && createPortal(orbitPhone ? (phoneLaptop ? null : phonePanels) : toolbar, orbitToolbarTarget) : toolbar}
+        {orbitToolbarTarget && !phoneLaptop && createPortal(phonePanels, orbitToolbarTarget)}
         <div
           ref={shellRef}
           className="ide-layout"
@@ -1803,8 +1399,8 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
             <div
               className="ide-aux-host"
               style={{ display: showAux ? "flex" : "none" }}
-              onFocusCapture={() => { lastFocusedSideRef.current = "aux"; lastSurfaceRef.current = "aux"; }}
-              onMouseDownCapture={() => { lastFocusedSideRef.current = "aux"; lastSurfaceRef.current = "aux"; }}
+              onFocusCapture={() => { lastFocusedSideRef.current = "aux"; }}
+              onMouseDownCapture={() => { lastFocusedSideRef.current = "aux"; }}
             >
               {state.visitedAux.map((type) => {
                 const isActive = state.auxType === type;
@@ -1843,8 +1439,6 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           <div
             className="ide-chat-surface"
             style={{ display: showChat || phoneFolded ? "block" : "none" }}
-            onFocusCapture={() => { lastSurfaceRef.current = "chat"; }}
-            onMouseDownCapture={() => { lastSurfaceRef.current = "chat"; }}
           >
             {renderChat()}
           </div>
@@ -1855,8 +1449,8 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
             <div
               className="ide-info-host"
               style={{ display: showInfo ? "flex" : "none" }}
-              onFocusCapture={() => { lastFocusedSideRef.current = "info"; lastSurfaceRef.current = "info"; }}
-              onMouseDownCapture={() => { lastFocusedSideRef.current = "info"; lastSurfaceRef.current = "info"; }}
+              onFocusCapture={() => { lastFocusedSideRef.current = "info"; }}
+              onMouseDownCapture={() => { lastFocusedSideRef.current = "info"; }}
             >
               {state.visitedInfo.map((type) => {
                 const isActive = state.infoType === type;

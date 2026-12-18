@@ -1314,24 +1314,6 @@ pub fn create_api_router() -> Router {
             "/skills/local/{source}/{*repo_path}",
             delete(handlers::skills::delete_local_skill),
         )
-        // TaskGroup API
-        .route(
-            "/taskgroups",
-            get(handlers::taskgroups::list_groups).post(handlers::taskgroups::create_group),
-        )
-        .route("/taskgroups/move", post(handlers::taskgroups::move_slot))
-        .route(
-            "/taskgroups/{id}",
-            patch(handlers::taskgroups::update_group).delete(handlers::taskgroups::delete_group),
-        )
-        .route(
-            "/taskgroups/{id}/slots",
-            post(handlers::taskgroups::upsert_slot).put(handlers::taskgroups::set_slots),
-        )
-        .route(
-            "/taskgroups/{id}/slots/{position}",
-            delete(handlers::taskgroups::remove_slot),
-        )
         // Automations API
         .route(
             "/projects/{id}/automations",

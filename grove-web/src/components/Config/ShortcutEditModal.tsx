@@ -57,8 +57,6 @@ const KNOWN_CONTEXT_KEYS: { name: string; description: string }[] = [
   { name: "panelOpen", description: "A workspace panel is open" },
   { name: "messageNotEmpty", description: "Chat message has content" },
   { name: "taskNameValid", description: "New-task name passes validation" },
-  { name: "inBlitzMode", description: "Blitz mode is active" },
-  { name: "inZenMode", description: "Zen mode is active" },
 ];
 
 const OPERATORS = ["&&", "||", "!", "(", ")"];

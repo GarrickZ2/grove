@@ -1,14 +1,9 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, forwardRef, useImperativeHandle } from "react";
 import type { IJsonModel } from "flexlayout-react";
-import { createPortal } from "react-dom";
 import {
-  ArrowLeft,
-  GitBranch,
-  ArrowRight,
   GitCommit,
   GitMerge,
   RefreshCw,
-  MoreHorizontal,
   GitBranchPlus,
   Archive,
   RotateCcw,
@@ -34,94 +29,6 @@ import { usePluginPanelCommands } from "../../Plugins/pluginPanelCommands";
 import { Button, type PanelMenuItem } from "../../../orbit/ui";
 import { ShareButton } from "../../Share/SharePopover";
 
-// --- Workspace Bar Dropdown (for overflow actions) ---
-function OverflowDropdown({ items }: { items: OverflowItem[] }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node) &&
-          triggerRef.current && !triggerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [isOpen]);
-
-  const handleToggle = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!isOpen && triggerRef.current) {
-      const rect = triggerRef.current.getBoundingClientRect();
-      setMenuPos({ top: rect.bottom + 6, left: rect.right });
-    }
-    setIsOpen(!isOpen);
-  };
-
-  const getVariantClass = (variant?: string) => {
-    switch (variant) {
-      case "warning": return "text-[var(--color-warning)] hover:bg-[var(--color-warning)]/10";
-      case "danger": return "text-[var(--color-error)] hover:bg-[var(--color-error)]/10";
-      default: return "text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)]";
-    }
-  };
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        onClick={handleToggle}
-        className="flex items-center justify-center w-7 h-7 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors"
-        title="More actions"
-      >
-        <MoreHorizontal size={15} />
-      </button>
-      {isOpen && createPortal(
-        <div
-          ref={menuRef}
-          style={{
-            position: "fixed",
-            top: menuPos.top,
-            left: menuPos.left,
-            transform: "translateX(-100%)",
-            zIndex: 10000,
-          }}
-          className="min-w-[180px] p-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-[0_12px_40px_rgba(0,0,0,0.18),0_4px_12px_rgba(0,0,0,0.08)]"
-        >
-          {items.map((item, i) => (
-            <div key={item.id}>
-              {item.separator && i > 0 && (
-                <div className="h-px bg-[var(--color-border)] mx-2 my-1" />
-              )}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!item.disabled) { item.onClick(); setIsOpen(false); }
-                }}
-                disabled={item.disabled}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 text-[12.5px] font-medium rounded-lg transition-colors ${getVariantClass(item.variant)} ${item.disabled ? "opacity-35 cursor-not-allowed" : ""}`}
-              >
-                <item.icon size={14} className="opacity-80 shrink-0" />
-                <span className="flex-1">{item.label}</span>
-                {item.shortcut && (
-                  <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] text-[var(--color-text-muted)] leading-none">
-                    {item.shortcut}
-                  </kbd>
-                )}
-              </button>
-            </div>
-          ))}
-        </div>,
-        document.body
-      )}
-    </>
-  );
-}
-
 interface OverflowItem {
   id: string;
   label: string;
@@ -145,10 +52,8 @@ interface TaskViewProps {
   isActive?: boolean;
   projectId: string;
   task: Task;
-  projectName?: string;
   fullscreen?: boolean;
   onFullscreenChange?: (fullscreen: boolean) => void;
-  onBack?: () => void;
   /** Git-dependent actions — pass `undefined` to hide the corresponding button. */
   onCommit?: () => void;
   onRebase?: () => void;
@@ -175,10 +80,8 @@ export const TaskView = forwardRef<TaskViewHandle, TaskViewProps>((props, ref) =
   const {
     projectId,
     task,
-    projectName,
     fullscreen: externalFullscreen,
     onFullscreenChange,
-    onBack,
     onCommit,
     onRebase,
     onSync,
@@ -193,10 +96,9 @@ export const TaskView = forwardRef<TaskViewHandle, TaskViewProps>((props, ref) =
   const { config, refresh: refreshConfig } = useConfig();
   const { isMobile } = useIsMobile();
   const coarseTouch = typeof window.matchMedia === "function" && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
-  // Orbit reaches TaskView on phones too; App keeps tablets on the desktop layout.
-  const orbit = config?.web?.interface === "orbit";
+  // TaskView is reached on phones too; App keeps tablets on the desktop layout.
   const wantsFlex = config?.web?.workspace_layout === "flex";
-  // Orbit: where the workspace is smaller than the free layout's minimum
+  // Where the workspace is smaller than the free layout's minimum
   // (orbitFit.ts), the docked layout stands in until it fits again. The free
   // layout itself is kept as it was.
   const [layoutArea, setLayoutArea] = useState<HTMLDivElement | null>(null);
@@ -221,9 +123,9 @@ export const TaskView = forwardRef<TaskViewHandle, TaskViewProps>((props, ref) =
     setFlexFit((prev) => (prev.key === flexKey && prev.min.w === min.w && prev.min.h === min.h ? prev : { key: flexKey, min }));
   }, [flexKey]);
   const flexFits = !areaSize || areaSize.w === 0 || (areaSize.w >= flexMin.w && areaSize.h >= flexMin.h);
-  const freeFallback = orbit && !isMobile && wantsFlex && !flexFits;
-  // Docking panels has no room on a phone: Orbit there shows one panel at a time.
-  const layoutMode: LayoutMode = (wantsFlex && !(orbit && isMobile) && !freeFallback ? "flex" : "ide") as LayoutMode;
+  const freeFallback = !isMobile && wantsFlex && !flexFits;
+  // Docking panels has no room on a phone: it shows one panel at a time.
+  const layoutMode: LayoutMode = (wantsFlex && !isMobile && !freeFallback ? "flex" : "ide") as LayoutMode;
   const fullscreen = externalFullscreen ?? false;
   const toggleFullscreen = () => onFullscreenChange?.(!fullscreen);
 
@@ -422,12 +324,6 @@ export const TaskView = forwardRef<TaskViewHandle, TaskViewProps>((props, ref) =
   useCommand("workspace.ideLayout.toggle", toggleLayoutMode, { enabled: layoutToggleEnabled }, [toggleLayoutMode, layoutToggleEnabled]);
   useCommand("mode.ide.layout.toggle", toggleLayoutMode, { enabled: layoutToggleEnabled }, [toggleLayoutMode, layoutToggleEnabled]);
 
-  // Close workspace (Esc): return to the task list. Only meaningful when a
-  // parent wired `onBack` — Work mode opens TaskView with no back affordance,
-  // in which case Esc has nothing to do here.
-  const closeEnabled = useCallback(() => !!onBack, [onBack]);
-  useCommand("task.close", () => onBack?.(), { enabled: closeEnabled }, [onBack, closeEnabled]);
-
   const overflowItems = useMemo<OverflowItem[]>(() => [
     ...(!isLocal && onRebase ? [{
       id: "rebase", label: "Rebase", icon: GitBranchPlus, onClick: onRebase,
@@ -448,7 +344,7 @@ export const TaskView = forwardRef<TaskViewHandle, TaskViewProps>((props, ref) =
     }] : []),
   ], [isLocal, onRebase, onArchive, onReset, onClean, canOperate, isArchived]);
 
-  // Orbit on a phone lists every workspace action in one sheet.
+  // On a phone every workspace action is listed in one sheet.
   const phoneActions = useMemo<OrbitPhoneAction[]>(() => [
     ...(onCommit ? [{ id: "commit", label: "Commit", icon: GitCommit, onClick: onCommit, disabled: isArchived }] : []),
     ...(onMerge ? [{ id: "merge", label: "Merge", icon: GitMerge, onClick: onMerge, disabled: !canOperate }] : []),
@@ -456,20 +352,7 @@ export const TaskView = forwardRef<TaskViewHandle, TaskViewProps>((props, ref) =
     ...overflowItems,
   ], [onCommit, onMerge, onSync, isLocal, isArchived, canOperate, overflowItems]);
 
-  const workspaceLeading = useMemo(() => onBack ? (
-    <div className="flex items-center gap-2.5 text-[12.5px] shrink-0">
-      <button
-        onClick={onBack}
-        className="flex items-center gap-1 h-7 px-2 rounded-md text-[var(--color-text)]/50 hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors shrink-0"
-        title="Back (Esc)"
-      >
-        <ArrowLeft size={13} />
-        <span className="text-xs font-medium">Back</span>
-      </button>
-    </div>
-  ) : undefined, [onBack]);
-
-  // Orbit: compact ghost actions after the panel toggles; the rest go to the
+  // Compact ghost actions after the panel toggles; the rest go to the
   // toolbar's ⋯ (with the workspace's own layout rows).
   const orbitOverflow = useMemo<PanelMenuItem[]>(() => overflowItems.map((item) => ({
     id: item.id,
@@ -511,142 +394,9 @@ export const TaskView = forwardRef<TaskViewHandle, TaskViewProps>((props, ref) =
     </>
   ), [onCommit, onMerge, onSync, canOperate, isLocal, isArchived, projectId, task.id]);
 
-  const workspaceActions = useMemo(() => (
-    <div className="flex items-center gap-1 shrink-0">
-      {onCommit && (
-        <button
-          onClick={onCommit}
-          disabled={isArchived}
-          className="flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
-          title="Commit (c)"
-        >
-          <GitCommit size={13} />
-          <span>Commit</span>
-        </button>
-      )}
-      {onMerge && (
-        <button
-          onClick={onMerge}
-          disabled={!canOperate}
-          className="flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
-          title="Merge (m)"
-        >
-          <GitMerge size={13} />
-          <span>Merge</span>
-        </button>
-      )}
-      {!isLocal && onSync && (
-        <button
-          onClick={onSync}
-          disabled={!canOperate}
-          className="flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
-          title="Sync (s)"
-        >
-          <RefreshCw size={13} />
-          <span>Sync</span>
-        </button>
-      )}
-
-      {(onCommit || onMerge || (!isLocal && onSync)) && overflowItems.length > 0 && (
-        <div className="w-px h-4 bg-[var(--color-border)] mx-1" />
-      )}
-      {overflowItems.length > 0 && <OverflowDropdown items={overflowItems} />}
-    </div>
-  ), [onCommit, onMerge, onSync, canOperate, isLocal, isArchived, overflowItems]);
-
   return (
     <TaskGitActionsContext.Provider value={gitActions}>
     <div className={`flex-1 flex flex-col h-full overflow-hidden ${fullscreen ? 'fixed inset-0 z-50 bg-[var(--color-bg)]' : ''}`}>
-      {/* Workspace Bar — hidden in fullscreen */}
-      {!fullscreen && !orbit && layoutMode !== "ide" && <div className="flex items-center h-9 px-3 gap-3 bg-[var(--color-bg)] border-b border-[var(--color-border)] shrink-0 select-none">
-        {/* Left: Back + Breadcrumb + Branch */}
-        <div className="flex items-center gap-2.5 min-w-0 text-[12.5px]">
-          {/* Back button (hidden when onBack is not provided, e.g. localMode) */}
-          {onBack && (
-            <button
-              onClick={onBack}
-              className="flex items-center gap-1 h-7 px-2 rounded-md text-[var(--color-text)]/50 hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors shrink-0"
-              title="Back (Esc)"
-            >
-              <ArrowLeft size={13} />
-              <span className="text-xs font-medium">Back</span>
-            </button>
-          )}
-
-          {/* Breadcrumb: project › task (skip project for local tasks) */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            {projectName && !task.isLocal && (
-              <>
-                <span className="text-[var(--color-highlight)] truncate">{projectName}</span>
-                <span className="text-[var(--color-text-muted)]">›</span>
-              </>
-            )}
-            <span className="font-medium text-[var(--color-highlight)] truncate">{task.name}</span>
-          </div>
-
-          {/* Branch info — accent color (hidden for Studio tasks with no branch) */}
-          {task.branch && (
-            <div className="flex items-center gap-1.5 text-[var(--color-accent)] shrink-0 opacity-75">
-              <GitBranch size={13} />
-              <span className="font-mono">{task.branch}</span>
-              {!task.isLocal && task.target && (
-                <>
-                  <ArrowRight size={11} />
-                  <span className="font-mono">{task.target}</span>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="flex-1" />
-
-        {/* Right: Git Actions + Overflow + CmdK + Fullscreen */}
-        <div className="flex items-center gap-1 shrink-0">
-          {/* Git Actions — direct buttons (omitted on non-git projects) */}
-          {onCommit && (
-            <button
-              onClick={onCommit}
-              disabled={isArchived}
-              className="flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
-              title="Commit (c)"
-            >
-              <GitCommit size={13} />
-              <span>Commit</span>
-            </button>
-          )}
-          {onMerge && (
-            <button
-              onClick={onMerge}
-              disabled={!canOperate}
-              className="flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
-              title="Merge (m)"
-            >
-              <GitMerge size={13} />
-              <span>Merge</span>
-            </button>
-          )}
-          {!isLocal && onSync && (
-            <button
-              onClick={onSync}
-              disabled={!canOperate}
-              className="flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
-              title="Sync (s)"
-            >
-              <RefreshCw size={13} />
-              <span>Sync</span>
-            </button>
-          )}
-
-          {/* Separator */}
-          <div className="w-px h-4 bg-[var(--color-border)] mx-1" />
-
-          {/* Overflow: Rebase, Archive, Reset, Clean */}
-          {overflowItems.length > 0 && <OverflowDropdown items={overflowItems} />}
-
-        </div>
-      </div>}
-
       {/* Layout area — fills remaining space */}
       <div ref={setLayoutArea} className="flex-1 min-h-0 relative">
         {layoutMode === "ide" ? (
@@ -655,11 +405,10 @@ export const TaskView = forwardRef<TaskViewHandle, TaskViewProps>((props, ref) =
             ref={ideLayoutRef}
             task={task}
             projectId={projectId}
-            toolbarLeading={workspaceLeading}
-            toolbarTrailing={orbit && !isMobile ? (coarseTouch ? undefined : orbitWorkspaceActions) : workspaceActions}
+            toolbarTrailing={coarseTouch ? undefined : orbitWorkspaceActions}
             phoneActions={phoneActions}
             isActive={isActive}
-            toolbarMenu={orbit && !isMobile ? (coarseTouch ? orbitTouchMenu : orbitOverflow) : undefined}
+            toolbarMenu={coarseTouch ? orbitTouchMenu : orbitOverflow}
           />
         ) : (
           <FlexLayoutContainer
@@ -670,9 +419,8 @@ export const TaskView = forwardRef<TaskViewHandle, TaskViewProps>((props, ref) =
             isActive={isActive}
             fullscreen={fullscreen}
             onToggleFullscreen={toggleFullscreen}
-            toolbarLeading={orbit ? workspaceLeading : undefined}
-            toolbarTrailing={orbit && !coarseTouch ? orbitWorkspaceActions : undefined}
-            toolbarMenu={orbit ? (coarseTouch ? orbitTouchMenu : orbitOverflow) : undefined}
+            toolbarTrailing={coarseTouch ? undefined : orbitWorkspaceActions}
+            toolbarMenu={coarseTouch ? orbitTouchMenu : orbitOverflow}
             onLayoutChange={handleFlexLayoutChange}
           />
         )}
