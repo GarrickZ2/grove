@@ -10039,6 +10039,9 @@ impl AcpSessionHandle {
                     | AcpUpdate::AuthFailed { .. }
                     | AcpUpdate::AuthLoggedOut
                     | AcpUpdate::CallLog { .. }
+                    // A rewind made before the first prompt already cut the
+                    // history on disk; open clients must drop the same messages.
+                    | AcpUpdate::SessionRewound { .. }
             )
         {
             return;

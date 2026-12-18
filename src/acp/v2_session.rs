@@ -755,6 +755,10 @@ async fn drive(
                             let _ = tx.send(response);
                         });
                     }
+                    // Same as v1: the turn would run on against a history the Agent dropped.
+                    AcpCommand::RewindSession { reply, .. } if turn.is_some() || foreground.is_active() => {
+                        let _ = reply.send(Err("Cannot rewind while agent is busy".to_string()));
+                    }
                     other => handle_command(&connection, &state, &config, &opened.id, &servers, &directories, &system_prompt, other).await,
                 }
             }
