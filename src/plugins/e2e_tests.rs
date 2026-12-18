@@ -1823,12 +1823,23 @@ async fn a_plugin_adds_custom_agents_and_read_only_presets() {
     assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
 
     // Paused by a change: everything it added goes away.
+    assert_eq!(super::missing_agent_reason("ca-plugin-e2e-qa"), None);
     std::fs::write(dir.path().join("qa.md"), "Changed.").unwrap();
     forget();
     assert!(crate::acp::resolve_agent("e2e-cloud").is_none());
     assert!(crate::storage::custom_agent::get("ca-plugin-e2e-qa")
         .unwrap()
         .is_none());
+    // A chat that uses them says which plugin to turn back on.
+    for id in ["ca-plugin-e2e-qa", "e2e-cloud"] {
+        let reason = super::missing_agent_reason(id).unwrap();
+        assert!(reason.contains("the e2e plugin"), "{reason}");
+        assert!(reason.contains("paused"), "{reason}");
+    }
+    assert!(super::missing_agent_reason("ca-plugin-gone-qa")
+        .unwrap()
+        .contains("no longer installed"));
+    assert_eq!(super::missing_agent_reason("no-such-agent"), None);
     forget();
     backend::shutdown_plugin(&plugin.id).await;
 }

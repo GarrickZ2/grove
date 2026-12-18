@@ -22,3 +22,48 @@ pub mod view;
 
 #[cfg(test)]
 mod e2e_tests;
+
+/// Why Agent `id` can't be started when a plugin explains it: the Agent,
+/// Custom Agent or preset comes from a plugin that is installed but off
+/// (named), or it is a plugin preset whose plugin is gone. `None` when no
+/// plugin explains it.
+pub fn missing_agent_reason(id: &str) -> Option<String> {
+    for plugin in crate::storage::plugins::list().unwrap_or_default() {
+        let Some(manifest) = agents::manifest_of(&plugin) else {
+            continue;
+        };
+        let dir = std::path::Path::new(&plugin.local_path);
+        let name = presets::declared(&manifest, dir, &plugin.name)
+            .into_iter()
+            .find(|p| p.id == id)
+            .map(|p| p.name)
+            .or_else(|| {
+                custom_agents::declared(&manifest, dir)
+                    .into_iter()
+                    .find(|a| a.server.id == id)
+                    .map(|a| a.server.name)
+            })
+            .or_else(|| {
+                agents::declared(&manifest, dir)
+                    .into_iter()
+                    .find(|a| a.id == id)
+                    .map(|a| a.name)
+            });
+        let Some(name) = name else {
+            continue;
+        };
+        let state = match approval::status(&plugin) {
+            "active" => return None,
+            "changed" => "paused until you review its changes",
+            _ => "turned off",
+        };
+        return Some(format!(
+            "{name} comes from the {} plugin, which is {state}. Turn the plugin back on in \
+             Settings › Plugins, or pick another Agent.",
+            plugin.name
+        ));
+    }
+    presets::is_plugin_preset(id).then(|| {
+        format!("{id} is a preset from a plugin that is no longer installed. Pick another Agent.")
+    })
+}

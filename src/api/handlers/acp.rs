@@ -3044,10 +3044,12 @@ pub async fn chat_ws_handler(
             }
             _ => (chat.agent.clone(), None),
         };
-    let resolved = acp::resolve_agent(&effective_agent).ok_or(AcpError::Internal(format!(
-        "Unknown agent: {}",
-        effective_agent
-    )))?;
+    let resolved = acp::resolve_agent(&effective_agent).ok_or_else(|| {
+        AcpError::Internal(
+            crate::plugins::missing_agent_reason(&effective_agent)
+                .unwrap_or_else(|| format!("Unknown agent: {}", effective_agent)),
+        )
+    })?;
 
     let mut env_vars = build_grove_env(
         &project_key,

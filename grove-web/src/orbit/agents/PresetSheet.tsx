@@ -184,7 +184,7 @@ export function PresetSheet({ open, persona, initialBase, baseCards, personas, i
       <Sheet open={open} onClose={onClose} label={persona.name} title={persona.name} description={persona.duty || undefined}>
         <div className="oui-sheet-body oui-scroll oaw-sheet">
           <Group>
-            <Row title="Default for new chats">
+            <Row title="Default for new chats" description={`New chats can't start with it while the ${persona.plugin.name} plugin is off or removed.`}>
               {isDefault ? <span className="oaw-chip">Default</span> : <Button size="sm" disabled={!baseKnown} onClick={() => onMakeDefault(persona.id)}>Make default</Button>}
             </Row>
           </Group>
