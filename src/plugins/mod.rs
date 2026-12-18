@@ -9,6 +9,7 @@ pub mod exec;
 pub mod host_api;
 pub mod lifecycle;
 pub mod prompt_middleware;
+pub mod quota_middleware;
 pub mod radio_bridge;
 pub mod runtime;
 pub mod update;

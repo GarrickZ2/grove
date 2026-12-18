@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock3,
   FolderOpen,
+  Gauge,
   MessageCircle,
   PanelRight,
   RefreshCw,
@@ -28,6 +29,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   "chat:write": "Send prompts to the AI",
   "connect:provider": "Run an IM Connect provider",
   "prompt:middleware": "Inspect, block, or modify prompts",
+  "agent:quota": "Provide Agent quota",
 };
 
 const permissionLabel = (permission: string) => PERMISSION_LABELS[permission] ?? permission;
@@ -132,6 +134,12 @@ export function PluginDetailDialog({ plugin, onClose, onDeleted }: { plugin: Plu
       icon: MessageCircle,
       title: `${plugin.contributes?.connectProviders} IM Connect provider${plugin.contributes?.connectProviders === 1 ? "" : "s"}`,
       detail: "Maintains external messaging connections",
+    },
+    plugin.contributes?.quotaMiddleware && {
+      id: "quotaMiddleware",
+      icon: Gauge,
+      title: "Agent quota",
+      detail: "Answers quota requests before Grove's own sources",
     },
   ].filter(Boolean) as Array<{ id: string; icon: typeof PanelRight; title: string; detail: string }>;
 

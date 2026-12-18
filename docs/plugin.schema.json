@@ -23,7 +23,7 @@
           "memory:read", "memory:write",
           "notes:read", "notes:write",
           "review:read",
-          "prompt:middleware", "connect:provider",
+          "prompt:middleware", "connect:provider", "agent:quota",
           "exec"
         ]
       }
@@ -79,6 +79,14 @@
           "items": { "enum": ["submit", "dispatch"] }
         },
         "connectProviders": { "type": "array", "items": { "type": "object" } },
+        "quotaMiddleware": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "agents": { "type": "array", "items": { "type": "string" } },
+            "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 15000 }
+          }
+        },
         "metaTypes": {
           "type": "array",
           "items": {

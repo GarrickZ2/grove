@@ -16,6 +16,10 @@
 //! indefinite "last successful value" fallback. Callers can pass `force = true`
 //! to bypass the fresh cache and fetch live.
 //!
+//! Before any of that, plugins with a quota middleware are asked (see
+//! [`crate::plugins::quota_middleware`]); the first to answer wins, and the
+//! rest of this module is only reached when none does.
+//!
 //! Multi-provider agents can reuse the lower-level token-taking helpers
 //! exposed by each upstream module (e.g. [`claude::fetch_with_credentials`],
 //! [`codex::fetch_with_token`]) to avoid duplicating upstream API code.
@@ -258,6 +262,8 @@ struct CacheEntry {
     usage: AgentUsage,
     fetched_at: Instant,
     fetched_at_iso: String,
+    /// How long this entry counts as fresh.
+    ttl: Duration,
 }
 
 static CACHE: Lazy<Mutex<HashMap<String, CacheEntry>>> = Lazy::new(|| Mutex::new(HashMap::new()));
@@ -276,6 +282,9 @@ pub async fn fetch_usage(
     model: Option<&str>,
     force: bool,
 ) -> Result<AgentUsage, UsageError> {
+    if let Some(usage) = fetch_from_plugins(agent, model, force).await {
+        return Ok(usage);
+    }
     // An Agent that reports its own quota over ACP is shown as it reports it.
     if let Some(reported) = acp_quota::lookup(agent) {
         return reported.ok_or(UsageError::UnsupportedAgent);
@@ -298,16 +307,54 @@ pub async fn fetch_usage(
             .unwrap_or_else(|| Err(UsageError::Internal("quota fetch task failed".into())));
 
     match fetched {
-        Ok(usage) => Ok(put_cached(&quota_id, usage)),
+        Ok(usage) => Ok(put_cached(&quota_id, usage, CACHE_TTL)),
         Err(err) => get_last_success(&quota_id).ok_or(err),
     }
+}
+
+/// Ask the plugins whose quota middleware covers `agent`, in installation
+/// order. `None` passes the request on to Grove's own sources.
+///
+/// A plugin that fails or times out after answering before keeps serving its
+/// last answer (marked outdated), as the built-in readers do; one that has
+/// never answered, or answers `null`, is passed over.
+async fn fetch_from_plugins(agent: &str, model: Option<&str>, force: bool) -> Option<AgentUsage> {
+    use crate::plugins::quota_middleware::{self, Answer};
+    for candidate in quota_middleware::candidates(agent) {
+        let quota_id = format!(
+            "plugin:{}/{}/{}",
+            candidate.plugin_id,
+            agent,
+            model.unwrap_or_default()
+        );
+        if !force {
+            if let Some(cached) = get_fresh_cached(&quota_id) {
+                return Some(cached);
+            }
+        }
+        match quota_middleware::ask(&candidate, agent, model, force).await {
+            Answer::Hit(usage, ttl) => {
+                return Some(put_cached(&quota_id, usage, ttl.unwrap_or(CACHE_TTL)));
+            }
+            Answer::Miss => forget(&quota_id),
+            Answer::Failed(reason) => {
+                // Asked only on mount, after a turn and on refresh, so this
+                // stays quiet enough to keep for plugin authors.
+                eprintln!("[plugin:{}] quota.fetch: {reason}", candidate.plugin_id);
+                if let Some(last) = get_last_success(&quota_id) {
+                    return Some(last);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Return cached entry only if it's within the normal TTL (fresh).
 fn get_fresh_cached(quota_id: &str) -> Option<AgentUsage> {
     let guard = CACHE.lock().ok()?;
     let entry = guard.get(quota_id)?;
-    if entry.fetched_at.elapsed() < CACHE_TTL {
+    if entry.fetched_at.elapsed() < entry.ttl {
         Some(with_metadata(
             &entry.usage,
             false,
@@ -331,7 +378,13 @@ fn get_last_success(quota_id: &str) -> Option<AgentUsage> {
     ))
 }
 
-fn put_cached(quota_id: &str, usage: AgentUsage) -> AgentUsage {
+fn forget(quota_id: &str) {
+    if let Ok(mut guard) = CACHE.lock() {
+        guard.remove(quota_id);
+    }
+}
+
+fn put_cached(quota_id: &str, usage: AgentUsage, ttl: Duration) -> AgentUsage {
     let fetched_at_iso = chrono::Utc::now().to_rfc3339();
     let response = with_metadata(&usage, false, Some(fetched_at_iso.clone()), "live");
     if let Ok(mut guard) = CACHE.lock() {
@@ -341,6 +394,7 @@ fn put_cached(quota_id: &str, usage: AgentUsage) -> AgentUsage {
                 usage,
                 fetched_at: Instant::now(),
                 fetched_at_iso: fetched_at_iso.clone(),
+                ttl,
             },
         );
     }

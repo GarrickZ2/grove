@@ -995,6 +995,35 @@ export interface PromptMiddlewareHandlers {
   submit?(input: PromptHookInput): PromptHookResult | Promise<PromptHookResult>;
   dispatch?(input: PromptHookInput): PromptHookResult | Promise<PromptHookResult>;
 }
+export interface QuotaRequest {
+  /** Canonical Agent id, e.g. "traecli", "claude-acp". */
+  agent: string;
+  /** The selected model, when Grove knows it for this Agent. */
+  model: string | null;
+  /** The user asked to refresh: skip any cache of your own. */
+  force: boolean;
+}
+export interface QuotaWindow {
+  label: string;
+  /** 0-100. */
+  percentageRemaining: number;
+  /** ISO 8601. */
+  resetsAt?: string;
+  resetsInSeconds?: number;
+  /** The window's full length, e.g. 18000 for 5 hours. */
+  totalWindowSeconds?: number;
+}
+export interface QuotaUsage {
+  plan?: string;
+  windows: QuotaWindow[];
+  extras?: Array<{ label: string; value: string }>;
+  /** The badge's number. Defaults to the smallest window. */
+  percentageRemaining?: number;
+  /** How long Grove keeps this answer before asking again. Defaults to 60. */
+  ttlSeconds?: number;
+}
+/** Return `null` to pass the request on to the next plugin, then to Grove. */
+export type QuotaHandler = (request: QuotaRequest) => QuotaUsage | null | Promise<QuotaUsage | null>;
 
 function hostCall<T>(method: string, params: unknown = {}): Promise<T> {
   const id = nextHostCallId++;
@@ -1050,6 +1079,11 @@ export function registerConnectProvider(provider: ConnectProviderHandlers): void
     ["connect.registration.callback", provider.registrationCallback as Handler | undefined],
   ];
   for (const [name, handler] of methods) if (handler) registerHandler(name, handler);
+}
+
+/** Answer quota requests for the Agents declared in contributes.quotaMiddleware. */
+export function registerQuotaMiddleware(handler: QuotaHandler): void {
+  registerHandler("quota.fetch", handler as Handler);
 }
 
 /** Register only the phases declared in contributes.promptMiddleware. */
@@ -1762,6 +1796,7 @@ pub async fn register_plugin(
         .map_err(|e| ApiError::bad_request(format!("invalid plugin.json: {}", e)))?;
     validate_connect_provider_manifest(&manifest)?;
     validate_prompt_middleware_manifest(&manifest)?;
+    validate_quota_middleware_manifest(&manifest)?;
     validate_process_manifest(&manifest, &dir)?;
     let name = manifest
         .get("name")
@@ -2077,6 +2112,7 @@ fn read_manifest(dir: &std::path::Path) -> Result<(String, String), (StatusCode,
         .map_err(|e| ApiError::bad_request(format!("invalid plugin.json: {}", e)))?;
     validate_connect_provider_manifest(&v)?;
     validate_prompt_middleware_manifest(&v)?;
+    validate_quota_middleware_manifest(&v)?;
     validate_process_manifest(&v, dir)?;
     let name = v
         .get("name")
@@ -2183,6 +2219,89 @@ fn validate_prompt_middleware_manifest(
         ));
     }
     Ok(())
+}
+
+fn validate_quota_middleware_manifest(
+    manifest: &serde_json::Value,
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    let Some(value) = manifest
+        .get("contributes")
+        .and_then(|v| v.get("quotaMiddleware"))
+    else {
+        return Ok(());
+    };
+    let Some(decl) = value.as_object() else {
+        return Err(ApiError::bad_request(
+            "contributes.quotaMiddleware must be an object",
+        ));
+    };
+    match decl.get("agents") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::Array(ids)) if ids.iter().all(|id| id.is_string()) => {}
+        Some(_) => {
+            return Err(ApiError::bad_request(
+                "quotaMiddleware.agents must be an array of Agent ids",
+            ))
+        }
+    }
+    match decl.get("timeoutMs") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) if value.as_u64().is_some_and(|ms| ms > 0) => {}
+        Some(_) => {
+            return Err(ApiError::bad_request(
+                "quotaMiddleware.timeoutMs must be a positive integer",
+            ))
+        }
+    }
+    if manifest
+        .get("contributes")
+        .and_then(|v| v.get("backend"))
+        .is_none()
+    {
+        return Err(ApiError::bad_request(
+            "quotaMiddleware requires contributes.backend",
+        ));
+    }
+    let permitted = manifest
+        .get("permissions")
+        .and_then(|v| v.as_array())
+        .is_some_and(|perms| {
+            perms
+                .iter()
+                .any(|v| v.as_str() == Some(crate::plugins::quota_middleware::PERMISSION))
+        });
+    if !permitted {
+        return Err(ApiError::bad_request(
+            "quotaMiddleware requires agent:quota permission",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod quota_middleware_manifest_tests {
+    use super::*;
+
+    #[test]
+    fn requires_backend_permission_and_valid_fields() {
+        let ok = |decl: serde_json::Value| {
+            validate_quota_middleware_manifest(&json!({
+                "permissions": ["agent:quota"],
+                "contributes": { "backend": {}, "quotaMiddleware": decl }
+            }))
+            .is_ok()
+        };
+        assert!(ok(json!({})));
+        assert!(ok(json!({ "agents": ["traecli"], "timeoutMs": 5000 })));
+        assert!(!ok(json!({ "agents": "traecli" })));
+        assert!(!ok(json!({ "timeoutMs": 0 })));
+        assert!(!ok(json!(["traecli"])));
+        let no_permission = json!({ "contributes": { "backend": {}, "quotaMiddleware": {} } });
+        assert!(validate_quota_middleware_manifest(&no_permission).is_err());
+        let no_backend =
+            json!({ "permissions": ["agent:quota"], "contributes": { "quotaMiddleware": {} } });
+        assert!(validate_quota_middleware_manifest(&no_backend).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -2732,6 +2851,7 @@ fn read_contributes_at(local_path: &str) -> serde_json::Value {
         .and_then(|value| value.as_array())
         .map(|providers| providers.len())
         .unwrap_or_default();
+    let quota_middleware = c.and_then(|c| c.get("quotaMiddleware")).is_some();
     let meta_types = c
         .and_then(|c| c.get("metaTypes"))
         .cloned()
@@ -2750,6 +2870,7 @@ fn read_contributes_at(local_path: &str) -> serde_json::Value {
         "mcp": mcp,
         "backend": backend,
         "connectProviders": connect_providers,
+        "quotaMiddleware": quota_middleware,
     })
 }
 

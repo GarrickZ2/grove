@@ -70,6 +70,8 @@ export interface PluginReview {
   /** Data permissions among project/chat/storage read & write. */
   data: string[];
   connect_provider: boolean;
+  /** Answers quota requests: for these Agent ids, or every Agent when `agents` is null. */
+  quota_middleware?: { agents: string[] | null } | null;
   /** Keeps a process running while Grove is open. */
   service?: boolean;
   activation?: { on_startup: boolean; schedules: string[]; unknown: string[] };
@@ -161,6 +163,8 @@ export interface Plugin {
     backend?: boolean;
     /** Number of app-scoped IM Connect providers contributed by the plugin. */
     connectProviders?: number;
+    /** Answers Agent quota requests (contributes.quotaMiddleware). */
+    quotaMiddleware?: boolean;
   };
 }
 

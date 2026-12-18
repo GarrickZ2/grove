@@ -86,6 +86,9 @@ my-plugin/
   another process.
 - **contributes.promptMiddleware** — optional `submit` and/or `dispatch` Prompt
   hooks. Uses the same backend process; requires `prompt:middleware`.
+- **contributes.quotaMiddleware** — answers Agent quota requests before Grove's
+  own sources. Uses the same backend process; requires `agent:quota`. See
+  [Quota middleware](#quota-middleware).
 - **contributes.metaTypes** — how metadata you attach to Prompts renders. JSON
   only; see [Prompt metadata](#prompt-metadata).
 
@@ -553,8 +556,8 @@ Declare when the app-scoped backend runs on `contributes.backend`:
 | `activation` | `onStartup`, `onInvoke`, and `onSchedule:<cron>`. |
 | `listeners` | Ports you say you open. Shown in the review and passed to `activate`. Grove does not enforce or open them. |
 
-A backend that declares `chat:read` or `connectProviders` also starts with Grove,
-so it can receive events.
+A backend that declares `chat:read`, `connectProviders` or `quotaMiddleware` also
+starts with Grove, so it can receive events or answer without a cold start.
 
 Use `defineBackend` in place of calling `serve()`:
 
@@ -642,6 +645,66 @@ half-open Unix-second interval, and sums recorded usage across Grove. It does
 not reserve tokens for concurrent turns.
 Completion observation remains on
 `grove:radio`; there is no output middleware.
+
+### Quota middleware
+
+Show your own quota for an Agent: one Grove has no reader for (Trae, say), or
+one whose numbers you want to replace.
+
+```json
+{
+  "permissions": ["agent:quota"],
+  "contributes": {
+    "backend": { "command": "node", "args": ["dist/backend.js"] },
+    "quotaMiddleware": { "agents": ["traecli", "traex"], "timeoutMs": 5000 }
+  }
+}
+```
+
+- `agents` — canonical Agent ids you answer for. Omit it, or write `["*"]`, to be
+  asked for every Agent. The review shows which.
+- `timeoutMs` — how long Grove waits for you. Default 3000, at most 15000.
+
+```ts
+import { registerQuotaMiddleware, serve } from "./grove-sdk/backend";
+
+registerQuotaMiddleware(async ({ agent, model, force }) => {
+  if (agent !== "traecli") return null;          // not mine: pass it on
+  const res = await fetch("https://example.com/quota", { headers: { /* your auth */ } });
+  const { used, limit, resetAt } = await res.json();
+  return {
+    plan: "Pro",
+    windows: [{
+      label: "Monthly",
+      percentageRemaining: 100 - (used / limit) * 100,
+      resetsAt: resetAt,                         // ISO 8601
+      totalWindowSeconds: 30 * 24 * 3600,
+    }],
+    extras: [{ label: "Requests", value: `${used} / ${limit}` }],
+    ttlSeconds: 300,                             // keep this answer 5 minutes
+  };
+});
+serve();
+```
+
+Grove asks when a chat opens, after each turn and when the user refreshes
+(`force: true`: skip any cache of your own). `model` is set only for Agents whose
+quota depends on the model. Order of asking:
+
+1. Plugins whose `quotaMiddleware` covers the Agent, in installation order. The
+   first to return a usage wins.
+2. The Agent's own report over ACP (`quota/status`).
+3. Grove's built-in readers (Claude, Codex, Gemini, Copilot, …).
+
+Return `null` to pass the request on. An error, a timeout or an answer that is
+not a usage with at least one window also passes it on, except that a plugin
+which answered this Agent before keeps showing that answer, marked outdated,
+the way Grove's own readers do. Each window's `percentageRemaining` is
+clamped to 0–100 and rounded; the badge shows the smallest window unless you
+set `percentageRemaining` on the usage. An answer is kept for `ttlSeconds`
+(default 60, at most a day) before Grove asks again; `0` asks every time.
+How you get the numbers, from files, the network or a cache of your own, is up
+to you; Grove does not limit a backend's network access.
 
 ## Events (Grove, backend, and panel)
 
@@ -871,6 +934,7 @@ restrictions into external Node/shebang CLIs.
 | `chat:write` | inject prompts into a chat's agent (`grove.chat.sendPrompt`) | ⚠ high |
 | `prompt:middleware` | inspect, reject, or modify Prompt text before ACP | ⚠ high |
 | `connect:provider` | access owned Connect records and deliver external messages | ⚠ high |
+| `agent:quota` | answer Agent quota requests (`contributes.quotaMiddleware`) | — |
 | `workspace:read` | list projects and tasks | — |
 | `sessions:read` | read any Session's conversation | ⚠ high |
 | `sessions:write` | send Prompts to any Session | ⚠ high |

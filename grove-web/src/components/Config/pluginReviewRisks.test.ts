@@ -34,6 +34,14 @@ describe("reviewRisks", () => {
     expect(risks[3].details).toEqual(["Read the current task's files"]);
   });
 
+  it("names the Agents a quota middleware answers for", () => {
+    const scoped = reviewRisks({ ...base, quota_middleware: { agents: ["traecli"] } });
+    expect(scoped.map((risk) => risk.id)).toEqual(["quota"]);
+    expect(scoped[0].details[0]).toBe("Shown for: traecli");
+    const all = reviewRisks({ ...base, quota_middleware: { agents: null } });
+    expect(all[0].details[0]).toBe("Shown for every Agent");
+  });
+
   it("lists background behavior and unenforced ports", () => {
     const risks = reviewRisks({
       ...base,

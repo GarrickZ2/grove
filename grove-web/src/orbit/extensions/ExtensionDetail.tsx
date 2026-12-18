@@ -394,7 +394,7 @@ function SkillDetailPane({ record, context }: { record: CatalogRecord; context: 
 /* ---------- Plugin ---------- */
 
 const CONTRIBUTION_LABEL: Record<string, string> = {
-  panel: "Workspace panel", sidebar: "Sidebar page", mcp: "MCP server", backend: "Backend", connectProviders: "Connect providers",
+  panel: "Workspace panel", sidebar: "Sidebar page", mcp: "MCP server", backend: "Backend", connectProviders: "Connect providers", quotaMiddleware: "Agent quota",
 };
 
 function pluginContributions(item: ExtensionArtifact, plugin?: Plugin): string[] {

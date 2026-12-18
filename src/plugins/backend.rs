@@ -247,8 +247,11 @@ async fn start_registered_backend(plugin: &crate::storage::plugins::Plugin) {
     if !super::approval::is_active(plugin) {
         return;
     }
-    let consumes_host_events =
-        plugin_has_permission(&plugin.id, "chat:read") || manifest_has(plugin, "connectProviders");
+    // Quota middleware is asked on the quota path, which should not wait for a
+    // cold start, so it starts with Grove too.
+    let consumes_host_events = plugin_has_permission(&plugin.id, "chat:read")
+        || manifest_has(plugin, "connectProviders")
+        || super::quota_middleware::declared(plugin);
     let on_startup = lifecycle::policy(&plugin.local_path).on_startup;
     if manifest_has(plugin, "backend") && (consumes_host_events || on_startup) {
         if let Err(error) = ensure_global(&plugin.id).await {

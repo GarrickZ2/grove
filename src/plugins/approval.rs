@@ -80,6 +80,9 @@ fn digest_of(manifest: &Value, dir: &Path) -> String {
     if let Some(value) = contribution(manifest, "metaTypes") {
         material["metaTypes"] = value.clone();
     }
+    if let Some(value) = contribution(manifest, "quotaMiddleware") {
+        material["quotaMiddleware"] = value.clone();
+    }
     hex::encode(Sha256::digest(material.to_string().as_bytes()))
 }
 
@@ -229,6 +232,12 @@ pub fn review(plugin: &Plugin) -> Value {
         },
         "data": DATA_PERMISSIONS.iter().filter(|p| perms.contains(**p)).collect::<Vec<_>>(),
         "connect_provider": contribution(&manifest, "connectProviders").is_some(),
+        "quota_middleware": super::quota_middleware::declaration(&manifest).map(|decl| {
+            match decl.scope {
+                super::quota_middleware::Scope::All => json!({ "agents": null }),
+                super::quota_middleware::Scope::Agents(ids) => json!({ "agents": ids }),
+            }
+        }),
         "service": lifecycle.service,
         "activation": {
             "on_startup": lifecycle.on_startup,

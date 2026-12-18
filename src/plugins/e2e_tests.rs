@@ -1199,3 +1199,74 @@ async fn a_scaffolded_plugin_has_its_docs_and_builds() {
     assert!(root.join("dist/index.html").is_file());
     assert!(root.join("dist/backend.js").is_file());
 }
+
+/// Answers `quota.fetch` by Agent id: a usage, `null`, silence, or a usage
+/// once and silence after.
+const QUOTA_BACKEND: &str = r#"
+const readline = require("node:readline");
+let flakyCalls = 0;
+const write = (value) => process.stdout.write(JSON.stringify(value) + "\n");
+const usage = { plan: "Pro", ttlSeconds: 0, windows: [{ label: "5h", percentageRemaining: 42 }] };
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.type === "grove:shutdown") process.exit(0);
+  if (message.method !== "quota.fetch") return;
+  const { agent } = message.params;
+  if (agent === "e2e-hit") write({ id: message.id, result: usage });
+  else if (agent === "e2e-flaky" && flakyCalls++ === 0) write({ id: message.id, result: usage });
+  else if (agent === "e2e-flaky" || agent === "e2e-slow") { /* never answers */ }
+  else write({ id: message.id, result: null });
+});
+"#;
+
+#[tokio::test]
+async fn quota_middleware_answers_first_and_passes_on_misses() {
+    if !node_available() {
+        return;
+    }
+    let _lock = database::test_lock().lock().await;
+    let _store = Store::new();
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "name": "e2e",
+        "version": "1.0.0",
+        "permissions": ["agent:quota"],
+        "contributes": {
+            "backend": { "command": "node", "args": ["backend.cjs"] },
+            "quotaMiddleware": {
+                "agents": ["e2e-hit", "e2e-miss", "e2e-slow", "e2e-flaky"],
+                "timeoutMs": 500
+            }
+        },
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(dir.path().join("backend.cjs"), QUOTA_BACKEND).unwrap();
+    let plugin = register(dir.path(), true);
+    let fetch = |agent: &'static str| crate::agent_usage::fetch_usage(agent, None, false);
+
+    let hit = fetch("e2e-hit").await.unwrap();
+    assert_eq!(hit.agent, "e2e-hit");
+    assert_eq!(hit.plan.as_deref(), Some("Pro"));
+    assert_eq!(hit.percentage_remaining, 42.0);
+    assert!(!hit.outdated);
+
+    // `null` and silence both fall through to Grove, which has nothing here.
+    assert!(fetch("e2e-miss").await.is_err());
+    let started = std::time::Instant::now();
+    assert!(fetch("e2e-slow").await.is_err());
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "timeoutMs ignored"
+    );
+    // Not declared: the plugin is not asked at all.
+    assert!(fetch("e2e-undeclared").await.is_err());
+
+    // ttlSeconds 0 makes the next request ask again; a plugin that answered
+    // before and now times out keeps serving its last answer.
+    assert!(!fetch("e2e-flaky").await.unwrap().outdated);
+    let stale = fetch("e2e-flaky").await.unwrap();
+    assert!(stale.outdated);
+    assert_eq!(stale.percentage_remaining, 42.0);
+
+    backend::shutdown_plugin(&plugin.id).await;
+}

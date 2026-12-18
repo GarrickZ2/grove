@@ -1,4 +1,4 @@
-import { Bot, Clock, Database, Globe, PlugZap, ShieldAlert } from "lucide-react";
+import { Bot, Clock, Database, Gauge, Globe, PlugZap, ShieldAlert } from "lucide-react";
 import type { PluginReview as Review } from "../../api/plugins";
 
 export type Tone = "danger" | "warning" | "neutral";
@@ -90,6 +90,18 @@ export function reviewRisks(review: Review): Risk[] {
       icon: PlugZap,
       title: "Accepts external callbacks",
       details: ["Receives requests from messaging services it connects to."],
+    },
+    Boolean(review.quota_middleware) && {
+      id: "quota",
+      tone: "neutral",
+      icon: Gauge,
+      title: "Provides Agent quota",
+      details: [
+        review.quota_middleware?.agents
+          ? `Shown for: ${review.quota_middleware.agents.join(", ")}`
+          : "Shown for every Agent",
+        "Its numbers replace what the Agent or Grove would show.",
+      ],
     },
   ];
   return risks.filter((risk): risk is Risk => Boolean(risk));
