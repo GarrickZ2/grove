@@ -440,12 +440,23 @@ fn main() -> io::Result<()> {
             host,
             public,
             private,
+            passkey_file,
         } => {
             tokio::runtime::Runtime::new()
                 .expect("Failed to create tokio runtime")
                 .block_on(async {
-                    cli::web::execute_mobile(port, no_open, tls, cert, key, host, public, private)
-                        .await;
+                    cli::web::execute_mobile(
+                        port,
+                        no_open,
+                        tls,
+                        cert,
+                        key,
+                        host,
+                        public,
+                        private,
+                        passkey_file,
+                    )
+                    .await;
                 });
         }
         Commands::Diff { task_id, port } => {

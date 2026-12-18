@@ -274,7 +274,7 @@ Reset the histogram before measuring an isolated operation; otherwise the cold-s
 - `grove cli ls | new | send | log | agents` — Non-interactive session commands for scripts and agents (`--remote` to reach another machine)
 - `grove web` — Browser IDE on `http://localhost:3001`
 - `grove gui` — Native desktop window (requires `--features gui` build)
-- `grove remote` (formerly `grove mobile`) — Let phones and other machines connect (LAN, HMAC-signed requests); `--private` for localhost-only, `--passkey <key>` for custom secret
+- `grove remote` (formerly `grove mobile`) — Let phones and other machines connect (LAN, HMAC-signed requests); `--private` for localhost-only, `--passkey-file <path>` (owner-only file) for a fixed passkey
 - `grove mcp` — Inside a Task: that Task's tools for its Agent. Elsewhere, or `grove mcp serve`: Grove MCP over stdio (see below)
 - `grove acp` — Headless ACP bridge
 - `grove hooks <level>` — Send notification (`notice` / `warn` / `critical`)

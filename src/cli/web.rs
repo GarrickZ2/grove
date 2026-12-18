@@ -214,6 +214,36 @@ fn read_passkey_interactive(public_bind: bool) -> (String, bool) {
     (trimmed.to_string(), false)
 }
 
+/// Read the passkey from `path` for `grove remote --passkey-file`, so a server
+/// started by launchd or systemd keeps the same passkey (and the devices
+/// trusted under it) across restarts. The file must be readable by its owner
+/// only, like an SSH key; surrounding whitespace is ignored.
+fn read_passkey_file(path: &std::path::Path) -> Result<String, String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|e| format!("cannot read passkey file {}: {}", path.display(), e))?;
+    if !metadata.is_file() {
+        return Err(format!("passkey file {} is not a file", path.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = metadata.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(format!(
+                "passkey file {} is accessible by other users (mode {:o}); run `chmod 600 {}`",
+                path.display(),
+                mode,
+                path.display()
+            ));
+        }
+    }
+    let contents = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read passkey file {}: {}", path.display(), e))?;
+    let passkey = contents.trim();
+    validate_passkey(passkey).map_err(|e| format!("passkey file {}: {}", path.display(), e))?;
+    Ok(passkey.to_string())
+}
+
 /// Execute the mobile-friendly web server (LAN-accessible with HMAC-SHA256 auth)
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_mobile(
@@ -225,6 +255,7 @@ pub async fn execute_mobile(
     host: Option<String>,
     public: bool,
     private: bool,
+    passkey_file: Option<String>,
 ) {
     // Mobile serving is headless-first: suppress this process's own sound and
     // OS banners (the in-process renderer checks this flag too), and flip the
@@ -233,7 +264,16 @@ pub async fn execute_mobile(
     crate::hooks::set_os_render_disabled();
 
     let bind_host = resolve_mobile_host(host, public, private);
-    let (sk, key_is_generated) = read_passkey_interactive(bind_host == "0.0.0.0");
+    let (sk, key_is_generated) = match passkey_file {
+        Some(path) => match read_passkey_file(std::path::Path::new(&path)) {
+            Ok(passkey) => (passkey, false),
+            Err(msg) => {
+                eprintln!("Error: {}", msg);
+                std::process::exit(2);
+            }
+        },
+        None => read_passkey_interactive(bind_host == "0.0.0.0"),
+    };
     let auth = Arc::new(ServerAuth::hmac(sk, key_is_generated));
 
     // Determine TLS mode: --cert/--key implies --tls
@@ -456,5 +496,52 @@ async fn execute_remote_mode(port: u16, no_open: bool, base_url: String) {
     if let Err(e) = axum::serve(listener, app).await {
         eprintln!("Server error: {}", e);
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn passkey_file(contents: &str, mode: u32) -> tempfile::NamedTempFile {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), contents).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        file
+    }
+
+    #[test]
+    fn passkey_file_is_read_and_trimmed() {
+        let file = passkey_file("  abcd1234efgh\n", 0o600);
+        assert_eq!(read_passkey_file(file.path()).unwrap(), "abcd1234efgh");
+    }
+
+    #[test]
+    fn passkey_file_must_meet_the_passkey_rules() {
+        let file = passkey_file("short1\n", 0o600);
+        assert!(read_passkey_file(file.path())
+            .unwrap_err()
+            .contains("at least"));
+    }
+
+    #[test]
+    fn missing_passkey_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_passkey_file(&dir.path().join("none")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn passkey_file_readable_by_others_is_refused() {
+        let file = passkey_file("abcd1234efgh", 0o644);
+        assert!(read_passkey_file(file.path())
+            .unwrap_err()
+            .contains("chmod 600"));
     }
 }

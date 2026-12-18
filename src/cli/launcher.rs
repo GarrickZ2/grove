@@ -123,6 +123,7 @@ fn command(kind: Kind, last: Option<&LastLaunch>, remote: Option<String>) -> Opt
             host: None,
             public: false,
             private: false,
+            passkey_file: None,
         },
     })
 }

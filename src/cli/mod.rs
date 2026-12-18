@@ -160,6 +160,11 @@ pub enum Commands {
         /// Bind to localhost only (127.0.0.1); disables LAN access
         #[arg(long, conflicts_with_all = ["host", "public"])]
         private: bool,
+        /// Read the passkey from this file instead of prompting, so it stays
+        /// the same across restarts (for launchd/systemd). The file must be
+        /// readable by its owner only (chmod 600).
+        #[arg(long, value_name = "PATH")]
+        passkey_file: Option<String>,
     },
     /// Migrate storage to the latest format. Same flow that runs at startup —
     /// safe to invoke manually if a previous run was interrupted.
@@ -223,6 +228,7 @@ impl Commands {
                 host,
                 public,
                 private,
+                passkey_file,
             } => Some(LastLaunch::Mobile {
                 port: *port,
                 no_open: *no_open,
@@ -232,6 +238,7 @@ impl Commands {
                 host: host.clone(),
                 public: *public,
                 private: *private,
+                passkey_file: passkey_file.clone(),
             }),
             Commands::Gui {
                 port,
@@ -270,6 +277,7 @@ impl LastLaunch {
                 host,
                 public,
                 private,
+                passkey_file,
             } => Commands::Mobile {
                 port: *port,
                 no_open: *no_open,
@@ -279,6 +287,7 @@ impl LastLaunch {
                 host: host.clone(),
                 public: *public,
                 private: *private,
+                passkey_file: passkey_file.clone(),
             },
             LastLaunch::Gui { port, remote_url } => Commands::Gui {
                 port: *port,

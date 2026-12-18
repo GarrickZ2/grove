@@ -204,6 +204,8 @@ pub enum LastLaunch {
         public: bool,
         #[serde(default)]
         private: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passkey_file: Option<String>,
     },
     Gui {
         #[serde(default = "default_gui_port")]
