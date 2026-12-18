@@ -5,11 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.16.5] - 2026-12-17
 
 ### Added
 
 - **Agent voice in Orbit** — Settings › Agent voice is back for making Speaking profiles, and the composer's session setup menu has an Agent voice row that turns read-aloud on for a session with a profile, or off. While a reply is being read, a button beside the composer stops it.
+- **Agent quota from plugins** — A plugin can supply an Agent's quota (`contributes.quotaMiddleware`, permission `agent:quota`), for Agents Grove has no reader for or to replace Grove's numbers. Plugins are asked before the Agent's own report and Grove's built-in readers; the install review shows which Agents a plugin covers.
+- **Fixed remote passkey** — `grove remote --passkey-file` reads the passkey from an owner-only file, so a server started by launchd or systemd keeps the same passkey, and the devices trusted under it, across restarts.
+- **Agent icons in the sidebar** — Each Session shows its Agent's icon before its name.
+
+### Changed
+
+- **Agent graph edges** — Each edge is shaped by where its agents sit: an S from below the parent's name into the top of the child, so children fan out to their own sides and a straight drop stays straight. Arrows into or out of the same agent land side by side, edges steer around agents in their way, and task labels move along their edges so they no longer cover each other.
+
+### Fixed
+
+- **Session order** — A Session moves up the list only when you message it, not when its Agent finishes a turn.
+- **Spawned Sessions** — Sessions started from the Agent graph use the installed Agent's launch settings (environment, pinned command and arguments), the same as opening the chat.
 
 ### Removed
 
