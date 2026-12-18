@@ -26,6 +26,9 @@ export interface UpdateCheckResponse {
   update_mode: 'restart' | 'download' | 'manual';
   /** Why the last restart-to-update failed, until one succeeds. */
   last_update_error: string | null;
+  /** This window is on another device (`grove remote`): it may not update
+   *  or restart that machine's Grove. Missing on older servers. */
+  remote_client?: boolean;
 }
 
 export interface StartAppUpdateResult {

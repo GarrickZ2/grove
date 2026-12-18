@@ -186,6 +186,14 @@
 .orbit-update-entry:disabled { cursor: default; opacity: .8; }
 .orbit-update-version { flex: none; color: var(--color-text-muted); font-size: 12px; font-weight: 400; }
 .orbit-update-spin { animation: orbit-status-spin 1s linear infinite; }
+.orbit-update-compact, .orbit-update-compact > svg { color: var(--color-highlight); }
+.orbit-update-compact.has-error, .orbit-update-compact.has-error > svg { color: var(--color-error, #f87171); }
+.orbit-update-compact:disabled { cursor: default; opacity: .8; }
+/* Collapsed with an update waiting: a third title-bar icon, so the toolbar
+   moves one button (32px + 2px gap) further right. */
+.orbit-sidebar.is-collapsed .orbit-titlebar:has(.orbit-update-compact) { width: 194px; }
+body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed { left: 110px; }
+body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed.has-mac-controls { left: 192px; }
 .orbit-buddies-entry { color: var(--color-text-muted); }
 .orbit-buddies-entry > span:nth-child(2) { flex: 1; }
 .orbit-buddies-entry:hover { color: var(--color-text); }
@@ -378,6 +386,8 @@
   .orbit-sidebar:not(.is-drawer) .orbit-titlebar-actions { top: 6px; height: 40px; }
   .orbit-sidebar.is-collapsed { height: 52px; }
   .orbit-sidebar.is-collapsed .orbit-titlebar { width: 104px; }
+  .orbit-sidebar.is-collapsed .orbit-titlebar:has(.orbit-update-compact) { width: 146px; }
+  body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed { left: 146px; }
   .orbit-sidebar.is-collapsed .orbit-titlebar-actions { left: 14px; }
   .orbit-sidebar.is-collapsed:not(.has-mac-controls) .orbit-titlebar-actions { top: 6px; }
 }

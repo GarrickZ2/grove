@@ -1,11 +1,12 @@
 //! Update check API handler
 
-use axum::Json;
+use axum::{Extension, Json};
 use once_cell::sync::Lazy;
 use serde::Serialize;
 use std::io::{Read, Write};
 use std::sync::Mutex;
 
+use crate::api::device_auth::RequestAuth;
 use crate::storage::config::{edit_config, load_config};
 use crate::update::{check_for_updates, UpdateInfo as InternalUpdateInfo};
 
@@ -31,7 +32,20 @@ pub struct UpdateCheckResponse {
     pub update_mode: String,
     /// Why the last restart-to-update failed, if it did.
     pub last_update_error: Option<String>,
+    /// The asking window is on another device (`grove remote`): it may not
+    /// update or restart this machine's Grove.
+    pub remote_client: bool,
 }
+
+/// Whether a request comes from another device. Only `grove remote` takes
+/// requests from beyond this machine; they carry a device sign-in, and the
+/// server marks itself as serving others.
+fn is_remote_client(identity: Option<&RequestAuth>) -> bool {
+    crate::hooks::os_render_disabled() || identity.is_some_and(|auth| auth.id().is_some())
+}
+
+const REMOTE_REFUSED: &str =
+    "Grove can only be updated from the machine it runs on (`grove upgrade` there)";
 
 impl From<InternalUpdateInfo> for UpdateCheckResponse {
     fn from(info: InternalUpdateInfo) -> Self {
@@ -50,6 +64,7 @@ impl From<InternalUpdateInfo> for UpdateCheckResponse {
             can_auto_update: mode != UpdateMode::Manual,
             update_mode: mode.key().to_string(),
             last_update_error: crate::update::last_failure(),
+            remote_client: false,
         }
     }
 }
@@ -59,7 +74,8 @@ impl From<InternalUpdateInfo> for UpdateCheckResponse {
 /// Check for available updates.
 /// - Uses 24-hour cache to avoid frequent API calls
 /// - Returns current version, latest version, and update instructions
-pub async fn check_update() -> Json<UpdateCheckResponse> {
+pub async fn check_update(identity: Option<Extension<RequestAuth>>) -> Json<UpdateCheckResponse> {
+    let remote_client = is_remote_client(identity.as_ref().map(|Extension(auth)| auth));
     // Read cached update info from config
     let config = load_config();
     let cached_version = config.update.latest_version.as_deref();
@@ -79,7 +95,12 @@ pub async fn check_update() -> Json<UpdateCheckResponse> {
         });
     }
 
-    Json(update_info.into())
+    let mut response: UpdateCheckResponse = update_info.into();
+    response.remote_client = remote_client;
+    if remote_client {
+        response.can_auto_update = false;
+    }
+    Json(response)
 }
 
 // ── In-app update (AppBundle mode only) ──────────────────────────────────────
@@ -325,7 +346,10 @@ fn quit_for_update() {
 /// `restart` mode: quit, update through the install channel and reopen (the
 /// response comes back with `restarting: true` just before Grove quits).
 /// Otherwise begin downloading the latest Grove release in the background.
-pub async fn start_app_update() -> Json<serde_json::Value> {
+pub async fn start_app_update(identity: Option<Extension<RequestAuth>>) -> Json<serde_json::Value> {
+    if is_remote_client(identity.as_ref().map(|Extension(auth)| auth)) {
+        return Json(serde_json::json!({"ok": false, "error": REMOTE_REFUSED}));
+    }
     let target = crate::update::update_target();
     if crate::update::update_mode(&target) == crate::update::UpdateMode::Restart {
         return match crate::update::spawn_restart_helper() {
@@ -443,7 +467,12 @@ pub async fn get_app_update_progress() -> Json<AppUpdateProgress> {
 ///
 /// Extract the downloaded binary, write a helper script, and restart the app.
 /// The process exits after spawning the helper script.
-pub async fn install_app_update() -> Json<serde_json::Value> {
+pub async fn install_app_update(
+    identity: Option<Extension<RequestAuth>>,
+) -> Json<serde_json::Value> {
+    if is_remote_client(identity.as_ref().map(|Extension(auth)| auth)) {
+        return Json(serde_json::json!({"ok": false, "error": REMOTE_REFUSED}));
+    }
     // Verify the download is ready
     {
         let prog = UPDATE_PROGRESS.lock().unwrap();
@@ -605,7 +634,14 @@ pub async fn install_app_update() -> Json<serde_json::Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::release_target;
+    use super::{is_remote_client, release_target, RequestAuth};
+
+    #[test]
+    fn this_machine_may_update_and_other_devices_may_not() {
+        // `grove web` / `grove gui`: no sign-in, this machine.
+        assert!(!is_remote_client(None));
+        assert!(!is_remote_client(Some(&RequestAuth::master())));
+    }
 
     #[test]
     fn release_assets_match_platform() {

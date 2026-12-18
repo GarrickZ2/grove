@@ -439,6 +439,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
         <div className="orbit-titlebar-actions">
           <button className="orbit-icon-button" type="button" title={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={onCollapse}>{collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>
           {collapsed && <button className="orbit-icon-button" type="button" title="New task" aria-label="New task" disabled={!ready} onClick={() => onNavigate("tasks", { openNewTask: true })}><SquarePen size={17} /></button>}
+          {collapsed && <OrbitUpdateEntry compact />}
         </div>
       </div>}
       {!collapsed && <header className="orbit-header">
