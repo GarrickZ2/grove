@@ -257,7 +257,7 @@ impl AcpSessionHandle {
         if self.cursors.lock().unwrap().rewind(&cursor_id) {
             return;
         }
-        let placed = self.chat_id.as_deref().is_some_and(|chat_id| {
+        let chat_cut = self.chat_id.as_deref().map(|chat_id| {
             crate::storage::chat_history::rewind_history(
                 &self.project_key,
                 &self.task_id,
@@ -265,6 +265,11 @@ impl AcpSessionHandle {
                 &cursor_id,
             )
         });
+        // An Automation's copy of the history is cut the same way.
+        let artifact_cut = self.artifact_dir.as_ref().map(|dir| {
+            crate::storage::chat_history::rewind_history_at(&dir.join("history.jsonl"), &cursor_id)
+        });
+        let placed = chat_cut.or(artifact_cut).unwrap_or(false);
         if let Ok(mut usage) = self.current_usage.lock() {
             *usage = None;
         }

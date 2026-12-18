@@ -21,6 +21,10 @@ const MAX_TOOL_CONTENT_BYTES: usize = 32 * 1024;
 /// `load_history` 最多保留这么多字节的最新内容，避免超大 history.jsonl 把内存打爆。
 const MAX_HISTORY_READ_BYTES: u64 = 50 * 1024 * 1024;
 
+/// Appends hold it shared; a rewrite that reads a history file and replaces it
+/// holds it alone, so no event appended in between is lost with the old file.
+static HISTORY_REWRITE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 /// A persisted v2 terminal snapshot. Subagent copies are nested and start differently.
 const V2_TERMINAL_LINE_PREFIX: &str = r#"{"type":"v2_terminal_output_update","#;
 
@@ -323,6 +327,7 @@ pub fn append_event_to_path(path: &Path, event: &AcpUpdate) {
         let _ = fs::create_dir_all(parent);
     }
 
+    let _appending = HISTORY_REWRITE.read().unwrap_or_else(|e| e.into_inner());
     match fs::OpenOptions::new().create(true).append(true).open(path) {
         Ok(mut f) => {
             append_json_line(&mut f, event);
@@ -626,13 +631,22 @@ fn cut_for_fork(mut events: Vec<AcpUpdate>, cursor_id: Option<&str>) -> Option<V
 /// the user message that `cursor_id` lies before. `false` when Grove never
 /// placed that cursor, and the history is left as it is.
 pub fn rewind_history(project: &str, task_id: &str, chat_id: &str, cursor_id: &str) -> bool {
-    let path = history_file_path(project, task_id, chat_id);
-    let mut events = load_history_from_path(&path, None);
+    let conn = super::database::connection();
+    if super::buddies::ensure_session_writable_on(&conn, chat_id).is_err() {
+        return false;
+    }
+    rewind_history_at(&history_file_path(project, task_id, chat_id), cursor_id)
+}
+
+/// [`rewind_history`] for the history file at `path`.
+pub fn rewind_history_at(path: &Path, cursor_id: &str) -> bool {
+    let _rewriting = HISTORY_REWRITE.write().unwrap_or_else(|e| e.into_inner());
+    let mut events = load_history_from_path(path, None);
     let Some(cut) = fork_position(&events, cursor_id, CursorUse::Rewound) else {
         return false;
     };
     events.truncate(cut);
-    write_history(project, task_id, chat_id, &events);
+    replace_history_file(path, &events);
     true
 }
 
@@ -727,14 +741,19 @@ pub fn compact_history(project: &str, task_id: &str, chat_id: &str) {
     // Compaction rewrites the source file, so it must never use the bounded
     // tail reader intended for UI replay. Doing so permanently discarded the
     // oldest events once history.jsonl exceeded MAX_HISTORY_READ_BYTES.
+    let conn = super::database::connection();
+    if super::buddies::ensure_session_writable_on(&conn, chat_id).is_err() {
+        return;
+    }
     let path = history_file_path(project, task_id, chat_id);
+    let _rewriting = HISTORY_REWRITE.write().unwrap_or_else(|e| e.into_inner());
     let events = load_history_from_path(&path, None);
     if events.is_empty() {
         return;
     }
 
     let compacted = compact_events(events);
-    write_history(project, task_id, chat_id, &compacted);
+    replace_history_file(&path, &compacted);
 }
 
 /// 原子性重写 history.jsonl
@@ -745,6 +764,13 @@ pub fn write_history(project: &str, task_id: &str, chat_id: &str, events: &[AcpU
     }
 
     let path = history_file_path(project, task_id, chat_id);
+    let _rewriting = HISTORY_REWRITE.write().unwrap_or_else(|e| e.into_inner());
+    replace_history_file(&path, events);
+}
+
+/// Replace the history file at `path` with `events` in one step. The caller
+/// holds `HISTORY_REWRITE` alone.
+fn replace_history_file(path: &Path, events: &[AcpUpdate]) {
     let tmp = path.with_extension("jsonl.tmp");
 
     if let Some(parent) = tmp.parent() {
@@ -770,8 +796,8 @@ pub fn write_history(project: &str, task_id: &str, chat_id: &str, events: &[AcpU
     drop(writer);
 
     // 原子替换；L8: rename 跨设备失败时退化为 copy + remove。
-    if let Err(e) = fs::rename(&tmp, &path) {
-        match fs::copy(&tmp, &path) {
+    if let Err(e) = fs::rename(&tmp, path) {
+        match fs::copy(&tmp, path) {
             Ok(_) => {
                 let _ = fs::remove_file(&tmp);
             }
@@ -1154,6 +1180,46 @@ mod tests {
         assert!(!whole
             .iter()
             .any(|event| matches!(event, AcpUpdate::ForkPoint { .. })));
+    }
+
+    #[test]
+    fn a_rewind_cuts_the_file_and_appends_wait_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.jsonl");
+        let events = history(serde_json::json!([
+            {"type": "user_message", "text": "one"},
+            {"type": "message_chunk", "text": "first"},
+            {"type": "user_message", "text": "two"},
+            {"type": "fork_point", "cursor_id": "c2", "available": false, "rewind": true},
+            {"type": "message_chunk", "text": "second"},
+        ]));
+        for event in &events {
+            append_event_to_path(&path, event);
+        }
+        assert!(rewind_history_at(&path, "c2"));
+        assert_eq!(load_history_from_path(&path, None).len(), 2);
+        // An append waits for a rewrite in progress instead of writing to the
+        // file it is about to replace.
+        let rewriting = HISTORY_REWRITE.write().unwrap();
+        let appending = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                append_event_to_path(
+                    &path,
+                    &AcpUpdate::MessageChunk {
+                        text: "late".into(),
+                        message_id: None,
+                    },
+                )
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(load_history_from_path(&path, None).len(), 2);
+        drop(rewriting);
+        appending.join().unwrap();
+        let kept = load_history_from_path(&path, None);
+        assert_eq!(reply_texts(&kept), ["first", "late"]);
+        assert!(!rewind_history_at(&path, "missing"));
     }
 
     #[test]
