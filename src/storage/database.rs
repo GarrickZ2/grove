@@ -1548,13 +1548,32 @@ fn migrate_automation_agent_config(conn: &Connection) -> Result<()> {
 /// TraeX was an agent of its own (`traex`); it is now the same agent as Trae
 /// (`traecli`), which runs either CLI. Move every stored `traex` id onto
 /// `traecli`, so chats, Custom Agents, Buddies, Automations and Stats carry
-/// on under the one agent. Where both had an install record, Trae's is kept:
-/// External channels are rediscovered from PATH anyway. Runs at every open;
+/// on under the one agent. Where both had an install record, Trae's is kept
+/// (External channels are rediscovered from PATH anyway), taking over the
+/// settings the user gave TraeX's that Trae's leaves at the default. Runs at every open;
 /// once nothing says `traex` it changes nothing.
 fn merge_traex_into_trae(conn: &Connection) -> Result<()> {
     const OLD: &str = "traex";
     const NEW: &str = super::installed_agents::TRAE_ID;
     let tx = conn.unchecked_transaction()?;
+    // Before TraeX's record goes, carry over what the user set on it that
+    // Trae's record leaves at the default: its extra args and env, and an
+    // auto-update turned off. The one agent stays hidden only if both were.
+    tx.execute(
+        "UPDATE installed_agents SET
+             args_override = CASE
+                 WHEN TRIM(installed_agents.args_override) IN ('', '[]') THEN x.args_override
+                 ELSE installed_agents.args_override END,
+             env_override = CASE
+                 WHEN TRIM(installed_agents.env_override) IN ('', '{}') THEN x.env_override
+                 ELSE installed_agents.env_override END,
+             auto_update = MIN(installed_agents.auto_update, x.auto_update),
+             hidden = MIN(installed_agents.hidden, x.hidden)
+         FROM (SELECT args_override, env_override, auto_update, hidden
+               FROM installed_agents WHERE id = ?1) AS x
+         WHERE installed_agents.id = ?2",
+        params![OLD, NEW],
+    )?;
     tx.execute(
         "DELETE FROM installed_agents WHERE id = ?1
            AND EXISTS (SELECT 1 FROM installed_agents WHERE id = ?2)",
@@ -3428,22 +3447,27 @@ mod tests {
             "traecli"
         );
 
-        // Both installed: Trae's record stays, TraeX's goes.
+        // Both installed: Trae's record stays, TraeX's goes, and what was set
+        // only on TraeX's carries over.
         conn.execute_batch(
-            "INSERT INTO installed_agents (id, installations, selected_install_method, created_at, updated_at)
-             VALUES ('traex', '[]', 'npx', 't', 't');",
+            "UPDATE installed_agents SET env_override = '{\"A\":\"trae\"}' WHERE id = 'traecli';
+             INSERT INTO installed_agents (id, installations, selected_install_method,
+                 args_override, env_override, auto_update, hidden, created_at, updated_at)
+             VALUES ('traex', '[]', 'npx', '[\"--x\"]', '{\"A\":\"traex\"}', 0, 1, 't', 't');",
         )
         .unwrap();
         drop(conn);
         let conn = super::open_at(&path).unwrap();
         assert_eq!(
             conn.query_row(
-                "SELECT group_concat(id || ':' || selected_install_method) FROM installed_agents",
+                "SELECT group_concat(id || ':' || selected_install_method || ':' || args_override
+                     || ':' || env_override || ':' || auto_update || ':' || hidden)
+                 FROM installed_agents",
                 [],
                 |row| row.get::<_, String>(0)
             )
             .unwrap(),
-            "traecli:external"
+            "traecli:external:[\"--x\"]:{\"A\":\"trae\"}:0:0"
         );
     }
 
