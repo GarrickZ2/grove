@@ -9,6 +9,16 @@ use std::collections::{HashMap, HashSet};
 /// An entity of the session's timeline: its type and ID.
 type Entity = (&'static str, String);
 
+/// A cursor Grove placed before a user message.
+struct Placed {
+    /// What it offers: (fork, rewind). Both `false` once withdrawn.
+    offer: (bool, bool),
+    /// Which user message shown on this connection it lies before.
+    message: u64,
+    /// The entity right before that user message.
+    before: Option<Entity>,
+}
+
 #[derive(Default)]
 pub(crate) struct CursorTracker {
     /// The last entity the Agent reported on this connection.
@@ -20,11 +30,15 @@ pub(crate) struct CursorTracker {
     seen_user_messages: HashSet<String>,
     /// The prompt Grove sent has no output yet, so an unshown user message is its echo.
     awaiting_echo: bool,
-    /// Cursors already offered on this connection, with what each offers:
-    /// (fork, rewind). Both `false` once withdrawn.
-    placed: HashMap<String, (bool, bool)>,
+    /// User messages shown on this connection: numbers where cursors lie.
+    shown: u64,
+    /// Cursors already offered on this connection.
+    placed: HashMap<String, Placed>,
     /// The cursor of the rewind Grove already followed since the last prompt.
     rewound: Option<String>,
+    /// A rewind changed the Agent's cumulative cost: the next prompt starts
+    /// counting from what the Agent reports then.
+    cost_rebase: bool,
 }
 
 impl CursorTracker {
@@ -32,6 +46,7 @@ impl CursorTracker {
     pub(super) fn prompt_started(&mut self) {
         // The Agent may name the same cursor again for a later rewind.
         self.rewound = None;
+        self.shown += 1;
         self.before_user = self.last.clone();
         self.user_message = None;
         self.awaiting_echo = true;
@@ -47,6 +62,10 @@ impl CursorTracker {
     /// The Agent reported a user message that Grove shows.
     pub(super) fn user_message(&mut self, id: &str) {
         if self.seen_user_messages.insert(id.to_owned()) {
+            // The echo of a prompt is the message `prompt_started` counted.
+            if !self.awaiting_echo {
+                self.shown += 1;
+            }
             self.user_message = Some(id.to_owned());
         }
     }
@@ -129,23 +148,30 @@ impl CursorTracker {
             }
         };
         if available || rewind {
-            match self.placed.get(&cursor_id) {
+            match self.placed.get_mut(&cursor_id) {
                 // Unchanged, or withdrawn for good: nothing to tell.
-                Some(&offer) if offer == (available, rewind) || offer == (false, false) => {
+                Some(placed)
+                    if placed.offer == (available, rewind) || placed.offer == (false, false) =>
+                {
                     return None;
                 }
                 // What a placed cursor offers changed: update it where it is.
-                Some(_) => {}
+                Some(placed) => placed.offer = (available, rewind),
                 None => {
                     let anchor = update.anchor.as_ref()?;
                     if !self.before_latest_user_message(anchor) {
                         return None;
                     }
+                    let placed = Placed {
+                        offer: (available, rewind),
+                        message: self.shown,
+                        before: self.before_user.clone(),
+                    };
+                    self.placed.insert(cursor_id.clone(), placed);
                 }
             }
-            self.placed.insert(cursor_id.clone(), (available, rewind));
-        } else if let Some(offer) = self.placed.get_mut(&cursor_id) {
-            *offer = (false, false);
+        } else if let Some(placed) = self.placed.get_mut(&cursor_id) {
+            placed.offer = (false, false);
         }
         Some(AcpUpdate::ForkPoint {
             cursor_id,
@@ -154,17 +180,30 @@ impl CursorTracker {
         })
     }
 
-    /// The Agent removed everything after `cursor_id`. What Grove followed of
-    /// the timeline no longer holds, so nothing is placed until a new prompt
-    /// or replay. Returns whether this rewind was already reported.
+    /// The Agent removed everything after `cursor_id`. The timeline ends
+    /// where that cursor lies, so the next prompt follows the entity before
+    /// it; cursors placed on the removed messages, that one included, are
+    /// forgotten so the Agent can offer them again. A cursor Grove never
+    /// placed leaves the timeline unknown until a new prompt or replay.
+    /// Returns whether this rewind was already reported.
     fn rewind(&mut self, cursor_id: &str) -> bool {
-        self.last = None;
+        if self.rewound.as_deref() == Some(cursor_id) {
+            return true;
+        }
+        self.rewound = Some(cursor_id.to_owned());
+        self.cost_rebase = true;
+        self.last = match self.placed.get(cursor_id) {
+            Some(target) => {
+                let (message, before) = (target.message, target.before.clone());
+                self.placed.retain(|_, placed| placed.message < message);
+                before
+            }
+            None => None,
+        };
         self.before_user = None;
         self.user_message = None;
         self.awaiting_echo = false;
-        let repeated = self.rewound.as_deref() == Some(cursor_id);
-        self.rewound = Some(cursor_id.to_owned());
-        repeated
+        false
     }
 }
 
@@ -174,7 +213,23 @@ impl AcpSessionHandle {
     pub(super) fn prompt_started(&self) {
         self.stop_requested
             .store(false, std::sync::atomic::Ordering::Release);
-        self.cursors.lock().unwrap().prompt_started();
+        let rebase = {
+            let mut cursors = self.cursors.lock().unwrap();
+            cursors.prompt_started();
+            std::mem::take(&mut cursors.cost_rebase)
+        };
+        if rebase {
+            // What the Agent reports after a rewind is where this turn's
+            // cost starts; with no report, the last recorded total stands.
+            let reported = self
+                .current_usage
+                .lock()
+                .ok()
+                .and_then(|usage| usage.as_ref()?.cost.as_ref().map(|cost| cost.amount));
+            if let Some(reported) = reported {
+                *self.cost_recorded.lock().unwrap_or_else(|e| e.into_inner()) = Some(reported);
+            }
+        }
         self.set_prompt_suggestions(Vec::new());
     }
 
@@ -387,6 +442,60 @@ mod tests {
         // After a new prompt the same cursor can be rewound to again.
         tracker.prompt_started();
         assert!(!tracker.rewind("c1"));
+    }
+
+    #[test]
+    fn after_a_rewind_the_next_prompt_is_placed_where_the_rewind_ended() {
+        let mut tracker = CursorTracker::default();
+        let rewind = json!({"rewind": {}});
+        tracker.prompt_started();
+        observe(&mut tracker, message("agent_message_chunk", "a1"), false);
+        tracker.prompt_started();
+        assert!(tracker
+            .apply(&cursor("c1", rewind.clone(), after_agent("a1")))
+            .is_some());
+        observe(&mut tracker, message("agent_message_chunk", "a2"), false);
+        tracker.prompt_started();
+        assert!(tracker
+            .apply(&cursor("c2", rewind.clone(), after_agent("a2")))
+            .is_some());
+        assert!(!tracker.rewind("c1"));
+        assert!(std::mem::take(&mut tracker.cost_rebase));
+        tracker.prompt_started();
+        // The Agent may name c1 again for the message that replaces the one removed.
+        assert!(tracker
+            .apply(&cursor("c1", rewind.clone(), after_agent("a1")))
+            .is_some());
+        // A cursor of the removed messages is placed by its anchor, like a new one.
+        assert!(tracker
+            .apply(&cursor("c2", json!({"fork": {}}), after_agent("a2")))
+            .is_none());
+    }
+
+    #[test]
+    fn a_replayed_message_and_a_prompt_are_told_apart_after_a_rewind() {
+        let mut tracker = CursorTracker::default();
+        let before =
+            |id: &str| json!({"type": "user_message", "messageId": id, "position": "before"});
+        let rewind = json!({"rewind": {}});
+        observe(&mut tracker, message("user_message_chunk", "u1"), true);
+        observe(&mut tracker, message("agent_message_chunk", "a1"), true);
+        observe(&mut tracker, message("user_message_chunk", "u2"), true);
+        assert!(tracker
+            .apply(&cursor("c2", rewind.clone(), before("u2")))
+            .is_some());
+        observe(&mut tracker, message("agent_message_chunk", "a2"), true);
+        // A live prompt, then a rewind to before u2: a1 ends the timeline.
+        tracker.prompt_started();
+        assert!(tracker
+            .apply(&cursor("c3", rewind.clone(), after_agent("a2")))
+            .is_some());
+        assert!(!tracker.rewind("c2"));
+        assert!(!tracker.placed.contains_key("c3"));
+        tracker.prompt_started();
+        assert!(tracker
+            .apply(&cursor("c4", rewind, after_agent("a1")))
+            .is_some());
     }
 
     #[test]
