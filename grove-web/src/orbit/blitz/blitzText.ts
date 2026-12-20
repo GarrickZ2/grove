@@ -1,0 +1,29 @@
+import { Activity, CalendarClock, FolderKanban, Monitor, type LucideIcon } from "lucide-react";
+import type { BlitzGroupBy } from "./blitzMode";
+import type { BlitzItem, BlitzState } from "./blitzModel";
+
+export const STATE_LABEL: Record<Exclude<BlitzState, null>, string> = {
+  permission: "Asking for permission",
+  input: "Waiting for your answer",
+  working: "Working",
+  connecting: "Starting",
+  unread: "Done, unread",
+};
+
+export const GROUP_OPTIONS: { id: BlitzGroupBy; icon: LucideIcon; title: string }[] = [
+  { id: "status", icon: Activity, title: "Status" },
+  { id: "project", icon: FolderKanban, title: "Project" },
+  { id: "machine", icon: Monitor, title: "Machine" },
+  { id: "recent", icon: CalendarClock, title: "Time" },
+];
+
+/** Where a Session lives, for tooltips and the board. */
+export function whereText(item: BlitzItem, withMachine: boolean, withProject = true): string {
+  const parts = withProject ? [item.projectName] : [];
+  if (item.taskId !== "_local") parts.push(item.taskName);
+  if (withMachine) parts.push(item.machineName);
+  return parts.join(" / ") || "Local";
+}
+
+/** One group of each grouping, for the menu's "Split each … by". */
+export const GROUP_NOUN: Record<BlitzGroupBy, string> = { status: "status", project: "Project", machine: "machine", recent: "period" };

@@ -1,3 +1,4 @@
+import { toggleBlitzMode } from "../orbit/blitz/blitzMode";
 import {
   Sprout,
   LayoutGrid,
@@ -110,6 +111,7 @@ export function buildCommands(options: UseCommandsOptions): Command[] {
       const { onNavigate } = navigation;
       commands.push(
         withRanking({ id: "nav-dashboard", name: "Go to Dashboard", category: "Navigation", icon: LayoutGrid, handler: () => onNavigate("dashboard"), keywords: ["home"] }, { contexts: { default: 28, tasks: 4, workspace: -8 } }),
+        withRanking({ id: "nav-blitz", name: "Toggle Blitz: sessions of every project", category: "Navigation", icon: Zap, handler: toggleBlitzMode, keywords: ["all sessions", "needs you", "parallel"] }, { contexts: { default: 30, tasks: 10, workspace: 4 } }),
         withRanking({ id: "nav-work", name: "Go to Work", category: "Navigation", icon: Laptop, handler: () => onNavigate("work"), keywords: ["local", "workspace", "main"] }, { contexts: { default: 52, tasks: 12, workspace: 4 } }),
       );
       if (isStudio) {

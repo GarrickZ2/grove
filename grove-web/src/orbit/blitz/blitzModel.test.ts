@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+import { groupItems, groupItemsThen, keepOrder, recentWork, searchItems, visibleEntries, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { THEN_BY } from "./blitzMode";
+import { previewFromEvents } from "./useTurnPreview";
+
+const DAY = 86_400_000;
+// Noon, so day arithmetic never crosses midnight in any zone offset used by CI.
+const NOW = new Date(2026, 11, 20, 12).getTime();
+const item = (key: string, over: Partial<BlitzItem> = {}): BlitzItem => ({
+  key, machineId: "home", machineName: "Mac", projectId: "p", projectName: "P", taskId: "t", taskName: "T", chatId: key, title: key,
+  agent: "claude", updatedAt: NOW, pinned: false, readonly: false, routine: null, buddy: null, state: null, since: null, ...over,
+});
+const keys = (group: BlitzGroup | undefined) => group?.entries.map((entry: BlitzEntry) => entry.key) ?? [];
+const find = (groups: BlitzGroup[], key: string) => groups.find((g) => g.key === key);
+
+describe("status grouping", () => {
+  it("puts live Sessions in their own groups, asking first", () => {
+    const groups = groupItems([
+      item("idle"), item("done", { state: "unread" }), item("busy", { state: "working" }),
+      item("perm", { state: "permission" }), item("ask", { state: "input" }),
+    ], "status", NOW);
+    expect(groups.map((g) => g.key)).toEqual(["needs", "working", "unread", "recent"]);
+    expect(keys(find(groups, "needs"))).toEqual(["perm", "ask"]);
+  });
+
+  it("keeps the last working days as recent work after days off, never emptying the list", () => {
+    const old = (n: number) => NOW - 10 * DAY - n * DAY;
+    const groups = groupItems([item("a", { updatedAt: old(0) }), item("b", { updatedAt: old(1) }), item("c", { updatedAt: old(9) })], "status", NOW);
+    expect(keys(find(groups, "recent"))).toEqual(["a", "b", "c"]);
+  });
+
+  it("sends what is older than the working set to a folded Earlier group", () => {
+    const list = Array.from({ length: 12 }, (_, i) => item(`s${i}`, { updatedAt: NOW - i * DAY }));
+    const groups = groupItems(list, "status", NOW);
+    expect(keys(find(groups, "recent"))).toHaveLength(6);
+    expect(find(groups, "earlier")?.folded).toBe(true);
+    expect(keys(find(groups, "earlier"))).toHaveLength(6);
+  });
+
+  it("folds a Routine's runs into one row, unless a run is live", () => {
+    const routine = { id: "r1", name: "Sync" };
+    const groups = groupItems([
+      item("run1", { routine, updatedAt: NOW - 1 }), item("run2", { routine, updatedAt: NOW - 2 }),
+      item("run3", { routine, state: "input" }), item("mine"),
+    ], "status", NOW);
+    const series = find(groups, "routines")?.entries[0];
+    expect(series?.kind).toBe("series");
+    expect(series && series.kind === "series" ? series.items.map((i) => i.key) : []).toEqual(["run1", "run2"]);
+    expect(keys(find(groups, "needs"))).toEqual(["run3"]);
+    expect(keys(find(groups, "recent"))).toEqual(["mine"]);
+  });
+
+  it("does not count Routine runs as the user's working days", () => {
+    const routine = { id: "r1", name: "Sync" };
+    const recent = recentWork([item("mine", { updatedAt: NOW - 5 * DAY })].concat([item("run", { routine })]).filter((i) => !i.routine));
+    expect([...recent]).toEqual(["mine"]);
+  });
+});
+
+describe("other groupings", () => {
+  it("groups by Project, the most urgent Project first", () => {
+    const groups = groupItems([
+      item("a1", { projectId: "a", projectName: "A" }),
+      item("b1", { projectId: "b", projectName: "B", state: "permission" }),
+    ], "project", NOW);
+    expect(groups.map((g) => g.label)).toEqual(["B", "A"]);
+    expect(groups[0].tone).toBe("attention");
+  });
+
+  it("groups by machine", () => {
+    const groups = groupItems([item("x", { machineId: "m2", machineName: "Box" }), item("y")], "machine", NOW);
+    expect(groups.map((g) => g.label).sort()).toEqual(["Box", "Mac"]);
+  });
+
+  it("groups by time, newest first", () => {
+    const groups = groupItems([item("old", { updatedAt: NOW - 40 * DAY }), item("now"), item("yday", { updatedAt: NOW - DAY })], "recent", NOW);
+    expect(groups.map((g) => g.label)).toEqual(["Today", "Yesterday", "Earlier"]);
+  });
+
+  it("returns nothing for no Session", () => {
+    expect(groupItems([], "status", NOW)).toEqual([]);
+  });
+});
+
+describe("search", () => {
+  it("matches every word across title, Project, Task and Routine", () => {
+    const groups = searchItems([item("x", { title: "Fix login", projectName: "Web" }), item("y", { title: "Fix build" })], "fix web");
+    expect(keys(groups[0])).toEqual(["x"]);
+  });
+  it("finds folded Routine runs too", () => {
+    const groups = searchItems([item("run", { title: "Daily", routine: { id: "r", name: "Holdings sync" } })], "holdings");
+    expect(keys(groups[0])).toEqual(["run"]);
+  });
+});
+
+describe("visibleEntries", () => {
+  const group: BlitzGroup = { key: "g", label: "G", tone: "plain", limit: 1, entries: ["1", "2", "3", "4"].map((k) => ({ kind: "session", key: k, item: item(k, k === "3" ? { state: "input" } : {}) })) };
+  it("cuts at the limit but keeps what needs the user and the open one", () => {
+    expect(visibleEntries(group, false, "4").map((e) => e.key)).toEqual(["1", "3", "4"]);
+  });
+  it("shows all once expanded", () => {
+    expect(visibleEntries(group, true, null)).toHaveLength(4);
+  });
+});
+
+describe("previewFromEvents", () => {
+  it("takes the last turn's prompt, the Agent's last message and the tool count", () => {
+    const preview = previewFromEvents([
+      { type: "user_message", text: "old" },
+      { type: "user_message", text: "Check the build" },
+      { type: "message_chunk", message_id: "m1", text: "Looking" },
+      { type: "tool_call" }, { type: "tool_call" },
+      { type: "message_chunk", message_id: "m2", text: "It passes " },
+      { type: "message_chunk", message_id: "m2", text: "now." },
+      { type: "complete", stop_reason: "EndTurn", end_ts: 100 },
+    ]);
+    expect(preview).toEqual({ prompt: "Check the build", reply: "It passes now.", tools: 2, endedAt: 100_000, failed: false });
+  });
+  it("marks a turn that stopped for another reason", () => {
+    expect(previewFromEvents([{ type: "user_message", text: "go" }, { type: "complete", stop_reason: "Cancelled" }])?.failed).toBe(true);
+  });
+});
+
+describe("plainText", () => {
+  it("drops markdown syntax but keeps the words", async () => {
+    const { plainText } = await import("./useTurnPreview");
+    expect(plainText("**Bold** and `code`, a [link](http://x)\n- item\n| a | b |\n|---|---|\n| 1 | 2 |")).toBe("Bold and code, a link item a · b 1 · 2");
+  });
+});
+
+describe("Buddies and sections", () => {
+  const buddy = (key: string, status: "idle" | "working" | "waiting", state: BlitzItem["state"] = null) =>
+    item(key, { title: key, projectName: "Buddy", buddy: { id: key, avatar: null, status, waiting: 0 }, state });
+
+  it("keeps idle Buddies in their own group and live ones with the live work", () => {
+    const groups = groupItems([buddy("ada", "idle"), buddy("bo", "working", "working"), item("s1")], "status", NOW);
+    expect(groups.map((g) => g.key)).toEqual(["working", "buddies", "recent"]);
+    expect(groups[1].entries.map((e) => e.key)).toEqual(["ada"]);
+  });
+
+  it("groups Buddies as one group by project, never as their own Projects", () => {
+    const groups = groupItems([buddy("ada", "idle"), buddy("bo", "idle"), item("s1", { projectId: "p1", projectName: "One" })], "project", NOW);
+    expect(groups.map((g) => g.label).sort()).toEqual(["Buddies", "One"]);
+  });
+
+  it("names the machine on every Project group once Sessions come from more than one", () => {
+    const groups = groupItems([item("s1", { projectId: "p1", projectName: "Shop", machineName: "Studio" }), item("s2", { machineId: "m2", machineName: "Work", projectId: "p1", projectName: "Shop" })], "project", NOW);
+    expect(groups.map((g) => `${g.label}@${g.detail}`).sort()).toEqual(["Shop@Studio", "Shop@Work"]);
+    const one = groupItems([item("s1", { projectId: "p1", projectName: "Shop" })], "project", NOW);
+    expect(one[0].detail).toBeUndefined();
+  });
+
+  it("splits each group into sections by a second grouping", () => {
+    const items = [
+      item("a", { projectId: "p1", projectName: "One", state: "working" }),
+      item("b", { projectId: "p2", projectName: "Two", state: "working" }),
+      item("c", { projectId: "p1", projectName: "One" }),
+    ];
+    const groups = groupItemsThen(items, "status", "project", NOW);
+    const working = groups.find((g) => g.key === "working")!;
+    expect(working.sections!.map((s) => s.label).sort()).toEqual(["One", "Two"]);
+    expect(working.sections!.every((s) => s.key.startsWith("working/"))).toBe(true);
+    expect(groupItemsThen(items, "status", "none", NOW)[0].sections).toBeUndefined();
+    // A group whose Sessions all fall in one section shows no section heading.
+    expect(groups.find((g) => g.key === "recent")!.sections).toBeUndefined();
+  });
+});
+
+describe("staying put", () => {
+  it("does not move a Session, or its Project, because its Agent is connecting", () => {
+    const list = [item("a", { projectId: "one", updatedAt: NOW }), item("b", { projectId: "two", updatedAt: NOW - DAY, state: "connecting" })];
+    expect(groupItems(list, "project", NOW).map((g) => g.projectId)).toEqual(["one", "two"]);
+    expect(groupItems(list, "status", NOW).map((g) => g.key)).toEqual(["recent"]);
+  });
+
+  it("keeps columns in the order on screen when work starts in another, new ones last", () => {
+    const groups = groupItems([item("a", { projectId: "one" }), item("b", { projectId: "two", state: "working" }), item("c", { projectId: "new", state: "input" })], "project", NOW);
+    expect(keepOrder(groups, ["home|one", "home|two"]).map((g) => g.projectId)).toEqual(["one", "two", "new"]);
+  });
+});
+
+describe("splitting a grouping", () => {
+  it("offers no split that says nothing: a Project is on one machine", () => {
+    expect(THEN_BY.project).not.toContain("machine");
+    for (const [by, splits] of Object.entries(THEN_BY)) expect(splits).not.toContain(by);
+  });
+});

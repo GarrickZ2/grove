@@ -46,6 +46,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { useEscapeScope } from "../../../keyboard/useEscapeScope";
 import { createPortal, flushSync } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -2582,6 +2583,7 @@ export function TaskChat({
   }, [orbitPhone, pageActive]);
 
   const [showChatMenu, setShowChatMenu] = useState(false);
+  useEscapeScope(showChatMenu, () => setShowChatMenu(false));
   const [editingTitle, setEditingTitle] = useState<{
     chatId: string;
     surface: TitleEditSurface;

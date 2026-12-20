@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Blitz** — The sidebar lists the Sessions of every Project at once, with the same rows and marks as one Project's list. Those waiting on you, working, or finished and unread come first, then the rest by last activity, however long ago that was; group them by Project if you like. Sessions a Routine started sit folded at the bottom until one needs you. Switch with the ⚡ button (it counts what waits on you), ⇧⌘A or the palette; with nothing open, the Session at the top opens.
+
 ## [0.16.7] - 2026-12-18
 
 ### Added

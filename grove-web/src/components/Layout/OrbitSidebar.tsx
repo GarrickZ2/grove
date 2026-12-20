@@ -15,6 +15,9 @@ import { useTaskReorder } from "../../hooks/useTaskReorder";
 import { refreshRadioActivity } from "../../hooks/useRadioEvents";
 import { appIconAssetUrl } from "../../data/appIcons";
 import { resolveAgentIcon } from "../../utils/agentIcon";
+import { BlitzEntryButton } from "../../orbit/blitz/BlitzEntryButton";
+import { BlitzSidebarList } from "../../orbit/blitz/BlitzSidebarList";
+import { setBlitzMode, useBlitzSettings } from "../../orbit/blitz/blitzMode";
 import { OrbitMachineEntry } from "./OrbitMachineMenu";
 import { OrbitUpdateEntry } from "./OrbitUpdateEntry";
 import { OrbitSharedSection } from "../Share/OrbitSharedSection";
@@ -97,6 +100,18 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
   const [pendingArchive, setPendingArchive] = useState<PendingArchiveConfirm | null>(null);
   const [actionPending, setActionPending] = useState(false);
   const [archivedScope, setArchivedScope] = useState<ArchivedScope | null>(null);
+  // Blitz swaps the middle of the sidebar for every Project's Sessions; the swap animates only when toggled.
+  const blitzSettings = useBlitzSettings();
+  const blitz = blitzSettings.on;
+  // The board has no sidebar to open, and shows no one Project a new Task would go to.
+  const blitzBoard = blitz && blitzSettings.view === "board";
+  const [shownBlitz, setShownBlitz] = useState(blitz);
+  const [swapped, setSwapped] = useState(false);
+  if (shownBlitz !== blitz) { setShownBlitz(blitz); setSwapped(true); }
+  const toggleBlitz = () => {
+    if (!blitz && collapsed) onCollapse();
+    setBlitzMode(!blitz);
+  };
   // Parent Sessions the user opened or closed; the rest open only around the Session in view.
   const [parentOpen, setParentOpen] = useState<Record<string, boolean>>({});
   const projectId = selectedProject?.id;
@@ -437,22 +452,26 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
       {drawer && hasMacControls && <div className="orbit-drawer-titlebar" data-tauri-drag-region="deep" data-window-drag-strip />}
       {!drawer && <div className="orbit-titlebar" data-tauri-drag-region="deep">
         <div className="orbit-titlebar-actions">
-          <button className="orbit-icon-button" type="button" title={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={onCollapse}>{collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>
-          {collapsed && <button className="orbit-icon-button" type="button" title="New task" aria-label="New task" disabled={!ready} onClick={() => onNavigate("tasks", { openNewTask: true })}><SquarePen size={17} /></button>}
+          {!blitzBoard && <button className="orbit-icon-button" type="button" title={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={onCollapse}>{collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>}
+          {collapsed && !blitzBoard && <button className="orbit-icon-button" type="button" title="New task" aria-label="New task" disabled={!ready} onClick={() => onNavigate("tasks", { openNewTask: true })}><SquarePen size={17} /></button>}
+          {collapsed && <BlitzEntryButton active={blitz} onOpen={toggleBlitz} />}
           {collapsed && <OrbitUpdateEntry compact />}
         </div>
       </div>}
       {!collapsed && <header className="orbit-header">
         <span className="orbit-brand" aria-label="Grove"><LogoBrand icon={appIcon === "classic" ? undefined : <img src={appIconAssetUrl(appIcon, theme.isLight)} width={35} height={35} alt="" />} /></span>
         <div className="orbit-header-actions">
+          <BlitzEntryButton active={blitz} onOpen={toggleBlitz} />
           <button className="orbit-icon-button" type="button" title="Notifications" aria-label="Notifications" aria-expanded={notificationOpen} onMouseDown={(event) => event.stopPropagation()} onClick={() => setNotificationOpen((open) => !open)}><Bell size={17} />{unreadCount > 0 && <span className="orbit-unread" />}</button>
           <button className="orbit-icon-button" type="button" title="Search" aria-label="Search" onClick={onSearch}><Search size={17} /></button>
         </div>
         <OrbitNotificationPopover isOpen={notificationOpen} onClose={() => setNotificationOpen(false)} onNavigate={onNavigate} />
       </header>}
+      {!collapsed && blitz && <BlitzSidebarList animate={swapped} />}
       {!collapsed && <>
-        <div className="orbit-project"><OrbitProjectSelector onProjectSwitch={onProjectSwitch} onManageProjects={onManageProjects} onAddProject={onAddProject} /></div>
-        <div className="orbit-scroll">
+        {!blitz && <>
+        <div className={`orbit-project${swapped ? " orbit-blitz-in" : ""}`}><OrbitProjectSelector onProjectSwitch={onProjectSwitch} onManageProjects={onManageProjects} onAddProject={onAddProject} /></div>
+        <div className={`orbit-scroll${swapped ? " orbit-blitz-in" : ""}`}>
         <nav className="orbit-navigation" aria-label="Project navigation">
           {!drawer && <button type="button" className={`orbit-row orbit-nav-row${activeItem === "new" ? " is-selected" : ""}`} disabled={!ready} onClick={() => newChat("_local")}><Plus size={16} strokeWidth={1.6} /><span>New</span></button>}
           {navigation.map(renderNavRow)}
@@ -517,10 +536,12 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
           <OrbitSharedSection activeItem={activeItem} onOpen={onItemClick} />
         </section>
         </div>
+        </>}
         <footer className="orbit-footer has-buddies">
           {!drawer && <OrbitUpdateEntry />}
-          <OrbitMachineEntry />
-          <button type="button" className="orbit-row orbit-nav-row orbit-buddies-entry" onClick={() => onItemClick("buddies")} aria-label="Buddies"><BuddyEntryIcon /><span>Buddies</span><BuddyWaitingCount /><ChevronRight className="orbit-buddies-chevron" size={14} strokeWidth={1.6} /></button>
+          {/* Blitz already spans every machine; the machine switch and the Buddies entry stay out of it. */}
+          {!blitz && <OrbitMachineEntry />}
+          {!blitz && <button type="button" className="orbit-row orbit-nav-row orbit-buddies-entry" onClick={() => onItemClick("buddies")} aria-label="Buddies"><BuddyEntryIcon /><span>Buddies</span><BuddyWaitingCount /><ChevronRight className="orbit-buddies-chevron" size={14} strokeWidth={1.6} /></button>}
           <div className="orbit-footer-actions">
           <button type="button" className={`orbit-row orbit-nav-row${activeItem === "settings" ? " is-selected" : ""}`} onClick={() => onItemClick("settings")}><Settings size={16} strokeWidth={1.6} /><span>Settings</span></button>
           <button type="button" className="orbit-icon-button" title="IM Connect" aria-label="IM Connect" onClick={() => onItemClick("connect")}><MonitorSmartphone size={17} strokeWidth={1.6} /></button>

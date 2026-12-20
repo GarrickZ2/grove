@@ -79,6 +79,14 @@ export const NAV_COMMANDS: CommandDef[] = [
     passThroughTextInput: true,
   },
   {
+    id: "nav.blitz",
+    name: "Toggle Blitz",
+    category: "Navigation",
+    description: "Show every Project's Sessions in the sidebar; again to go back to one Project",
+    defaultBindings: [{ key: "Mod+Shift+a" }],
+    passThroughTextInput: true,
+  },
+  {
     id: "nav.settings",
     name: "Go to Settings",
     category: "Navigation",

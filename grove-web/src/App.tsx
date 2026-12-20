@@ -5,7 +5,7 @@ import { BuddyLaunchContext } from "./components/Buddy/buddyLaunchContext";
 import { invokeQuiet, isTauriShell as inTauriShell } from "./utils/tauriShell";
 import { IosLiveActivity } from "./ios/IosLiveActivity";
 import { isIosClient } from "./utils/platform";
-import { useState, useContext, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, type CSSProperties } from "react";
+import { useState, useContext, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useSyncExternalStore, type CSSProperties } from "react";
 import { motion } from "framer-motion";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
@@ -28,6 +28,10 @@ import { LOCAL_TASK_ID, resolveLocalTask } from "./utils/localTask";
 import { OrbitSettingsPage } from "./orbit/settings/OrbitSettingsPage";
 import { OrbitDashboardPage } from "./orbit/dashboard/OrbitDashboardPage";
 import { OrbitStatisticsPage } from "./orbit/statistics/OrbitStatisticsPage";
+import { toggleBlitzMode, useBlitzMode, useBlitzSettings } from "./orbit/blitz/blitzMode";
+import { BlitzProvider } from "./orbit/blitz/blitzData";
+import { BlitzStage } from "./orbit/blitz/BlitzStage";
+import { useGlobalActiveChatId } from "./components/Tasks/TaskView/useActiveChatId";
 import { OrbitMemoryPage } from "./orbit/memory/OrbitMemoryPage";
 import { OrbitExtensionsPage } from "./orbit/extensions/OrbitExtensionsPage";
 import { OrbitAutomationPage } from "./orbit/automation/OrbitAutomationPage";
@@ -263,10 +267,14 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   }, []);
 
   // Desktop sidebar mode follows the user's choice at every window width.
-  const effectiveSidebarMode: "expanded" | "collapsed" = sidebarCollapsed ? "collapsed" : "expanded";
+  // Blitz's board is the list itself, so it has no sidebar; the List / Board switch is the only way between them.
+  const blitzSettings = useBlitzSettings();
+  const blitzBoard = !isMobile && blitzSettings.on && blitzSettings.view === "board";
+  const effectiveSidebarMode: "expanded" | "collapsed" = sidebarCollapsed || blitzBoard ? "collapsed" : "expanded";
   const setSidebarMode = useCallback((next: "expanded" | "collapsed") => {
+    if (blitzBoard) return;
     setSidebarCollapsed(next === "collapsed");
-  }, []);
+  }, [blitzBoard]);
   // A book fold gives each screen to the workspace; flattening brings the sidebar back.
   const folded = (!!useBookFold() && !isMobile) || laptopFolded;
   const sidebarBeforeFoldRef = useRef<typeof effectiveSidebarMode | null>(null);
@@ -1001,7 +1009,11 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     const timer = window.setTimeout(() => setOrbitHandoffAt(0), 400);
     return () => window.clearTimeout(timer);
   }, [orbitHandoffAt]);
+  // Counts the times the user asked for a page: over Blitz's board, that page has to come to the front.
+  const [pageAsks, setPageAsks] = useState(0);
+  const openPage = useCallback((page: string) => { setActiveItem(page); setPageAsks((n) => n + 1); }, []);
   const handleNavigate = (page: string, data?: Record<string, unknown>) => {
+    setPageAsks((n) => n + 1);
     // A Buddy's own Project never opens in the shell; show that Buddy instead.
     const buddy = buddies.items.find((item) => item.project_hash === data?.projectId);
     if (buddy) { buddies.open(buddy.id); return; }
@@ -1091,12 +1103,13 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // Task palette: navigate to tasks page and select the task
   const handleTaskSelectFromPalette = useCallback((task: Task) => {
     if (task.isLocal) {
-      setActiveItem("work");
+      openPage("work");
     } else {
-      setActiveItem("tasks");
+      openPage("tasks");
       setNavigationData({ taskId: task.id });
     }
-  }, []);
+  }, [openPage]);
+
 
   // Register global commands for the command palette
   const toggleSidebar = useCallback(() => {
@@ -1116,18 +1129,26 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // category to match the catalog files.
 
   // Navigation
-  useCommand("nav.dashboard", () => setActiveItem("dashboard"), []);
-  useCommand("nav.work", () => setActiveItem("work"), []);
-  useCommand("nav.tasks", () => setActiveItem("tasks"), []);
-  useCommand("nav.tasks.studio", () => setActiveItem("tasks"), []);
-  useCommand("nav.resource", () => setActiveItem("resource"), []);
-  useCommand("nav.memory", () => setActiveItem("memory"), []);
-  useCommand("nav.automation", () => setActiveItem("automation"), []);
-  useCommand("nav.skills", () => setActiveItem("skills"), []);
+  useCommand("nav.dashboard", () => openPage("dashboard"), [openPage]);
+  useCommand("nav.work", () => openPage("work"), [openPage]);
+  useCommand("nav.tasks", () => openPage("tasks"), [openPage]);
+  useCommand("nav.tasks.studio", () => openPage("tasks"), [openPage]);
+  useCommand("nav.resource", () => openPage("resource"), [openPage]);
+  useCommand("nav.memory", () => openPage("memory"), [openPage]);
+  useCommand("nav.automation", () => openPage("automation"), [openPage]);
+  useCommand("nav.skills", () => openPage("skills"), [openPage]);
   useCommand("nav.ai", openAISettings, [openAISettings]);
-  useCommand("nav.statistics", () => setActiveItem("statistics"), []);
-  useCommand("nav.settings", () => setActiveItem("settings"), []);
-  useCommand("nav.projects", () => setActiveItem("projects"), []);
+  useCommand("nav.statistics", () => openPage("statistics"), [openPage]);
+  useCommand("nav.blitz", toggleBlitzMode, []);
+  const blitzOn = useBlitzMode();
+  const blitzActiveChatId = useGlobalActiveChatId();
+  const blitzOpenChat = useMemo(() => (
+    selectedProject && blitzActiveChatId && (activeItem === "tasks" || activeItem === "work") ? { projectId: selectedProject.id, chatId: blitzActiveChatId } : null
+  ), [selectedProject, blitzActiveChatId, activeItem]);
+  // Stable for Blitz: the latest navigate, without re-rendering every Blitz view on each App render.
+  const blitzNavigate = useCallback((page: string, data?: Record<string, unknown>) => handleNavigateRef.current(page, data), []);
+  useCommand("nav.settings", () => openPage("settings"), [openPage]);
+  useCommand("nav.projects", () => openPage("projects"), [openPage]);
   // nav.sidebar.collapse removed — view.sidebar.toggle is the SSoT.
   useCommand("nav.cycle.next", () => navigateSidebar(1, true), [navigateSidebar]);
   useCommand("nav.cycle.previous", () => navigateSidebar(-1, true), [navigateSidebar]);
@@ -1415,9 +1436,9 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     } else if (item === "connect") {
       setConnectOpen(true);
     } else {
-      setActiveItem(item);
+      openPage(item);
     }
-  }, [buddies]);
+  }, [buddies, openPage]);
 
   const addProjectDialog = (
     <AddProjectDialog
@@ -1675,6 +1696,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
 
   // One page tree across breakpoints keeps task/workspace state alive.
   return (
+    <BlitzProvider active={blitzOn} openChat={blitzOpenChat} navigate={blitzNavigate}>
     <div className={isMobile ? "grove-app-shell flex flex-col bg-[var(--color-bg)] overflow-hidden pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" : "grove-desktop-shell flex h-screen bg-[var(--color-bg)] overflow-hidden pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"}>
       {/* Invisible top-edge drag strip — Tauri Overlay title-bar mode hides
           the OS title bar, so the user expects to drag the window from
@@ -1738,7 +1760,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       {orbitPhone && <button ref={orbitScrimRef} type="button" className={`orbit-phone-scrim${drawerOpen ? " is-open" : ""}`} aria-label="Close menu" tabIndex={drawerOpen ? undefined : -1} aria-hidden={!drawerOpen || undefined} onClick={() => setDrawerOpen(false)} />}
       <div className={isMobile ? "flex w-full min-h-0 flex-1" : "flex w-full h-full"}>
             {!isMobile && <div className={`orbit-window-header${hasMacTrafficLights ? " has-mac-controls" : ""}${orbitHeaderVisible ? "" : " is-hidden"}`}>
-              <div className={`orbit-workspace-toolbar${effectiveSidebarMode === "collapsed" ? " is-collapsed" : ""}${hasMacTrafficLights ? " has-mac-controls" : ""}`} data-tauri-drag-region="deep" data-window-drag-strip>
+              <div id="orbit-window-toolbar" className={`orbit-workspace-toolbar${effectiveSidebarMode === "collapsed" ? " is-collapsed" : ""}${hasMacTrafficLights ? " has-mac-controls" : ""}`} data-tauri-drag-region="deep" data-window-drag-strip>
                 <div id="orbit-workspace-toolbar" className="orbit-toolbar-slot" />
               </div>
             </div>}
@@ -1771,7 +1793,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
             >
               {/* TasksPage always mounted to preserve workspace state across tab switches. */}
               <div
-                className={`h-full${orbitHandoffAt ? " orbit-handoff-enter" : ""}`}
+                className={`h-full orbit-workspace-host${orbitHandoffAt ? " orbit-handoff-enter" : ""}`}
                 style={{ display: activeItem === "tasks" ? "block" : "none" }}
               >
                 <TasksPage
@@ -1787,7 +1809,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
               {/* WorkPage keep-alive — mirrors the TasksPage host above: mounts
                   on first visit, then only `display` flips across nav switches. */}
               <div
-                className={`h-full${orbitHandoffAt ? " orbit-handoff-enter" : ""}`}
+                className={`h-full orbit-workspace-host${orbitHandoffAt ? " orbit-handoff-enter" : ""}`}
                 style={{ display: workShown ? "block" : "none" }}
               >
                 {workEverVisited && !draftPending && (
@@ -1799,7 +1821,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                 )}
               </div>
               {activeItem !== "tasks" && !workShown && (
-                <div className={`${isOrbitEdgeToEdgePage ? "h-full" : isMobile ? activeItem === "new" ? "h-full" : isFullWidthPage ? "min-h-full p-3" : "max-w-5xl mx-auto p-3" : isFullWidthPage ? "h-full p-6" : "max-w-5xl mx-auto p-6"} orbit-ui`}>
+                <div className={`${isOrbitEdgeToEdgePage ? "h-full" : isMobile ? activeItem === "new" ? "h-full" : isFullWidthPage ? "min-h-full p-3" : "max-w-5xl mx-auto p-3" : isFullWidthPage ? "h-full p-6" : "max-w-5xl mx-auto p-6"} orbit-ui orbit-page-host`}>
                   {/* One shared enter transition for every routed page (pages don't animate their own root). */}
                   <motion.div
                     key={activeItem}
@@ -1812,6 +1834,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                   </motion.div>
                 </div>
               )}
+              {!isMobile && <BlitzStage pageAsks={pageAsks} pageTitle={activeItem === "new" ? "New" : ORBIT_PAGE_TITLES[activeItem] ?? (phonePluginPage ? pluginPageTitle(phonePluginPage) : "")} />}
               {selectedProject && !selectedProject.exists &&
                 activeItem !== "projects" && activeItem !== "settings" && (
                   <div className="absolute inset-0 z-40 bg-[var(--color-bg)] flex items-center justify-center">
@@ -1842,6 +1865,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       <HelpOverlay isOpen={!isMobile && showHelp} onClose={() => setShowHelp(false)} />
       {addLibraryDialog}
     </div>
+    </BlitzProvider>
   );
 }
 

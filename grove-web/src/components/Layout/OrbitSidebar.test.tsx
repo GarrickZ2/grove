@@ -25,6 +25,7 @@ vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => ({ isMobile: fals
 vi.mock("./OrbitProjectSelector", () => ({ OrbitProjectSelector: () => <div>Project selector</div> }));
 vi.mock("./OrbitMachineMenu", () => ({ OrbitMachineEntry: () => null }));
 vi.mock("./OrbitNotificationPopover", () => ({ OrbitNotificationPopover: () => null }));
+vi.mock("../../orbit/blitz/BlitzEntryButton", () => ({ BlitzEntryButton: () => null }));
 vi.mock("../ui/DialogShell", () => ({ DialogShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock("../Dialogs", () => ({ ConfirmDialog: ({ onConfirm }: { onConfirm: () => void }) => <button onClick={onConfirm}>Confirm deletion</button> }));
 

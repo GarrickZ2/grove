@@ -2105,6 +2105,9 @@ pub struct ChatSessionResponse {
     /// The Session whose Agent spawned this one. Only `list_chats` fills it in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// The Routine that created this Session for one of its runs. Only `list_chats` fills it in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine: Option<tasks::RoutineRef>,
 }
 
 #[derive(Serialize)]
@@ -2180,6 +2183,7 @@ impl ChatSessionResponse {
             updated_at: None,
             readonly: None,
             parent_id: None,
+            routine: None,
         }
     }
 }
@@ -2317,6 +2321,8 @@ pub async fn list_chats(
         .map_err(|e| AcpError::Internal(e.to_string()))?;
     let parents = tasks::load_chat_parents(&project_key, &task_id)
         .map_err(|e| AcpError::Internal(e.to_string()))?;
+    let routine = tasks::load_routine_chats(&project_key, &task_id)
+        .map_err(|e| AcpError::Internal(e.to_string()))?;
 
     // Pinned sessions first; the stable sort keeps recency order within each group.
     let mut chats: Vec<ChatSessionResponse> = chats
@@ -2326,6 +2332,7 @@ pub async fn list_chats(
             updated_at: activity.get(&c.id).cloned(),
             readonly: readonly.get(&c.id).cloned(),
             parent_id: parents.get(&c.id).cloned(),
+            routine: routine.get(&c.id).cloned(),
             ..ChatSessionResponse::build(&project_key, &task_id, c)
         })
         .collect();

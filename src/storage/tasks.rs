@@ -980,6 +980,41 @@ pub fn load_chat_parents(
     Ok(rows)
 }
 
+/// The Routine that created a Session for one of its runs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RoutineRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// Sessions of this Task that a Routine created for one of its runs
+/// (`session_mode = 'new'`), with that Routine. A Routine that posts into an
+/// existing Session leaves that Session the user's own.
+pub fn load_routine_chats(
+    project: &str,
+    task_id: &str,
+) -> Result<std::collections::HashMap<String, RoutineRef>> {
+    let conn = crate::storage::database::connection();
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT r.resolved_chat_id, a.id, a.name FROM automation_runs r
+         JOIN automations a ON a.id = r.automation_id
+         WHERE a.project = ?1 AND r.resolved_task_id = ?2
+           AND r.resolved_chat_id IS NOT NULL AND a.session_mode = 'new'",
+    )?;
+    let rows = stmt
+        .query_map(params![project, task_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                RoutineRef {
+                    id: row.get(1)?,
+                    name: row.get(2)?,
+                },
+            ))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(rows)
+}
+
 /// Every Session spawned below `chat_id`, at any depth, archived or not.
 /// Archiving, restoring or deleting a Session does the same to these.
 pub fn chat_descendants(project: &str, task_id: &str, chat_id: &str) -> Result<Vec<String>> {
@@ -1980,6 +2015,45 @@ created_at = "2025-01-01T00:00:00Z"
         session.duty = None;
         let toml_str2 = toml::to_string(&session).unwrap();
         assert!(!toml_str2.contains("duty"));
+    }
+
+    #[test]
+    fn routine_sessions_are_the_ones_a_new_session_routine_created() {
+        let _lock = crate::storage::database::test_lock().blocking_lock();
+        let temp = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(temp.path().to_path_buf()));
+
+        let project = format!("project-{}", uuid::Uuid::new_v4().simple());
+        let conn = crate::storage::database::connection();
+        for (id, mode) in [("fresh", "new"), ("posts", "existing")] {
+            conn.execute(
+                "INSERT INTO automations (id,project,name,task_mode,session_mode,prompt,schedule_cron,created_at,updated_at)
+                 VALUES (?1,?2,?1,'existing',?3,'hello','0 * * * *',1,1)",
+                params![format!("{project}-{id}"), project, mode],
+            )
+            .unwrap();
+        }
+        for (run, automation, task, chat) in [
+            ("r1", "fresh", "task", "run-chat"),
+            ("r2", "posts", "task", "my-chat"),
+            ("r3", "fresh", "other-task", "elsewhere"),
+        ] {
+            conn.execute(
+                "INSERT INTO automation_runs (id,automation_id,trigger_kind,prompt_snapshot,resolved_task_id,resolved_chat_id,triggered_at,status)
+                 VALUES (?1,?2,'cron','hello',?3,?4,1,'success')",
+                params![format!("{project}-{run}"), format!("{project}-{automation}"), task, chat],
+            )
+            .unwrap();
+        }
+        drop(conn);
+
+        let routine = load_routine_chats(&project, "task").unwrap();
+        assert_eq!(
+            routine.get("run-chat").map(|r| r.name.as_str()),
+            Some(format!("{project}-fresh").as_str())
+        );
+        assert!(!routine.contains_key("my-chat"));
+        assert_eq!(routine.len(), 1);
     }
 
     #[test]

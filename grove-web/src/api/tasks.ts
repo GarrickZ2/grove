@@ -513,6 +513,8 @@ export interface ChatSessionResponse {
   readonly?: ChatReadOnly;
   /** The Session whose Agent spawned this one; absent for one the user started. */
   parent_id?: string;
+  /** The Routine that created this Session for one of its runs. */
+  routine?: { id: string; name: string };
 }
 
 export interface ChatReadOnly {

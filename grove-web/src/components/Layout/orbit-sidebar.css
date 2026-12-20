@@ -26,8 +26,9 @@
 .orbit-workspace-toolbar { position: absolute; top: 5px; right: 8px; left: var(--orbit-sidebar-width, 256px); height: 30px; z-index: 50; pointer-events: auto; display: flex; align-items: center; }
 .orbit-workspace-toolbar.has-mac-controls { top: 12px; }
 /* Collapsed: first toolbar button sits 10px after the sidebar's two title-bar icons. */
-.orbit-workspace-toolbar.is-collapsed { left: 76px; }
-.orbit-workspace-toolbar.is-collapsed.has-mac-controls { left: 158px; }
+/* Collapsed, the sidebar keeps three buttons at the top left: expand, new task, Blitz. */
+.orbit-workspace-toolbar.is-collapsed { left: 110px; }
+.orbit-workspace-toolbar.is-collapsed.has-mac-controls { left: 192px; }
 .orbit-toolbar-slot { flex: 1 1 auto; min-width: 0; height: 100%; }
 .ide-workbench.is-orbit { padding: 0; border: 0; border-radius: 0; background: var(--color-bg); box-shadow: none; }
 .ide-workbench.is-orbit .ide-chat-surface,
@@ -78,7 +79,7 @@
 .orbit-sidebar.has-mac-controls.is-collapsed { height: 54px; }
 .orbit-sidebar.is-collapsed .orbit-titlebar-actions { right: auto; left: 8px; }
 .orbit-sidebar.has-mac-controls.is-collapsed .orbit-titlebar-actions { top: 11px; left: 90px; }
-.orbit-sidebar.is-collapsed .orbit-titlebar { width: 160px; }
+.orbit-sidebar.is-collapsed .orbit-titlebar { width: 194px; }
 .orbit-sidebar.is-collapsed:not(.has-mac-controls) .orbit-titlebar { width: 78px; }
 .orbit-header { position: relative; height: 44px; padding: 0 11px 0 15px; display: flex; align-items: center; gap: 2px; flex: none; }
 .orbit-brand { display: flex; align-items: center; flex: 1; }
@@ -86,6 +87,7 @@
 .orbit-icon-button { width: 32px; height: 32px; flex: none; display: inline-flex; position: relative; align-items: center; justify-content: center; border: 0; border-radius: 6px; color: var(--color-text-muted); background: transparent; cursor: pointer; }
 .orbit-icon-button:disabled { opacity: .4; cursor: default; }
 .orbit-icon-button:hover, .orbit-row:hover, .orbit-task-row:hover, .orbit-task-new:hover { color: var(--color-text); background: color-mix(in oklab, var(--color-text) 9%, transparent); }
+.orbit-blitz-count { position: absolute; top: 2px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px; background: #df9c31; color: #fff; font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; }
 .orbit-unread { position: absolute; top: 4px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--color-highlight); }
 .orbit-status { width: 12px; height: 12px; flex: none; border: 1.5px solid var(--color-text-muted); border-right-color: transparent; border-radius: 50%; animation: orbit-status-spin .9s linear infinite; }
 .orbit-status.is-waiting { width: 7px; height: 7px; border: 0; background: #df9c31; animation: none; }
@@ -96,7 +98,8 @@
 .orbit-nav-row.is-off > span:not(.orbit-nav-off) { color: var(--color-text-muted); }
 @keyframes orbit-status-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .orbit-status { animation: none; } }
-.orbit-project { flex: none; padding-bottom: 5px; }
+/* Above the list below it, so the Project menu is never drawn under the rows. */
+.orbit-project { position: relative; z-index: 5; flex: none; padding-bottom: 5px; }
 /* Project switcher: the trigger is a nav-aligned row; the 20px icon centers on the 16px nav icons below. */
 .orbit-project-selector { position: relative; padding: 0 8px; }
 .orbit-row.orbit-project-trigger { min-height: 36px; gap: 8px; padding: 0 8px; font-weight: 500; }
@@ -191,9 +194,9 @@
 .orbit-update-compact:disabled { cursor: default; opacity: .8; }
 /* Collapsed with an update waiting: a third title-bar icon, so the toolbar
    moves one button (32px + 2px gap) further right. */
-.orbit-sidebar.is-collapsed .orbit-titlebar:has(.orbit-update-compact) { width: 194px; }
-body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed { left: 110px; }
-body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed.has-mac-controls { left: 192px; }
+.orbit-sidebar.is-collapsed .orbit-titlebar:has(.orbit-update-compact) { width: 228px; }
+body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed { left: 144px; }
+body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed.has-mac-controls { left: 226px; }
 .orbit-buddies-entry { color: var(--color-text-muted); }
 .orbit-buddies-entry > span:nth-child(2) { flex: 1; }
 .orbit-buddies-entry:hover { color: var(--color-text); }
@@ -377,7 +380,7 @@ body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed.has-mac-co
 @media (hover: none) and (pointer: coarse) {
   :root { --orbit-header-height: 52px; }
   .orbit-workspace-toolbar { top: 7px; height: 38px; }
-  .orbit-workspace-toolbar.is-collapsed { left: 104px; }
+  .orbit-workspace-toolbar.is-collapsed { left: 146px; }
   .orbit-sidebar:not(.is-drawer) .orbit-header { height: 52px; }
   .orbit-sidebar:not(.is-drawer) .orbit-icon-button { width: 40px; height: 40px; }
   /* Off the screen's top edge and its rounded corner, where iOS holds touches
@@ -385,9 +388,9 @@ body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed.has-mac-co
   .orbit-sidebar:not(.is-drawer) .orbit-titlebar { height: 52px; }
   .orbit-sidebar:not(.is-drawer) .orbit-titlebar-actions { top: 6px; height: 40px; }
   .orbit-sidebar.is-collapsed { height: 52px; }
-  .orbit-sidebar.is-collapsed .orbit-titlebar { width: 104px; }
-  .orbit-sidebar.is-collapsed .orbit-titlebar:has(.orbit-update-compact) { width: 146px; }
-  body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed { left: 146px; }
+  .orbit-sidebar.is-collapsed .orbit-titlebar { width: 146px; }
+  .orbit-sidebar.is-collapsed .orbit-titlebar:has(.orbit-update-compact) { width: 188px; }
+  body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed { left: 188px; }
   .orbit-sidebar.is-collapsed .orbit-titlebar-actions { left: 14px; }
   .orbit-sidebar.is-collapsed:not(.has-mac-controls) .orbit-titlebar-actions { top: 6px; }
 }
@@ -585,3 +588,11 @@ html.grove-duo-top .orbit-phone-header .orbit-phone-actions .orbit-phone-switch 
 .orbit-session-count { flex: none; margin-left: auto; padding: 0 6px; border-radius: 999px; background: color-mix(in oklab, var(--color-text) 8%, transparent); color: var(--color-text-muted); font-size: 11.5px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .orbit-session-count + .orbit-status { margin-left: -4px; }
 @media (prefers-reduced-motion: reduce) { .orbit-session-toggle svg { transition: none; } }
+
+/* Blitz: the sidebar's middle lists every Project's Sessions, with the rows above. */
+.orbit-icon-button[aria-pressed="true"] { color: var(--color-text); background: color-mix(in oklab, var(--color-text) 9%, transparent); }
+@keyframes orbit-blitz-swap { from { opacity: 0; transform: translateX(-10px); } }
+/* backwards, not both: a transform left behind would trap the menus inside. */
+.orbit-blitz-in { animation: orbit-blitz-swap .22s cubic-bezier(.2, .8, .2, 1) backwards; }
+.orbit-scroll.orbit-blitz-in { animation-delay: .03s; }
+@media (prefers-reduced-motion: reduce) { .orbit-blitz-in { animation: none; } }

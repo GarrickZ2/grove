@@ -535,6 +535,12 @@ export function TasksPage({ initialTaskId, initialChatId, initialViewMode, resto
     return <NonGitTasksEmptyState projectId={selectedProject.id} onRefresh={refreshSelectedProject} />;
   }
 
+  // Right after a switch to another Project the selection is still the old
+  // Project's Task until the reset below runs: never open it under the new one.
+  const shownTask = pageState.selectedTask && activeTasks.some((task) => task.id === pageState.selectedTask?.id)
+    ? pageState.selectedTask
+    : null;
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -551,9 +557,9 @@ export function TasksPage({ initialTaskId, initialChatId, initialViewMode, resto
         )}
         {/* Keep one TaskView mounted while only its responsive layout changes. */}
         <AnimatePresence mode="popLayout">
-          {pageState.selectedTask && (
+          {shownTask && (
             <motion.div
-              key={pageState.selectedTask.id}
+              key={shownTask.id}
               initial={{ opacity: 0, scale: 0.97 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.97 }}
@@ -564,7 +570,7 @@ export function TasksPage({ initialTaskId, initialChatId, initialViewMode, resto
                 ref={taskViewRef}
                 isActive={pageVisible}
                 projectId={selectedProject.id}
-                task={pageState.selectedTask}
+                task={shownTask}
                 fullscreen={isFullscreen}
                 onFullscreenChange={setIsFullscreen}
                 onCommit={isStudio ? undefined : opsHandlers.handleCommit}
