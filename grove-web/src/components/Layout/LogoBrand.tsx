@@ -15,16 +15,14 @@ export function LogoBrand({ subtitle, icon }: LogoBrandProps) {
         {icon ?? <GroveIcon size={35} shimmer background className="rounded-xl" />}
       </div>
 
-      <div className="flex min-w-0 flex-col items-start -space-y-0.5">
-        {/* GROVE title — vectorized wordmark */}
-        <div className="flex items-center gap-1.5">
-          <GroveWordmark height={16} />
-          {isRemote && (
-            <span className="px-1 py-0.25 text-[7px] font-black uppercase tracking-widest rounded bg-[var(--color-highlight)]/10 text-[var(--color-highlight)] border border-[var(--color-highlight)]/20 shadow-sm shadow-[var(--color-highlight)]/5 select-none">
-              Remote
-            </span>
-          )}
-        </div>
+      <div className="flex min-w-0 flex-col items-start">
+        {/* GROVE title — vectorized wordmark. The badge sits under it: beside it, a narrow sidebar has no room for its buttons. */}
+        <GroveWordmark height={16} />
+        {isRemote && (
+          <span className="mt-1 px-1 text-[7px] leading-[11px] font-black uppercase tracking-widest rounded bg-[var(--color-highlight)]/10 text-[var(--color-highlight)] border border-[var(--color-highlight)]/20 select-none">
+            Remote
+          </span>
+        )}
         {subtitle && <span className="block max-w-full truncate text-[10px] leading-4 text-[var(--color-text-muted)]">{subtitle}</span>}
       </div>
     </div>

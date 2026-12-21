@@ -83,7 +83,9 @@
 .orbit-sidebar.is-collapsed:not(.has-mac-controls) .orbit-titlebar { width: 78px; }
 .orbit-header { position: relative; height: 44px; padding: 0 11px 0 15px; display: flex; align-items: center; gap: 2px; flex: none; }
 .orbit-brand { display: flex; align-items: center; flex: 1; }
-.orbit-header-actions { display: flex; align-items: center; }
+.orbit-header-actions { display: flex; align-items: center; min-width: 0; }
+/* The narrowest sidebar: the buttons give up a little width rather than cross the edge. */
+.orbit-header-actions > .orbit-icon-button { flex: 0 1 auto; min-width: 26px; }
 .orbit-icon-button { width: 32px; height: 32px; flex: none; display: inline-flex; position: relative; align-items: center; justify-content: center; border: 0; border-radius: 6px; color: var(--color-text-muted); background: transparent; cursor: pointer; }
 .orbit-icon-button:disabled { opacity: .4; cursor: default; }
 .orbit-icon-button:hover, .orbit-row:hover, .orbit-task-row:hover, .orbit-task-new:hover { color: var(--color-text); background: color-mix(in oklab, var(--color-text) 9%, transparent); }
