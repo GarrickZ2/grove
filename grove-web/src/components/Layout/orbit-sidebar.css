@@ -152,6 +152,11 @@
 .orbit-session-agent { flex: none; display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-right: -2px; }
 .orbit-session-readonly { flex: none; color: var(--color-text-muted); opacity: .75; }
 .orbit-session-nested { padding-left: 32px; }
+.orbit-session-more { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 0 10px 0 34px; }
+.orbit-session-more.is-nested { padding-left: 56px; }
+.orbit-session-more button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--color-text-muted); font-size: 12px; cursor: pointer; transition: color .15s ease; }
+.orbit-session-more button:hover { color: var(--color-text); }
+.orbit-session-more button > span { font-size: 11px; font-variant-numeric: tabular-nums; opacity: .7; }
 .orbit-session-status { cursor: default; color: var(--color-text-muted); }
 .orbit-session-status:hover { background: transparent; }
 .orbit-session-placeholder { width: 58%; height: 9px; border-radius: 999px; background: color-mix(in oklab, var(--color-text) 10%, transparent); animation: orbit-session-pulse 1.2s ease-in-out infinite; }

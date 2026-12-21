@@ -5,6 +5,8 @@ import { Segmented, SearchField, shortAgo, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzOpenedByUser } from "./blitzMode";
 import { groupItemsThen, HOME_MACHINE, needsYou, searchItems, visibleEntries, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
+import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
+import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { BlitzPickBar } from "./BlitzPickBar";
 import { GroupByMenu, ProjectMark, SessionMark, StateMark } from "./blitzParts";
 import { whereText } from "./blitzText";
@@ -26,6 +28,8 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   const { items, machines, loaded, openKey, open, togglePin, picked, togglePick, query, setQuery } = useBlitzData();
   const now = useNow(30_000);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // Rows listed per group, once "Show more" was used.
+  const [limits, setLimits] = useState<Record<string, number>>({});
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [openSeries, setOpenSeries] = useState<Record<string, boolean>>({});
   const listRef = useRef<HTMLDivElement>(null);
@@ -131,17 +135,24 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
     );
   };
 
-  const renderEntries = (group: BlitzGroup, shown = visibleEntries(group, !!expanded[group.key], openKey), hidden = group.entries.length - shown.length) => (
-    <>
+  const renderEntries = (group: BlitzGroup) => {
+    // Search results are one long list to look through, not a group to keep short.
+    const first = query.trim() ? group.limit : SESSIONS_FIRST;
+    const limit = limits[group.key] ?? first;
+    const shown = visibleEntries(group, limit, openKey);
+    return <>
       {shown.map((entry) => (entry.kind === "session" ? renderSession(entry.item) : renderSeries(entry)))}
-      {hidden > 0 && <button type="button" className="orbit-row orbit-session blitz-more" onClick={() => setExpanded((e) => ({ ...e, [group.key]: true }))}>Show {hidden} more</button>}
-    </>
-  );
+      <SessionMoreRow
+        hidden={group.entries.length - shown.length}
+        extended={limit > first && group.entries.length > first}
+        onMore={() => setLimits((l) => ({ ...l, [group.key]: limit + SESSIONS_STEP }))}
+        onLess={() => setLimits((l) => ({ ...l, [group.key]: first }))}
+      />
+    </>;
+  };
 
   const renderGroup = (group: BlitzGroup) => {
     const isCollapsed = collapsed[group.key] ?? !!group.folded;
-    const shown = visibleEntries(group, !!expanded[group.key], openKey);
-    const hidden = group.entries.length - shown.length;
     return (
       <div key={group.key} className={`orbit-section blitz-group is-${group.tone}`}>
         <div className="orbit-task-section-heading">
@@ -165,7 +176,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
               </div>
               {renderEntries(section)}
             </div>
-          )) : renderEntries(group, shown, hidden)}
+          )) : renderEntries(group)}
         </div>}
       </div>
     );

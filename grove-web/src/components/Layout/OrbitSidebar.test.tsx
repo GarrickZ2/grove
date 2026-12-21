@@ -71,7 +71,7 @@ describe("Orbit sidebar", () => {
     const folder = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Task A"))!;
     expect(folder.querySelector(".lucide-folder")).toBeTruthy();
     expect(folder.querySelector(".lucide-chevron-right")).toBeNull();
-    act(() => folder.click());
+    await act(async () => folder.click());
     expect(folder.querySelector(".lucide-folder-open")).toBeTruthy();
     expect(folder.querySelector(".lucide-chevron-down")).toBeNull();
     const taskChat = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Task conversation"))!;
@@ -127,7 +127,7 @@ describe("Orbit sidebar", () => {
   });
   it("reconciles running indicators from snapshots and subsequent status events", async () => {
     await act(async () => root.render(<OrbitSidebar activeItem="tasks" collapsed={false} onCollapse={vi.fn()} onItemClick={vi.fn()} onNavigate={navigate} onSearch={vi.fn()} onProjectSwitch={vi.fn()} onManageProjects={vi.fn()} onAddProject={vi.fn()} />));
-    act(() => container.querySelector<HTMLButtonElement>(".orbit-task-toggle")!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".orbit-task-toggle")!.click());
     const session = () => [...container.querySelectorAll<HTMLButtonElement>(".orbit-session")].find((button) => button.textContent?.includes("Task conversation"))!;
     act(() => radio.callbacks.onEvent?.({ type: "activity_snapshot", chats: [{ project_id: "p1", task_id: "task-a", chat_id: "task-chat", status: "busy" }] }));
     expect(session().querySelector('[aria-label="busy"]')).toBeTruthy();
@@ -213,7 +213,7 @@ describe("Orbit sidebar", () => {
       return [chat("t", "Task conversation")];
     });
     await act(async () => root.render(<OrbitSidebar activeItem="new" collapsed={false} onCollapse={vi.fn()} onItemClick={vi.fn()} onNavigate={navigate} onSearch={vi.fn()} onProjectSwitch={vi.fn()} onManageProjects={vi.fn()} onAddProject={vi.fn()} />));
-    act(() => container.querySelector<HTMLButtonElement>(".orbit-task-toggle")!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".orbit-task-toggle")!.click());
     expect(container.textContent).toContain("Couldn't load sessions");
     const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Retry")!;
     await act(async () => retry.click());
@@ -235,12 +235,53 @@ describe("Orbit sidebar", () => {
   it("immediately moves the session with local activity to the top of its task", async () => {
     vi.mocked(listChats).mockImplementation(async (_project, task) => task === "task-a" ? [chat("a", "First"), chat("b", "Second")] : []);
     await act(async () => root.render(<OrbitSidebar activeItem="tasks" collapsed={false} onCollapse={vi.fn()} onItemClick={vi.fn()} onNavigate={navigate} onSearch={vi.fn()} onProjectSwitch={vi.fn()} onManageProjects={vi.fn()} onAddProject={vi.fn()} />));
-    act(() => container.querySelector<HTMLButtonElement>(".orbit-task-toggle")!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".orbit-task-toggle")!.click());
     const titles = () => [...container.querySelectorAll(".orbit-session-nested")].map((button) => button.textContent);
     act(() => window.dispatchEvent(new CustomEvent("grove:session-local-activity", { detail: { projectId: "other", taskId: "task-a", chatId: "b" } })));
     expect(titles()).toEqual(["First", "Second"]);
     act(() => window.dispatchEvent(new CustomEvent("grove:session-local-activity", { detail: { projectId: "p1", taskId: "task-a", chatId: "b" } })));
     expect(titles()).toEqual(["Second", "First"]);
+  });
+  it("lists five sessions, opens eight more at a time and goes back", async () => {
+    vi.mocked(listChats).mockImplementation(async (_project, task) => task === "_local" ? Array.from({ length: 20 }, (_, i) => chat(`c${i}`, `Chat ${i}`)) : []);
+    await act(async () => root.render(<OrbitSidebar activeItem="new" collapsed={false} onCollapse={vi.fn()} onItemClick={vi.fn()} onNavigate={navigate} onSearch={vi.fn()} onProjectSwitch={vi.fn()} onManageProjects={vi.fn()} onAddProject={vi.fn()} />));
+    const rows = () => container.querySelectorAll(".orbit-session-row").length;
+    const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(".orbit-session-more button")].find((b) => b.textContent?.startsWith(label));
+    expect(rows()).toBe(5);
+    // One waiting on the user further down stays in view.
+    act(() => radio.callbacks.onChatStatus?.("p1", "_local", "c18", "permission_required"));
+    expect(rows()).toBe(6);
+    act(() => radio.callbacks.onChatStatus?.("p1", "_local", "c18", "disconnected"));
+    act(() => button("Show more")!.click());
+    expect(rows()).toBe(13);
+    act(() => button("Show more")!.click());
+    expect(rows()).toBe(20);
+    expect(button("Show more")).toBeUndefined();
+    act(() => button("Show less")!.click());
+    expect(rows()).toBe(5);
+  });
+  it("fetches a folded task's sessions only once it is opened, and again after a change", async () => {
+    await act(async () => root.render(<OrbitSidebar activeItem="new" collapsed={false} onCollapse={vi.fn()} onItemClick={vi.fn()} onNavigate={navigate} onSearch={vi.fn()} onProjectSwitch={vi.fn()} onManageProjects={vi.fn()} onAddProject={vi.fn()} />));
+    const calls = () => vi.mocked(listChats).mock.calls.filter(([, task]) => task === "task-a").length;
+    const folder = () => container.querySelector<HTMLButtonElement>(".orbit-task-toggle")!;
+    await act(async () => radio.callbacks.onChatListChanged?.("p1", "task-a"));
+    expect(calls()).toBe(0);
+    await act(async () => folder().click());
+    expect(calls()).toBe(1);
+    await act(async () => folder().click());
+    await act(async () => folder().click());
+    expect(calls()).toBe(1);
+    await act(async () => folder().click());
+    await act(async () => radio.callbacks.onChatListChanged?.("p1", "task-a"));
+    expect(calls()).toBe(1);
+    await act(async () => folder().click());
+    expect(calls()).toBe(2);
+  });
+  it("opens New for a folder with nothing in it", async () => {
+    vi.mocked(listChats).mockResolvedValue([]);
+    await act(async () => root.render(<OrbitSidebar activeItem="dashboard" collapsed={false} onCollapse={vi.fn()} onItemClick={vi.fn()} onNavigate={navigate} onSearch={vi.fn()} onProjectSwitch={vi.fn()} onManageProjects={vi.fn()} onAddProject={vi.fn()} />));
+    await act(async () => container.querySelector<HTMLButtonElement>(".orbit-task-toggle")!.click());
+    expect(navigate).toHaveBeenCalledWith("new", { taskId: "task-a" });
   });
   it("uses the configured icon and offers session and task actions", async () => {
     await act(async () => root.render(<OrbitSidebar activeItem="dashboard" collapsed={false} onCollapse={vi.fn()} onItemClick={vi.fn()} onNavigate={navigate} onSearch={vi.fn()} onProjectSwitch={vi.fn()} onManageProjects={vi.fn()} onAddProject={vi.fn()} />));

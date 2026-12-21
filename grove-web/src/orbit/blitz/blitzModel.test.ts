@@ -96,10 +96,10 @@ describe("search", () => {
 describe("visibleEntries", () => {
   const group: BlitzGroup = { key: "g", label: "G", tone: "plain", limit: 1, entries: ["1", "2", "3", "4"].map((k) => ({ kind: "session", key: k, item: item(k, k === "3" ? { state: "input" } : {}) })) };
   it("cuts at the limit but keeps what needs the user and the open one", () => {
-    expect(visibleEntries(group, false, "4").map((e) => e.key)).toEqual(["1", "3", "4"]);
+    expect(visibleEntries(group, 1, "4").map((e) => e.key)).toEqual(["1", "3", "4"]);
   });
-  it("shows all once expanded", () => {
-    expect(visibleEntries(group, true, null)).toHaveLength(4);
+  it("shows more as the limit grows", () => {
+    expect(visibleEntries(group, 9, null)).toHaveLength(4);
   });
 });
 

@@ -1,3 +1,4 @@
+import { pageRows } from "../../components/Layout/sessionPaging";
 import type { BlitzGroupBy } from "./blitzMode";
 
 /**
@@ -241,11 +242,9 @@ export function searchItems(items: BlitzItem[], query: string): BlitzGroup[] {
   return hits.length ? [{ key: "results", label: "Results", tone: "plain", entries: hits.map(sessionEntry), limit: 50 }] : [];
 }
 
-/** Rows to show in a group: up to its limit, plus what needs the user and the open one. */
-export function visibleEntries(group: BlitzGroup, expanded: boolean, openKey: string | null): BlitzEntry[] {
-  if (expanded) return group.entries;
-  return group.entries.filter((entry, index) => index < group.limit
-    || (entry.kind === "session" && (needsYou(entry.item) || entry.key === openKey)));
+/** Rows the list shows in a group: the first `limit`, plus what is running or needs the user and the open one. */
+export function visibleEntries(group: BlitzGroup, limit: number, openKey: string | null): BlitzEntry[] {
+  return pageRows(group.entries, limit, (entry) => entry.kind === "session" && (needsYou(entry.item) || isLive(entry.item) || entry.key === openKey));
 }
 
 /** Every Session in a group, a Routine row's runs included. */

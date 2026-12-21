@@ -39,6 +39,8 @@ import { SidebarResizer } from "./SidebarResizer";
 import { useMemoryNavStatus, type MemoryNavStatus } from "./useMemoryNavStatus";
 import { useShownNewSession } from "../Orbit/newSessionDrafts";
 import { buildSessionTree, descendantsOf, strongestIndicator, type SessionIndicator } from "./orbitSessionTree";
+import { SessionMoreRow } from "./SessionMoreRow";
+import { pageRows, SESSIONS_FIRST, SESSIONS_STEP } from "./sessionPaging";
 import "./orbit-sidebar.css";
 
 interface OrbitSidebarProps {
@@ -90,6 +92,10 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
   const [sessionLoadFailed, setSessionLoadFailed] = useState<Record<string, boolean>>({});
   const [sessionRetry, setSessionRetry] = useState<{ taskId: string } | null>(null);
   const sessionRefreshGeneration = useRef<Record<string, number>>({});
+  // Lists fetched since they last changed (a failed one waits for Retry); others are fetched when opened.
+  const freshLists = useRef(new Set<string>());
+  // How many Sessions of a Task are listed, once "Show more" was used.
+  const [sessionLimit, setSessionLimit] = useState<Record<string, number>>({});
   const [activity, dispatchActivity] = useReducer(sessionActivityReducer, {});
   const [selection, setSelection] = useState<Selection | null>(null);
   const shownNewSession = useShownNewSession();
@@ -147,7 +153,6 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
   const ready = !!selectedProject && selectedProject.taskCount === undefined && !!selectedProject.localTask;
   const tasks = useMemo(() => selectedProject?.tasks.filter((task) => task.status !== "archived") ?? [], [selectedProject]);
   const taskIds = useMemo(() => ready ? ["_local", ...tasks.map((task) => task.id)] : [], [ready, tasks]);
-  const taskKey = taskIds.join("\u0000");
   const { isTouchDevice } = useIsMobile();
   const reorder = useTaskReorder(projectId, tasks, refreshSelectedProject, setError);
 
@@ -155,32 +160,38 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
     const key = `${pid}:${tid}`;
     const generation = (sessionRefreshGeneration.current[key] ?? 0) + 1;
     sessionRefreshGeneration.current[key] = generation;
+    freshLists.current.add(key);
     try {
       const chats = await listChats(pid, tid);
-      if (sessionRefreshGeneration.current[key] !== generation) return;
+      if (sessionRefreshGeneration.current[key] !== generation) return null;
       setSessions((previous) => ({ ...previous, [key]: chats }));
       setSessionLoadFailed((previous) => (previous[key] ? { ...previous, [key]: false } : previous));
+      return chats;
     } catch (err) {
-      if (sessionRefreshGeneration.current[key] !== generation) return;
+      if (sessionRefreshGeneration.current[key] !== generation) return null;
       console.error("Failed to load Orbit sessions", err);
       setSessionLoadFailed((previous) => ({ ...previous, [key]: true }));
+      return null;
     }
   }, []);
   useEffect(() => {
     if (!projectId || !sessionRetry) return;
     void Promise.resolve().then(() => refreshSessions(projectId, sessionRetry.taskId));
   }, [projectId, sessionRetry, refreshSessions]);
-  // Opened folders first: the browser runs only a few requests at once.
-  const expandedRef = useRef(expandedTasks);
-  useEffect(() => { expandedRef.current = expandedTasks; }, [expandedTasks]);
+  // Only lists on screen are fetched; a folded one waits until it is opened, and Blitz reads its own.
+  const listedKey = (blitz || collapsed ? [] : taskIds).filter((id) => id === "_local" ? sessionsExpanded : tasksExpanded && expandedTasks.includes(id)).join("\u0000");
+  useEffect(() => { freshLists.current.clear(); }, [projectId]);
   useEffect(() => {
     if (!projectId) return;
     void Promise.resolve().then(() => {
-      const open = new Set(["_local", ...expandedRef.current]);
-      const ids = taskKey.split("\u0000").filter(Boolean);
-      for (const tid of [...ids.filter((id) => open.has(id)), ...ids.filter((id) => !open.has(id))]) void refreshSessions(projectId, tid);
+      for (const tid of listedKey.split("\u0000").filter(Boolean)) if (!freshLists.current.has(`${projectId}:${tid}`)) void refreshSessions(projectId, tid);
     });
-  }, [projectId, taskKey, refreshSessions]);
+  }, [projectId, listedKey, refreshSessions]);
+  const sessionsChanged = (taskId: string) => {
+    if (!projectId) return;
+    if (listedKey.split("\u0000").includes(taskId)) void refreshSessions(projectId, taskId);
+    else freshLists.current.delete(`${projectId}:${taskId}`);
+  };
   useEffect(() => {
     const onActivity = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId: string; taskId: string; chatId: string }>).detail;
@@ -208,8 +219,8 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
       }
       dispatchActivity({ type: "snapshot", chats: next, viewed });
     },
-    onChatListChanged: (pid, tid) => { if (pid === projectId) void refreshSessions(pid, tid); },
-    onConnected: () => { if (projectId) for (const tid of taskIds) void refreshSessions(projectId, tid); },
+    onChatListChanged: (pid, tid) => { if (pid === projectId) sessionsChanged(tid); },
+    onConnected: () => { for (const tid of taskIds) sessionsChanged(tid); },
     onChatStatus: (pid, tid, cid, status) => {
       dispatchActivity({ type: "status", key: `${pid}:${tid}:${cid}`, projectId: pid, chatId: cid, status, viewed });
     },
@@ -261,18 +272,23 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
     const currentChat = (window as Window & { __groveActiveChatId?: string | null }).__groveActiveChatId;
     if (remaining.length && (activeChatId === chatId || currentChat === chatId || selection?.chatId === chatId)) openChat(taskId, remaining[0].id);
   };
-  const taskIsOpen = (taskId: string) => {
-    if (activeItem !== "tasks") return false;
+  const taskIsOpen = async (taskId: string) => {
+    if (activeItem !== "tasks" || !projectId) return false;
     const currentChat = activeChatId ?? (window as Window & { __groveActiveChatId?: string | null }).__groveActiveChatId;
-    return (selection != null && selection.projectId === projectId && selection.taskId === taskId) || (!!currentChat && (sessions[`${projectId}:${taskId}`] ?? []).some((chat) => chat.id === currentChat));
+    if (selection != null && selection.projectId === projectId && selection.taskId === taskId) return true;
+    if (!currentChat) return false;
+    const key = `${projectId}:${taskId}`;
+    const chats = freshLists.current.has(key) && sessions[key] ? sessions[key] : await refreshSessions(projectId, taskId);
+    return !!chats?.some((chat) => chat.id === currentChat);
   };
   const archiveTarget = async (target: Target) => {
     if (!projectId || target.projectId !== projectId) return;
     try {
       if (target.kind === "task") {
+        const open = await taskIsOpen(target.taskId);
         await archiveTask(projectId, target.taskId);
         await refreshSelectedProject();
-        if (taskIsOpen(target.taskId)) onNavigate("dashboard");
+        if (open) onNavigate("dashboard");
       } else if (target.chatId) {
         await archiveChat(projectId, target.taskId, target.chatId);
         await afterSessionRemoval(target.taskId, target.chatId);
@@ -287,9 +303,10 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
     if (!pendingArchive || actionPending) return;
     setActionPending(true);
     try {
+      const open = pendingArchive.projectId === projectId && await taskIsOpen(pendingArchive.taskId);
       await archiveTask(pendingArchive.projectId, pendingArchive.taskId, { force: true });
       await refreshSelectedProject();
-      if (pendingArchive.projectId === projectId && taskIsOpen(pendingArchive.taskId)) onNavigate("dashboard");
+      if (open) onNavigate("dashboard");
       setPendingArchive(null); setError(null);
     } catch (err) { showError((err as { message?: string })?.message || "Could not archive task."); setPendingArchive(null); }
     finally { setActionPending(false); }
@@ -300,9 +317,10 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
     setActionPending(true);
     try {
       if (deleteTarget.kind === "task") {
+        const open = await taskIsOpen(deleteTarget.taskId);
         await deleteTask(projectId, deleteTarget.taskId);
         await refreshSelectedProject();
-        if (taskIsOpen(deleteTarget.taskId)) onNavigate("dashboard");
+        if (open) onNavigate("dashboard");
       } else if (deleteTarget.chatId) {
         await deleteChat(projectId, deleteTarget.taskId, deleteTarget.chatId, "grove");
         await afterSessionRemoval(deleteTarget.taskId, deleteTarget.chatId);
@@ -442,7 +460,23 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
         </div>
       );
     };
-    return tree.roots.map((chat) => renderNode(chat, 0));
+    const key = `${projectId}:${taskId}`;
+    const limit = sessionLimit[key] ?? SESSIONS_FIRST;
+    // The open Session and any with something going on stay listed past the cut, along with the one that spawned them.
+    const mustShow = (chat: ChatSessionResponse) => [chat, ...descendantsOf(tree, chat.id)].some((c) => isChatSelected(taskId, c.id) || indicatorFor(taskId, c) !== null);
+    const shown = pageRows(tree.roots, limit, mustShow);
+    return (
+      <>
+        {shown.map((chat) => renderNode(chat, 0))}
+        <SessionMoreRow
+          hidden={tree.roots.length - shown.length}
+          extended={limit > SESSIONS_FIRST && tree.roots.length > SESSIONS_FIRST}
+          nested={taskId !== "_local"}
+          onMore={() => setSessionLimit((previous) => ({ ...previous, [key]: limit + SESSIONS_STEP }))}
+          onLess={() => setSessionLimit((previous) => ({ ...previous, [key]: SESSIONS_FIRST }))}
+        />
+      </>
+    );
   };
 
   return (
@@ -516,7 +550,11 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
               <div className={`orbit-task-row${shownNewSession === `${projectId}:${task.id}` ? " is-selected" : ""}`} {...reorder.dragSourceProps(task.id, !isTouchDevice && ordered.length > 1)}>
                 <button type="button" className="orbit-task-toggle" aria-expanded={expanded} onClick={() => {
                   // A folder with nothing in it opens its Task instead.
-                  if (!drawer && sessions[`${projectId}:${task.id}`]?.length === 0) { newChat(task.id); return; }
+                  if (!drawer && !expanded && projectId) {
+                    const key = `${projectId}:${task.id}`;
+                    if (!freshLists.current.has(key)) void refreshSessions(projectId, task.id).then((chats) => { if (chats?.length === 0) newChat(task.id); });
+                    else if (sessions[key]?.length === 0) { newChat(task.id); return; }
+                  }
                   updateExpansion({ ...expansion, expandedTasks: expanded ? expandedTasks.filter((id) => id !== task.id) : [...expandedTasks, task.id] });
                 }}>
                   {expanded ? <FolderOpen size={17} strokeWidth={1.7} /> : <Folder size={17} strokeWidth={1.7} />}<span className="orbit-truncate">{task.name}</span>
