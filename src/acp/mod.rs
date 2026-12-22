@@ -31,6 +31,7 @@ mod v2_state;
 mod v2_terminal;
 mod v2_tools;
 mod v2_wire;
+mod wire_compat;
 use crate::platform::CanonicalPath;
 pub use terminal_auth::AuthMethodKind;
 use terminal_auth::{TerminalAuthLaunch, TerminalAuthState};
@@ -196,6 +197,9 @@ pub struct AcpSessionHandle {
     /// A rewind came with no cost report from the Agent: a lower total on the
     /// next turn is the rewound session's, not a new session's.
     cost_rolled_back: std::sync::atomic::AtomicBool,
+    /// Tokens from `token_usage` updates that no turn has recorded yet. Ones
+    /// that arrive while the session is idle count toward the next turn.
+    reported_tokens: Mutex<Option<TurnUsage>>,
     /// 当前 thought-level value id（用于 QueuedConfig 快照）
     current_thought_level_id: Mutex<Option<String>>,
     /// Config option id for thought-level（agent 自定义，例如 "effort_level"）。
@@ -1097,10 +1101,12 @@ pub struct UsageCost {
     pub currency: String,
 }
 
-/// Per-turn token accounting (from ACP `PromptResponse.usage`). Persisted
+/// Per-turn token accounting (summed from ACP `token_usage` updates, or the
+/// turn's own `usage` from Agents that don't send those). Persisted
 /// alongside `Complete` events in chat history so the UI can render a
 /// per-message meta row, and inserted into `chat_token_usage` for stats.
-/// Per ACP, fields are this prompt turn's usage, not session totals.
+/// Fields are this prompt turn's usage, not session totals. `input_tokens`
+/// leaves out cached input; only `total_tokens` has cache writes.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct TurnUsage {
     pub input_tokens: u64,
@@ -3542,10 +3548,10 @@ async fn handle_session_notification(
             .load(std::sync::atomic::Ordering::Relaxed),
     );
     match args.update {
-        acp::SessionUpdate::CursorUpdate(update) => state.handle.apply_cursor_update(&update),
-        acp::SessionUpdate::SessionRewound(rewound) => {
-            state.handle.session_rewound(rewound.cursor_id.to_string())
+        acp::SessionUpdate::CursorUpdate(update) => {
+            state.handle.apply_cursor_update(&update, false)
         }
+        acp::SessionUpdate::TokenUsage(update) => state.handle.add_token_usage(&update),
         acp::SessionUpdate::PromptSuggestionsUpdate(update) => {
             state.handle.apply_prompt_suggestions(update)
         }
@@ -5109,7 +5115,7 @@ fn grove_client_capabilities_for_transport(local: bool) -> acp::ClientCapabiliti
                 .notices(acp::NoticeCapabilities::new())
                 .compaction(acp::CompactionCapabilities::new())
                 .cursors(acp::SessionCursorsCapabilities::new())
-                .rewind(acp::SessionRewindCapabilities::new())
+                .token_usage(acp::TokenUsageCapabilities::new())
                 .prompt_suggestions(acp::PromptSuggestionsCapabilities::new())
                 .config_options(
                     acp::SessionConfigOptionsCapabilities::new()
@@ -5642,6 +5648,7 @@ pub async fn get_or_start_session(
                     current_usage: Mutex::new(None),
                     cost_recorded: Mutex::new(None),
                     cost_rolled_back: std::sync::atomic::AtomicBool::new(false),
+                    reported_tokens: Mutex::new(None),
                     current_thought_level_id: Mutex::new(None),
                     thought_level_config_id: Mutex::new(None),
                     model_config_id: Mutex::new(None),
@@ -6288,7 +6295,7 @@ async fn run_acp_connection(
     let protocol_version = negotiated_version.unwrap_or(preferred_version);
     if protocol_version == 2 {
         let mut shutdown_rx = handle.shutdown_tx.subscribe();
-        let transport = acp::ByteStreams::new(writer, reader);
+        let transport = acp::ByteStreams::new(writer, wire_compat::adapt_reader(reader));
         let connection = v2_session::run(transport, state.clone(), config, cmd_rx);
         tokio::pin!(connection);
         let result = tokio::select! {
@@ -6336,6 +6343,7 @@ async fn run_acp_connection(
     }
 
     let reader = subagents::adapt_reader(reader, state.adapter.supports_subagents_legacy());
+    let reader = wire_compat::adapt_reader(reader);
     let transport = acp::ByteStreams::new(writer, reader);
 
     // 每个 handler 闭包通过 Arc::clone 捕获一份 state。SDK 要求 handler 的 F
@@ -8526,12 +8534,8 @@ async fn drive_session(
                         );
                         handle.emit(AcpUpdate::Busy { value: false });
                         let turn_end_ts = chrono::Utc::now().timestamp();
-                        let turn_usage = resp.usage.as_ref().map(|usage| TurnUsage {
-                            input_tokens: usage.input_tokens,
-                            output_tokens: usage.output_tokens,
-                            total_tokens: usage.total_tokens,
-                            cached_read_tokens: usage.cached_read_tokens,
-                        });
+                        let turn_usage =
+                            handle.take_turn_usage(wire_compat::legacy_usage(resp.meta.as_ref()));
                         // Layer A: persist per-turn usage to SQLite for stats.
                         // Best-effort — a write error here must not fail the turn.
                         let cost_owned = handle
@@ -8944,25 +8948,8 @@ async fn drive_session(
                 };
                 let _ = reply.send(outcome);
             }
-            AcpCommand::RewindSession { cursor_id, reply } => {
-                let outcome = match conn
-                    .send_request(acp::RewindSessionRequest::new(
-                        session_id_arc.clone(),
-                        cursor_id.clone(),
-                    ))
-                    .block_task()
-                    .await
-                {
-                    Ok(_) => {
-                        handle.rewind_confirmed(cursor_id);
-                        Ok(())
-                    }
-                    Err(e) => {
-                        handle.drop_rejected_cursor(Some(cursor_id), i32::from(e.code));
-                        Err(format!("session/rewind failed: {}", e))
-                    }
-                };
-                let _ = reply.send(outcome);
+            AcpCommand::RewindSession { reply, .. } => {
+                let _ = reply.send(Err("Rewinding needs ACP v2".to_string()));
             }
             AcpCommand::DeleteSession { reply } => {
                 // Agent 必须声明 delete capability(调用方已校验)。删的是当前
@@ -9282,6 +9269,48 @@ impl AcpSessionHandle {
     /// This turn's cost from the session's cumulative cost at its end: the
     /// part not yet recorded by earlier turns. A total lower than what was
     /// recorded means the agent started a new session, so all of it is new.
+    /// Count a `token_usage` update toward the current turn. ACP's input count
+    /// includes cached input; Grove keeps the two apart.
+    fn add_token_usage(&self, update: &acp::TokenUsage) {
+        let usage = &update.usage;
+        let total = usage.total_tokens;
+        let input = usage
+            .input_tokens
+            .unwrap_or_else(|| total.saturating_sub(usage.output_tokens.unwrap_or(0)));
+        let cached = usage
+            .cached_read_tokens
+            .unwrap_or(0)
+            .saturating_add(usage.cached_write_tokens.unwrap_or(0));
+        let mut reported = self
+            .reported_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let turn = reported.get_or_insert(TurnUsage {
+            input_tokens: 0,
+            output_tokens: 0,
+            total_tokens: 0,
+            cached_read_tokens: None,
+        });
+        turn.input_tokens += input.saturating_sub(cached);
+        turn.output_tokens += usage
+            .output_tokens
+            .unwrap_or_else(|| total.saturating_sub(input));
+        turn.total_tokens += total;
+        if let Some(read) = usage.cached_read_tokens {
+            *turn.cached_read_tokens.get_or_insert(0) += read;
+        }
+    }
+
+    /// The finished turn's tokens: what `token_usage` updates reported, else
+    /// the `legacy` count that came with the end of the turn.
+    fn take_turn_usage(&self, legacy: Option<TurnUsage>) -> Option<TurnUsage> {
+        self.reported_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .or(legacy)
+    }
+
     pub(crate) fn take_turn_cost(&self, cumulative: Option<&UsageCost>) -> Option<f64> {
         let total = cumulative?.amount;
         let mut recorded = self.cost_recorded.lock().unwrap_or_else(|e| e.into_inner());
@@ -12239,6 +12268,7 @@ pub fn new_handle_for_test(
         current_usage: Mutex::new(None),
         cost_recorded: Mutex::new(None),
         cost_rolled_back: std::sync::atomic::AtomicBool::new(false),
+        reported_tokens: Mutex::new(None),
         current_thought_level_id: Mutex::new(None),
         thought_level_config_id: Mutex::new(None),
         model_config_id: Mutex::new(None),
@@ -15495,7 +15525,7 @@ mod tests {
 
         assert_eq!(capabilities["terminal"], true);
         assert!(capabilities["session"]["notices"].is_object());
-        assert!(capabilities["session"]["rewind"].is_object());
+        assert!(capabilities["session"]["tokenUsage"].is_object());
         assert!(capabilities["session"]["configOptions"]["boolean"].is_object());
         assert!(capabilities["elicitation"]["form"].is_object());
         assert!(capabilities["elicitation"]["url"].is_object());

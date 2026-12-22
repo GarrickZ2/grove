@@ -374,6 +374,12 @@ impl AcpClientState {
     ) -> acp::Result<()> {
         let session = notification.session_id.to_string();
         let event = match notification.update {
+            // A child's calls are not repeated on its parent: the turn that
+            // runs it counts them.
+            acp::SessionUpdate::TokenUsage(update) => {
+                self.handle.add_token_usage(&update);
+                return Ok(());
+            }
             acp::SessionUpdate::SubagentUpdate(update) => {
                 self.handle.register_subagent(&session, update);
                 return Ok(());

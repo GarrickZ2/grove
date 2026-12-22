@@ -137,15 +137,13 @@ impl CursorTracker {
     }
 
     /// The history event for `update`, when it changes where the Chat can be
-    /// forked or rewound.
-    pub(super) fn apply(&mut self, update: &acp::CursorUpdate) -> Option<AcpUpdate> {
+    /// forked or rewound. `rewind`: the Agent accepts it there, on v2 only.
+    pub(super) fn apply(&mut self, update: &acp::CursorUpdate, rewind: bool) -> Option<AcpUpdate> {
         let cursor_id = update.cursor_id.to_string();
         let (available, rewind) = match &update.capabilities {
             MaybeUndefined::Undefined => return None,
             MaybeUndefined::Null => (false, false),
-            MaybeUndefined::Value(capabilities) => {
-                (capabilities.fork.is_some(), capabilities.rewind.is_some())
-            }
+            MaybeUndefined::Value(capabilities) => (capabilities.fork.is_some(), rewind),
         };
         if available || rewind {
             match self.placed.get_mut(&cursor_id) {
@@ -238,8 +236,8 @@ impl AcpSessionHandle {
         self.set_prompt_suggestions(Vec::new());
     }
 
-    pub(super) fn apply_cursor_update(&self, update: &acp::CursorUpdate) {
-        let event = self.cursors.lock().unwrap().apply(update);
+    pub(super) fn apply_cursor_update(&self, update: &acp::CursorUpdate, rewind: bool) {
+        let event = self.cursors.lock().unwrap().apply(update, rewind);
         if let Some(event) = event {
             self.emit(event);
         }
@@ -337,11 +335,16 @@ mod tests {
         json!({"sessionUpdate": kind, "messageId": id, "content": {"type": "text", "text": "x"}})
     }
 
-    fn cursor(id: &str, capabilities: Value, anchor: Value) -> acp::CursorUpdate {
-        serde_json::from_value(
-            json!({"cursorId": id, "capabilities": capabilities, "anchor": anchor}),
-        )
-        .unwrap()
+    fn cursor(id: &str, capabilities: Value, anchor: Value) -> (acp::CursorUpdate, bool) {
+        let rewind = capabilities["rewind"].is_object();
+        let update = json!({"cursorId": id, "capabilities": capabilities, "anchor": anchor});
+        (serde_json::from_value(update).unwrap(), rewind)
+    }
+
+    impl CursorTracker {
+        fn offer(&mut self, (update, rewind): &(acp::CursorUpdate, bool)) -> Option<AcpUpdate> {
+            self.apply(update, *rewind)
+        }
     }
 
     fn after_agent(id: &str) -> Value {
@@ -368,22 +371,22 @@ mod tests {
         // Nothing follows a1 yet, so this is not a position before a user message.
         let fork = json!({"fork": {}});
         assert!(tracker
-            .apply(&cursor("early", fork.clone(), after_agent("a1")))
+            .offer(&cursor("early", fork.clone(), after_agent("a1")))
             .is_none());
         tracker.prompt_started();
         assert_eq!(
-            offered(tracker.apply(&cursor("c1", fork.clone(), after_agent("a1")))),
+            offered(tracker.offer(&cursor("c1", fork.clone(), after_agent("a1")))),
             Some(("c1".into(), true))
         );
         // Offered once, and never for an anchor that lies elsewhere.
         assert!(tracker
-            .apply(&cursor("c1", fork.clone(), after_agent("a1")))
+            .offer(&cursor("c1", fork.clone(), after_agent("a1")))
             .is_none());
         assert!(tracker
-            .apply(&cursor("c2", fork.clone(), after_agent("a0")))
+            .offer(&cursor("c2", fork.clone(), after_agent("a0")))
             .is_none());
         assert!(tracker
-            .apply(&cursor("c3", json!({}), after_agent("a1")))
+            .offer(&cursor("c3", json!({}), after_agent("a1")))
             .is_some_and(|event| matches!(
                 event,
                 AcpUpdate::ForkPoint {
@@ -392,7 +395,7 @@ mod tests {
                 }
             )));
         assert!(tracker
-            .apply(&cursor(
+            .offer(&cursor(
                 "c4",
                 fork,
                 json!({"type": "future", "position": "after"})
@@ -410,10 +413,10 @@ mod tests {
         observe(&mut tracker, message("agent_message_chunk", "a1"), true);
         observe(&mut tracker, message("user_message_chunk", "u2"), true);
         assert!(tracker
-            .apply(&cursor("c1", fork.clone(), before("u1")))
+            .offer(&cursor("c1", fork.clone(), before("u1")))
             .is_none());
         assert_eq!(
-            offered(tracker.apply(&cursor("c2", fork, before("u2")))),
+            offered(tracker.offer(&cursor("c2", fork, before("u2")))),
             Some(("c2".into(), true))
         );
     }
@@ -424,7 +427,7 @@ mod tests {
         tracker.prompt_started();
         observe(&mut tracker, message("agent_message_chunk", "a1"), false);
         tracker.prompt_started();
-        match tracker.apply(&cursor("c1", json!({"rewind": {}}), after_agent("a1"))) {
+        match tracker.offer(&cursor("c1", json!({"rewind": {}}), after_agent("a1"))) {
             Some(AcpUpdate::ForkPoint {
                 available, rewind, ..
             }) => assert!(!available && rewind),
@@ -433,7 +436,7 @@ mod tests {
         // A change to what a placed cursor offers is passed on, once.
         let both = json!({"fork": {}, "rewind": {}});
         assert!(matches!(
-            tracker.apply(&cursor("c1", both.clone(), after_agent("a1"))),
+            tracker.offer(&cursor("c1", both.clone(), after_agent("a1"))),
             Some(AcpUpdate::ForkPoint {
                 available: true,
                 rewind: true,
@@ -441,13 +444,13 @@ mod tests {
             })
         ));
         assert!(tracker
-            .apply(&cursor("c1", both, after_agent("a1")))
+            .offer(&cursor("c1", both, after_agent("a1")))
             .is_none());
         // A rewind forgets where the latest user message was.
         assert!(!tracker.rewind("c1"));
         assert!(tracker.rewind("c1"));
         assert!(tracker
-            .apply(&cursor("c2", json!({"rewind": {}}), after_agent("a1")))
+            .offer(&cursor("c2", json!({"rewind": {}}), after_agent("a1")))
             .is_none());
         // After a new prompt the same cursor can be rewound to again.
         tracker.prompt_started();
@@ -462,23 +465,23 @@ mod tests {
         observe(&mut tracker, message("agent_message_chunk", "a1"), false);
         tracker.prompt_started();
         assert!(tracker
-            .apply(&cursor("c1", rewind.clone(), after_agent("a1")))
+            .offer(&cursor("c1", rewind.clone(), after_agent("a1")))
             .is_some());
         observe(&mut tracker, message("agent_message_chunk", "a2"), false);
         tracker.prompt_started();
         assert!(tracker
-            .apply(&cursor("c2", rewind.clone(), after_agent("a2")))
+            .offer(&cursor("c2", rewind.clone(), after_agent("a2")))
             .is_some());
         assert!(!tracker.rewind("c1"));
         assert!(std::mem::take(&mut tracker.cost_rebase));
         tracker.prompt_started();
         // The Agent may name c1 again for the message that replaces the one removed.
         assert!(tracker
-            .apply(&cursor("c1", rewind.clone(), after_agent("a1")))
+            .offer(&cursor("c1", rewind.clone(), after_agent("a1")))
             .is_some());
         // A cursor of the removed messages is placed by its anchor, like a new one.
         assert!(tracker
-            .apply(&cursor("c2", json!({"fork": {}}), after_agent("a2")))
+            .offer(&cursor("c2", json!({"fork": {}}), after_agent("a2")))
             .is_none());
     }
 
@@ -492,19 +495,19 @@ mod tests {
         observe(&mut tracker, message("agent_message_chunk", "a1"), true);
         observe(&mut tracker, message("user_message_chunk", "u2"), true);
         assert!(tracker
-            .apply(&cursor("c2", rewind.clone(), before("u2")))
+            .offer(&cursor("c2", rewind.clone(), before("u2")))
             .is_some());
         observe(&mut tracker, message("agent_message_chunk", "a2"), true);
         // A live prompt, then a rewind to before u2: a1 ends the timeline.
         tracker.prompt_started();
         assert!(tracker
-            .apply(&cursor("c3", rewind.clone(), after_agent("a2")))
+            .offer(&cursor("c3", rewind.clone(), after_agent("a2")))
             .is_some());
         assert!(!tracker.rewind("c2"));
         assert!(!tracker.placed.contains_key("c3"));
         tracker.prompt_started();
         assert!(tracker
-            .apply(&cursor("c4", rewind, after_agent("a1")))
+            .offer(&cursor("c4", rewind, after_agent("a1")))
             .is_some());
     }
 
@@ -515,7 +518,7 @@ mod tests {
         observe(&mut tracker, message("agent_message_chunk", "a1"), false);
         observe(&mut tracker, message("user_message_chunk", "hidden"), false);
         assert!(tracker
-            .apply(&cursor(
+            .offer(&cursor(
                 "c1",
                 json!({"fork": {}}),
                 json!({"type": "user_message", "messageId": "hidden", "position": "before"}),

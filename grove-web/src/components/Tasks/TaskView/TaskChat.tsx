@@ -7498,7 +7498,8 @@ export function TaskChat({
     [activeChatId, handleForkChat],
   );
   const canForkAtMessage = forkCapable && canManageSessions && isConnected && !isBusy && !isReadOnlyHistory && !isRemoteSession;
-  const canRewindAtMessage = canManageSessions && isConnected && !isBusy && !isReadOnlyHistory && !isRemoteSession;
+  // Rewind is in ACP v2 only; a v1 Chat's history can still hold old rewind points.
+  const canRewindAtMessage = !!activeChatId && chatProtocolVersions[activeChatId] === 2 && canManageSessions && isConnected && !isBusy && !isReadOnlyHistory && !isRemoteSession;
 
   const loadImportSessions = useCallback(async (cursor?: string) => {
     if (!activeChatId || importLoading) return;

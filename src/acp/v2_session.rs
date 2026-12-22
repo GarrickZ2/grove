@@ -613,7 +613,7 @@ async fn drive(
                                     let cost = state.handle.current_usage.lock().unwrap().as_ref().and_then(|usage| usage.cost.clone());
                                     state.handle.emit(super::AcpUpdate::Complete {
                                         stop_reason: stop_reason(&idle),
-                                        usage: idle.usage.map(|usage| turn_usage(*usage)),
+                                        usage: turn_usage(&state, &idle),
                                         start_ts: None,
                                         end_ts: Some(chrono::Utc::now().timestamp()),
                                         cost,
@@ -1361,13 +1361,9 @@ fn stop_reason(idle: &v2::IdleStateUpdate) -> String {
     .to_string()
 }
 
-fn turn_usage(usage: v2::Usage) -> super::TurnUsage {
-    super::TurnUsage {
-        input_tokens: usage.input_tokens,
-        output_tokens: usage.output_tokens,
-        total_tokens: usage.total_tokens,
-        cached_read_tokens: usage.cached_read_tokens,
-    }
+fn turn_usage(state: &AcpClientState, idle: &v2::IdleStateUpdate) -> Option<super::TurnUsage> {
+    let legacy = super::wire_compat::legacy_usage(idle.meta.as_ref());
+    state.handle.take_turn_usage(legacy)
 }
 
 fn finish_turn(state: &AcpClientState, config: &AcpStartConfig, turn: Turn) {
@@ -1383,7 +1379,7 @@ fn finish_turn(state: &AcpClientState, config: &AcpStartConfig, turn: Turn) {
         _ => None,
     };
     let reason = stop_reason(&idle);
-    let usage = idle.usage.map(|usage| turn_usage(*usage));
+    let usage = turn_usage(state, &idle);
     let cost = state
         .handle
         .current_usage
@@ -1780,11 +1776,21 @@ fn handle_update(
                 state.handle_compaction_summary_chunk(chunk);
             }
         }
+        SessionUpdate::TokenUsage(update) => {
+            if let Ok(update) =
+                serde_json::to_value(update).and_then(serde_json::from_value::<acp::TokenUsage>)
+            {
+                state.handle.add_token_usage(&update);
+            }
+        }
         SessionUpdate::CursorUpdate(update) => {
+            // The v1 type Grove tracks cursors with has no `rewind`.
+            let rewind =
+                matches!(&update.capabilities, MaybeUndefined::Value(c) if c.rewind.is_some());
             if let Ok(update) =
                 serde_json::to_value(update).and_then(serde_json::from_value::<acp::CursorUpdate>)
             {
-                state.handle.apply_cursor_update(&update);
+                state.handle.apply_cursor_update(&update, rewind);
             }
         }
         SessionUpdate::SessionRewound(rewound) => {
