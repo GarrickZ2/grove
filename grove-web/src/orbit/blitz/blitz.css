@@ -38,7 +38,6 @@
 .blitz-series-toggle svg.is-collapsed { transform: rotate(-90deg); }
 .blitz-series-runs { position: relative; }
 .blitz-series-runs::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 17px; width: 1px; background: color-mix(in oklab, var(--color-text) 12%, transparent); }
-.blitz-group.is-empty .orbit-task-section-toggle { cursor: default; color: var(--color-text-muted); opacity: .65; }
 .blitz-tone-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #df9c31; }
 .blitz-group.is-attention .orbit-task-section-toggle { color: var(--color-text); }
 .blitz-more { color: var(--color-text-muted); font-size: 12px; padding-left: 35px; }
@@ -160,7 +159,9 @@
 .blitz-head 
 .blitz-buddy-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin: -1px; }
 .blitz-groupby-then { color: var(--o-muted); }
-.blitz-subhead { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 6px 10px 2px 14px; color: var(--color-text-muted); font-size: 11.5px; font-weight: 500; }
+/* Its mark sits over the rows' Agent icons, its chevron right after the name, as on the group's own heading. */
+.blitz-subhead { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 10px; color: var(--color-text-muted); font-size: 12px; font-weight: 500; }
+.blitz-subhead-mark { flex: none; display: inline-flex; width: 16px; margin-right: 4px; justify-content: center; }
 .blitz-col-section > h3 { margin: 0; }
 .blitz-col-subhead { width: 100%; min-height: 28px; border: 0; border-radius: 6px; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 0 6px; color: var(--o-muted); font-size: 12px; font-weight: 500; }
 .blitz-col-subhead:hover { background: var(--o-hover); color: var(--o-text); }

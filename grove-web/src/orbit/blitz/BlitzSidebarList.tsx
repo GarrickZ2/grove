@@ -3,21 +3,15 @@ import { ChevronDown, CloudOff, History, Pin, PinOff, Repeat } from "lucide-reac
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { Segmented, SearchField, shortAgo, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzOpenedByUser } from "./blitzMode";
-import { connectedMachines, groupItemsThen, HOME_MACHINE, needsYou, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { connectedMachines, groupItemsThen, HOME_MACHINE, needsYou, searchItems, visibleEntries, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { BlitzPickBar } from "./BlitzPickBar";
 import { BlitzModeButton } from "./BlitzHeader";
-import { GroupByMenu, GroupMark, GroupName, SessionMark, StateMark } from "./blitzParts";
+import { GroupByMenu, GroupMark, GroupName, SessionMark, StateMark, StatusGlyph } from "./blitzParts";
 import { whereText } from "./blitzText";
 import "./blitz.css";
-
-/** Status always lists its states, empty ones too: "0 need you" is worth seeing. */
-function grouped(...args: Parameters<typeof groupItemsThen>): BlitzGroup[] {
-  const groups = groupItemsThen(...args);
-  return args[1] === "status" && args[0].length > 0 ? withEveryState(groups) : groups;
-}
 
 interface BlitzSidebarListProps {
   /** Replays the swap-in motion when Blitz was just switched on. */
@@ -42,7 +36,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   const listRef = useRef<HTMLDivElement>(null);
 
   const multiMachine = connectedMachines(machines) > 1;
-  const groups = useMemo(() => (query.trim() ? searchItems(items, query) : grouped(items, settings.groupBy, settings.thenBy, now, multiMachine)), [items, query, settings.groupBy, settings.thenBy, now, multiMachine]);
+  const groups = useMemo(() => (query.trim() ? searchItems(items, query) : groupItemsThen(items, settings.groupBy, settings.thenBy, now, multiMachine)), [items, query, settings.groupBy, settings.thenBy, now, multiMachine]);
   const waiting = items.filter(needsYou).length;
   const offline = machines.filter((machine) => machine.status !== "this" && !machine.loaded);
 
@@ -50,7 +44,8 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   // Never after the user opened one themselves: the list would take over what they asked for.
   // A Buddy is never opened for the user: it would leave Blitz for the Buddy page.
   const openedFirst = useRef(false);
-  const first = groups.flatMap((group) => group.entries).find((entry): entry is Extract<BlitzEntry, { kind: "session" }> => entry.kind === "session" && !entry.item.buddy)?.item;
+  // Never an unread one: opening it for the user would mark it read.
+  const first = groups.flatMap((group) => group.entries).find((entry): entry is Extract<BlitzEntry, { kind: "session" }> => entry.kind === "session" && !entry.item.buddy && entry.item.state !== "unread")?.item;
   useEffect(() => {
     if (openedFirst.current || !loaded) return;
     openedFirst.current = true;
@@ -82,7 +77,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   const renderSession = (item: BlitzItem, nested = false) => {
     const agent = resolveAgentIcon(item.agent);
     const AgentMark = agent.Component;
-    const byProject = settings.groupBy === "project" && !query;
+    const byProject = (settings.groupBy === "project" || settings.thenBy === "project") && !query;
     const isPicked = picked.includes(item.key);
     const age = item.updatedAt ? shortAgo(item.updatedAt, now) : "";
     return (
@@ -160,23 +155,22 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
 
   const renderGroup = (group: BlitzGroup) => {
     const isCollapsed = collapsed[group.key] ?? false;
-    const empty = group.entries.length === 0;
     return (
-      <div key={group.key} className={`orbit-section blitz-group is-${group.tone}${empty ? " is-empty" : ""}`}>
+      <div key={group.key} className={`orbit-section blitz-group is-${group.tone}`}>
         <div className="orbit-task-section-heading">
-          <button type="button" className="orbit-task-section-toggle" aria-expanded={!isCollapsed && !empty} disabled={empty} onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed }))}>
-            {group.tone === "attention" && !empty && <span className="blitz-tone-dot" aria-hidden="true" />}
+          <button type="button" className="orbit-task-section-toggle" aria-expanded={!isCollapsed} onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed }))}>
+            {group.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
             <GroupMark group={group} size={14} />
             <GroupName group={group} />
-            {!empty && <ChevronDown size={13} className={isCollapsed ? "is-collapsed" : ""} />}
+            <ChevronDown size={13} className={isCollapsed ? "is-collapsed" : ""} />
           </button>
         </div>
-        {!isCollapsed && !empty && <div className="blitz-group-rows">
+        {!isCollapsed && <div className="blitz-group-rows">
           {group.sections ? group.sections.map((section) => (
             <div key={section.key} className="blitz-section">
               <button type="button" className="blitz-subhead" aria-expanded={!collapsed[section.key]} onClick={() => setCollapsed((c) => ({ ...c, [section.key]: !c[section.key] }))}>
-                {section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
-                <GroupMark group={section} size={12} />
+                {settings.thenBy === "status" ? <span className="blitz-subhead-mark"><StatusGlyph tone={section.tone} size={13} /></span> : section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
+                {settings.thenBy === "project" && <span className="blitz-subhead-mark"><GroupMark group={section} size={14} /></span>}
                 <GroupName group={section} />
                 <ChevronDown size={12} className={collapsed[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
               </button>
