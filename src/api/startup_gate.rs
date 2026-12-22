@@ -76,7 +76,7 @@ async fn handle(State(gate): State<StartupGate>, request: Request) -> Response {
         };
     }
     if is_launch_file(path) {
-        return super::serve_embedded(request.uri().clone())
+        return super::serve_embedded(request.uri().clone(), request.headers().clone())
             .await
             .into_response();
     }
