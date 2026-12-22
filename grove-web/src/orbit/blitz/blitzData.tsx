@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { apiAt } from "../../api/client";
 import { pinBuddy } from "../../api/buddies";
 import { BuddyLaunchContext } from "../../components/Buddy/buddyLaunchContext";
@@ -12,6 +12,7 @@ import { buddySession } from "./blitzLoad";
 import { noteBlitzOpen, useBlitzSettings } from "./blitzMode";
 import { HOME_MACHINE, LOCAL_TASK_ID, LOCAL_TASK_NAME, sessionKey, type BlitzItem, type BlitzSession, type BlitzState } from "./blitzModel";
 import { isHere, newElsewhere, openElsewhere, PENDING_OPEN_KEY, pollLive, reloadTask, setOpening, setPinned, syncMachines, useBlitzStore, useKept, type PendingOpen } from "./blitzStore";
+import { useSessionActions } from "./useSessionActions";
 
 /**
  * Blitz's data, shared by the sidebar list and the board: the Sessions of
@@ -224,9 +225,35 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
     setPicked((current) => (current.includes(key) ? current.filter((k) => k !== key) : [...current, key].slice(-4)));
   }, [setPicked]);
 
-  const value = useMemo<BlitzData>(() => ({
-    items, live, machines, loaded, openKey, opening, open, newSession, sheet, setSheet, togglePin, picked, togglePick, setPicked, refresh, query, setQuery, baseOf, split, setSplit,
-  }), [items, live, machines, loaded, openKey, opening, open, newSession, sheet, setSheet, togglePin, picked, togglePick, refresh, query, setQuery, setPicked, baseOf, split]);
+  // The workspace showed the Session that went: it goes to another of the Task's, or to a new one there.
+  const goneOpen = useRef<BlitzItem | null>(null);
+  const moveOn = useCallback((gone: BlitzItem) => {
+    goneOpen.current = null;
+    const next = items.filter((item) => item.machineId === HOME_MACHINE && !item.buddy && item.projectId === gone.projectId && item.taskId === gone.taskId && item.key !== gone.key)
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
+    if (next) void open(next);
+    else navigate("new", { projectId: gone.projectId, taskId: gone.taskId });
+  }, [items, open, navigate]);
+  const isBoard = settings.view === "board";
+  const shownKey = useRef(openKey);
+  useEffect(() => { if (openKey) shownKey.current = openKey; }, [openKey]);
+  const onGone = useCallback((item: BlitzItem) => {
+    setPicked((current) => current.filter((key) => key !== item.key));
+    if (sheet?.key === item.key) setSheet(null);
+    if (shownKey.current !== item.key) return;
+    // Over the board nothing comes up by itself: the workspace moves on once it is on screen again.
+    if (isBoard) goneOpen.current = item;
+    else moveOn(item);
+  }, [setPicked, sheet, isBoard, moveOn]);
+  useEffect(() => {
+    const gone = goneOpen.current;
+    if (gone && !isBoard && shownKey.current === gone.key) moveOn(gone);
+  }, [isBoard, moveOn]);
+  const { act, dialogs } = useSessionActions({ baseOf, onGone });
 
-  return <BlitzContext.Provider value={value}>{children}</BlitzContext.Provider>;
+  const value = useMemo<BlitzData>(() => ({
+    items, live, machines, loaded, openKey, opening, open, newSession, sheet, setSheet, togglePin, act, picked, togglePick, setPicked, refresh, query, setQuery, baseOf, split, setSplit,
+  }), [items, live, machines, loaded, openKey, opening, open, newSession, sheet, setSheet, togglePin, act, picked, togglePick, refresh, query, setQuery, setPicked, baseOf, split]);
+
+  return <BlitzContext.Provider value={value}>{children}{dialogs}</BlitzContext.Provider>;
 }

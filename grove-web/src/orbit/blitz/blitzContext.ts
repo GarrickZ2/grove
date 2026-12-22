@@ -21,6 +21,8 @@ export interface BlitzOpenTarget { key: string; state?: BlitzItem["state"]; mach
 
 export interface BlitzSheetTarget { key: string; state: BlitzItem["state"] }
 
+export type BlitzSessionAction = "rename" | "archive" | "delete";
+
 export interface BlitzData {
   items: BlitzItem[];
   /** Live detail (prompt, permission, plan) by Session key. */
@@ -39,6 +41,8 @@ export interface BlitzData {
   sheet: BlitzSheetTarget | null;
   setSheet: (sheet: BlitzSheetTarget | null) => void;
   togglePin: (item: BlitzItem) => void;
+  /** Rename, archive or delete a Session, asking first where it should. Not for a Buddy, which has its own page. */
+  act: (item: BlitzItem, action: BlitzSessionAction) => void;
   /** Sessions picked to work on side by side. */
   picked: string[];
   togglePick: (key: string) => void;

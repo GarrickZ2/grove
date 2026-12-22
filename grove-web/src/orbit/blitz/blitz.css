@@ -20,8 +20,13 @@
 .blitz-project-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; }
 .blitz-row .orbit-session { gap: 9px; padding-right: 8px; }
 .blitz-row .orbit-session-pin { right: 3px; }
-/* One button here, not two: the title keeps its length under the pointer. */
+/* Only the buttons a row has take room from its title; an open menu keeps them there. */
 .orbit-session-row.blitz-row:is(:hover, :focus-within) .orbit-session { padding-right: 36px; }
+.orbit-session-row.blitz-row.has-menu:is(:hover, :focus-within, :has(.orbit-more-button[aria-expanded="true"])) .orbit-session { padding-right: 66px; }
+.orbit-session-row.blitz-row.has-menu:is(:hover, :focus-within, :has(.orbit-more-button[aria-expanded="true"])) .orbit-session-pin { right: 33px; opacity: 1; pointer-events: auto; }
+.orbit-session-row.blitz-row:has(.orbit-more-button[aria-expanded="true"]) .orbit-row-menu { opacity: 1; pointer-events: auto; }
+.blitz-row:has(.orbit-more-button[aria-expanded="true"]) .blitz-row-age { visibility: hidden; }
+.blitz-rename-error { margin: 8px 0 0; color: var(--color-error); font-size: 12px; }
 .blitz-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 5px 0; }
 .blitz-row-title { line-height: 1.3; }
 .blitz-row-where { color: var(--color-text-muted); font-size: 11.5px; line-height: 1.3; }
@@ -137,6 +142,8 @@
 .blitz-card-agent, .blitz-card-meta { display: inline-flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .blitz-card-pinbtn { flex: none; display: none; width: 18px; height: 18px; align-items: center; justify-content: center; border: 0; border-radius: 5px; background: transparent; color: var(--o-muted); cursor: pointer; }
 .blitz-card:is(:hover, :focus-within) .blitz-card-pinbtn, .blitz-card-pinbtn.is-on { display: inline-flex; }
+.blitz-card-menu { flex: none; display: contents; }
+.blitz-card-pinbtn[aria-expanded="true"] { display: inline-flex; background: var(--o-hover); color: var(--o-text); }
 .blitz-card-pinbtn.is-on { color: var(--color-warning); }
 .blitz-card-pinbtn:hover { background: var(--o-hover); color: var(--o-text); }
 .blitz-card-skeleton { display: flex; flex-direction: column; gap: 6px; }

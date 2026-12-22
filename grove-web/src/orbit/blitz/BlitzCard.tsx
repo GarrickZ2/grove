@@ -8,6 +8,7 @@ import type { LiveChat } from "../dashboard/liveChats";
 import { labelFor } from "../../utils/permissionOptions";
 import { shortAgo } from "../ui";
 import type { BlitzEntry, BlitzItem } from "./blitzModel";
+import { BlitzSessionMenu } from "./BlitzSessionMenu";
 import { SessionMark, StateMark } from "./blitzParts";
 import { STATE_LABEL, whereText } from "./blitzText";
 import { useTurnPreview, type TurnPreview } from "./useTurnPreview";
@@ -156,6 +157,7 @@ export function BlitzCard({ item, live, base, now, open, picked, compact, multiM
         {(!inProject || item.buddy) && <SessionMark item={item} size={16} />}
         <span className="blitz-card-where">{whereText(item, multiMachine && !inProject, !inProject)}</span>
         <button type="button" className={`blitz-card-pinbtn${item.pinned ? " is-on" : ""}`} title={item.pinned ? "Unpin" : "Pin"} aria-label={item.pinned ? "Unpin" : "Pin"} onClick={(event) => { event.stopPropagation(); onPin(item); }}><Pin size={12} /></button>
+        {!item.buddy && <span className="blitz-card-menu" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><BlitzSessionMenu item={item} triggerClassName="blitz-card-pinbtn" /></span>}
         <span className="blitz-card-agent" title={`${agent.label}${preview?.tools ? ` · ${preview.tools} tool calls` : ""}`}><AgentMark size={13} /></span>
         {item.state ? <StateMark state={item.state} /> : <span className="blitz-card-age">{age}</span>}
       </header>

@@ -10,6 +10,7 @@ import { justSwitched } from "../../context/workspaceSnapshots";
 import { newSessionShown } from "../../components/Orbit/newSessionDrafts";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
+import { BlitzSessionMenu } from "./BlitzSessionMenu";
 import { BlitzPickBar } from "./BlitzPickBar";
 import { GroupByMenu, GroupName, HeadMark, SessionMark, StateMark } from "./blitzParts";
 import { MORE_SECTIONS, whereText } from "./blitzText";
@@ -103,7 +104,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
     const isPicked = picked.includes(item.key);
     const age = item.updatedAt ? shortAgo(item.updatedAt, now) : "";
     return (
-      <div key={item.key} className={`orbit-session-row blitz-row${item.key === openKey ? " is-selected" : ""}${item.pinned ? " is-pinned" : ""}${isPicked ? " is-picked" : ""}${item.state ? ` is-${item.state}` : ""}`}>
+      <div key={item.key} className={`orbit-session-row blitz-row${item.buddy ? "" : " has-menu"}${item.key === openKey ? " is-selected" : ""}${item.pinned ? " is-pinned" : ""}${isPicked ? " is-picked" : ""}${item.state ? ` is-${item.state}` : ""}`}>
         <button
           type="button"
           data-blitz-row
@@ -126,6 +127,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
         <button type="button" className="orbit-session-pin" title={item.pinned ? "Unpin" : "Pin"} aria-label={item.pinned ? `Unpin ${item.title}` : `Pin ${item.title}`} aria-pressed={item.pinned} onClick={() => togglePin(item)}>
           <Pin size={14} strokeWidth={1.7} className="orbit-pin-icon" /><PinOff size={14} strokeWidth={1.7} className="orbit-unpin-icon" />
         </button>
+        {!item.buddy && <div className="orbit-row-menu"><BlitzSessionMenu item={item} triggerClassName="orbit-more-button" /></div>}
       </div>
     );
   };

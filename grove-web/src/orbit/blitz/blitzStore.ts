@@ -9,7 +9,7 @@ import { readNavigationState, writeNavigationState } from "../../utils/navigatio
 import { liveChatsReducer, type LiveChats } from "../dashboard/liveChats";
 import type { BlitzOpenTarget } from "./blitzContext";
 import { readCache, readMachine, toSession, writeCache, type MachineList } from "./blitzLoad";
-import { HOME_MACHINE, sessionKey, type BlitzSession } from "./blitzModel";
+import { HOME_MACHINE, LOCAL_TASK_ID, sessionKey, type BlitzSession } from "./blitzModel";
 
 /**
  * What Blitz knows of every machine. It lives outside React: showing another
@@ -116,9 +116,9 @@ export async function syncMachines(every: boolean): Promise<void> {
   }
 }
 
-/** One Task's list changed on the machine shown: read just that Task again. */
-export async function reloadTask(projectId: string, taskId: string, taskName: string): Promise<void> {
-  const machine = state.machines.find(isHere);
+/** One Task's list changed, on the machine shown unless another is named: read just that Task again. */
+export async function reloadTask(projectId: string, taskId: string, taskName: string, machineId?: string): Promise<void> {
+  const machine = machineId ? machineOf(machineId) : state.machines.find(isHere);
   const project = machine && state.lists[machine.id]?.projects.find((p) => p.id === projectId);
   if (!machine || machine.addr === null || !project) return;
   const { chats } = await apiAt(machine.addr).get<{ chats: ChatSessionResponse[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/chats`);
@@ -149,7 +149,20 @@ export function pollLive(): void {
 }
 
 export function setPinned(key: string, pinned: boolean): void {
-  set({ lists: Object.fromEntries(Object.entries(state.lists).map(([id, list]) => [id, list.sessions.some((s) => s.key === key) ? { ...list, sessions: list.sessions.map((s) => (s.key === key ? { ...s, pinned } : s)) } : list])) });
+  patchSessions(key, (sessions) => sessions.map((s) => (s.key === key ? { ...s, pinned } : s)));
+}
+
+const patchSessions = (key: string, change: (sessions: BlitzSession[]) => BlitzSession[]) => set({
+  lists: Object.fromEntries(Object.entries(state.lists).map(([id, list]) => [id, list.sessions.some((s) => s.key === key) ? { ...list, sessions: change(list.sessions) } : list])),
+});
+export const setTitle = (key: string, title: string) => patchSessions(key, (sessions) => sessions.map((s) => (s.key === key ? { ...s, title } : s)));
+/** Archived or deleted. A list still being read may have it yet: that one is read once more. */
+export function dropSession(key: string): void {
+  for (const [id, list] of Object.entries(state.lists)) {
+    const job = reading.get(id);
+    if (job && list.sessions.some((s) => s.key === key)) job.again = true;
+  }
+  patchSessions(key, (sessions) => sessions.filter((s) => s.key !== key));
 }
 
 let openingTimer = 0;
@@ -188,9 +201,11 @@ async function goTo(machineId: string, pending: PendingOpen): Promise<boolean> {
       if (project) workspaces.set(addr, { projects: all, currentProjectId: seen?.currentProjectId ?? null, selectedProject: project });
       noteSwitch();
       if (addr === getHomeApiBase()) switchHome(); else setMachineApiBase(addr, machine.name);
-      // Before the app is drawn there: it opens on the New page, not on the page last shown there and then on New.
-      if (pending.page === "new") writeNavigationState({ hasExitedWelcome: readNavigationState()?.hasExitedWelcome ?? true, page: "new", projectId: pending.projectId });
     }
+    // Before the app is drawn there: it opens on what was asked for. A first visit would otherwise
+    // open that, then leave it for the page a fresh launch starts on.
+    const page = pending.page === "new" ? "new" : pending.buddy ? readNavigationState()?.page ?? "new" : pending.taskId === LOCAL_TASK_ID ? "work" : "tasks";
+    writeNavigationState({ hasExitedWelcome: true, page, projectId: pending.projectId });
     noteSwitch();
     return true;
   } catch {
