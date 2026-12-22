@@ -702,6 +702,7 @@ pub fn bound_port(requested: u16, actual: u16) {
     }
 }
 
+#[cfg(unix)]
 fn relaunch_args() -> Vec<String> {
     let args = RELAUNCH_ARGS.lock().unwrap_or_else(|e| e.into_inner());
     if args.is_empty() {
