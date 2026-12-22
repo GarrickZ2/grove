@@ -75,7 +75,7 @@ vi.mock("../TaskDetail/XTerminal", () => ({ XTerminal: () => null }));
 vi.mock("../../Dialogs/ConfirmDialog", () => ({ ConfirmDialog: () => null }));
 vi.mock("./taskChatVirtualScroll", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./taskChatVirtualScroll")>();
-  return { ...actual, shouldVirtualizeTaskChat: (count: number, limit: number) => mocks.forceVirtualization || actual.shouldVirtualizeTaskChat(count, limit) };
+  return { ...actual, shouldVirtualizeTaskChat: (...args: Parameters<typeof actual.shouldVirtualizeTaskChat>) => mocks.forceVirtualization || actual.shouldVirtualizeTaskChat(...args) };
 });
 vi.mock("./BottomOriginTurnList", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./BottomOriginTurnList")>();

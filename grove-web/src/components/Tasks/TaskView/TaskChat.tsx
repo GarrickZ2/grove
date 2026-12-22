@@ -200,6 +200,7 @@ import {
   shouldDisengageTaskChatAutoStick,
   shouldFollowTaskChatSend,
   shouldVirtualizeTaskChat,
+  taskChatTextLength,
   taskChatHeightCacheKey,
   taskChatLayoutTransitionTarget,
   taskChatShouldDriveBottom,
@@ -1534,6 +1535,8 @@ function TaskChatVirtuosoFooter({
 }
 
 const TASK_CHAT_DIRECT_TURN_LIMIT = 50;
+/** Characters of finished turns drawn in full; a few long replies cost as much as many short ones. */
+const TASK_CHAT_DIRECT_TEXT_LIMIT = 40_000;
 const TASK_CHAT_INITIAL_VIRTUAL_TURNS = 50;
 const TASK_CHAT_PREPEND_TURNS = 10;
 
@@ -10058,9 +10061,16 @@ export function TaskChat({
         .reverse(),
     [conversationTurns],
   );
+  // Only finished turns count, so the list is never swapped mid-reply.
+  const finishedText = useMemo(
+    () => taskChatTextLength(messageTimeline.messages, conversationTurns.at(-1)?.messageIndex ?? 0),
+    [messageTimeline.messages, conversationTurns],
+  );
   const shouldVirtualizeChat = shouldVirtualizeTaskChat(
     conversationTurns.length,
     TASK_CHAT_DIRECT_TURN_LIMIT,
+    finishedText,
+    TASK_CHAT_DIRECT_TEXT_LIMIT,
   );
   const virtualWindowScope = `${activeChatId ?? "none"}:${hiddenMessageCount}`;
   const rowHeightCachePrefix = `${activeChatId ?? "none"}:${hiddenMessageCount}`;

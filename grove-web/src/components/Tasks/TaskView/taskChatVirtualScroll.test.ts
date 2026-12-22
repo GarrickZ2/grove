@@ -6,6 +6,7 @@ import {
   shouldDisengageTaskChatAutoStick,
   shouldFollowTaskChatSend,
   shouldVirtualizeTaskChat,
+  taskChatTextLength,
   taskChatPrependTurnWindowStart,
   taskChatRenderIndex,
   taskChatVirtuosoIndex,
@@ -37,7 +38,19 @@ describe("scrollVirtuosoToBottom", () => {
     expect(taskChatShouldDriveBottom("detached")).toBe(false);
   });
 
-  it("switches renderers solely at the configured performance threshold", () => {
+  it("virtualizes a few turns once their text is long", () => {
+    const messages = [
+      { type: "user", content: "hi" },
+      { type: "tool", content: "x".repeat(500) },
+      { type: "assistant", content: "y".repeat(100) },
+      { type: "user", content: "next" },
+    ];
+    expect(taskChatTextLength(messages, 3)).toBe(102);
+    expect(shouldVirtualizeTaskChat(2, 50, 102, 102)).toBe(false);
+    expect(shouldVirtualizeTaskChat(2, 50, 103, 102)).toBe(true);
+  });
+
+  it("switches renderers at the configured turn threshold", () => {
     for (const threshold of [0, 1, 10, 50]) {
       expect(shouldVirtualizeTaskChat(threshold, threshold)).toBe(false);
       expect(shouldVirtualizeTaskChat(threshold + 1, threshold)).toBe(true);

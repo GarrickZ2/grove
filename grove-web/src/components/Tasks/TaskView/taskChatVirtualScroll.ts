@@ -38,8 +38,23 @@ export function taskChatShouldDriveBottom(
 export function shouldVirtualizeTaskChat(
   turnCount: number,
   directTurnLimit: number,
+  textLength = 0,
+  directTextLimit = Infinity,
 ): boolean {
-  return turnCount > directTurnLimit;
+  return turnCount > directTurnLimit || textLength > directTextLimit;
+}
+
+/** Length of the messages' own text before `end`; tool output is folded away and not counted. */
+export function taskChatTextLength(
+  messages: readonly { type: string; content?: unknown }[],
+  end: number,
+): number {
+  let length = 0;
+  for (let index = 0; index < end; index += 1) {
+    const { type, content } = messages[index];
+    if ((type === "user" || type === "assistant") && typeof content === "string") length += content.length;
+  }
+  return length;
 }
 
 export function taskChatWindowStartForLastTurns(
