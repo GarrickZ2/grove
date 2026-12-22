@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Closed Code Review** — It no longer reloads the changes after every turn of the Agent, only once when you open it again.
 - **Idle window** — Grove no longer checks several times a second which Chat is on screen.
 - **Buddies that watch the pointer** — Their eyes follow it with far less work, so moving the pointer stays smooth while a large Buddy is on screen.
+- **Working Buddies** — The light moving over “Working…” costs a fraction of what it did, and the text of a delegation in progress pulses again.
 
 ## [0.16.7] - 2026-12-18
 

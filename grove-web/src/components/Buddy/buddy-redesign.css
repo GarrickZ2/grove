@@ -13,7 +13,7 @@
 .buddy-header-pill-divider{width:1px;height:14px;background:var(--buddy-border);flex-shrink:0}
 .buddy-header-pill-status{font-size:12.5px;color:var(--color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .buddy-header-pill-status.is-waiting{color:var(--buddy-waiting-text)}
-.buddy-header-pill-status.is-working{background:linear-gradient(90deg,var(--color-text-muted) 0%,var(--color-text-muted) 35%,var(--color-text) 50%,var(--color-text-muted) 65%,var(--color-text-muted) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:buddy-shimmer 1.8s linear infinite}
+.buddy-header-pill-status.is-working{background:linear-gradient(90deg,var(--color-text-muted) 0%,var(--color-text-muted) 35%,var(--color-text) 50%,var(--color-text-muted) 65%,var(--color-text-muted) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:buddy-shimmer 1.8s steps(27) infinite}
 .buddy-header-actions{display:flex;align-items:center;gap:6px;margin-left:auto;flex-shrink:0}
 .buddy-round-button,.buddy-header-actions .buddy-connect-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;width:36px;height:36px;padding:0;border-radius:18px;border:1px solid var(--buddy-border);background:var(--color-bg);color:var(--color-text);transition:background 120ms,border-color 120ms,transform 120ms}
 .buddy-round-button svg,.buddy-header-actions .buddy-connect-button svg{width:16px;height:16px}
@@ -30,8 +30,9 @@
 .buddy-pins{border-bottom:0;margin-bottom:2px}
 .buddy-pin{border-radius:14px;padding:10px 2px 8px}
 .buddy-list .buddy-list-item{border-radius:12px}
-.buddy-shimmer{background:linear-gradient(90deg,var(--color-text-muted) 0%,var(--color-text-muted) 35%,var(--color-text) 50%,var(--color-text-muted) 65%,var(--color-text-muted) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:buddy-shimmer 1.8s linear infinite}
+.buddy-shimmer{background:linear-gradient(90deg,var(--color-text-muted) 0%,var(--color-text-muted) 35%,var(--color-text) 50%,var(--color-text-muted) 65%,var(--color-text-muted) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:buddy-shimmer 1.8s steps(27) infinite}
 
+/* Text drawn with a moving background is painted anew on every step, so it takes 15 a second, not one per frame. */
 @keyframes buddy-shimmer{from{background-position:120% 0}to{background-position:-100% 0}}
 @media (prefers-reduced-motion:reduce){.buddy-shimmer,.buddy-header-pill-status.is-working{animation:none;color:var(--color-text-muted);background:none}.buddy-header-pill,.buddy-round-button{transition:none}}
 
