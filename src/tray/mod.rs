@@ -6,6 +6,7 @@
 //! "Open" actions just bring the main Grove window to the foreground —
 //! no deep-linking, no cross-window navigation events.
 
+pub mod app_window;
 pub mod buddy_mini;
 
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -51,7 +51,9 @@ const INSTRUCTIONS: &str =
 the user: find or create the Project and Task, hand work to a Session with send, and read the \
 outcome it returns. Code changes belong in a Task of the target Project. send waits for the \
 turn to finish; if it comes back still running, call wait with the same session. A waiting \
-Session needs an answer: respond to it, or tell the user. Use read_session to look at a \
+Session needs an answer: respond to it, or tell the user. For a small tool, form or tracker of \
+the user's own, make a Grove App with the app_ tools; writing its code needs file access to this \
+computer, so without it, hand the work to a Session. Use read_session to look at a \
 Session's history and list_agents to pick an Agent.";
 
 fn invalid(error: impl std::fmt::Display) -> McpError {
@@ -646,6 +648,16 @@ impl ServerHandler for GroveMcpService {
             grove_mcp::status(&input.session).map_err(invalid)?;
             return Ok(wait_as_task(input.session));
         }
+        if crate::apps::tools::is_tool(&request.name) {
+            let by = crate::apps::store::By {
+                id: format!("mcp:{}", app.id),
+                session: None,
+            };
+            let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
+            return Ok(crate::apps::tools::call_mcp(&request.name, by, arguments)
+                .await
+                .into());
+        }
         context.extensions.insert(app);
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(call).await
@@ -659,7 +671,9 @@ impl ServerHandler for GroveMcpService {
         if !enabled() {
             return Ok(ListToolsResult::with_all_items(Vec::new()));
         }
-        Ok(ListToolsResult::with_all_items(self.tool_router.list_all()))
+        let mut tools = self.tool_router.list_all();
+        tools.extend(crate::apps::tools::list());
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     async fn get_task(

@@ -87,6 +87,32 @@ fn git_cmd_check(path: &str, args: &[&str]) -> bool {
     git_cmd(path, args).is_ok()
 }
 
+/// Start a repository in `path` with everything in it as the first commit.
+pub fn init_with_commit(path: &Path, message: &str) -> Result<()> {
+    let path = path.to_string_lossy();
+    git_cmd_unit(&path, &["init", "-q"])?;
+    git_cmd_unit(&path, &["add", "-A"])?;
+    // Works before the user has told git who they are.
+    let name = git_user_name(&path).unwrap_or_else(|| "Grove".into());
+    let email = git_user_email(&path).unwrap_or_else(|| "grove@localhost".into());
+    git_cmd_unit(
+        &path,
+        &[
+            "-c",
+            &format!("user.name={name}"),
+            "-c",
+            &format!("user.email={email}"),
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--no-verify",
+            "-m",
+            message,
+        ],
+    )
+}
+
 /// Get `git config user.name` from the given repo path.
 pub fn git_user_name(path: &str) -> Option<String> {
     git_cmd(path, &["config", "user.name"])

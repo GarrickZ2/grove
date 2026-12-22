@@ -51,6 +51,7 @@ import { TaskCommandPalette } from "./components/ui/TaskCommandPalette";
 import { ThemeProvider, BannerProvider, ProjectProvider, TerminalThemeProvider, NotificationProvider, ConfigProvider, CommandPaletteProvider, PreviewCommentProvider, useProject, useCommandPalette, useTheme, useConfig } from "./context";
 import { ConfirmDialog } from "./components/Dialogs";
 import { useReportDebugId } from "./perf/debugIdsStore";
+import { AppWindowPage } from './orbit/apps/AppWindowPage';
 import { McpAuthorizePage } from './orbit/firstrun/McpAuthorizePage';
 import { AuthGate } from "./components/AuthGate";
 import { OptionalPerfProfiler } from "./perf/profilerShim";
@@ -880,6 +881,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       ...STUDIO_NAV_IDS,
       "settings",
       "projects",
+      "new",
     ]);
     const applyNavigate = (p: NavigatePayload) => {
       const { route, project_id, task_id, chat_id } = p;
@@ -1887,6 +1889,19 @@ function App() {
           <PreviewCommentProvider>
             <PublicSharePage token={shareMatch[1]} />
           </PreviewCommentProvider>
+        </BannerProvider>
+      </ThemeProvider>
+    );
+  }
+  // An App the user's Agent built, in its own window.
+  const appMatch = window.location.pathname.match(/^\/apps\/([0-9a-f]{12})\/?$/);
+  if (appMatch) {
+    return (
+      <ThemeProvider>
+        <BannerProvider>
+          <AuthGate>
+            <AppWindowPage id={appMatch[1]} />
+          </AuthGate>
         </BannerProvider>
       </ThemeProvider>
     );

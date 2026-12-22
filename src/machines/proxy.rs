@@ -272,9 +272,12 @@ async fn only_this_origin(mut request: Request, next: Next) -> Response {
 /// port. Their sandbox stays; only the frame's parent changes.
 async fn frame_plugin_assets_at_home(request: Request, next: Next) -> Response {
     let assets = request.uri().path().starts_with("/api/v1/plugin-assets/");
+    let app = request.uri().path().starts_with("/api/v1/app-assets/");
     let mut response = next.run(request).await;
     if assets {
         allow_home_framing(response.headers_mut(), super::home_port());
+    } else if app {
+        frame_app_at_home(response.headers_mut(), super::home_port());
     }
     response
 }
@@ -291,9 +294,28 @@ fn allow_home_framing(headers: &mut header::HeaderMap, home_port: u16) {
     }
 }
 
+/// An App's page keeps the rest of its own policy.
+fn frame_app_at_home(headers: &mut header::HeaderMap, home_port: u16) {
+    let ancestors = HOME_ORIGINS.map(|host| format!("http://{host}:{home_port}"));
+    let policy = headers
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|policy| policy.to_str().ok())
+        .map(|policy| {
+            policy.replace(
+                "frame-ancestors 'self'",
+                &format!("frame-ancestors {}", ancestors.join(" ")),
+            )
+        });
+    if let Some(policy) = policy.and_then(|policy| HeaderValue::from_str(&policy).ok()) {
+        headers.remove(header::X_FRAME_OPTIONS);
+        headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+    }
+}
+
 fn guarded(path: &str) -> bool {
     (path.starts_with("/api/") || path == "/ws")
         && !path.starts_with("/api/v1/plugin-assets/")
+        && !path.starts_with("/api/v1/app-assets/")
         && !path.starts_with("/api/v1/design-files/")
 }
 
@@ -554,6 +576,7 @@ mod tests {
         assert!(!guarded("/"));
         assert!(!guarded("/assets/index.js"));
         assert!(!guarded("/api/v1/plugin-assets/token/id/index.js"));
+        assert!(!guarded("/api/v1/app-assets/token/id/index.html"));
     }
 
     #[test]

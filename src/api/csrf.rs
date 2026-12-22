@@ -83,8 +83,25 @@ pub(crate) fn same_origin_browser_request(request: &Request<Body>) -> bool {
     true
 }
 
+/// A sandboxed page (opaque origin) loading an API response as its own module,
+/// image or font. Outside `grove remote` the API answers any origin, so an
+/// App's page could read Grove's data that way although its policy forbids
+/// `fetch`. The files such pages do own are served from token routes.
+fn sandboxed_subresource(request: &Request<Body>) -> bool {
+    const OWN_FILES: &[&str] = &["/app-assets/", "/plugin-assets/", "/design-files/"];
+    header_str(request, header::ORIGIN) == Some("null")
+        && header_str(request, header::HeaderName::from_static("sec-fetch-dest"))
+            .is_some_and(|dest| !matches!(dest, "empty" | "document" | "iframe" | "websocket"))
+        && !OWN_FILES
+            .iter()
+            .any(|files| request.uri().path().contains(files))
+}
+
 pub async fn csrf_middleware(request: Request<Body>, next: Next) -> Response {
     if is_safe_method(request.method()) {
+        if sandboxed_subresource(&request) {
+            return (StatusCode::FORBIDDEN, "Cross-origin request blocked").into_response();
+        }
         return next.run(request).await;
     }
 
@@ -120,4 +137,32 @@ pub async fn csrf_middleware(request: Request<Body>, next: Next) -> Response {
     // No Sec-Fetch-Site, no Origin, no Referer — almost certainly a
     // non-browser client. Browsers attach at least one for non-safe methods.
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sandboxed_page_cannot_load_the_api_as_its_own_parts() {
+        let blocked = |path: &str, origin: &str, dest: &str| {
+            let request = Request::builder()
+                .uri(path)
+                .header(header::ORIGIN, origin)
+                .header("sec-fetch-dest", dest)
+                .body(Body::empty())
+                .unwrap();
+            sandboxed_subresource(&request)
+        };
+        for dest in ["json", "script", "image", "font", "style"] {
+            assert!(blocked("/api/v1/projects", "null", dest), "{dest}");
+        }
+        assert!(!blocked("/api/v1/app-assets/t/a/app.js", "null", "script"));
+        assert!(!blocked("/api/v1/plugin-assets/t/a/x.js", "null", "script"));
+        assert!(!blocked(
+            "/api/v1/projects",
+            "http://localhost:3001",
+            "json"
+        ));
+    }
 }

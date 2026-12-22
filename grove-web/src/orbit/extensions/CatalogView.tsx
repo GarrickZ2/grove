@@ -3,17 +3,25 @@ import { AlertTriangle } from "lucide-react";
 import type { AgentDef } from "../../api";
 import { catalogRecordKey, type CatalogRecord } from "../../components/Skills/useExtensionCatalog";
 import type { McpBuddyTarget } from "../../components/Skills/useMcpBuddyTargets";
-import { Button, Card, EmptyState, SearchField, Segmented, StatusDot } from "../ui";
+import { Button, Card, EmptyState, SearchField, Segmented, StatusDot, agoText } from "../ui";
 import {
-  KIND_LABEL, KIND_NOUN, accessText, attentionText, filterRecords, groupRecords, resolveSelection,
+  KIND_LABEL, KIND_NOUN, accessText, attentionText, filterApps, filterRecords, groupRecords, resolveSelection,
   splitMcpTargets, versionText, type KindFilter,
 } from "./catalogModel";
+import type { GroveApp } from "../../api/apps";
+import { AppDetail } from "./AppDetail";
+import { AppsIntro } from "./AppsIntro";
 import { ExtensionDetail, type DetailContext } from "./ExtensionDetail";
 import { AgentMark, ExtIcon, type MarkTarget } from "./parts";
+import { pendingAccess } from "../apps/accessText";
 import { usePhoneSplit } from "./usePhoneSplit";
 
 interface CatalogViewProps {
   records: CatalogRecord[];
+  apps: GroveApp[];
+  appsLoading: boolean;
+  appsError: string | null;
+  onAppsChanged: () => Promise<void>;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -26,12 +34,15 @@ interface CatalogViewProps {
   onAddSource: () => void;
 }
 
-const KINDS: KindFilter[] = ["all", "mcp", "skill", "plugin"];
-const KIND_TAB: Record<KindFilter, string> = { all: "All", mcp: "MCP", skill: "Skills", plugin: "Plugins" };
+const KINDS: KindFilter[] = ["all", "app", "mcp", "skill", "plugin"];
+const KIND_TAB: Record<KindFilter, string> = { all: "All", app: "Apps", mcp: "MCP", skill: "Skills", plugin: "Plugins" };
 const STACK_MAX = 3;
 
+type Entry = { app: GroveApp } | { app?: undefined; record: CatalogRecord };
+const entryKey = (entry: Entry) => (entry.app ? `app:${entry.app.id}` : catalogRecordKey(entry.record));
+
 /** Master / detail: grouped list on the left, the selection on the right. */
-export function CatalogView({ records, loading, error, onRetry, agents, buddies, context, initialSearch, initialSelectedKey = null, onAddSource }: CatalogViewProps) {
+export function CatalogView({ records, apps, appsLoading, appsError, onAppsChanged, loading: recordsLoading, error: recordsError, onRetry, agents, buddies, context, initialSearch, initialSelectedKey = null, onAddSource }: CatalogViewProps) {
   const [kind, setKind] = useState<KindFilter>("all");
   const [search, setSearch] = useState(initialSearch);
   const [selectedKey, setSelectedKey] = useState<string | null>(initialSelectedKey);
@@ -39,13 +50,20 @@ export function CatalogView({ records, loading, error, onRetry, agents, buddies,
 
   const visible = useMemo(() => filterRecords(records, kind, search), [records, kind, search]);
   const groups = useMemo(() => groupRecords(visible), [visible]);
-  const ordered = useMemo(() => [...groups.attention, ...groups.installed, ...groups.available], [groups]);
-  const selected = resolveSelection(ordered, selectedKey, catalogRecordKey);
+  const visibleApps = useMemo(() => filterApps(apps, kind, search), [apps, kind, search]);
+  const ordered = useMemo<Entry[]>(() => [
+    ...groups.attention.map((record) => ({ record })),
+    ...visibleApps.map((app) => ({ app })),
+    ...[...groups.installed, ...groups.available].map((record) => ({ record })),
+  ], [groups, visibleApps]);
+  const selected = resolveSelection(ordered, selectedKey, entryKey);
+  const loading = kind === "app" ? appsLoading : recordsLoading;
+  const error = kind === "app" ? appsError : recordsError;
   const kindCounts = useMemo(() => {
-    const counts: Record<KindFilter, number> = { all: records.length, mcp: 0, skill: 0, plugin: 0 };
+    const counts: Record<KindFilter, number> = { all: records.length + apps.length, app: apps.length, mcp: 0, skill: 0, plugin: 0 };
     for (const { item } of records) counts[item.kind] += 1;
     return counts;
-  }, [records]);
+  }, [records, apps]);
 
   const agentsById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
   const buddiesById = useMemo(() => new Map(buddies.map((buddy) => [buddy.id, buddy])), [buddies]);
@@ -74,7 +92,7 @@ export function CatalogView({ records, loading, error, onRetry, agents, buddies,
   const renderRow = (record: CatalogRecord, attention: boolean) => {
     const { item, plugin } = record;
     const key = catalogRecordKey(record);
-    const isSelected = selected ? catalogRecordKey(selected) === key : false;
+    const isSelected = selected ? entryKey(selected) === key : false;
     const version = versionText(item, plugin);
     const marks = attention ? [] : marksFor(record);
     const delay = Math.min(rowIndex++, 12) * 30 + 60;
@@ -102,8 +120,32 @@ export function CatalogView({ records, loading, error, onRetry, agents, buddies,
     );
   };
 
+  const renderApp = (app: GroveApp) => {
+    const key = entryKey({ app });
+    const isSelected = selected ? entryKey(selected) === key : false;
+    const asking = pendingAccess(app.access).length > 0;
+    return (
+      <button
+        key={key}
+        type="button"
+        className={`oex-ext${isSelected ? " is-sel" : ""}`}
+        aria-current={isSelected || undefined}
+        style={{ animationDelay: `${Math.min(rowIndex++, 12) * 30 + 60}ms` }}
+        onClick={() => { setSelectedKey(key); phoneSplit.open(); }}
+      >
+        <ExtIcon kind="app" name={app.name} />
+        <span className="oex-ecopy">
+          <b><span className="oui-truncate">{app.name}</span>{kind === "all" ? <span className="oex-type">App</span> : null}</b>
+          <small>{app.error ? "Latest change has an error" : asking ? "Waiting for your approval" : `Changed ${agoText(Date.parse(app.updatedAt), context.now)}`}</small>
+        </span>
+        {app.error || asking ? <StatusDot tone="warn" ring label="Needs attention" /> : null}
+      </button>
+    );
+  };
+
   const noun = KIND_NOUN[kind];
   const listEmpty = !loading && ordered.length === 0;
+  const noApps = kind === "app" && listEmpty && !apps.length && !error && !search.trim();
 
   return (
     <Card className={`${phoneSplit.split} oui-rise`} style={{ animationDelay: "60ms" }} aria-label="Catalog">
@@ -128,11 +170,15 @@ export function CatalogView({ records, loading, error, onRetry, agents, buddies,
           ) : (
             <>
               {groups.attention.length ? <><div className="oex-glabel"><span className="oex-gdot" />Needs attention</div>{groups.attention.map((record) => renderRow(record, true))}</> : null}
+              {visibleApps.length ? <><div className="oex-glabel">{kind === "app" ? "Only you" : "Apps"}</div>{visibleApps.map(renderApp)}</> : null}
               {groups.installed.length ? <><div className="oex-glabel">Installed</div>{groups.installed.map((record) => renderRow(record, false))}</> : null}
               {groups.available.length ? <><div className="oex-glabel">Available</div>{groups.available.map((record) => renderRow(record, false))}</> : null}
               {listEmpty ? (
                 search.trim() ? (
                   <EmptyState title={<>No {noun} match “{search.trim()}”</>} action={<Button variant="secondary" size="sm" onClick={() => setSearch("")}>Clear search</Button>}>Try another name, or clear the search.</EmptyState>
+                ) : kind === "app" ? (
+                  // One pane on a phone: how to start goes here instead of beside the list.
+                  phoneSplit.phone && noApps ? <AppsIntro /> : error ? null : <EmptyState title="No apps yet">The ones agents make for you show up here.</EmptyState>
                 ) : (
                   <EmptyState title={`No ${noun} yet`} action={<Button variant="secondary" size="sm" onClick={onAddSource}>Add source</Button>}>Add a source — a Git repo or folder — and Grove finds the {noun} inside it.</EmptyState>
                 )
@@ -144,12 +190,16 @@ export function CatalogView({ records, loading, error, onRetry, agents, buddies,
 
       <div className="oex-detail">
         {phoneSplit.back("Catalog")}
-        {selected ? (
-          <ExtensionDetail key={`${catalogRecordKey(selected)}:${context.revision}`} record={selected} context={context} />
+        {selected?.app ? (
+          <AppDetail key={entryKey(selected)} app={selected.app} onChanged={onAppsChanged} />
+        ) : selected ? (
+          <ExtensionDetail key={`${entryKey(selected)}:${context.revision}`} record={selected.record} context={context} />
         ) : loading ? (
           <div className="oex-detail-skel" aria-hidden="true"><span className="oui-skel" /><span className="oui-skel" /><span className="oui-skel" /></div>
+        ) : noApps ? (
+          <AppsIntro />
         ) : (
-          <EmptyState>{!records.length ? "Extensions you add show up here: what they do, who can use them, and where they come from." : search.trim() ? "Nothing matches the search." : "Pick another type to see its details."}</EmptyState>
+          <EmptyState>{!records.length && !apps.length ? "Extensions you add show up here: what they do, who can use them, and where they come from." : search.trim() ? "Nothing matches the search." : "Pick another type to see its details."}</EmptyState>
         )}
       </div>
     </Card>

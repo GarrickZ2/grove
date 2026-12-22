@@ -264,6 +264,19 @@ impl ServerHandler for AgentGraphMcpService {
         if WORKING_MEMORY_TOOLS.contains(&request.name.as_ref()) {
             return call_memory_tool(request, context).await;
         }
+        if crate::apps::tools::is_tool(&request.name) {
+            let parts = context
+                .extensions
+                .get::<Parts>()
+                .ok_or_else(|| McpError::invalid_request("Missing Session context", None))?;
+            return Ok(call_app_tool(
+                &request.name,
+                caller_session_from_parts(parts)?,
+                serde_json::Value::Object(request.arguments.unwrap_or_default()),
+            )
+            .await
+            .into());
+        }
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(tcc).await
     }
@@ -274,6 +287,7 @@ impl ServerHandler for AgentGraphMcpService {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         let mut tools = self.tool_router.list_all();
+        tools.extend(crate::apps::tools::list());
         // Hide browser tools when the user has disabled browser control in Settings.
         retain_enabled_control_tools(&mut tools);
         // Memory is project-configured. Keep the advertised tool surface and
@@ -325,6 +339,7 @@ async fn call_memory_tool(
 /// rest. Mirrors the filtering in `list_tools`.
 pub fn advertised_tools(memory_enabled: bool) -> (Vec<rmcp::model::Tool>, Vec<rmcp::model::Tool>) {
     let mut tools = AgentGraphMcpService::new().tool_router.list_all();
+    tools.extend(crate::apps::tools::list());
     retain_enabled_control_tools(&mut tools);
     let (memory, general): (Vec<_>, Vec<_>) = tools
         .into_iter()
@@ -1160,9 +1175,9 @@ mod tests {
 
     #[test]
     fn every_tool_says_whether_it_changes_things() {
-        crate::api::handlers::session_mcp::assert_marked(
-            AgentGraphMcpService::tool_router().list_all(),
-        );
+        let mut tools = AgentGraphMcpService::tool_router().list_all();
+        tools.extend(crate::apps::tools::list());
+        crate::api::handlers::session_mcp::assert_marked(tools);
     }
 
     /// One capability, two scopes: both servers must offer it identically.
@@ -1763,7 +1778,20 @@ pub(crate) fn shared_tools(project: &str) -> Vec<Tool> {
         })
         .collect();
     retain_enabled_control_tools(&mut tools);
+    tools.extend(crate::apps::tools::list());
     tools
+}
+
+async fn call_app_tool(
+    name: &str,
+    (project, task, chat): TrustedSession,
+    arguments: serde_json::Value,
+) -> CallToolResult {
+    let by = crate::apps::store::By {
+        id: chat.id,
+        session: Some((project, task)),
+    };
+    crate::apps::tools::call_mcp(name, by, arguments).await
 }
 
 pub(crate) async fn call_shared_tool(
@@ -1853,6 +1881,9 @@ pub(crate) async fn call_shared_tool(
                     .map_err(|e| McpError::invalid_params(e.to_string(), None))?,
             )
             .await
+        }
+        name if crate::apps::tools::is_tool(name) => {
+            Ok(call_app_tool(name, caller, arguments).await)
         }
         _ => Err(McpError::invalid_params("Unknown Buddy tool", None)),
     }

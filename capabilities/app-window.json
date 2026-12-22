@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/schema.json",
+  "identifier": "app-window",
+  "description": "An App's own window — opening links. The App's page itself is a sandboxed frame without these.",
+  "windows": ["app-*"],
+  "local": true,
+  "remote": {
+    "urls": ["http://localhost:*"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-get-remote-auth",
+    "allow-open-external-url"
+  ]
+}

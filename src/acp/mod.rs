@@ -2379,6 +2379,11 @@ fn resolve_linked_project_paths(
             paths.push(resolved);
         }
     }
+    // Every Agent may work on the user's Apps, whichever Project it is in.
+    let apps = crate::apps::root();
+    if apps.is_absolute() && apps.is_dir() {
+        paths.push(apps.canonical().unwrap_or(apps));
+    }
     Ok(paths)
 }
 

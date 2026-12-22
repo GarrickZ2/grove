@@ -51,4 +51,26 @@ describe("SessionApprovalRequest", () => {
     await show([{ chatId: "chat-a", capability: "personal_browser" }]);
     expect(host.textContent).toContain("act as you");
   });
+
+  it("names the app whose data the agent wants, and answers for that app", async () => {
+    const request = { chatId: "chat-a", capability: "app_data", subject: "0123456789ab", appName: "Receipts" };
+    await show([request] as never);
+    expect(host.textContent).toContain("Use the data in Receipts?");
+    const allow = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Allow"));
+    await act(async () => allow?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(decideApproval).toHaveBeenCalledWith("p", "t", { ...request, allow: true });
+  });
+
+  it("lists what an app asks for and sends back exactly that", async () => {
+    const access = [
+      { kind: "folder", name: "receipts", value: "/Users/me/Documents/Receipts", state: "pending" },
+      { kind: "network", name: "api.example.com", value: "api.example.com", state: "pending" },
+    ];
+    await show([{ chatId: "chat-a", capability: "app_access", subject: "0123456789ab", appName: "Receipts", access }] as never);
+    expect(host.textContent).toContain("Read files in");
+    expect(host.textContent).toContain("Connect to api.example.com");
+    const allow = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Allow"));
+    await act(async () => allow?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(decideApproval).toHaveBeenCalledWith("p", "t", expect.objectContaining({ access, allow: true }));
+  });
 });

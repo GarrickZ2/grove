@@ -114,6 +114,7 @@ fn build_tauri() {
                 "buddy_mini_track_cursor",
                 "buddy_mini_close",
                 "buddy_mini_open_in_main",
+                "app_open",
                 "launch_reveal",
                 "setup_window_end",
             ]),

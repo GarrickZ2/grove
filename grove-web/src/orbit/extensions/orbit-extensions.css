@@ -15,6 +15,10 @@
 .oex-master{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--o-border)}
 .oex-mtools{display:flex;flex-direction:column;gap:10px;padding:12px 12px 8px}
 .oex-mtools-row .oui-search{flex:1;min-width:0}
+/* Five types share the list's width; the counts go where they no longer fit. */
+.oex .oex-mtools .oui-seg.is-block{grid-auto-columns:minmax(0,1fr)}
+.oex .oex-mtools .oui-seg.is-block .oui-seg-btn{gap:4px;min-width:0;padding:0 2px}
+@media (min-width:861px) and (max-width:1000px),(max-width:400px){.oex .oex-mtools .oui-seg.is-block .oui-seg-n{display:none}}
 .oex-glabel{display:flex;align-items:center;gap:6px;padding:10px 8px 4px;font-size:12px;font-weight:600;color:var(--o-muted)}
 .oex-gdot{width:6px;height:6px;border-radius:50%;background:var(--o-warn)}
 .oex-ext{position:relative;display:flex;align-items:center;gap:11px;width:100%;padding:9px 10px;border:0;border-radius:var(--o-radius-md);background:none;font:inherit;color:var(--o-text);text-align:left;cursor:pointer;animation:oui-rowin 380ms var(--o-ease-out) both;transition:background-color var(--o-dur-fast),box-shadow 200ms}
@@ -69,6 +73,12 @@
 .oex-alert b{display:block;font-size:13px;font-weight:600}
 .oex-alert span{display:block;margin-top:1px;font-size:12.5px;color:var(--o-muted)}
 .oex-okline{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--o-muted)}
+.oex-rows{border:1px solid var(--o-border);border-radius:var(--o-radius-md);background:var(--o-bg)}
+.oex-access{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 14px;box-sizing:border-box}
+.oex-access+.oex-access{border-top:1px solid var(--o-border)}
+.oex-access>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.oex-access b{display:block;font-size:12.5px;font-weight:500}
+.oex-access small{display:block;margin-top:1px;font-size:12px;color:var(--o-warn)}
 .oex-shead{display:flex;align-items:center;gap:10px;min-height:28px;margin-bottom:10px}
 .oex-shead h3{flex:1;min-width:0;margin:0;font-size:12.5px;font-weight:600;color:var(--o-muted)}
 .oex-agrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
@@ -104,6 +114,7 @@
 .oex-md{padding:14px 16px;border-radius:var(--o-radius-md);border:1px solid var(--o-border);background:var(--o-bg);font-size:13px}
 .oex-md-skel{display:flex;flex-direction:column;gap:10px;padding:4px 0}
 .oex-md-skel .oui-skel:nth-child(2){width:80%}.oex-md-skel .oui-skel:nth-child(3){width:55%}
+.oex-dfoot .oui-pop{top:auto;bottom:calc(100% + 8px);transform-origin:bottom right}
 .oex-dfoot{display:flex;align-items:center;gap:8px;min-height:52px;padding:12px 16px;border-top:1px solid var(--o-border);box-sizing:border-box}
 .oex-dfoot-note{flex:1;min-width:0;display:flex;font-size:12px;color:var(--o-muted)}
 .oex-foot-spin{width:14px;height:14px;color:var(--o-muted)}
@@ -115,6 +126,21 @@
 .oex-use+.oex-use{border-top:1px solid var(--o-border)}
 .oex-use-name{flex:1}
 .oex-use-where{max-width:55%;font-size:12px;color:var(--o-muted)}
+
+/* No Apps yet: how to ask for one */
+.oex-intro{flex:1;min-height:0;display:flex;flex-direction:column;padding:24px}
+.oex-intro>.oui-empty{flex:none;margin-top:auto}
+.oex-intro-list{width:100%;max-width:520px;margin:4px auto auto}
+.oex-intro-list>p{margin:0 0 8px;font-size:12px;text-align:center;color:var(--o-muted)}
+.oex-intro-row{display:flex;align-items:center;gap:12px;width:100%;padding:10px 14px;border:1px solid var(--o-border);border-bottom-width:0;background:var(--o-bg);font:inherit;color:var(--o-text);text-align:left;cursor:pointer;transition:background-color var(--o-dur-fast)}
+.oex-intro-row:first-of-type{border-radius:var(--o-radius-md) var(--o-radius-md) 0 0}
+.oex-intro-row:last-of-type{border-radius:0 0 var(--o-radius-md) var(--o-radius-md);border-bottom-width:1px}
+.oex-intro-row:hover{background:color-mix(in oklab,var(--o-text) 3%,var(--o-bg))}
+.oex-intro-row:focus-visible{outline:2px solid var(--o-accent);outline-offset:2px;position:relative}
+.oex-intro-row>span{flex:1;min-width:0}
+.oex-intro-row b{display:block;font-size:13px;font-weight:500}
+.oex-intro-row small{display:block;margin-top:2px;font-size:12px;line-height:1.45;color:var(--o-muted)}
+.oex-intro-row svg{width:14px;height:14px;flex-shrink:0;color:var(--o-muted)}
 
 /* Sources + Agents panels */
 .oex .oex-panel{flex:1}

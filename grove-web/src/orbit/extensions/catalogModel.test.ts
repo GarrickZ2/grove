@@ -4,9 +4,10 @@ import type { ExtensionArtifact, McpConnection } from "../../api/extensions";
 import type { Plugin } from "../../api/plugins";
 import type { CatalogRecord } from "../../components/Skills/useExtensionCatalog";
 import {
-  accessText, attentionText, contentSummary, filterRecords, groupRecords, identityHue, mcpEndpoint,
+  accessText, attentionText, contentSummary, filterRecords, groupRecords, mcpEndpoint,
   recordsBySource, resolveSelection, sinceText, splitMcpTargets, versionText,
 } from "./catalogModel";
+import { identityHue } from "./identityHue";
 import { parseAllowedTools, scopedInstallRecord } from "./useSkillDetail";
 import { countInstallsByAgent } from "../../components/Skills/useSkillAgentActions";
 import { sourceDisplayName } from "../../components/Skills/useSourceActions";

@@ -1,5 +1,5 @@
 //! Approvals a person grants one chat Session: using their own browser, or
-//! their computer. Each Session asks the first time it needs one; the user
+//! their computer, or the data of an App another Session made. Each Session asks the first time it needs one; the user
 //! answers in that Session's chat.
 
 use std::collections::HashMap;
@@ -14,6 +14,10 @@ use tokio::sync::watch;
 pub enum Capability {
     PersonalBrowser,
     Computer,
+    /// The data in one App, named by the subject.
+    AppData,
+    /// What an App itself asks to use. Kept with the App (`apps::store`), not here.
+    AppAccess,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,15 +41,16 @@ struct Entry {
     state: watch::Sender<Approval>,
 }
 
-type Key = (String, Capability);
+/// Chat, capability, and what it is for when that is not everything.
+type Key = (String, Capability, String);
 
 static ENTRIES: LazyLock<Mutex<HashMap<Key, Arc<Entry>>>> = LazyLock::new(Default::default);
 
-fn entry(requester: &Requester, capability: Capability) -> Arc<Entry> {
+fn entry(requester: &Requester, capability: Capability, subject: &str) -> Arc<Entry> {
     ENTRIES
         .lock()
         .unwrap()
-        .entry((requester.chat.clone(), capability))
+        .entry((requester.chat.clone(), capability, subject.to_string()))
         .or_insert_with(|| {
             Arc::new(Entry {
                 project: requester.project.clone(),
@@ -67,7 +72,17 @@ pub enum Decision {
 
 /// Wait for the user to allow this Session, unless they already did.
 pub async fn wait(requester: &Requester, capability: Capability, timeout: Duration) -> Decision {
-    let entry = entry(requester, capability);
+    wait_for(requester, capability, "", timeout).await
+}
+
+/// The same for one subject, such as an App.
+pub async fn wait_for(
+    requester: &Requester,
+    capability: Capability,
+    subject: &str,
+    timeout: Duration,
+) -> Decision {
+    let entry = entry(requester, capability, subject);
     let mut state = entry.state.subscribe();
     if *state.borrow() == Approval::Allowed {
         return Decision::Allowed;
@@ -91,11 +106,12 @@ pub fn decide(
     task: &str,
     chat: &str,
     capability: Capability,
+    subject: &str,
     allow: bool,
 ) -> Result<(), String> {
     let entries = ENTRIES.lock().unwrap();
     let entry = entries
-        .get(&(chat.to_string(), capability))
+        .get(&(chat.to_string(), capability, subject.to_string()))
         .filter(|entry| entry.project == project && entry.task == task)
         .ok_or("Nothing is waiting for that answer.")?;
     entry.state.send_replace(if allow {
@@ -111,6 +127,9 @@ pub fn decide(
 pub struct Pending {
     pub chat_id: String,
     pub capability: Capability,
+    /// The App it is about.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub subject: String,
 }
 
 /// Every request in a Task still waiting for the user.
@@ -123,9 +142,10 @@ pub fn pending(project: &str, task: &str) -> Vec<Pending> {
                 && entry.task == task
                 && *entry.state.borrow() == Approval::Pending
         })
-        .map(|((chat, capability), _)| Pending {
+        .map(|((chat, capability, subject), _)| Pending {
             chat_id: chat.clone(),
             capability: *capability,
+            subject: subject.clone(),
         })
         .collect();
     pending.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
@@ -160,6 +180,7 @@ mod tests {
             "t1",
             &first.chat,
             Capability::Computer,
+            "",
             true,
         )
         .unwrap();
@@ -198,6 +219,7 @@ mod tests {
             "t2",
             &asking.chat,
             Capability::Computer,
+            "",
             false,
         )
         .unwrap();
@@ -206,12 +228,17 @@ mod tests {
 
     #[test]
     fn another_task_cannot_answer() {
-        let _ = entry(&requester("t3", "approval-chat-d"), Capability::Computer);
+        let _ = entry(
+            &requester("t3", "approval-chat-d"),
+            Capability::Computer,
+            "",
+        );
         assert!(decide(
             "approval-test",
             "other",
             "approval-chat-d",
             Capability::Computer,
+            "",
             true
         )
         .is_err());

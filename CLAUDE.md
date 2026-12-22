@@ -64,6 +64,16 @@ Agents design UI as plain HTML pages under a Studio task's `design/`, and the De
 - **Import and export** — plain files in a zip, the layout Open Design and Claude Design write and read (`src/storage/design_transfer.rs`). A design goes out as `<design>/…` beside `system/…`; the design system on its own goes out as `system/…` alone. A page also goes out as one HTML file with its files inside, or as the image the panel last rendered. A zip comes in as new designs, never over an existing one; a design system it brings is installed when the Project has none, and otherwise the panel asks Skip or Overwrite (the import is refused with 409 until `system=` says which).
 - **Comments** — review comments on the page file, with the element in `anchor_text`. Its pin is put on the element found by the recorded path, selector and text (`grove-web/src/utils/commentAnchor.js`, the one implementation, also used by file previews and chat messages), and drawn as stale when the element reads differently or is gone. On a file preview a comment follows its text when the file is rewritten, and is not drawn once nothing like it is left (`Review/previewAnchor.ts`). Lists and threads of comments are Code Review's own components everywhere (`Review/ReviewComments.tsx`). A comment waits on the board; the agent hears of it only when the user sends it, one thread from its popover or every open one of the design from the inspector's Comments tab. A Studio agent answers them with `reply_review`. Comments on an Artifacts preview are the same kind, on `input/…` and `output/…` paths (`FilePreviewDrawer`, `useArtifactsPanel`). Someone on a share link reads every thread, the owner's and the agent's included, comments on designs and output files, and replies (`/share/{token}/comments/{id}/replies`).
 
+## Apps
+
+Small web apps with their own data that Agents build for the user (`src/apps/`, `src/api/handlers/apps.rs`, `grove-web/src/orbit/apps/`; design in `docs/design/mini-app.md`). Only for the user so far: installing one on the computer and sharing are not built.
+
+- **Global** — `~/.grove/apps/{id}/` with `source/` (a git repo the Agent edits with its own file tools), `current/` (the last source that worked, which is what runs), `data.sqlite` and `files/`. No Project or Task owns an App. Metadata is in `grove.db`.
+- **Running** — every call starts a fresh sandboxed process (`grove __app-runner`, QuickJS). It has no files, network or database: it asks the host over stdio, and the host decides. One call is one transaction.
+- **Window** — `/apps/{id}`: its own window in the GUI (`src/tray/app_window.rs`), a tab in a browser. Nothing of Grove is around the App: no buttons, no title bar of its own. The page is a sandboxed frame with an opaque origin that talks over postMessage. WebKit never matches `'self'` for such a page, so its policy names the full address of its files, which the asset token covers. The frame is replaced only for a new version, so a failed edit loses nothing typed into it.
+- **Approval** — each folder and host in `app.json` is allowed by the user, for that exact value. A Session asks once before it touches the data of an App it did not create (`src/session_approval.rs`). Agents can't delete an App.
+- **Agent tools** — `app_*` (`src/apps/tools.rs`) in the in-server Agent MCP and in Grove MCP. The reference Agents read is `src/apps/assets/readme.md`: a change to `ctx`, `app.json` or a limit changes it too. The `grove-apps` Skill is installed once for every Agent.
+
 ## Tech Stack
 
 - **Backend**: Rust 2021, axum (HTTP/WS), tokio, ratatui (TUI), Tauri 2 (desktop shell)
@@ -88,6 +98,7 @@ src/
 ├── tmux/                  # Optional tmux terminals; also the npx launcher (browser, computer use, MCP)
 ├── acp/                   # ACP (Agent Client Protocol) integration
 ├── agent_graph/           # Inter-agent spawn / send / reply tools
+├── apps/                  # Apps Agents build: store, sandboxed runner, access, Agent tools
 ├── browser/               # Browser control: agent-browser driver, per-Task sessions, Companion relay
 ├── machines/              # Paired Grove servers: pairing, link, per-machine proxy
 ├── platform.rs            # OS differences: path spelling, console detach, process trees, script shell

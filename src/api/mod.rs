@@ -358,6 +358,18 @@ pub fn create_api_router() -> Router {
             "/browser/{project}/{task}/tab",
             post(handlers::browser::tab),
         )
+        // Apps the user's Agents built
+        .route("/apps", get(handlers::apps::list))
+        .route("/apps/events", get(handlers::apps::events))
+        .route(
+            "/apps/{id}",
+            get(handlers::apps::get).delete(handlers::apps::delete),
+        )
+        .route("/apps/{id}/access", post(handlers::apps::decide_access))
+        .route(
+            "/apps/{id}/call",
+            post(handlers::apps::call).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         // A chat Session asking to use the user's browser or computer.
         .route(
             "/approvals/{project}/{task}",
@@ -1574,6 +1586,25 @@ pub fn create_router(
             )
             .with_state(auth.clone());
 
+        // The same for the page of an App.
+        let app_session = Router::new()
+            .route("/apps/{id}/session", post(handlers::apps::create_session))
+            .layer(middleware::from_fn_with_state(
+                auth.clone(),
+                auth::auth_middleware,
+            ))
+            .with_state(auth.clone());
+        let app_assets = Router::new()
+            .route(
+                "/app-assets/{token}/{id}/{base}/{*path}",
+                get(handlers::apps::serve_asset),
+            )
+            .route(
+                "/machines/{id}/via/api/v1/app-assets/{*rest}",
+                get(handlers::machines::via),
+            )
+            .with_state(auth.clone());
+
         // The same for the files a design page loads from its sandboxed frame.
         let design_session = Router::new()
             .route(
@@ -1701,6 +1732,8 @@ pub fn create_router(
             .nest("/api/v1", protected_api)
             .nest("/api/v1", plugin_asset_session)
             .nest("/api/v1", plugin_assets)
+            .nest("/api/v1", app_session)
+            .nest("/api/v1", app_assets)
             .nest("/api/v1", design_session)
             .nest("/api/v1", design_files)
             .nest("/api/v1", plugin_process_host)
@@ -2398,6 +2431,9 @@ pub async fn initialize_local_server_runtime(port: u16) -> std::io::Result<()> {
     crate::plugins::radio_bridge::spawn();
     // Skills reach every agent, so only approved plugins may keep theirs.
     crate::plugins::approval::sync_all_skills();
+    // Apps: reload while an Agent edits them, and the Skill for building them.
+    crate::apps::start();
+    crate::apps::skill::sync();
 
     // Render OS notifications for the human at this machine (TUI/web/local
     // GUI). No-op under `grove mobile`, where the render flag is off before

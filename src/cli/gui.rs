@@ -801,6 +801,7 @@ pub async fn execute(port: u16, remote_url: Option<String>) {
             crate::tray::buddy_mini::buddy_mini_track_cursor,
             crate::tray::buddy_mini::buddy_mini_close,
             crate::tray::buddy_mini::buddy_mini_open_in_main,
+            crate::tray::app_window::app_open,
             super::gui_launch::launch_reveal,
             super::gui_launch::launch_quit,
             super::gui_setup::setup_window_end,
@@ -1125,6 +1126,8 @@ fn handle_grove_deep_link(app: &tauri::AppHandle, url_str: &str) {
                 eprintln!("[DeepLink] Resolve permission failed: {}", e);
             }
         }
+    } else if parsed_url.host_str() == Some("apps") {
+        crate::tray::app_window::open_link(app, parsed_url.path().trim_matches('/'));
     }
 }
 

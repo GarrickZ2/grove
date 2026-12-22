@@ -25,7 +25,7 @@ const markdownSanitizeSchema = {
   // turns them into chips. Without this the sanitizer empties their href.
   protocols: {
     ...(defaultSchema.protocols ?? {}),
-    href: [...(defaultSchema.protocols?.href ?? []), "sketch", "design"],
+    href: [...(defaultSchema.protocols?.href ?? []), "sketch", "design", "grove"],
   },
   attributes: {
     ...(defaultSchema.attributes ?? {}),
@@ -64,6 +64,7 @@ const MARKDOWN_REHYPE_PLUGINS = [
 import { VSCodeIcon } from "./VSCodeIcon";
 import { SketchChip } from "./SketchChip";
 import { DesignChip } from "./DesignChip";
+import { AppCard } from "../../orbit/apps/AppCard";
 import { parseDesignRef } from "../Studio/DesignPage/designModel";
 import { sketchThumbnailUrl } from "../../api/sketches";
 import { useAuthenticatedFileUrl } from "../../hooks/useAuthenticatedFileUrl";
@@ -112,6 +113,18 @@ const SKETCH_AUTOLINK_RE = /(?<![[(])(sketch:\/\/sketch-[0-9a-f-]+)\b/gi;
 // Studio task, rendered as a chip that opens the Design panel.
 const DESIGN_AUTOLINK_RE = /(?<![[(])(design:\/\/[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*\.html)?)(?![A-Za-z0-9_/-])/g;
 
+// `grove://apps/<id>`: an App, rendered as a card with an Open button.
+const APP_AUTOLINK_RE = /(?<![[(<])(grove:\/\/apps\/[0-9a-f]{12})\b/g;
+const APP_REF_RE = /^grove:\/\/apps\/([0-9a-f]{12})$/;
+
+function preprocessAppUrls(content: string): string {
+  if (!content.includes("grove://apps/")) return content;
+  // Odd-indexed parts are code.
+  return content.split(/(```[\s\S]*?```|`[^`]+`)/g)
+    .map((part, index) => (index % 2 ? part : part.replace(APP_AUTOLINK_RE, (ref) => `[${ref}](${ref})`)))
+    .join("");
+}
+
 function preprocessSketchUrls(content: string): string {
   if (!content.includes("sketch://") && !content.includes("design://")) return content;
   // Split by fenced code blocks and inline code spans so we don't rewrite
@@ -153,6 +166,7 @@ function preprocessInlineCodeUrls(content: string): string {
       if (/^https?:\/\/\S+$/.test(collapsed)) return collapsed;
       if (SKETCH_BARE_RE.test(collapsed)) return collapsed;
       if (parseDesignRef(collapsed)) return collapsed;
+      if (APP_REF_RE.test(collapsed)) return collapsed;
       return m;
     });
   }
@@ -1202,7 +1216,7 @@ function EmbeddedHtmlIframe({ src, fitLocalHtml, className, height, ...props }: 
 }
 
 function markdownUrlTransform(url: string) {
-  if (url.startsWith("sketch://") || url.startsWith("design://")) return url;
+  if (url.startsWith("sketch://") || url.startsWith("design://") || APP_REF_RE.test(url)) return url;
   if (/^data:image\//i.test(url)) return url;
   if (url.startsWith("file://")) return url;
   return defaultUrlTransform(url);
@@ -1290,6 +1304,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content, stream
     let out = normalizeStrongEmphasis(content);
     out = convertLatexDelimiters(out);
     out = preprocessInlineCodeUrls(out);
+    out = preprocessAppUrls(out);
     if (sketchContext) out = preprocessSketchUrls(out);
     return out;
   }, [content, sketchContext]);
@@ -1382,6 +1397,8 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content, stream
               );
             }
           }
+          const appId = href?.match(APP_REF_RE)?.[1];
+          if (appId) return <AppCard id={appId} />;
           const designRef = sketchContext && href ? parseDesignRef(href) : null;
           if (sketchContext && designRef) {
             return (

@@ -1,3 +1,4 @@
+import type { AppAccessItem } from "./apps";
 import { apiClient, appendHmacToUrl, getApiHost } from "./client";
 
 export type BrowserTarget = "managed" | "personal";
@@ -34,11 +35,17 @@ export function browserStreamUrl(projectId: string, taskId: string, target: Brow
 
 // ─── Session approvals ───────────────────────────────────────────────────────
 
-export type Capability = "personal_browser" | "computer";
+/** `app_data`: a Session wants the data of an App it did not create. `app_access`: an App it built asks to use something. */
+export type Capability = "personal_browser" | "computer" | "app_data" | "app_access";
 
 export interface PendingApproval {
   chatId: string;
   capability: Capability;
+  /** The App it is about. */
+  subject?: string;
+  appName?: string;
+  /** For `app_access`: what the App asks to use. */
+  access?: AppAccessItem[];
 }
 
 const approvalsPath = (projectId: string, taskId: string) =>

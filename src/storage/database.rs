@@ -1022,6 +1022,31 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
             added_at     TEXT NOT NULL,
             seen_at      TEXT
         );
+
+        -- Apps the user's Agents built. Code and data live in ~/.grove/apps.
+        CREATE TABLE IF NOT EXISTS apps (
+            id            TEXT PRIMARY KEY,
+            name          TEXT NOT NULL,
+            description   TEXT NOT NULL DEFAULT '',
+            created_at    TEXT NOT NULL,
+            updated_at    TEXT NOT NULL,
+            created_by    TEXT NOT NULL,
+            last_by       TEXT NOT NULL,
+            last_project  TEXT,
+            last_task     TEXT,
+            source_digest TEXT
+        );
+        -- Folders and hosts the user let an App use, or refused. An answer
+        -- holds for the exact value it was given for.
+        CREATE TABLE IF NOT EXISTS app_access (
+            app_id     TEXT NOT NULL,
+            kind       TEXT NOT NULL,
+            name       TEXT NOT NULL,
+            value      TEXT NOT NULL,
+            allowed    INTEGER NOT NULL,
+            decided_at TEXT NOT NULL,
+            PRIMARY KEY (app_id, kind, name)
+        );
     ",
     )?;
 

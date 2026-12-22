@@ -4,6 +4,7 @@ mod agent_graph;
 mod agent_usage;
 mod api;
 mod app_icons;
+mod apps;
 mod automation;
 mod browser;
 mod buddy;
@@ -227,6 +228,11 @@ fn ensure_storage_version() {
 }
 
 fn main() -> io::Result<()> {
+    // One call of a Grove App: nothing else may start in this process.
+    if std::env::args_os().nth(1).as_deref() == Some(apps::runner::ARG.as_ref()) {
+        apps::runner::main();
+    }
+
     // Enable backtraces by default so panics show call stacks
     if std::env::var("RUST_BACKTRACE").is_err() {
         // SAFETY: called at the very start of main, before any other threads

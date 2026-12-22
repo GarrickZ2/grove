@@ -1,4 +1,5 @@
 import type { SkillSource } from "../../api";
+import type { GroveApp } from "../../api/apps";
 import type { ExtensionArtifact, McpConnection } from "../../api/extensions";
 import { connectionPresentation, needsMcpAgentSetup } from "../../components/Skills/mcpManagementState";
 import { pluginAttentionReasons } from "../../components/Skills/pluginAttention";
@@ -12,10 +13,10 @@ export function sinceText(iso: string | null | undefined, now: number): string {
   return Number.isNaN(at) ? "Never" : agoText(at, now);
 }
 
-export type KindFilter = "all" | ExtensionArtifact["kind"];
+export type KindFilter = "all" | "app" | ExtensionArtifact["kind"];
 
 export const KIND_LABEL: Record<ExtensionArtifact["kind"], string> = { mcp: "MCP", skill: "Skill", plugin: "Plugin" };
-export const KIND_NOUN: Record<KindFilter, string> = { all: "extensions", mcp: "MCP servers", skill: "skills", plugin: "plugins" };
+export const KIND_NOUN: Record<KindFilter, string> = { all: "extensions", app: "apps", mcp: "MCP servers", skill: "skills", plugin: "plugins" };
 
 export interface CatalogGroups {
   attention: CatalogRecord[];
@@ -33,6 +34,13 @@ export function filterRecords(records: CatalogRecord[], kind: KindFilter, search
       || item.description.toLowerCase().includes(query)
       || item.source.toLowerCase().includes(query);
   });
+}
+
+/** Apps to list: under All and Apps, by name or description. */
+export function filterApps(apps: GroveApp[], kind: KindFilter, search: string): GroveApp[] {
+  if (kind !== "all" && kind !== "app") return [];
+  const query = search.trim().toLowerCase();
+  return apps.filter((app) => !query || app.name.toLowerCase().includes(query) || app.description.toLowerCase().includes(query));
 }
 
 export function isInstalledRecord({ item, plugin }: CatalogRecord): boolean {
@@ -137,19 +145,6 @@ export function recordsBySource(records: CatalogRecord[]): Map<string, CatalogRe
     else map.set(record.item.source, [record]);
   }
   return map;
-}
-
-const HUES: Array<[string, string]> = [
-  ["#f9a8d4", "#9d174d"], ["#93c5fd", "#1e40af"], ["#86efac", "#166534"], ["#fdba74", "#c2410c"],
-  ["#c4b5fd", "#5b21b6"], ["#5eead4", "#0f766e"], ["#fcd34d", "#b45309"], ["#a5b4fc", "#4338ca"],
-];
-
-/** Stable identity tint from the name: decoration only, carries no data. */
-export function identityHue(name: string): { from: string; to: string } {
-  let hash = 0;
-  for (let index = 0; index < name.length; index++) hash = (hash * 31 + name.charCodeAt(index)) >>> 0;
-  const [from, to] = HUES[hash % HUES.length];
-  return { from, to };
 }
 
 /** What a source contributed, e.g. "2 skills · 1 MCP server". */

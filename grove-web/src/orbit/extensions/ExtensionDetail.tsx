@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, Download, Globe, Loader2, RefreshCw, Settings2, TerminalSquare } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Check, Download, Globe, Loader2, RefreshCw, Settings2, TerminalSquare } from "lucide-react";
 import type { AgentDef, InstalledSkill, SkillSource } from "../../api";
 import type { ExtensionArtifact } from "../../api/extensions";
 import type { InstalledAgentConfig } from "../../api/marketplace";
@@ -15,6 +15,7 @@ import { MarkdownRenderer } from "../../components/ui";
 import { useCommand } from "../../keyboard";
 import { Button, DrawnCheck, Segmented, StatusDot, agoText, type StatusTone } from "../ui";
 import { KIND_LABEL, attentionText, mcpEndpoint, primaryConnection, sinceText, versionText } from "./catalogModel";
+import { Alert, Foot, OkLine, Section } from "./detailParts";
 import { AgentMark, ExtIcon, type MarkTarget } from "./parts";
 import { useMcpAccess, type BindingRow } from "./useMcpAccess";
 import { shortenPath } from "../../utils/path";
@@ -64,29 +65,6 @@ function Ident({ record, kindLine }: { record: CatalogRecord; kindLine: string }
   );
 }
 
-function Alert({ title, detail, action }: { title: string; detail: string; action?: ReactNode }) {
-  return (
-    <div className="oex-alert" role="status">
-      <AlertTriangle aria-hidden="true" />
-      <div><b>{title}</b><span>{detail}</span></div>
-      {action}
-    </div>
-  );
-}
-
-function OkLine({ children, off = false }: { children: ReactNode; off?: boolean }) {
-  return <div className="oex-okline"><StatusDot tone={off ? "off" : "live"} ring={!off} />{children}</div>;
-}
-
-function Section({ title, aside, children }: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="oex-dsec">
-      <div className="oex-shead"><h3>{title}</h3>{aside}</div>
-      {children}
-    </div>
-  );
-}
-
 function SourceMeta({ item, context, extra }: { item: ExtensionArtifact; context: DetailContext; extra?: Array<[string, string]> }) {
   const source = context.sourcesByName.get(item.source);
   const cells: Array<[string, string]> = [
@@ -103,10 +81,6 @@ function SourceMeta({ item, context, extra }: { item: ExtensionArtifact; context
       </div>
     </div>
   );
-}
-
-function Foot({ note, children }: { note?: ReactNode; children: ReactNode }) {
-  return <div className="oex-dfoot"><span className="oex-dfoot-note">{note}</span>{children}</div>;
 }
 
 function SavedNote({ count, text }: { count: number; text: string }) {

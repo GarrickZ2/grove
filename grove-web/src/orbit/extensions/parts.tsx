@@ -5,14 +5,14 @@ import { AgentIcon } from "../../components/Skills/AgentIcon";
 import { BuddyAvatar } from "../../components/Buddy/BuddyAvatar";
 import { PluginIcon } from "../../components/Plugins/PluginIcon";
 import { manifestIcon } from "../../components/Skills/manifestIcon";
-import { identityHue } from "./catalogModel";
+import { identityHue } from "./identityHue";
 
 /* Identity marks only the Extensions page draws (shared controls live in ../ui). */
 
 /** Identity tile: the plugin's or manifest's own icon when it has one,
  *  otherwise a tinted tile with the initial. */
 export function ExtIcon({ kind, name, manifest, plugin, large = false }: {
-  kind: ExtensionArtifact["kind"];
+  kind: ExtensionArtifact["kind"] | "app";
   name: string;
   manifest?: Record<string, unknown> | null;
   plugin?: Plugin;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Blocks, FolderGit2, PackagePlus, Plus, Server } from "lucide-react";
+import { AppWindow, Blocks, FolderGit2, PackagePlus, Plus, Server } from "lucide-react";
 import type { ExtensionArtifact } from "../../api/extensions";
 import { listPlugins, type Plugin } from "../../api/plugins";
 import { useProject } from "../../context";
@@ -15,6 +15,9 @@ import { Button, OrbitPage, OrbitPageHeader, PopoverMenu, Segmented, useNow, typ
 import { CatalogView } from "./CatalogView";
 import { SourcesView } from "./SourcesView";
 import { AgentsView } from "./AgentsView";
+import { OWN_APP_PROMPT } from "../apps/appStarters";
+import { startApp } from "../apps/openApp";
+import { useApps } from "../apps/useApps";
 import type { DetailContext } from "./ExtensionDetail";
 import "./orbit-extensions.css";
 
@@ -38,6 +41,7 @@ export function OrbitExtensionsPage() {
   const data = useExtensionsData();
   const catalog = useExtensionCatalog({ sources: data.sources, refreshToken: data.refreshToken });
   const buddies = useMcpBuddyTargets();
+  const apps = useApps();
   const now = useNow(CLOCK_MS);
   const [view, setView] = useState<ViewId>("catalog");
   const [initialSearch] = useState(() => sessionStorage.getItem(WARNING_SEARCH_KEY) ?? "");
@@ -112,7 +116,7 @@ export function OrbitExtensionsPage() {
               value={view}
               onChange={(next) => { setView(next); setCatalogFocus(null); setSearchConsumed(true); }}
               options={[
-                { value: "catalog", label: "Catalog", count: data.isLoading || catalog.loading ? undefined : catalog.records.length },
+                { value: "catalog", label: "Catalog", count: data.isLoading || catalog.loading || apps.loading ? undefined : catalog.records.length + apps.apps.length },
                 { value: "sources", label: "Sources", count: data.isLoading ? undefined : data.sources.length },
                 { value: "agents", label: "Agents", count: data.isLoading ? undefined : enabledCount },
               ]}
@@ -120,6 +124,7 @@ export function OrbitExtensionsPage() {
             <PopoverMenu
               label="Add"
               items={[
+                { id: "app", icon: AppWindow, title: "App", description: "Ask an agent to make a small tool for you", onSelect: () => startApp(OWN_APP_PROMPT) },
                 { id: "source", icon: FolderGit2, title: "Source", description: "Scan a Git repo or folder for skills and plugins", onSelect: () => setSourceDialog("git") },
                 { id: "mcp", icon: Server, title: "MCP server", description: "Connect a local command or remote URL", onSelect: () => setShowAddMcp(true) },
                 { id: "plugin", icon: PackagePlus, title: "Plugin", description: "Install a Grove plugin or load one in development", onSelect: () => setShowAddPlugin(true) },
@@ -135,9 +140,13 @@ export function OrbitExtensionsPage() {
       {view === "catalog" ? (
         <CatalogView
           records={catalog.records}
+          apps={apps.apps}
+          appsLoading={apps.loading}
+          appsError={apps.error}
+          onAppsChanged={apps.reload}
           loading={catalog.loading}
           error={catalog.error}
-          onRetry={() => void reload()}
+          onRetry={() => { void reload(); void apps.reload(); }}
           agents={data.agents}
           buddies={buddies}
           context={context}

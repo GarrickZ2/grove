@@ -263,3 +263,20 @@ describe("MarkdownRenderer design references", () => {
     expect(render("sketch://sketch-550e8400-e29b-41d4-a716-446655440000")).toContain("<button");
   });
 });
+
+describe("MarkdownRenderer app references", () => {
+  const render = (content: string) => renderToStaticMarkup(<MarkdownRenderer content={content} />);
+
+  it("turns an app's address into a card, wherever the message is read", () => {
+    for (const written of ["grove://apps/0123456789ab", "`grove://apps/0123456789ab`", "[Receipts](grove://apps/0123456789ab)"]) {
+      expect(render(`Ready:\n\n${written}`), written).toContain("oac-copy");
+    }
+  });
+
+  it("leaves other grove addresses and code alone", () => {
+    expect(render("```\ngrove://apps/0123456789ab\n```")).not.toContain("oac-copy");
+    const other = render("[x](grove://open-task?taskId=1)");
+    expect(other).not.toContain("oac-copy");
+    expect(other).not.toContain("href=\"grove:");
+  });
+});
