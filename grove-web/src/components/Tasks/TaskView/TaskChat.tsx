@@ -13437,6 +13437,7 @@ const MessageItem = memo(function MessageItem({
             ) : (
               <MarkdownRenderer
                 content={shown}
+                streaming={!message.complete}
                 onFileClick={onFileClick}
                 resolveImageUrl={resolveImageUrl}
                 onMermaidClick={onMermaidClick}

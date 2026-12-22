@@ -1,4 +1,4 @@
-import { Children, isValidElement, useContext, useState, useEffect, useRef, useId, memo, useMemo, type IframeHTMLAttributes } from "react";
+import { Children, Fragment, isValidElement, useContext, useState, useEffect, useRef, useId, memo, useMemo, type IframeHTMLAttributes } from "react";
 import { Check, Code, Copy, FileText, Hash, Loader2, Play, Terminal, WrapText } from "lucide-react";
 import { renderD2 } from "../../api";
 import type { RenderD2Error } from "../../api";
@@ -11,6 +11,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { convertLatexDelimiters, remarkMathRules } from "./markdownMath";
+import { createMarkdownSplitter, rehypeShiftPositions } from "./markdownBlocks";
 
 // Sanitize schema used by rehype-sanitize when rendering markdown. Extends the
 // default schema (which already strips unknown tags, event handlers, and
@@ -818,6 +819,9 @@ function CodeBlock({
 
 export interface MarkdownRendererProps {
   content: string;
+  /** The text is still being written. Finished blocks are then kept as they
+   * are, and only the end is rendered again as text arrives. */
+  streaming?: boolean;
   /** `document` is the relaxed, long-form typography used by file previews.
    * Other surfaces (chat, comments, cards) retain the compact default. */
   renderMode?: "compact" | "document";
@@ -1197,7 +1201,43 @@ function EmbeddedHtmlIframe({ src, fitLocalHtml, className, height, ...props }: 
   );
 }
 
-export const MarkdownRenderer = memo(function MarkdownRenderer({ content, renderMode = "compact", onFileClick: onFileClickProp, resolveImageUrl, location: locationProp, onMermaidClick, onImageClick, onD2Click, enableRunCommand, sketchContext: sketchContextProp, sketchRenderMode = "chip", enableHeadingIds, onHeadingLinkClick, comments }: MarkdownRendererProps) {
+function markdownUrlTransform(url: string) {
+  if (url.startsWith("sketch://") || url.startsWith("design://")) return url;
+  if (/^data:image\//i.test(url)) return url;
+  if (url.startsWith("file://")) return url;
+  return defaultUrlTransform(url);
+}
+
+const MarkdownBlockView = memo(function MarkdownBlockView({ text, start, components }: { text: string; start: number; components: Components }) {
+  const rehypePlugins = useMemo(
+    () => (start === 0 ? MARKDOWN_REHYPE_PLUGINS : [...MARKDOWN_REHYPE_PLUGINS, [rehypeShiftPositions, start]] as typeof MARKDOWN_REHYPE_PLUGINS),
+    [start],
+  );
+  return (
+    <ReactMarkdown
+      remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+      rehypePlugins={rehypePlugins}
+      components={components}
+      urlTransform={markdownUrlTransform}
+    >
+      {text}
+    </ReactMarkdown>
+  );
+});
+
+/** The same elements as the whole text rendered at once, block by block. */
+function StreamingMarkdown({ content, components }: { content: string; components: Components }) {
+  const [split] = useState(createMarkdownSplitter);
+  const blocks = useMemo(() => split(content), [split, content]);
+  return blocks.map((block, index) => (
+    <Fragment key={index}>
+      {index > 0 && "\n"}
+      <MarkdownBlockView text={block.text} start={block.start} components={components} />
+    </Fragment>
+  ));
+}
+
+export const MarkdownRenderer = memo(function MarkdownRenderer({ content, streaming = false, renderMode = "compact", onFileClick: onFileClickProp, resolveImageUrl, location: locationProp, onMermaidClick, onImageClick, onD2Click, enableRunCommand, sketchContext: sketchContextProp, sketchRenderMode = "chip", enableHeadingIds, onHeadingLinkClick, comments }: MarkdownRendererProps) {
   const contextFileClick = useContext(FileLinkContext);
   const onFileClick = onFileClickProp ?? contextFileClick;
   // Callers often build `location` and `sketchContext` inline, so each parent
@@ -1569,19 +1609,9 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content, render
       className={isDocument ? "markdown-document-preview mx-auto max-w-[78rem]" : undefined}
       onCopy={(event) => copySelectedMarkdown(event, markdownRootRef.current)}
     >
-      <ReactMarkdown
-      remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-      rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
-      components={components}
-      urlTransform={(url) => {
-        if (url.startsWith("sketch://") || url.startsWith("design://")) return url;
-        if (/^data:image\//i.test(url)) return url;
-        if (url.startsWith("file://")) return url;
-        return defaultUrlTransform(url);
-      }}
-      >
-        {processedContent}
-      </ReactMarkdown>
+      {streaming
+        ? <StreamingMarkdown content={processedContent} components={components} />
+        : <MarkdownBlockView text={processedContent} start={0} components={components} />}
     </div>
   );
   return effectiveComments

@@ -40,40 +40,33 @@ export function useTypewriter(
     }
   }, [target]);
 
-  // Drive the reveal animation. If the target shrinks below the
-  // currently revealed length (e.g. message replaced rather than
-  // extended), the tick clamps revealed back into range so the next
-  // frame starts fresh from the new content.
+  // Drive the reveal animation, one frame at a time: a frame that leaves text
+  // hidden re-runs this effect, and so does new text. Nothing runs in between.
+  // If the target shrank below the revealed length (message replaced rather
+  // than extended), the frame clamps it back into range.
+  const lastFrameRef = useRef(0);
+  const pending = !instant && revealed !== target.length;
   useEffect(() => {
-    if (instant) return;
-    let cancelled = false;
-    let rafId: number | null = null;
-    let last = performance.now();
-    const tick = () => {
-      if (cancelled) return;
+    if (!pending) {
+      lastFrameRef.current = 0;
+      return;
+    }
+    if (lastFrameRef.current === 0) lastFrameRef.current = performance.now();
+    const frame = requestAnimationFrame(() => {
       const now = performance.now();
-      const dt = now - last;
-      last = now;
+      const dt = now - lastFrameRef.current;
+      lastFrameRef.current = now;
       setRevealed((cur) => {
-        const t = targetRef.current;
-        // Clamp into range — handles target shrinking under us.
-        const safeCur = cur > t.length ? t.length : cur;
-        if (safeCur >= t.length) return safeCur;
-        const lag = t.length - safeCur;
-        // Reveal enough chars to burn down `lag` over targetLatencyMs.
-        // Floor of 1/tick keeps the typewriter feel even when lag is tiny.
-        const charsPerMs = lag / targetLatencyMs;
-        const toReveal = Math.max(1, Math.ceil(charsPerMs * dt));
-        return Math.min(t.length, safeCur + toReveal);
+        const length = targetRef.current.length;
+        if (cur >= length) return length;
+        // Reveal enough chars to burn down the lag over targetLatencyMs.
+        // Floor of 1/frame keeps the typewriter feel even when lag is tiny.
+        const toReveal = Math.max(1, Math.ceil(((length - cur) / targetLatencyMs) * dt));
+        return Math.min(length, cur + toReveal);
       });
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      cancelled = true;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-    };
-  }, [instant, targetLatencyMs]);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pending, revealed, target, targetLatencyMs]);
 
   // Instant mode: the caller wants the full text immediately. Otherwise
   // slice to the revealed length.
