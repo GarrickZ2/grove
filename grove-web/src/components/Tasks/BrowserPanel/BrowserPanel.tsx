@@ -131,7 +131,9 @@ export function BrowserPanel({ projectId, taskId }: BrowserPanelProps) {
   const watching = visible || fullView;
   const streamList = browsers.join(",");
 
+  // A hidden panel asks for nothing, and catches up as soon as it is shown.
   useEffect(() => {
+    if (!watching) return;
     let alive = true;
     const refresh = () => {
       void getBrowserStatus(projectId, taskId)
@@ -147,14 +149,14 @@ export function BrowserPanel({ projectId, taskId }: BrowserPanelProps) {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [projectId, taskId]);
+  }, [projectId, taskId, watching]);
 
   // The stream costs CPU only while someone is watching, so a hidden panel
   // disconnects rather than leaving it running behind another tab.
   useEffect(() => {
     const root = rootRef.current;
     if (!root || fullView) return;
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
+    const observer = new IntersectionObserver((entries) => setVisible(entries[entries.length - 1].isIntersecting));
     observer.observe(root);
     return () => observer.disconnect();
   }, [fullView]);
@@ -263,9 +265,11 @@ export function BrowserPanel({ projectId, taskId }: BrowserPanelProps) {
     };
   }, [streamList, watching, projectId, taskId, handleMessage]);
 
-  // Tabs and frames belong to one Task.
+  // What is shown belongs to one Task.
   useEffect(() => () => {
     framesRef.current = {};
+    setStatus(null);
+    setShots([]);
     setTabs({});
     setFramed([]);
     setClosed([]);
