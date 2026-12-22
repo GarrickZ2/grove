@@ -337,3 +337,13 @@ html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar.has-mac-con
 .blitz-list.is-back .blitz-group-rows, .blitz-cols.is-back, .blitz-cols.is-back .blitz-col-strip, .blitz-cols.is-back .blitz-col > .blitz-col-body { animation: none; }
 .blitz-col-subhead { width: 100%; }
 .blitz-col-subhead > svg:last-child { margin-left: auto; margin-right: 4px; }
+
+/* ── Putting groups in order ──────────────────────────────── */
+.blitz-col[data-blitz-move] > .blitz-col-head { cursor: grab; }
+html.is-blitz-moving, html.is-blitz-moving * { cursor: grabbing !important; user-select: none; }
+[data-blitz-move].is-moving { opacity: .4; }
+.blitz-move-line { position: fixed; z-index: 60; border-radius: 1px; background: var(--color-highlight); pointer-events: none; }
+.blitz-move-line[hidden] { display: none; }
+.blitz-move-ghost { position: fixed; z-index: 61; left: 0; top: 0; display: flex; align-items: center; gap: 7px; max-width: 240px; padding: 6px 10px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg); color: var(--color-text); box-shadow: 0 8px 24px rgba(0,0,0,.14); font-size: 13px; font-weight: 500; white-space: nowrap; pointer-events: none; }
+.blitz-move-ghost > :is(button, .lucide-chevron-down) { display: none; }
+.blitz-move-ghost h2 { margin: 0; font: inherit; }

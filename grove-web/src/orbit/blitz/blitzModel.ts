@@ -249,8 +249,8 @@ export function groupItemsThen(items: BlitzItem[], by: BlitzGroupBy, then: Blitz
   });
 }
 
-/** Groups in the order already on screen; ones not seen yet go last. */
-export function keepOrder(groups: BlitzGroup[], order: string[]): BlitzGroup[] {
+/** Groups, or a group's sections, in a set order; ones it does not have go last. */
+export function keepOrder(groups: BlitzGroup[], order: string[], within = ""): BlitzGroup[] {
   const place = new Map(order.map((key, index) => [key, index]));
-  return groups.map((group, index) => ({ group, at: place.get(group.key) ?? order.length + index })).sort((a, b) => a.at - b.at).map(({ group }) => group);
+  return groups.map((group, index) => ({ group, at: place.get(group.key.slice(within.length)) ?? order.length + index })).sort((a, b) => a.at - b.at).map(({ group }) => group);
 }

@@ -17,7 +17,7 @@ function columnTakesWheel(target: EventTarget | null): boolean {
 }
 
 const DRAG_FROM = 5;
-const NO_DRAG = "button, a, input, textarea, select, [contenteditable]";
+const NO_DRAG = "button, a, input, textarea, select, [contenteditable], .blitz-col[data-blitz-move] > .blitz-col-head";
 
 /** Lets the board be dragged with the mouse from anywhere, cards included, and scrolled sideways with a plain wheel. */
 export function attachBoardPan(node: HTMLElement): () => void {

@@ -10,8 +10,9 @@ import { useLiveChats } from "../dashboard/useLiveChats";
 import { BlitzContext, type BlitzData, type BlitzMachine, type BlitzOpenTarget, type BlitzSheetTarget } from "./blitzContext";
 import { buddySession } from "./blitzLoad";
 import { noteBlitzOpen, useBlitzSettings } from "./blitzMode";
-import { HOME_MACHINE, LOCAL_TASK_ID, LOCAL_TASK_NAME, sessionKey, type BlitzItem, type BlitzSession, type BlitzState } from "./blitzModel";
+import { groupItems, HOME_MACHINE, LOCAL_TASK_ID, LOCAL_TASK_NAME, sessionKey, type BlitzItem, type BlitzSession, type BlitzState } from "./blitzModel";
 import { isHere, newElsewhere, openElsewhere, PENDING_OPEN_KEY, pollLive, reloadTask, setOpening, setPinned, syncMachines, useBlitzStore, useKept, type PendingOpen } from "./blitzStore";
+import { noteGroups } from "./blitzOrder";
 import { useSessionActions } from "./useSessionActions";
 
 /**
@@ -162,6 +163,13 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
       : stateOf(chat, unread.keys.has(session.key));
     return { ...session, state, since: chat?.since ?? null };
   }), [sessions, live, unread.keys]);
+
+  // Projects and machines keep their places; new ones get theirs once every list is in, not as each arrives.
+  const settledIn = loaded && !machines.some((machine) => machine.loading && !machine.loaded);
+  useEffect(() => {
+    if (!settledIn) return;
+    for (const by of ["project", "machine"] as const) noteGroups(by, groupItems(items, by).map((group) => group.key));
+  }, [settledIn, items]);
 
   const open = useCallback(async (target: BlitzOpenTarget): Promise<boolean> => {
     noteBlitzOpen();

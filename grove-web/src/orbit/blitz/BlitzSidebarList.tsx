@@ -3,7 +3,9 @@ import { ChevronDown, CloudOff, History, Pin, PinOff, Repeat } from "lucide-reac
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { Segmented, SearchField, shortAgo, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzOpenedByUser } from "./blitzMode";
-import { connectedMachines, groupItemsThen, searchItems, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleSections, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { connectedMachines, groupItemsThen, keepOrder, searchItems, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleSections, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { isOrdered, useBlitzOrders } from "./blitzOrder";
+import { MOVE_KEY, moveHandle } from "./groupDrag";
 import { useBlitzData } from "./blitzContext";
 import { keptScroll, useKept } from "./blitzStore";
 import { justSwitched } from "../../context/workspaceSnapshots";
@@ -51,7 +53,12 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   }, [back]);
 
   const multiMachine = connectedMachines(machines) > 1;
-  const groups = useMemo(() => (query.trim() ? searchItems(items, query) : groupItemsThen(items, settings.groupBy, settings.thenBy, now, multiMachine)), [items, query, settings.groupBy, settings.thenBy, now, multiMachine]);
+  const orders = useBlitzOrders();
+  const groups = useMemo(() => {
+    if (query.trim()) return searchItems(items, query);
+    const found = groupItemsThen(items, settings.groupBy, settings.thenBy, now, multiMachine);
+    return isOrdered(settings.groupBy) ? keepOrder(found, orders[settings.groupBy]) : found;
+  }, [items, query, settings.groupBy, settings.thenBy, now, multiMachine, orders]);
   const offline = machines.filter((machine) => machine.status !== "this" && !machine.loaded && !machine.loading);
   const reading = machines.filter((machine) => machine.loading && !machine.loaded && (loaded || machine.status !== "this"));
 
@@ -177,14 +184,21 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   };
 
   // Every state shows; of anything else there may be dozens, and the next group must stay in reach.
-  const sectionsOf = (group: BlitzGroup) => (settings.thenBy === "status" ? group.sections ?? [] : visibleSections(group.sections ?? [], limits[`${group.key}#`] ?? SECTIONS_FIRST, openKey));
+  // Those last worked in are the ones shown, each in its set place.
+  const sectionsOf = (group: BlitzGroup) => {
+    if (settings.thenBy === "status") return group.sections ?? [];
+    const shown = visibleSections(group.sections ?? [], limits[`${group.key}#`] ?? SECTIONS_FIRST, openKey);
+    return isOrdered(settings.thenBy) ? keepOrder(shown, orders[settings.thenBy], `${group.key}/`) : shown;
+  };
+  const groupMove = !query.trim() && isOrdered(settings.groupBy) ? settings.groupBy : null;
+  const sectionMove = isOrdered(settings.thenBy) ? settings.thenBy : null;
 
   const renderGroup = (group: BlitzGroup) => {
     const isCollapsed = collapsed[group.key] ?? false;
     return (
-      <div key={group.key} className={`orbit-section blitz-group is-${group.tone}${settings.thenBy !== "none" && !query.trim() ? " is-split" : ""}`}>
+      <div key={group.key} {...(groupMove && { [MOVE_KEY]: group.key })} className={`orbit-section blitz-group is-${group.tone}${settings.thenBy !== "none" && !query.trim() ? " is-split" : ""}`}>
         <div className="orbit-task-section-heading">
-          <button type="button" className="orbit-task-section-toggle" aria-expanded={!isCollapsed} onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed }))}>
+          <button type="button" className="orbit-task-section-toggle" {...(groupMove && moveHandle(groupMove))} aria-expanded={!isCollapsed} onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed }))}>
             <HeadMark group={group} by={query.trim() ? "project" : settings.groupBy} />
             <GroupName group={group} />
             {group.tone === "attention" && settings.groupBy !== "status" && <span className="blitz-tone-dot" aria-hidden="true" />}
@@ -193,8 +207,8 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
         </div>
         {!isCollapsed && <div className="blitz-group-rows">
           {group.sections ? sectionsOf(group).map((section) => (
-            <div key={section.key} className="blitz-section">
-              <button type="button" className="blitz-subhead" aria-expanded={!collapsed[section.key]} onClick={() => setCollapsed((c) => ({ ...c, [section.key]: !c[section.key] }))}>
+            <div key={section.key} {...(sectionMove && { [MOVE_KEY]: section.key.slice(group.key.length + 1) })} className="blitz-section">
+              <button type="button" className="blitz-subhead" {...(sectionMove && moveHandle(sectionMove))} aria-expanded={!collapsed[section.key]} onClick={() => setCollapsed((c) => ({ ...c, [section.key]: !c[section.key] }))}>
                 {settings.thenBy !== "none" && <HeadMark group={section} by={settings.thenBy} section />}
                 <GroupName group={section} />
                 {section.tone === "attention" && settings.thenBy !== "status" && <span className="blitz-tone-dot" aria-hidden="true" />}

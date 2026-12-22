@@ -17,6 +17,8 @@ import { justSwitched } from "../../context/workspaceSnapshots";
 import { MORE_SECTIONS } from "./blitzText";
 import { BlitzPickBar } from "./BlitzPickBar";
 import { BlitzBoardEdges } from "./BlitzBoardEdges";
+import { isOrdered, useBlitzOrders } from "./blitzOrder";
+import { MOVE_KEY, moveHandle } from "./groupDrag";
 import { readFoldedColumns, saveFoldedColumns } from "./boardPan";
 import { BlitzCard, BlitzSeriesCard } from "./BlitzCard";
 
@@ -68,13 +70,12 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
     const base = groupItemsThen(placed, settings.groupBy, settings.thenBy, now, multiMachine);
     return settings.groupBy === "status" ? withEveryState(base) : base;
   }, [placed, query, settings.groupBy, settings.thenBy, now, multiMachine]);
-  // Project and machine columns keep the order they came up in: work going on in
-  // one lights it up, and never slides the others about. Status and time have a fixed order of their own.
-  const pinnedOrder = loaded && !query.trim() && (settings.groupBy === "project" || settings.groupBy === "machine");
-  const [order, setOrder] = useKept<{ by: string; keys: string[] }>("board-order", { by: "", keys: [] });
-  const known = order.by === settings.groupBy ? order.keys : [];
-  if (pinnedOrder && sorted.some((group) => !known.includes(group.key))) setOrder({ by: settings.groupBy, keys: [...known, ...sorted.map((g) => g.key).filter((key) => !known.includes(key))] });
-  const groups = pinnedOrder ? keepOrder(sorted, known) : sorted;
+  // Project and machine columns stay where the user put them: work going on in one lights it up,
+  // and never slides the others about. Status and time have a fixed order of their own.
+  const orders = useBlitzOrders();
+  const groupMove = !query.trim() && isOrdered(settings.groupBy) ? settings.groupBy : null;
+  const sectionMove = isOrdered(settings.thenBy) ? settings.thenBy : null;
+  const groups = groupMove ? keepOrder(sorted, orders[groupMove]) : sorted;
   // The workspace covers the board's right side. It starts in the gap after a whole column, so
   // no card is cut in half; the columns keep their size, and the board scrolls only when the open card would be covered.
   const cols = useRef<HTMLDivElement>(null);
@@ -162,7 +163,11 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
   };
 
   // Every state shows; of anything else, the first few and those with something going on.
-  const sectionsOf = (group: BlitzGroup) => (settings.thenBy === "status" ? group.sections ?? [] : visibleSections(group.sections ?? [], limits[`${group.key}#`] ?? SECTIONS_FIRST, sheet?.key ?? null));
+  const sectionsOf = (group: BlitzGroup) => {
+    if (settings.thenBy === "status") return group.sections ?? [];
+    const shown = visibleSections(group.sections ?? [], limits[`${group.key}#`] ?? SECTIONS_FIRST, sheet?.key ?? null);
+    return sectionMove ? keepOrder(shown, orders[sectionMove], `${group.key}/`) : shown;
+  };
 
   const renderColumn = (group: BlitzGroup) => {
     // An empty live column stays as a slim strip: its place is kept, but it never pushes work off screen.
@@ -178,6 +183,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
     return (
       <section
         key={group.key}
+        {...(groupMove && { [MOVE_KEY]: group.key })}
         className={`blitz-col is-${group.tone}${closed ? " is-closed" : ""}`}
         aria-label={group.label}
         // The open chat starts in the gap after a whole column, wherever that is now.
@@ -191,7 +197,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
             <span className="blitz-col-folded-label">{group.label}</span>
           </button>
         ) : <>
-        <header className="blitz-col-head">
+        <header className="blitz-col-head" {...(groupMove && moveHandle(groupMove, "x", false))}>
           {group.tone === "attention" && settings.groupBy !== "status" && <span className="blitz-tone-dot" aria-hidden="true" />}
           <HeadMark group={group} by={query.trim() ? "project" : settings.groupBy} />
           <h2><GroupName group={group} /></h2>
@@ -200,9 +206,9 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
         <div className="blitz-col-body oui-scroll">
           {!group.entries.length && <p className="blitz-col-empty"><Inbox size={14} aria-hidden="true" />{EMPTY_NOTE[group.key] ?? "Empty"}</p>}
           {group.sections ? sectionsOf(group).map((section) => (
-            <div key={section.key} className="blitz-col-section">
+            <div key={section.key} {...(sectionMove && { [MOVE_KEY]: section.key.slice(group.key.length + 1) })} className="blitz-col-section">
               <h3>
-                <button type="button" className="blitz-col-subhead" aria-expanded={!folded[section.key]} onClick={() => setFolded((f) => ({ ...f, [section.key]: !f[section.key] }))}>
+                <button type="button" className="blitz-col-subhead" {...(sectionMove && moveHandle(sectionMove, "y", false))} aria-expanded={!folded[section.key]} onClick={() => setFolded((f) => ({ ...f, [section.key]: !f[section.key] }))}>
                   {section.tone === "attention" && settings.thenBy !== "status" && <span className="blitz-tone-dot" aria-hidden="true" />}
                   {settings.thenBy !== "none" && <HeadMark group={section} by={settings.thenBy} section />}
                   <GroupName group={section} />
