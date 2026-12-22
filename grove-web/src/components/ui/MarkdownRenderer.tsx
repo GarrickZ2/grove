@@ -21,11 +21,11 @@ import { createMarkdownSplitter, rehypeShiftPositions } from "./markdownBlocks";
 const markdownSanitizeSchema = {
   ...defaultSchema,
   tagNames: [...(defaultSchema.tagNames ?? []), "iframe"],
-  // `sketch://` and `design://` links never navigate: the link renderer
-  // turns them into chips. Without this the sanitizer empties their href.
+  // `sketch://`, `design://` and `file://` links are turned into chips by the
+  // link renderer. Without this the sanitizer empties their href.
   protocols: {
     ...(defaultSchema.protocols ?? {}),
-    href: [...(defaultSchema.protocols?.href ?? []), "sketch", "design", "grove"],
+    href: [...(defaultSchema.protocols?.href ?? []), "sketch", "design", "file", "grove"],
   },
   attributes: {
     ...(defaultSchema.attributes ?? {}),

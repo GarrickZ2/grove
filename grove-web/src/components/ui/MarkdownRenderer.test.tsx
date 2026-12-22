@@ -7,7 +7,27 @@ import { MarkdownRenderer } from "./MarkdownRenderer";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
+// The chip's icon reads the theme, which these tests do not provide.
+vi.mock("./VSCodeIcon", () => ({ VSCodeIcon: () => null }));
+
 describe("MarkdownRenderer file resources", () => {
+  it("renders a file:// link as a file chip", async () => {
+    const onFileClick = vi.fn().mockResolvedValue(true);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<MarkdownRenderer
+        content="[notes](file:///Users/me/output/notes.md)"
+        onFileClick={onFileClick}
+      />);
+    });
+    const chip = container.querySelector("button");
+    await act(async () => chip?.click());
+    await act(async () => root.unmount());
+
+    expect(onFileClick).toHaveBeenCalledWith("/Users/me/output/notes.md", undefined);
+  });
+
   it("routes a relative iframe src through the worktree raw endpoint", async () => {
     const container = document.createElement("div");
     const root = createRoot(container);
