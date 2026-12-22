@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Switching to a Chat with long replies** — Chats with a lot of text draw only the turns near the view, not just those with more than 50 turns.
 - **Very large files in Code Review** — A file with more than 300 lines draws only the lines near the view, so one with thousands of changed lines opens and scrolls like a short one.
 - **Closed Browser panel** — It no longer keeps asking Grove for its status in the background, and is up to date as soon as you open it.
+- **Closed Code Review** — It no longer reloads the changes after every turn of the Agent, only once when you open it again.
 
 ## [0.16.7] - 2026-12-18
 

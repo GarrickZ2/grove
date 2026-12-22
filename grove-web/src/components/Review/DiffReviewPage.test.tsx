@@ -100,4 +100,49 @@ describe('Review diff failures', () => {
     expect(container.textContent).not.toContain('No changes found');
     expect(container.querySelector<HTMLButtonElement>('button')?.disabled).toBe(false);
   });
+
+  describe('after the Agent finishes a turn', () => {
+    const show = async (isChatBusy: boolean, inView: boolean) => {
+      await act(async () => root.render(<DiffReviewPage projectId="project" taskId="task" isChatBusy={isChatBusy} inView={inView} />));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    };
+    beforeEach(() => {
+      vi.mocked(getDiffStats).mockResolvedValue({ files: [], total_additions: 0, total_deletions: 0 });
+    });
+
+    it('refreshes at once in view', async () => {
+      await show(true, true);
+      vi.mocked(getDiffStats).mockClear();
+      await show(false, true);
+      expect(getDiffStats).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits out of view, then refreshes once however many turns went by', async () => {
+      await show(false, false);
+      vi.mocked(getDiffStats).mockClear();
+      for (let turn = 0; turn < 3; turn += 1) {
+        await show(true, false);
+        await show(false, false);
+      }
+      expect(getDiffStats).not.toHaveBeenCalled();
+
+      await show(false, true);
+      expect(getDiffStats).toHaveBeenCalledTimes(1);
+
+      await show(false, false);
+      await show(false, true);
+      expect(getDiffStats).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not stay on the spinner when it takes over from a manual refresh', async () => {
+      await show(true, true);
+      const refresh = container.querySelector<HTMLButtonElement>('[title*="efresh"]');
+      expect(refresh).not.toBeNull();
+      vi.mocked(getDiffStats).mockImplementationOnce(() => new Promise(() => {}));
+      await act(async () => refresh!.click());
+      await show(false, true);
+      expect(container.querySelector('.animate-spin')).toBeNull();
+      expect(container.textContent).not.toContain('Loading...');
+    });
+  });
 });

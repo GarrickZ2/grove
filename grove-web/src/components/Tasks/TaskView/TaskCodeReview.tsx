@@ -11,6 +11,7 @@ import { Button } from "../../ui";
 import { DiffReviewPage } from "../../Review";
 import type { FileNavRequest } from "../../Review";
 import { useProject } from "../../../context";
+import { useInView } from "../../../hooks/useInView";
 import type { LinkedReviewProject } from "../../../hooks/useLinkedReviewProjects";
 import { PanelEmpty } from "../../../orbit/ui/PanelShell";
 import { useInPanelShell } from "../../../orbit/ui/panelSlots";
@@ -85,6 +86,8 @@ export function TaskCodeReview({
   linkedProjects,
 }: TaskCodeReviewProps) {
   const { projects } = useProject();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const inView = useInView(bodyRef);
   const ownName = projects.find((p) => p.id === projectId)?.name ?? "This task";
   const targets = useMemo<ProjectTarget[]>(() => [
     ...(hasOwnReview ? [{ projectId, taskId, name: ownName, isGitRepo, linked: false }] : []),
@@ -143,7 +146,7 @@ export function TaskCodeReview({
       )}
 
       {/* Embedded diff review */}
-      <div className="flex-1 min-h-0 overflow-hidden">
+      <div ref={bodyRef} className="flex-1 min-h-0 overflow-hidden">
         {active ? (
           <DiffReviewPage
             key={`${active.projectId}:${active.taskId}`}
@@ -154,6 +157,7 @@ export function TaskCodeReview({
             navigateToFile={requestProject === active.projectId ? navigateToFile : null}
             isGitRepo={active.isGitRepo}
             isChatBusy={isChatBusy}
+            inView={inView}
             title={showSwitcher ? (
               <ProjectSwitcher targets={targets} active={active} onSelect={select} verb="Reviewing" linker={linker} />
             ) : undefined}

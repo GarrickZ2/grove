@@ -101,6 +101,8 @@ interface DiffReviewPageProps {
   /** Whether the project is a git repository (non-git projects don't have Changes mode) */
   isGitRepo?: boolean;
   isChatBusy?: boolean;
+  /** Whether the page is on screen; while it is not, refreshing after a turn waits. */
+  inView?: boolean;
   /** Replaces the "Code Review" heading (e.g. with a project switcher). */
   title?: ReactNode;
   /** Where the Task comes from; the owner's own Task when left out. */
@@ -125,7 +127,7 @@ function diffLoadErrorMessage(error: unknown): string {
 import { getPreviewRenderer } from './previewRenderers';
 
 
-export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, isGitRepo, isChatBusy, title, backend: givenBackend }: DiffReviewPageProps) {
+export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, isGitRepo, isChatBusy, inView = true, title, backend: givenBackend }: DiffReviewPageProps) {
   const backend = useMemo(() => givenBackend ?? ownerBackend(projectId, taskId), [givenBackend, projectId, taskId]);
   // Host-side file actions would open the remote Grove server's desktop, not
   // the reviewing user's machine. Local web and Desktop remain eligible.
@@ -814,6 +816,8 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
   const modeSwitchReadyRef = useRef(false);
   // Monotonic counter — increment before each fetch; stale responses are discarded
   const fetchGenRef = useRef(0);
+  // The Agent finished a turn since the last fetch
+  const staleRef = useRef(false);
   // Refs so initial load closure can read the latest mode without re-running
   const viewModeRef = useRef(viewMode);
   const focusModeRef = useRef(focusMode);
@@ -1085,6 +1089,7 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
     if (!modeSwitchReadyRef.current) return;
 
     const gen = ++fetchGenRef.current;
+    staleRef.current = false;
     // Reset focus list + show loading spinner before async fetch dispatches below.
     // Driven by viewMode/focusMode/projectId change — no equivalent event hook.
     setFocusFiles([]);
@@ -1176,6 +1181,7 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
     // race against a concurrent refetch from another caller (manual click while
     // auto-refresh is in flight, etc.).
     const gen = ++fetchGenRef.current;
+    staleRef.current = false;
     if (!silent) {
       setRefreshing(true);
       requestQueue.current = [];
@@ -1257,8 +1263,10 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
     } catch (e) {
       caught = e;
     }
-    if (!silent && fetchGenRef.current === gen) {
+    // A silent refresh can take over from a fetch that was showing a spinner.
+    if (fetchGenRef.current === gen) {
       setRefreshing(false);
+      if (modeSwitchReadyRef.current) setLoading(false);
     }
     if (caught !== null) {
       throw caught;
@@ -1280,17 +1288,19 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
   // Auto-refresh silently when Agent finishes a turn (isChatBusy transitions from true to false).
   // Only fires when a parent passes isChatBusy (TaskView embedding); the standalone
   // /review/... route doesn't supply it, so silent auto-refresh is off there.
+  // Out of view it waits, so any number of turns cost one refresh when shown.
   useEffect(() => {
     const wasBusy = previousChatBusyRef.current;
     const busy = !!isChatBusy;
     previousChatBusyRef.current = busy;
 
-    if (wasBusy && !busy) {
-      Promise.resolve().then(() => {
-        handleSilentRefresh();
-      });
-    }
-  }, [isChatBusy, handleSilentRefresh]);
+    if (wasBusy && !busy) staleRef.current = true;
+    if (!inView || !staleRef.current) return;
+    staleRef.current = false;
+    Promise.resolve().then(() => {
+      handleSilentRefresh();
+    });
+  }, [isChatBusy, inView, handleSilentRefresh]);
 
   const handleSetViewMode = useCallback((nextMode: 'diff' | 'full') => {
     sessionStorage.setItem(viewModeStorageKey, nextMode);
