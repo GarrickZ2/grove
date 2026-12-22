@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { newSessionShown } from "../../Orbit/newSessionDrafts";
 
 interface Result {
@@ -37,14 +37,12 @@ export function useActiveChatId(initial: string | null = null): Result {
 }
 
 // ─── Shared store for useGlobalActiveChatId ──────────────────────────────
-// Previously every caller (one per comment card / conversation item) installed
-// its own 400ms interval + global click/resize listeners. In a review with many
-// comments that meant N timers all polling the DOM. We hoist a single set of
-// listeners to module scope and fan out to subscribers via useSyncExternalStore,
-// so there is exactly one interval/listener set regardless of caller count.
+// Many components read it (one per comment card), so they share one value. It
+// is read from the DOM again whenever something it depends on changes: a chat
+// panel mounts, unmounts, shows another chat, or is shown or hidden
+// (`useTrackedChatPanel`), or a new Session's composer opens or closes.
 let globalActiveChatId: string | null = null;
 const activeChatSubscribers = new Set<() => void>();
-let activeChatTeardown: (() => void) | null = null;
 
 /**
  * The chat that comments are sent to: the one on screen, or, when the chat is
@@ -74,27 +72,50 @@ function recomputeActiveChat() {
 }
 
 function subscribeActiveChat(onStoreChange: () => void): () => void {
-  activeChatSubscribers.add(onStoreChange);
-  if (!activeChatTeardown && typeof window !== "undefined") {
+  if (activeChatSubscribers.size === 0) {
     window.addEventListener("grove-active-chat-changed", recomputeActiveChat);
-    window.addEventListener("click", recomputeActiveChat);
-    window.addEventListener("resize", recomputeActiveChat);
-    const interval = setInterval(recomputeActiveChat, 400);
-    recomputeActiveChat(); // initial
-    activeChatTeardown = () => {
-      window.removeEventListener("grove-active-chat-changed", recomputeActiveChat);
-      window.removeEventListener("click", recomputeActiveChat);
-      window.removeEventListener("resize", recomputeActiveChat);
-      clearInterval(interval);
-    };
+    recomputeActiveChat(); // may have changed while nobody was listening
   }
+  activeChatSubscribers.add(onStoreChange);
   return () => {
     activeChatSubscribers.delete(onStoreChange);
-    if (activeChatSubscribers.size === 0 && activeChatTeardown) {
-      activeChatTeardown();
-      activeChatTeardown = null;
+    if (activeChatSubscribers.size === 0) {
+      window.removeEventListener("grove-active-chat-changed", recomputeActiveChat);
     }
   };
+}
+
+let panelObserver: ResizeObserver | null = null;
+
+/** Hiding a panel, itself or anything around it, takes its size to zero. */
+function observePanel(panel: Element): () => void {
+  if (typeof ResizeObserver === "undefined") return () => {};
+  panelObserver ??= new ResizeObserver(recomputeActiveChat);
+  panelObserver.observe(panel);
+  return () => panelObserver?.unobserve(panel);
+}
+
+/** Keeps `useGlobalActiveChatId` right about the chat panel in `ref`, which shows `chatId`. */
+export function useTrackedChatPanel(ref: RefObject<HTMLElement | null>, chatId: string | null): void {
+  const tracked = useRef<{ panel: HTMLElement; stop: () => void } | null>(null);
+
+  // On every render: the panel is not there until its chats have loaded.
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    if (panel === (tracked.current?.panel ?? null)) return;
+    tracked.current?.stop();
+    tracked.current = panel && { panel, stop: observePanel(panel) };
+    recomputeActiveChat();
+  });
+
+  useLayoutEffect(recomputeActiveChat, [chatId]);
+
+  // Not a layout effect: by now the panel is out of the page.
+  useEffect(() => () => {
+    tracked.current?.stop();
+    tracked.current = null;
+    recomputeActiveChat();
+  }, []);
 }
 
 export function useGlobalActiveChatId(): string | null {

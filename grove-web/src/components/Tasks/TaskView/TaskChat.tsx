@@ -210,7 +210,7 @@ import {
 } from "./taskChatVirtualScroll";
 import { useACPAvailability } from "./useACPAvailability";
 import { useInitialChatLoad } from "./useInitialChatLoad";
-import { useActiveChatId } from "./useActiveChatId";
+import { useActiveChatId, useTrackedChatPanel } from "./useActiveChatId";
 import { useLiveSessionMessages } from "./useLiveSessionMessages";
 import { useTypewriter } from "./useTypewriter";
 import { forkTarget, reduceForkPoint, reduceSessionRewound, showMessageActions } from "./messageActions";
@@ -3504,6 +3504,7 @@ export function TaskChat({
     chatboxContainerRef.current = node;
   }, []);
   const taskChatRootRef = useRef<HTMLDivElement>(null);
+  useTrackedChatPanel(taskChatRootRef, activeChatId);
 
   // ─── Read-only observation mode state ──────────────────────────────────
   const [isRemoteSession, setIsRemoteSession] = useState(false);
