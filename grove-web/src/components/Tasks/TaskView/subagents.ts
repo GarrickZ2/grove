@@ -35,12 +35,13 @@ export function mapSubagentMessages(messages: ChatMessage[], map: (message: Chat
 }
 
 /** Reconnect starts with unconfirmed activity. Live child snapshots restore it;
- * a restarted Agent must never resurrect historical spinners or controls. */
+ * a restarted Agent must never resurrect historical spinners or controls.
+ * Settled states (finished, or idle after a turn) have neither, so they stay. */
 export function resetSubagentActivity(messages: ChatMessage[]): ChatMessage[] {
   return mapSubagentMessages(messages, (message) => {
     if (message.type !== "subagent") return message;
-    const terminal = ["_completed", "_failed", "_cancelled"].includes(message.state?.state ?? "");
-    return { ...message, capabilities: undefined, state: terminal ? message.state : { state: "unknown" } };
+    const settled = ["idle", "_completed", "_failed", "_cancelled"].includes(message.state?.state ?? "");
+    return { ...message, capabilities: undefined, state: settled ? message.state : { state: "unknown" } };
   });
 }
 
@@ -133,7 +134,7 @@ export function subagentStatus(child: SubagentMessage, connected: boolean): stri
   if (["_completed", "_failed", "_cancelled"].includes(child.state?.state ?? "")) {
     return child.state!.state === "_completed" ? "Completed" : child.state!.state === "_failed" ? "Failed" : "Cancelled";
   }
-  if (!connected) return "Status unknown";
+  if (!connected) return child.state?.state === "idle" ? "Idle" : "Status unknown";
   if (pending) return "Needs your input";
   switch (child.state?.state) {
     case "running": return "Running";

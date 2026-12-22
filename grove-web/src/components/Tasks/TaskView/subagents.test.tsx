@@ -141,6 +141,14 @@ describe("subagent timeline", () => {
     expect(subagentStatus(getChild(messages, "a"), true)).toBe("Running");
   });
 
+  it("keeps an idle child idle offline and across a reconnect", () => {
+    let messages = reduce([], announce("a", { state: { state: "idle" }, capabilities: { cancel: {} } }));
+    expect(subagentStatus(getChild(messages, "a"), false)).toBe("Idle");
+    messages = resetSubagentActivity(messages);
+    expect(subagentStatus(getChild(messages, "a"), true)).toBe("Idle");
+    expect(getChild(messages, "a").capabilities).toBeUndefined();
+  });
+
   it("does not mislabel Codex completion as Claude idle or lose terminal status offline", () => {
     const completed = getChild(reduce([], announce("a", { state: { state: "_completed" } })), "a");
     expect(subagentStatus(completed, false)).toBe("Completed");
