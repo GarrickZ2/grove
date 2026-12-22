@@ -29,9 +29,9 @@
 @media (prefers-reduced-motion: reduce){.buddy-av,.buddy-av *{animation:none !important}}
 /* A body the Buddy drew: shown as an image, eyes where it said, in the color it chose. */
 .buddy-av__body.is-drawn{box-shadow:none;width:100%;height:100%;object-fit:contain;pointer-events:none;user-select:none}
-.buddy-av[data-drawn] .buddy-av__eyes{position:absolute;transform:none;translate:-50% -50%}
+.buddy-av[data-drawn] .buddy-av__eyes{position:absolute;transform:none}
 .buddy-av .buddy-av__eye{background-color:var(--buddy-eye,#fff)}
 .buddy-av[data-eyes=happy] .buddy-av__eye,.buddy-av[data-eyes=wink] .buddy-av__eye:last-child,.buddy-av[data-eyes=sleepy] .buddy-av__eye{border-color:var(--buddy-eye,#fff);background-color:transparent}
-/* Watching the pointer: an offset added on top of whatever the eyes are doing. */
-.buddy-av__eyes{margin:var(--buddy-gaze-y,0) 0 0 var(--buddy-gaze-x,0);transition:margin 120ms ease-out}
-.buddy-av[data-drawn] .buddy-av__eyes{margin:0;transform:translate(var(--buddy-gaze-x,0),var(--buddy-gaze-y,0))}
+/* Watching the pointer: an offset added on top of whatever the eyes are doing. `translate`, not margin, so moving them lays nothing out. */
+.buddy-av__eyes{translate:calc(var(--buddy-gaze-x,0em)/2) calc(var(--buddy-gaze-y,0em)/2);transition:translate 120ms ease-out}
+.buddy-av[data-drawn] .buddy-av__eyes{translate:calc(-50% + var(--buddy-gaze-x,0em)) calc(-50% + var(--buddy-gaze-y,0em))}

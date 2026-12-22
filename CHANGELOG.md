@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Closed Browser panel** — It no longer keeps asking Grove for its status in the background, and is up to date as soon as you open it.
 - **Closed Code Review** — It no longer reloads the changes after every turn of the Agent, only once when you open it again.
 - **Idle window** — Grove no longer checks several times a second which Chat is on screen.
+- **Buddies that watch the pointer** — Their eyes follow it with far less work, so moving the pointer stays smooth while a large Buddy is on screen.
 
 ## [0.16.7] - 2026-12-18
 
