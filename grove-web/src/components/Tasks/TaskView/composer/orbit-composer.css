@@ -1,7 +1,6 @@
 /* Orbit composer (Composer & conversation board). Colors come from the
    theme's --color-* variables; hues are mixed toward the text color so they
    lighten on dark themes and deepen on light ones. */
-@property --oc-ang { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 
 .oc-shell {
   /* Glow hues follow the theme: its highlight and accent, a third hue turned
@@ -86,14 +85,27 @@
   inset: 0;
   border-radius: inherit;
   padding: 1.5px;
-  background: conic-gradient(from var(--oc-ang), transparent 0 60%, color-mix(in oklab, var(--oc-glow-1) 45%, transparent) 72%, color-mix(in oklab, var(--oc-glow-2) 65%, transparent) 83%, color-mix(in oklab, var(--oc-glow-3) 50%, transparent) 91%, transparent 98%);
+  overflow: hidden;
+  container-type: size;
   opacity: .8;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
+}
+/* Turn a still gradient, as wide as the frame's diagonal, instead of animating
+   its angle: a changing gradient repaints every frame, a turning layer doesn't. */
+.oc-orbit i::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: hypot(100cqw, 100cqh);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  background: conic-gradient(transparent 0 60%, color-mix(in oklab, var(--oc-glow-1) 45%, transparent) 72%, color-mix(in oklab, var(--oc-glow-2) 65%, transparent) 83%, color-mix(in oklab, var(--oc-glow-3) 50%, transparent) 91%, transparent 98%);
   animation: oc-orbit 3.2s linear infinite;
 }
-@keyframes oc-orbit { to { --oc-ang: 360deg; } }
+@keyframes oc-orbit { to { transform: rotate(360deg); } }
 .oc-shell > * { position: relative; z-index: 1; }
 
 /* Zone 1: status */
@@ -283,7 +295,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .oc-shell, .oc-shell *, .oc-shell::before, .oc-orbit i { animation: none !important; transition: none !important; }
+  .oc-shell, .oc-shell *, .oc-shell::before, .oc-orbit i::before { animation: none !important; transition: none !important; }
 }
 /* Stopping / saving: keep the spinner legible while the orb is locked. */
 .oc-orb[data-icon="spin"]:disabled { background: var(--o-ink, var(--color-text)); color: var(--o-on-ink, var(--color-bg)); }

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Slow window with a very large diff** — The Review file tree draws only the rows in view, a closed panel no longer slows down typing and clicking, and a panel that was closed when Grove was last used isn't loaded until you open it.
+- **Composer light while an Agent works** — It no longer repaints the page on every frame, which cost more the longer the page was.
 
 ## [0.16.7] - 2026-12-18
 
