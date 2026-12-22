@@ -64,7 +64,8 @@
 .orbit-new { position: relative; }
 .orbit-new__inner { position: relative; z-index: 1; }
 .orbit-new__glow { position: absolute; left: 50%; top: 44%; width: min(980px, 90%); height: 520px; transform: translate(-50%, -50%); pointer-events: none; filter: blur(70px); opacity: .7; }
-.orbit-new__glow i { position: absolute; border-radius: 50%; }
+/* Drifts by the page's own clock, so it goes on where it was after a change of machine. */
+.orbit-new__glow i { position: absolute; border-radius: 50%; animation-delay: var(--new-glow-at, 0ms) !important; }
 .orbit-new__glow i:nth-child(1) { width: 46%; height: 62%; left: 14%; top: 8%; background: color-mix(in oklab, var(--color-highlight) 22%, transparent); animation: orbit-new-drift1 28s ease-in-out infinite; }
 .orbit-new__glow i:nth-child(2) { width: 40%; height: 56%; right: 12%; top: 18%; background: color-mix(in oklab, var(--color-info) 14%, transparent); animation: orbit-new-drift2 34s ease-in-out infinite; }
 .orbit-new__glow i:nth-child(3) { width: 34%; height: 46%; left: 38%; bottom: 0; background: color-mix(in oklab, #f9a8d4 10%, transparent); animation: orbit-new-drift3 40s ease-in-out infinite; }
@@ -143,3 +144,9 @@ html.grove-keyboard-open .orbit-new.is-phone.is-laptop .orbit-new__title { align
 /* Fades out inside its own box, so no edge of the column cuts it. */
 .orbit-new.is-workspace .orbit-new__glow { top: 46%; width: min(1100px, 100%); height: min(720px, 92%); filter: none; -webkit-mask-image: radial-gradient(closest-side, #000 20%, transparent); mask-image: radial-gradient(closest-side, #000 20%, transparent); }
 .orbit-new.is-workspace .orbit-new__glow i { filter: blur(70px); }
+
+/* A change of machine: the page stays, only the fields that differ change. While the other
+   machine answers, those still showing the last one's are dimmed. */
+.orbit-new.is-back .orbit-new__starter { animation: none; }
+.orbit-new__context > .orbit-new__tray-picker ~ .orbit-new__tray-picker, .orbit-new .oc-setup-chip { transition: opacity .15s ease; }
+.orbit-new.is-leaving .orbit-new__context > .orbit-new__tray-picker ~ .orbit-new__tray-picker, .orbit-new.is-leaving .oc-setup-chip { opacity: .45; pointer-events: none; }

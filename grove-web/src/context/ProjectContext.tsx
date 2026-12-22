@@ -1,9 +1,9 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import type { ReactNode } from "react";
-import type { Project, Task } from "../data/types";
+import type { Project } from "../data/types";
 import { readNavigationState } from "../utils/navigationState";
 import { getApiBaseUrl } from "../api/client";
-import { normalizeProjectType, projectFromListItem, workspaces } from "./workspaceSnapshots";
+import { convertProject, projectFromListItem, workspaces } from "./workspaceSnapshots";
 import {
   listProjects,
   getProject,
@@ -15,7 +15,6 @@ import {
   archiveProject as apiArchiveProject,
   restoreProject as apiRestoreProject,
   type ProjectResponse,
-  type TaskResponse,
 } from "../api";
 
 interface ProjectContextType {
@@ -45,41 +44,6 @@ interface ProjectContextType {
 }
 
 const ProjectContext = createContext<ProjectContextType | undefined>(undefined);
-
-// Convert API TaskResponse to frontend Task type
-function convertTask(task: TaskResponse): Task {
-  return {
-    id: task.id,
-    name: task.name,
-    branch: task.branch,
-    target: task.target,
-    status: task.status === "archived" ? "archived" : "active",
-    createdAt: new Date(task.created_at),
-    updatedAt: new Date(task.updated_at),
-    multiplexer: task.multiplexer || "tmux",
-    createdBy: task.created_by || "",
-    isLocal: task.is_local || false,
-  };
-}
-
-// Convert API ProjectResponse to frontend Project type
-function convertProject(project: ProjectResponse): Project {
-  return {
-    id: project.id,
-    name: project.name,
-    path: project.path,
-    currentBranch: project.current_branch,
-    tasks: project.tasks.map(convertTask),
-    localTask: project.local_task ? convertTask(project.local_task) : null,
-    addedAt: new Date(project.added_at),
-    isGitRepo: project.is_git_repo,
-    exists: project.exists,
-    projectType: normalizeProjectType(project.project_type),
-    archived: project.archived,
-  };
-}
-
-
 
 export function ProjectProvider({ children }: { children: ReactNode }) {
   const [server] = useState(getApiBaseUrl);

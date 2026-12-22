@@ -7,6 +7,7 @@ import { useTaskOperations, usePostMergeArchive, buildCommands, useChatDeepLink 
 import type { PanelType } from "../Tasks/PanelSystem/types";
 import type { PendingArchiveConfirm } from "../../utils/archiveHelpers";
 import { resolveLocalTask } from "../../utils/localTask";
+import { justSwitched } from "../../context/workspaceSnapshots";
 
 interface WorkPageProps {
   /** Deep-link to a specific chat session under the Local Task — e.g. from
@@ -44,6 +45,7 @@ interface WorkPageProps {
  */
 export function WorkPage({ initialChatId, onNavigationConsumed, pageVisible = true }: WorkPageProps) {
   const { selectedProject, refreshSelectedProject } = useProject();
+  const [back] = useState(justSwitched);
 
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -157,7 +159,7 @@ export function WorkPage({ initialChatId, onNavigationConsumed, pageVisible = tr
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
+      initial={back ? false : { opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
       className="h-full flex flex-col"

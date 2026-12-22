@@ -1,6 +1,8 @@
-import { createElement, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type DragEvent, type ReactNode } from "react";
+import { createElement, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { Plus, Sparkle, BookOpen, ChevronDown, FileText, FlaskConical, Folder, FolderTree, GitBranch, Globe, Laptop, ListChecks, Mic, Monitor, Paperclip, PenLine, Terminal, type LucideIcon } from "lucide-react";
-import { createChat, listChats } from "../../api";
+import { createChat, createTask, listChats } from "../../api";
+import { getApiBaseUrl } from "../../api/client";
+import { justSwitched, noteSwitch } from "../../context/workspaceSnapshots";
 import type { AgentConfigSelection } from "../../api/agentConfig";
 import { listInstalledAgentConfigs, type InstalledAgentConfig } from "../../api/marketplace";
 import type { SessionConfigOption } from "../../api/tasks";
@@ -16,6 +18,7 @@ import { configForAgent, reconcileAgentConfig } from "../../utils/agentConfig";
 import { agentIconComponent } from "../../utils/agentIcon";
 import { getProjectStyle } from "../../utils/projectStyle";
 import { formatTimeAgo } from "../../utils/notificationFormat";
+import { NewTaskDialog } from "../Tasks/NewTaskDialog";
 import { PickerMenu, type PickerMenuItem } from "../ui/PickerMenu";
 import { useACPAvailability } from "../Tasks/TaskView/useACPAvailability";
 import type { ChatDropdownOption } from "../Tasks/TaskView/ChatConfigMenus";
@@ -44,6 +47,8 @@ import { MentionEditable, type MentionEditableHandle } from "../Tasks/TaskView/c
 import { useMentionSources } from "../Tasks/TaskView/composer/useMentionSources";
 import "./orbit-new-chat.css";
 
+/** The Agents each machine last had, for the moment after a change of machine. */
+const installedAt = new Map<string, InstalledAgentConfig[]>();
 const LAST_AGENT_KEY = "grove-orbit-new-agent";
 const noop = () => {};
 /** Composer slide-down before the Session view takes over. */
@@ -70,8 +75,10 @@ const CLOCK_MS = 30_000;
 /** A tray list's height: its search field, its rows, up to `.picker-menu`'s max-height. */
 const pickerHeight = (rows: number) => Math.min(324, 56 + rows * 36);
 /** Attachments on their way to the Task, Project or machine just picked in a workspace's tray. */
-let carriedAttachments: Attachment[] = [];
-const carryAttachments = (attachments: Attachment[]) => { carriedAttachments = attachments; };
+let carried: { taskId: string; attachments: Attachment[] } | null = null;
+/** For that Task's page only: another may show for a moment on the way there. */
+const carryAttachments = (taskId: string, attachments: Attachment[]) => { carried = attachments.length ? { taskId, attachments } : null; };
+const carriedFor = (taskId: string) => (carried?.taskId === taskId ? carried.attachments : []);
 
 /** An Agent's choice from the last visit, checked against what it offers now. */
 function restoredSelection(agentId: string, agent: InstalledAgentConfig | undefined): AgentConfigSelection {
@@ -180,21 +187,28 @@ interface OrbitNewChatProps {
  * defaults.
  */
 export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNavigate }: OrbitNewChatProps) {
-  const { projects, selectedProject, selectProject } = useProject();
+  const { projects, selectedProject, selectProject, refreshSelectedProject } = useProject();
   const inWorkspace = workspaceTask !== undefined;
   const { theme } = useTheme();
   // In Orbit only phones are "mobile"; tablets keep the desktop layout.
   const { isMobile: phone } = useIsMobile();
   const { baseAgents, customAgents, customAgentPersonas, acpAvailabilityLoaded } = useACPAvailability();
   const catalogRevision = useAgentCatalogRevision();
-  const [agents, setAgents] = useState<InstalledAgentConfig[]>([]);
-  const knownAgents = useRef<InstalledAgentConfig[]>([]);
+  // Come back for another machine, Project or Task, the page is still the one that was there: only what differs changes.
+  const [back] = useState(justSwitched);
+  const [glowAt] = useState(() => `${-Math.round(performance.now())}ms`);
+  const [firstAgents] = useState(() => (back ? installedAt.get(getApiBaseUrl()) ?? [] : []));
+  const [agents, setAgents] = useState<InstalledAgentConfig[]>(firstAgents);
+  const knownAgents = useRef<InstalledAgentConfig[]>(firstAgents);
   const [marketplaceTab, setMarketplaceTab] = useState<"installed" | "explore" | null>(null);
   // Agents are managed in Settings › Agents; the old window stays only where there's no app shell to navigate.
   const openAgentSettings = (tab: "installed" | "explore") => {
     if (!dispatchPluginNavigation({ kind: "settings", section: "agents" }).ok) setMarketplaceTab(tab);
   };
-  const [selection, setSelection] = useState<AgentConfigSelection>({ source: "default" });
+  const [selection, setSelection] = useState<AgentConfigSelection>(() => {
+    const preferred = firstAgents.find((item) => item.id === readLastAgent()) ?? firstAgents[0];
+    return preferred ? restoredSelection(preferred.id, preferred) : { source: "default" };
+  });
   const [taskId, setTaskId] = useState(initialTaskId);
   const [initialDraftHtml] = useState(readDraftHtml);
   // The prompt as it will be sent: @-mention chips already serialized.
@@ -205,9 +219,9 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
   const [handoffOffset, setHandoffOffset] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Kept in memory only (a reload drops them); uploaded by TaskChat when the first prompt is sent.
-  const [attachments, setAttachments] = useState<Attachment[]>(() => carriedAttachments);
+  const [attachments, setAttachments] = useState<Attachment[]>(() => carriedFor(initialTaskId));
   // Outside a workspace this page may only stand in until the Project is loaded: the workspace's own takes them next.
-  useEffect(() => { if (inWorkspace || phone) carriedAttachments = []; }, [inWorkspace, phone]);
+  useEffect(() => { if ((inWorkspace || phone) && carriedFor(initialTaskId).length) carryAttachments(initialTaskId, []); }, [inWorkspace, phone, initialTaskId]);
   const attachCountersRef = useRef({
     image: attachments.filter((item) => item.type === "image").length,
     audio: attachments.filter((item) => item.type === "audio").length,
@@ -250,7 +264,9 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
     return () => observer.disconnect();
   }, [onLaptop, laptopFold]);
   const leaveWorkspace = (page: string, data: Record<string, unknown>) => {
-    carriedAttachments = attachments;
+    carryAttachments((data.taskId as string | undefined) ?? LOCAL_TASK_ID, attachments);
+    // The next Task's page is this one to the eye: no entrance, only the fields that differ.
+    noteSwitch();
     onNavigate(page, data);
   };
   // Blitz works on every machine at once, so a new Session can start on any of them. Choosing one takes
@@ -260,14 +276,16 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
   const machines = blitzOn && !phone ? (blitz?.machines ?? []).filter((machine) => machine.status === "this" || machine.status === "online") : [];
   const [goingTo, setGoingTo] = useState<string | null>(null);
   const machine = machines.find((item) => (goingTo ? item.id === goingTo : item.status === "this"));
+  // Files added while the other machine answers go along too.
+  useEffect(() => { if (goingTo) carryAttachments(LOCAL_TASK_ID, attachments); }, [goingTo, attachments]);
   const chooseMachine = async (id: string) => {
     const next = machines.find((item) => item.id === id);
     if (!blitz || !next || goingTo || next.status === "this") return;
     setGoingTo(id);
     setError(null);
-    carryAttachments(attachments);
+    carryAttachments(LOCAL_TASK_ID, attachments);
     if (await blitz.newSession(id)) return;
-    carryAttachments([]);
+    carryAttachments(LOCAL_TASK_ID, []);
     setGoingTo(null);
     setError(`Couldn't reach ${next.name}.`);
   };
@@ -275,11 +293,13 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
 
   useEffect(() => {
     let disposed = false;
+    const server = getApiBaseUrl();
     listInstalledAgentConfigs()
       .then((installed) => {
         if (disposed) return;
         const known = knownAgents.current;
         knownAgents.current = installed;
+        installedAt.set(server, installed);
         setAgents(installed);
         const preferred = installed.find((agent) => agent.id === readLastAgent()) ?? installed[0];
         // Catalog changes keep the user's choice unless its Agent is gone.
@@ -423,6 +443,38 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
   const recent = recentState && recentState.projectId === recentProjectId ? recentState.sessions : [];
   // A Task picked for one project is meaningless after switching to another.
   const effectiveTaskId = inWorkspace || taskId === "_local" || tasks.some((task) => task.id === taskId) ? taskId : "_local";
+  // A Task made here is the one the Session starts in; the page and its draft stay.
+  const [newTask, setNewTask] = useState<{ creating: boolean; error: string | null } | null>(null);
+  const [madeTask, setMadeTask] = useState<string | null>(null);
+  const makeTask = async (name: string, target: string, notes: string) => {
+    if (!selectedProject) return;
+    setNewTask({ creating: true, error: null });
+    try {
+      const made = await createTask(selectedProject.id, name, target, notes || undefined);
+      await refreshSelectedProject();
+      setMadeTask(made.id);
+      setNewTask(null);
+    } catch (reason) {
+      console.error("Failed to create task", reason);
+      setNewTask({ creating: false, error: (reason as { message?: string })?.message || "Failed to create task" });
+    }
+  };
+  const madeListed = madeTask !== null && tasks.some((task) => task.id === madeTask);
+  const goToMade = useRef<() => void>(noop);
+  useEffect(() => {
+    goToMade.current = () => {
+      if (!madeTask) return;
+      setMadeTask(null);
+      if (inWorkspace) leaveWorkspace("new", { taskId: madeTask });
+      else setTaskId(madeTask);
+    };
+  });
+  useEffect(() => {
+    if (!madeListed) return;
+    // Once the shell knows the Task too: it opens the Task's workspace by finding it in the Project.
+    const timer = window.setTimeout(() => goToMade.current(), 0);
+    return () => window.clearTimeout(timer);
+  }, [madeListed]);
   const spawnAgents = useMemo(() => pickerOptions.map((option) => ({ value: option.value, label: option.label })), [pickerOptions]);
   const spawnPersonas = useMemo(() => customAgentPersonas.map((item) => ({ id: item.id, name: item.name, base_agent: item.base_agent, duty: item.duty })), [customAgentPersonas]);
   const mentionSources = useMentionSources({
@@ -466,7 +518,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
         : { text: text.trim(), config, chat, attachments });
       writeLastAgent(agentId);
       writeDraftHtml("");
-      carryAttachments([]);
+      carryAttachments(effectiveTaskId, []);
       markSeen(STARTERS_DONE_KEY);
       setStartersDone(true);
       leaveComposerGhost(composerRef.current);
@@ -549,8 +601,8 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
   );
 
   return (
-    <div ref={rootRef} className={`orbit-new${phone ? " is-phone" : ""}${onLaptop ? " is-laptop" : ""}${inWorkspace ? " is-workspace" : ""}${handoffOffset !== null ? " is-handing-off" : ""}`}>
-      {!phone && <div className="orbit-new__glow" aria-hidden="true"><i /><i /><i /></div>}
+    <div ref={rootRef} className={`orbit-new${phone ? " is-phone" : ""}${onLaptop ? " is-laptop" : ""}${inWorkspace ? " is-workspace" : ""}${back ? " is-back" : ""}${goingTo ? " is-leaving" : ""}${handoffOffset !== null ? " is-handing-off" : ""}`}>
+      {!phone && <div className="orbit-new__glow" style={{ "--new-glow-at": glowAt } as CSSProperties} aria-hidden="true"><i /><i /><i /></div>}
       <div className="orbit-new__inner">
         <h1 className="orbit-new__title">What should we work on?</h1>
         {recent.length > 0 && (
@@ -640,6 +692,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
                 if (!inWorkspace) setTaskId(id);
                 else if (id !== effectiveTaskId) leaveWorkspace("new", { taskId: id });
               }}
+              action={projectReady && (selectedProject.isGitRepo || selectedProject.projectType === "studio") ? { label: "New task", onSelect: () => setNewTask({ creating: false, error: null }) } : undefined}
             />
           </div>
           {/* Starters stay put while typing (dimmed) so the page never jumps. */}
@@ -690,6 +743,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
           </section>
         )}
       </div>
+      {newTask && <NewTaskDialog isOpen onClose={() => setNewTask(null)} onCreate={makeTask} isLoading={newTask.creating} externalError={newTask.error} />}
       <MarketplaceModal open={marketplaceTab !== null} initialTab={marketplaceTab ?? undefined} onClose={() => setMarketplaceTab(null)} />
     </div>
   );
@@ -699,7 +753,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
  * Chip in the tray under the composer; opens the shared picker downward, or
  * upward (spanning the tray, see CSS) on a phone where the tray sits at the bottom.
  */
-function TrayPicker({ icon, label, items, selectedId, searchPlaceholder, opensUp, onSelect }: {
+function TrayPicker({ icon, label, items, selectedId, searchPlaceholder, opensUp, onSelect, action }: {
   icon: ReactNode;
   label: string;
   items: PickerMenuItem[];
@@ -707,6 +761,8 @@ function TrayPicker({ icon, label, items, selectedId, searchPlaceholder, opensUp
   searchPlaceholder: string;
   opensUp?: boolean;
   onSelect: (id: string) => void;
+  /** Below the list: makes one that is not in it yet. */
+  action?: { label: string; onSelect: () => void };
 }) {
   const [open, setOpen] = useState(false);
   const [noRoomBelow, setNoRoomBelow] = useState(false);
@@ -715,7 +771,7 @@ function TrayPicker({ icon, label, items, selectedId, searchPlaceholder, opensUp
     const tray = rootRef.current?.getBoundingClientRect();
     const page = rootRef.current?.closest(".orbit-new")?.getBoundingClientRect();
     // A panel under the composer can leave too little of the page for the list.
-    if (tray && page) setNoRoomBelow(page.bottom - tray.bottom < pickerHeight(items.length) && tray.top - page.top > page.bottom - tray.bottom);
+    if (tray && page) setNoRoomBelow(page.bottom - tray.bottom < pickerHeight(items.length + (action ? 1 : 0)) && tray.top - page.top > page.bottom - tray.bottom);
     setOpen(!open);
   };
 
@@ -735,6 +791,12 @@ function TrayPicker({ icon, label, items, selectedId, searchPlaceholder, opensUp
       </button>
       {open && (
         <PickerMenu items={items} selectedId={selectedId} placement={opensUp || noRoomBelow ? "up-left" : "down-left"} searchPlaceholder={searchPlaceholder} onEscape={() => setOpen(false)}
+          footer={action && (
+            <button type="button" className="picker-menu__item" onClick={() => { setOpen(false); action.onSelect(); }}>
+              <span className="picker-menu__icon"><Plus size={14} strokeWidth={1.7} /></span>
+              <span className="picker-menu__text"><span className="picker-menu__label">{action.label}</span></span>
+            </button>
+          )}
           onSelect={(id) => { onSelect(id); setOpen(false); }} />
       )}
     </div>

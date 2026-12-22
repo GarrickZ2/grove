@@ -23,6 +23,7 @@ import { convertTaskResponse } from "../../utils/taskConvert";
 import { writeTaskPageLocation } from "../../utils/navigationState";
 import type { PendingArchiveConfirm } from "../../utils/archiveHelpers";
 import type { PanelType } from "./PanelSystem/types";
+import { justSwitched } from "../../context/workspaceSnapshots";
 
 interface TasksPageProps {
   /** Initial task ID to select (from navigation) */
@@ -55,6 +56,7 @@ function PresentTaskView({ isActive, ...props }: React.ComponentProps<typeof Tas
 
 export function TasksPage({ initialTaskId, initialChatId, initialViewMode, restoringNavigation = false, onNavigationConsumed, initialOpenNewTask, pageVisible = true }: TasksPageProps) {
   const { selectedProject, refreshSelectedProject } = useProject();
+  const [back] = useState(justSwitched);
   const prevProjectIdRef = useRef<string | undefined>(selectedProject?.id);
   const isStudio = selectedProject?.projectType === "studio";
 
@@ -543,7 +545,7 @@ export function TasksPage({ initialTaskId, initialChatId, initialViewMode, resto
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
+      initial={back ? false : { opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
       className="h-full flex flex-col"
@@ -560,7 +562,7 @@ export function TasksPage({ initialTaskId, initialChatId, initialViewMode, resto
           {shownTask && (
             <motion.div
               key={shownTask.id}
-              initial={{ opacity: 0, scale: 0.97 }}
+              initial={justSwitched() ? false : { opacity: 0, scale: 0.97 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.97 }}
               transition={{ duration: 0.35, ease: [0.25, 1, 0.5, 1] }}

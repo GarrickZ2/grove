@@ -4,6 +4,8 @@ import {
   getConfig,
   listCustomAgents,
 } from "../../../api";
+import { getApiBaseUrl } from "../../../api/client";
+import { justSwitched } from "../../../context/workspaceSnapshots";
 import { listMarketplace, type MarketplaceAgent } from "../../../api/marketplace";
 import {
   loadCustomAgentPersonas as loadCustomAgentPersonasIcon,
@@ -38,6 +40,9 @@ interface Result {
   acpAvailabilityLoaded: boolean;
 }
 
+/** What each machine last had. Used only right after a change of machine, until it has answered again. */
+const lastKnown = new Map<string, Pick<Result, "baseAgents" | "customAgents" | "customAgentPersonas">>();
+
 function isLaunchable(a: MarketplaceAgent): boolean {
   return (
     (a.install_state === "grove-installed" ||
@@ -63,15 +68,17 @@ function toBaseAgent(a: MarketplaceAgent): BaseAgent {
  */
 export function useACPAvailability(): Result {
   const catalogRevision = useAgentCatalogRevision();
-  const [baseAgents, setBaseAgents] = useState<BaseAgent[]>([]);
-  const [acpAvailabilityLoaded, setAcpAvailabilityLoaded] = useState(false);
-  const [customAgents, setCustomAgents] = useState<CustomAgentServer[]>([]);
+  const [known] = useState(() => (justSwitched() ? lastKnown.get(getApiBaseUrl()) : undefined));
+  const [baseAgents, setBaseAgents] = useState<BaseAgent[]>(known?.baseAgents ?? []);
+  const [acpAvailabilityLoaded, setAcpAvailabilityLoaded] = useState(!!known);
+  const [customAgents, setCustomAgents] = useState<CustomAgentServer[]>(known?.customAgents ?? []);
   const [customAgentPersonas, setCustomAgentPersonas] = useState<
     CustomAgentPersona[]
-  >([]);
+  >(known?.customAgentPersonas ?? []);
 
   useEffect(() => {
     let cancelled = false;
+    const server = getApiBaseUrl();
     const checkAvailability = async () => {
       let marketplace: Awaited<ReturnType<typeof listMarketplace>> | null = null;
       let cfg: Awaited<ReturnType<typeof getConfig>> | null = null;
@@ -98,14 +105,18 @@ export function useACPAvailability(): Result {
           marketplace.agents.map((a) => ({ id: a.id, icon_url: a.icon_url })),
         );
         const launchable = marketplace.agents.filter(isLaunchable);
-        setBaseAgents(launchable.map(toBaseAgent));
+        const base = launchable.map(toBaseAgent);
+        setBaseAgents(base);
         const customServers = cfg.acp?.custom_agents ?? [];
         // Agents turned off in Settings stay out of every picker.
-        setCustomAgents(customServers.filter((server) => !server.hidden));
+        const servers = customServers.filter((server) => !server.hidden);
+        setCustomAgents(servers);
         // A plugin's preset waits until the user has added its Agent.
         const added = marketplace.agents.filter((agent) => agent.install_state === "grove-installed" || agent.install_state === "auto-detected");
         const bases = new Set([...added.map((agent) => agent.id), ...customServers.map((server) => server.id)]);
-        setCustomAgentPersonas(personas.filter((persona) => !persona.hidden && (!persona.plugin || bases.has(persona.base_agent))));
+        const shown = personas.filter((persona) => !persona.hidden && (!persona.plugin || bases.has(persona.base_agent)));
+        setCustomAgentPersonas(shown);
+        lastKnown.set(server, { baseAgents: base, customAgents: servers, customAgentPersonas: shown });
       } else {
         // No fallback list — a stale one would show agents the backend
         // can't actually launch. Better to render empty until retry.

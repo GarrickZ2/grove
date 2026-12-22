@@ -59,7 +59,7 @@ interface BlitzProviderProps {
 }
 
 export function BlitzProvider({ active, openChat, navigate, children }: BlitzProviderProps) {
-  const { projects } = useProject();
+  const { projects, selectedProject } = useProject();
   const homeLive = useLiveChats();
   const store = useBlitzStore();
   const [picked, setPicked] = useKept<string[]>("picked", []);
@@ -90,7 +90,7 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
     return () => window.clearInterval(timer);
   }, [active, projects]);
   useRadioEvents({ onChatListChanged: (projectId: string, taskId: string) => {
-    if (active) void reloadTask(projectId, taskId, taskId === LOCAL_TASK_ID ? LOCAL_TASK_NAME : taskId).catch(() => undefined);
+    if (active) void reloadTask(projectId, taskId, taskId === LOCAL_TASK_ID ? LOCAL_TASK_NAME : (selectedProject?.id === projectId && selectedProject.tasks.find((task) => task.id === taskId)?.name) || taskId).catch(() => undefined);
   } });
   const others = machines.filter((machine) => machine.status === "online").map((machine) => machine.id).join();
   useEffect(() => {
@@ -187,6 +187,7 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
 
   // After a switch to another machine, open what was asked for once its Projects are known.
   const hasProjects = projects.length > 0;
+  const shownProjectId = selectedProject?.id;
   const openBuddy = buddies.open;
   const inSheet = settings.view === "board";
   useEffect(() => {
@@ -194,10 +195,11 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
     const pending = readPending();
     if (!pending) return;
     try { sessionStorage.removeItem(PENDING_OPEN_KEY); } catch { /* Nothing pending. */ }
-    if (pending.page === "new") navigate("new", pending.projectId ? { projectId: pending.projectId } : undefined);
+    // Already open there, Tasks and all: asking for it again would go back to what the list knows of it.
+    if (pending.page === "new") navigate("new", pending.projectId && pending.projectId !== shownProjectId ? { projectId: pending.projectId } : undefined);
     else if (!pending.buddy) navigate("tasks", { projectId: pending.projectId, taskId: pending.taskId, chatId: pending.chatId, taskKnown: true, viewMode: "terminal" });
     else if (!inSheet) openBuddy(pending.buddy.id);
-  }, [hasProjects, navigate, openBuddy, inSheet]);
+  }, [hasProjects, navigate, openBuddy, inSheet, shownProjectId]);
 
   const baseOf = useCallback((item: { machineId: string }) => (
     item.machineId === HOME_MACHINE ? null : machines.find((m) => m.id === item.machineId)?.base ?? null

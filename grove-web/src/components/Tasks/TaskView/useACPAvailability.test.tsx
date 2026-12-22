@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({ get: vi.fn(), delete: vi.fn(), patch: vi.fn() })
 vi.mock("../../../api/client", () => ({
   apiClient: api,
   getApiHost: () => "localhost",
+  getApiBaseUrl: () => "",
   appendHmacToUrl: async (url: string) => url,
 }));
 vi.mock("../../../api", () => ({

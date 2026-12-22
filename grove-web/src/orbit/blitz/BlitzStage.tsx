@@ -15,7 +15,8 @@ import { ProjectMark, StateMark } from "./blitzParts";
 import { whereText } from "./blitzText";
 import { BlitzBrand, type BlitzHeaderActions } from "./BlitzHeader";
 import { BlitzBoard } from "./BlitzBoard";
-import { justSwitched, useKept } from "./blitzStore";
+import { useKept } from "./blitzStore";
+import { justSwitched } from "../../context/workspaceSnapshots";
 import { useShownNewSession } from "../../components/Orbit/newSessionDrafts";
 import "./blitz.css";
 

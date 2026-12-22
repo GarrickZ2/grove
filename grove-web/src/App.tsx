@@ -72,6 +72,7 @@ import { OrbitTentView } from "./components/Layout/OrbitTentView";
 import type { UseCommandsOptions } from "./hooks/useCommands";
 import { REPO_NAV_IDS, STUDIO_NAV_IDS } from "./data/nav";
 import { readLastProjectView, writeLastProjectView } from "./utils/lastProjectView";
+import { justSwitched } from "./context/workspaceSnapshots";
 import { readNavigationState, restoredTaskNavigation, writeNavigationState } from "./utils/navigationState";
 import { isStandaloneDisplay } from "./utils/standalone";
 import { updateView } from "./utils/viewReporter";
@@ -1826,7 +1827,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                   <motion.div
                     key={activeItem}
                     className={isFullWidthPage ? "h-full" : undefined}
-                    initial={{ opacity: 0, y: 8 }}
+                    initial={justSwitched() ? false : { opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.22, ease: [0.25, 1, 0.5, 1] }}
                   >

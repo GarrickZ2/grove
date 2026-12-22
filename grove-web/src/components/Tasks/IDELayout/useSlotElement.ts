@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 /**
  * The element with `id` (a portal target the app shell renders, e.g. the Orbit
@@ -9,7 +9,8 @@ import { useEffect, useState } from "react";
  */
 export function useSlotElement(id: string | null, recheck?: unknown): HTMLElement | null {
   const [el, setEl] = useState<HTMLElement | null>(null);
-  useEffect(() => {
+  // Before paint: a toolbar that lives in the slot is there from the first frame.
+  useLayoutEffect(() => {
     let cancelled = false;
     let observer: MutationObserver | null = null;
     const resolve = () => {
@@ -17,13 +18,12 @@ export function useSlotElement(id: string | null, recheck?: unknown): HTMLElemen
       if (!cancelled) setEl((prev) => (prev === found ? prev : found));
       return found;
     };
-    void Promise.resolve().then(() => {
-      if (cancelled || !id || resolve()) return;
+    if (!resolve() && id) {
       observer = new MutationObserver(() => {
         if (resolve()) { observer?.disconnect(); observer = null; }
       });
       observer.observe(document.body, { childList: true, subtree: true });
-    });
+    }
     return () => {
       cancelled = true;
       observer?.disconnect();

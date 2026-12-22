@@ -3,7 +3,9 @@ import { apiAt, getApiBaseUrl, getHomeApiBase, getMachineApiBase, setMachineApiB
 import { getMachines, openMachine, type MachineStatus } from "../../api/machines";
 import { switchHome, switchMachine } from "../../api/machineSwitch";
 import type { ChatSessionResponse } from "../../api/tasks";
-import { projectFromListItem, workspaces } from "../../context/workspaceSnapshots";
+import type { ProjectResponse } from "../../api/projects";
+import { convertProject, noteSwitch, projectFromListItem, workspaces } from "../../context/workspaceSnapshots";
+import { readNavigationState, writeNavigationState } from "../../utils/navigationState";
 import { liveChatsReducer, type LiveChats } from "../dashboard/liveChats";
 import type { BlitzOpenTarget } from "./blitzContext";
 import { readCache, readMachine, toSession, writeCache, type MachineList } from "./blitzLoad";
@@ -158,12 +160,14 @@ export function setOpening(key: string | null): void {
   if (state.opening !== key) set({ opening: key });
 }
 
-let switchedAt = 0;
-/** The app was just rebuilt for another machine: what comes back should look as if it never left. */
-export const justSwitched = () => Date.now() - switchedAt < 2500;
-
 /** What to open once the window is on another machine: a Session, or the New page in a Project of its. */
 export type PendingOpen = (BlitzOpenTarget & { page?: undefined }) | { page: "new"; projectId: string | null };
+
+const PROJECT_WAIT_MS = 4000;
+const wholeProject = (addr: string, id: string) => Promise.race([
+  apiAt(addr).get<ProjectResponse>(`/api/v1/projects/${encodeURIComponent(id)}`).then(convertProject).catch(() => null),
+  new Promise<null>((resolve) => { window.setTimeout(() => resolve(null), PROJECT_WAIT_MS); }),
+]);
 
 /** The window goes to another machine, with what is known of it already in place, and opens `pending` there. */
 async function goTo(machineId: string, pending: PendingOpen): Promise<boolean> {
@@ -177,13 +181,17 @@ async function goTo(machineId: string, pending: PendingOpen): Promise<boolean> {
       const projects = (state.lists[machine.id]?.projects ?? []).map(projectFromListItem);
       const seen = workspaces.get(addr);
       const all = seen?.projects.length ? seen.projects : projects;
-      const project = [...(seen?.selectedProject ? [seen.selectedProject] : []), ...all].find((p) => p.id === pending.projectId);
+      // A New page needs the whole Project, Tasks included: read while the page in front stays as it is.
+      const whole = pending.page === "new" && pending.projectId && seen?.selectedProject?.id !== pending.projectId ? await wholeProject(addr, pending.projectId) : null;
+      const project = whole ?? [...(seen?.selectedProject ? [seen.selectedProject] : []), ...all].find((p) => p.id === pending.projectId);
       // Without this the app would first list the Projects, then open the last one used, and only then this one.
       if (project) workspaces.set(addr, { projects: all, currentProjectId: seen?.currentProjectId ?? null, selectedProject: project });
-      switchedAt = Date.now();
+      noteSwitch();
       if (addr === getHomeApiBase()) switchHome(); else setMachineApiBase(addr, machine.name);
+      // Before the app is drawn there: it opens on the New page, not on the page last shown there and then on New.
+      if (pending.page === "new") writeNavigationState({ hasExitedWelcome: readNavigationState()?.hasExitedWelcome ?? true, page: "new", projectId: pending.projectId });
     }
-    switchedAt = Date.now();
+    noteSwitch();
     return true;
   } catch {
     try { sessionStorage.removeItem(PENDING_OPEN_KEY); } catch { /* Nothing pending. */ }
