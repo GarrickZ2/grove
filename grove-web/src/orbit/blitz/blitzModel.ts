@@ -214,6 +214,11 @@ export function visibleEntries(group: BlitzGroup, limit: number, openKey: string
   return pageRows(group.entries, limit, (entry) => entry.kind === "session" && (needsYou(entry.item) || isLive(entry.item) || entry.key === openKey));
 }
 
+/** Machines whose Sessions can be seen now; with one, naming it says nothing. */
+export function connectedMachines<T extends { status: string; loaded: boolean }>(machines: T[]): number {
+  return machines.filter((machine) => machine.status === "this" || machine.loaded).length;
+}
+
 /** Every Session in a group, a Routine row's runs included. */
 export function groupMembers(group: BlitzGroup): BlitzItem[] {
   return group.entries.flatMap((entry) => (entry.kind === "session" ? [entry.item] : entry.items));

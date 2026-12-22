@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupItems, groupItemsThen, keepOrder, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { connectedMachines, groupItems, groupItemsThen, keepOrder, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { THEN_BY } from "./blitzMode";
 import { previewFromEvents } from "./useTurnPreview";
 
@@ -133,7 +133,7 @@ describe("Buddies and sections", () => {
     expect(groups.map((g) => g.label).sort()).toEqual(["Buddies", "One"]);
   });
 
-  it("names the machine on every Project group once there is more than one, reachable or not", () => {
+  it("names the machine on every Project group when asked to", () => {
     const groups = groupItems([item("s1", { projectId: "p1", projectName: "Shop", machineName: "Studio" }), item("s2", { machineId: "m2", machineName: "Work", projectId: "p1", projectName: "Shop" })], "project", NOW, true);
     expect(groups.map((g) => `${g.label}@${g.detail}`).sort()).toEqual(["Shop@Studio", "Shop@Work"]);
     const one = groupItems([item("s1", { projectId: "p1", projectName: "Shop" })], "project", NOW);
@@ -173,5 +173,13 @@ describe("splitting a grouping", () => {
   it("offers no split that says nothing: a Project is on one machine", () => {
     expect(THEN_BY.project).not.toContain("machine");
     for (const [by, splits] of Object.entries(THEN_BY)) expect(splits).not.toContain(by);
+  });
+});
+
+describe("connectedMachines", () => {
+  it("counts this one and those read, not paired ones that are away", () => {
+    const own = { status: "this", loaded: true };
+    expect(connectedMachines([own, { status: "offline", loaded: false }, { status: "online", loaded: false }])).toBe(1);
+    expect(connectedMachines([own, { status: "online", loaded: true }])).toBe(2);
   });
 });

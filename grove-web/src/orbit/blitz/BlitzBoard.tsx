@@ -5,9 +5,9 @@ import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { ChevronDown, CloudOff, Inbox } from "lucide-react";
 import { Segmented, SearchField, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings } from "./blitzMode";
-import { groupItemsThen, keepOrder, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem, visibleEntries, withEveryState } from "./blitzModel";
+import { connectedMachines, groupItemsThen, keepOrder, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem, visibleEntries, withEveryState } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
-import { GroupByMenu, ProjectMark, StatusGlyph } from "./blitzParts";
+import { GroupByMenu, GroupMark, GroupName, StatusGlyph } from "./blitzParts";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { fitSheet, readSheetWidth, SHEET_MIN, SHEET_RESIZED } from "./blitzSheetFit";
@@ -44,7 +44,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
   // Cards listed per group once "Show more" was used, and the second groups folded away.
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [folded, setFolded] = useState<Record<string, boolean>>({});
-  const multiMachine = machines.length > 1;
+  const multiMachine = connectedMachines(machines) > 1;
   // The open Session's card keeps its place while its chat is open (reading it
   // would otherwise move it out of "Done, unread" under the pointer); it moves
   // to its new group once the chat closes.
@@ -152,8 +152,8 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
       <section key={group.key} className={`blitz-col is-${group.tone}`} aria-label={group.label}>
         <header className="blitz-col-head">
           {settings.groupBy === "status" ? <StatusGlyph tone={group.tone} /> : group.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
-          {group.projectId && <ProjectMark projectId={group.projectId} size={18} />}
-          <h2>{group.label}{group.detail && <span className="blitz-group-detail">{group.detail}</span>}</h2>
+          <GroupMark group={group} size={18} />
+          <h2><GroupName group={group} /></h2>
           <span className="blitz-col-count">{group.entries.length}</span>
         </header>
         <div className="blitz-col-body oui-scroll">
@@ -163,8 +163,8 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
               <h3>
                 <button type="button" className="blitz-col-subhead" aria-expanded={!folded[section.key]} onClick={() => setFolded((f) => ({ ...f, [section.key]: !f[section.key] }))}>
                   {settings.thenBy === "status" ? <StatusGlyph tone={section.tone} size={13} /> : section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
-                  {section.projectId && <ProjectMark projectId={section.projectId} size={14} />}
-                  <span className="orbit-truncate">{section.label}{section.detail && <span className="blitz-group-detail">{section.detail}</span>}</span>
+                  <GroupMark group={section} size={14} />
+                  <GroupName group={section} />
                   <span className="blitz-col-count">{section.entries.length}</span>
                   <ChevronDown size={13} className={folded[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
                 </button>

@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { ChevronDown, CloudOff, History, Pin, PinOff, Repeat, Zap } from "lucide-react";
+import { ChevronDown, CloudOff, History, Pin, PinOff, Repeat } from "lucide-react";
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { Segmented, SearchField, shortAgo, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzOpenedByUser } from "./blitzMode";
-import { groupItemsThen, HOME_MACHINE, needsYou, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { connectedMachines, groupItemsThen, HOME_MACHINE, needsYou, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { BlitzPickBar } from "./BlitzPickBar";
-import { GroupByMenu, ProjectMark, SessionMark, StateMark } from "./blitzParts";
+import { BlitzModeButton } from "./BlitzHeader";
+import { GroupByMenu, GroupMark, GroupName, SessionMark, StateMark } from "./blitzParts";
 import { whereText } from "./blitzText";
 import "./blitz.css";
 
@@ -40,7 +41,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   const [openSeries, setOpenSeries] = useState<Record<string, boolean>>({});
   const listRef = useRef<HTMLDivElement>(null);
 
-  const multiMachine = machines.length > 1;
+  const multiMachine = connectedMachines(machines) > 1;
   const groups = useMemo(() => (query.trim() ? searchItems(items, query) : grouped(items, settings.groupBy, settings.thenBy, now, multiMachine)), [items, query, settings.groupBy, settings.thenBy, now, multiMachine]);
   const waiting = items.filter(needsYou).length;
   const offline = machines.filter((machine) => machine.status !== "this" && !machine.loaded);
@@ -165,9 +166,8 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
         <div className="orbit-task-section-heading">
           <button type="button" className="orbit-task-section-toggle" aria-expanded={!isCollapsed && !empty} disabled={empty} onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed }))}>
             {group.tone === "attention" && !empty && <span className="blitz-tone-dot" aria-hidden="true" />}
-            {group.projectId && <ProjectMark projectId={group.projectId} size={14} />}
-            <span>{group.label}</span>
-            {group.detail && <span className="blitz-group-detail">{group.detail}</span>}
+            <GroupMark group={group} size={14} />
+            <GroupName group={group} />
             <span className="blitz-group-count">{group.entries.length}</span>
             {!empty && <ChevronDown size={13} className={isCollapsed ? "is-collapsed" : ""} />}
           </button>
@@ -177,8 +177,8 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
             <div key={section.key} className="blitz-section">
               <button type="button" className="blitz-subhead" aria-expanded={!collapsed[section.key]} onClick={() => setCollapsed((c) => ({ ...c, [section.key]: !c[section.key] }))}>
                 {section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
-                {section.projectId && <ProjectMark projectId={section.projectId} size={12} />}
-                <span className="orbit-truncate">{section.label}{section.detail && <span className="blitz-group-detail">{section.detail}</span>}</span>
+                <GroupMark group={section} size={12} />
+                <GroupName group={section} />
                 <span className="blitz-group-count">{section.entries.length}</span>
                 <ChevronDown size={12} className={collapsed[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
               </button>
@@ -195,14 +195,13 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
     <>
       <div className={`orbit-project blitz-head orbit-ui${motion}`}>
         <div className="blitz-head-row">
-          <span className="orbit-project-icon blitz-head-icon"><Zap size={12} /></span>
-          <span className="blitz-head-title">Blitz</span>
+          <BlitzModeButton />
           {waiting > 0 && <span className="blitz-head-waiting" title={`${waiting} need you`}>{waiting}</span>}
           <Segmented size="sm" ariaLabel="Blitz view" value={settings.view} onChange={setBlitzView} options={[{ value: "list", label: "List" }, { value: "board", label: "Board" }]} />
         </div>
         <div className="blitz-head-row">
           <SearchField className="blitz-search" label="Search every session" value={query} onChange={setQuery} onKeyDown={(event) => { if (event.key === "Escape") setQuery(""); }} />
-          <GroupByMenu value={settings.groupBy} onChange={setBlitzGroupBy} thenBy={settings.thenBy} onThenBy={setBlitzThenBy} multiMachine={machines.length > 1} compact />
+          <GroupByMenu value={settings.groupBy} onChange={setBlitzGroupBy} thenBy={settings.thenBy} onThenBy={setBlitzThenBy} multiMachine={multiMachine} compact />
         </div>
       </div>
       <div className={`orbit-scroll${motion}`}>

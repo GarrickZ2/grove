@@ -1,7 +1,6 @@
-import type { BlitzItem } from "./blitzModel";
-import type { BlitzGroup } from "./blitzModel";
+import type { BlitzGroup, BlitzItem } from "./blitzModel";
 import { BuddyAvatar } from "../../components/Buddy/BuddyAvatar";
-import { Check, Layers, type LucideIcon } from "lucide-react";
+import { Check, Layers, Sprout, type LucideIcon } from "lucide-react";
 import { useTheme } from "../../context";
 import { getProjectStyle } from "../../utils/projectStyle";
 import { usePopover } from "../ui";
@@ -33,6 +32,23 @@ export function StateMark({ state }: { state: BlitzState }) {
   const label = STATE_LABEL[state];
   const cls = state === "permission" || state === "input" ? " is-waiting" : state === "unread" ? " is-completed" : "";
   return <span className={`orbit-status${cls}`} title={label} aria-label={label} />;
+}
+
+/** What a group stands for: its Project's mark, or the Buddies' own. */
+export function GroupMark({ group, size = 16 }: { group: BlitzGroup; size?: number }) {
+  if (group.projectId) return <ProjectMark projectId={group.projectId} size={size} />;
+  if (group.key.endsWith("|buddies")) return <span className="blitz-project-mark blitz-buddies-mark" style={{ width: size, height: size }} aria-hidden="true"><Sprout size={Math.round(size * 0.68)} /></span>;
+  return null;
+}
+
+/** A group's name and, where there is more than one machine, whose it is. The machine gives way first. */
+export function GroupName({ group }: { group: BlitzGroup }) {
+  return (
+    <span className="blitz-group-name" title={group.detail ? `${group.label} · ${group.detail}` : group.label}>
+      <span className="blitz-group-label">{group.label}</span>
+      {group.detail && <span className="blitz-group-detail">{group.detail}</span>}
+    </span>
+  );
 }
 
 /** A status heading's glyph: what each of the four states looks like at a glance. */

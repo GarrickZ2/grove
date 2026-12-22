@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bell, Settings, Zap } from "lucide-react";
+import { Bell, Settings, X, Zap } from "lucide-react";
 import { useNotifications, useTheme } from "../../context";
 import { appIconAssetUrl } from "../../data/appIcons";
 import { LogoBrand } from "../../components/Layout/LogoBrand";
@@ -13,6 +13,11 @@ export interface BlitzHeaderActions {
   onNavigate: (page: string, data?: Record<string, unknown>) => void;
 }
 
+/** The mode Grove is in, and the way out of it: under the pointer the bolt turns into a cross. */
+export function BlitzModeButton() {
+  return <button type="button" className="blitz-mode" title="Leave Blitz (⇧⌘A)" aria-label="Leave Blitz" onClick={() => setBlitzMode(false)}><Zap size={13} aria-hidden="true" /><X size={13} aria-hidden="true" />Blitz</button>;
+}
+
 /** The board's top left, where the sidebar's head is otherwise: Grove, and the mode it is in. */
 export function BlitzBrand() {
   const { appIcon, theme } = useTheme();
@@ -20,7 +25,7 @@ export function BlitzBrand() {
     <span className="blitz-brand">
       <span className="orbit-brand" aria-label="Grove"><LogoBrand icon={appIcon === "classic" ? undefined : <img src={appIconAssetUrl(appIcon, theme.isLight)} width={35} height={35} alt="" />} /></span>
       <span className="blitz-bar-rule" aria-hidden="true" />
-      <button type="button" className="blitz-mode" title="Leave Blitz (⇧⌘A)" aria-pressed="true" onClick={() => setBlitzMode(false)}><Zap size={13} aria-hidden="true" />Blitz</button>
+      <BlitzModeButton />
     </span>
   );
 }

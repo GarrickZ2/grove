@@ -5,11 +5,9 @@
 :root { --blitz-ease: cubic-bezier(.25, 1, .5, 1); }
 
 /* ── Sidebar head ─────────────────────────────────────────── */
-.blitz-head { position: relative; z-index: 20; display: flex; flex-direction: column; gap: 6px; padding: 0 8px 6px; }
+.blitz-head { position: relative; z-index: 20; display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 10px; }
 .blitz-head-row { display: flex; align-items: center; gap: 8px; min-height: 30px; }
-.blitz-head-row:first-child { padding-left: 8px; }
-.blitz-head-icon { color: var(--color-highlight); background: color-mix(in oklab, var(--color-highlight) 14%, transparent); }
-.blitz-head-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; }
+.blitz-head-row:first-child > :last-child { margin-left: auto; }
 .blitz-head-waiting { flex: none; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: color-mix(in oklab, var(--color-warning) 18%, transparent); color: var(--color-warning); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
 .blitz-search { flex: 1; min-width: 0; height: 30px; }
 .blitz-groupby { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--o-border); border-radius: var(--o-radius); background: var(--o-bg); color: var(--o-muted); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; transition: color .15s, border-color .15s; }
@@ -69,8 +67,8 @@
 .blitz-col { flex: 1 1 296px; min-width: 280px; max-width: 400px; min-height: 0; display: flex; flex-direction: column; }
 .blitz-col.is-loading { justify-content: flex-start; padding: 14px; }
 .blitz-col-head { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px; }
-.blitz-col-head h2 { min-width: 0; margin: 0; overflow: hidden; font-size: 13px; font-weight: 500; letter-spacing: -.005em; text-overflow: ellipsis; white-space: nowrap; }
-.blitz-col-count { flex: none; color: var(--o-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.blitz-col-head h2 { flex: 0 1 auto; min-width: 0; margin: 0; font-size: 13px; font-weight: 500; letter-spacing: -.005em; }
+.blitz-col-count { position: relative; top: .5px; flex: none; color: var(--o-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 /* No box around a column: the cards make it. The scrollbar shows only while the pointer is there. */
 .blitz-col-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px 2px 16px; }
 .orbit-ui .blitz-col-body.oui-scroll { scrollbar-color: transparent transparent; scrollbar-gutter: auto; }
@@ -168,7 +166,7 @@
 .blitz-col-subhead { width: 100%; min-height: 28px; border: 0; border-radius: 6px; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 0 6px; color: var(--o-muted); font-size: 12px; font-weight: 500; }
 .blitz-col-subhead:hover { background: var(--o-hover); color: var(--o-text); }
 .blitz-subhead:hover { color: var(--color-text); }
-.blitz-col-subhead > .orbit-truncate { min-width: 0; }
+.blitz-col-subhead > .blitz-group-name { flex: 0 1 auto; }
 .blitz-subhead svg:last-child, .blitz-col-subhead > svg:last-child { flex: none; transition: transform .15s ease; }
 .blitz-subhead svg.is-collapsed, .blitz-col-subhead svg.is-collapsed { transform: rotate(-90deg); }
 .blitz-col .orbit-session-more { flex: none; min-height: 28px; padding: 0 6px; }
@@ -185,7 +183,11 @@
 .blitz-sheet .buddy-conversation > .space-y-3 { padding-inline: 24px; }
 .blitz-col-section { display: flex; flex-direction: column; gap: 8px; }
 .blitz-col-section + .blitz-col-section { margin-top: 6px; }
-.blitz-group-detail { display: inline-block; max-width: 140px; margin-left: 7px; padding: 0 6px; overflow: hidden; border-radius: 5px; background: color-mix(in oklab, var(--color-text) 7%, transparent); color: var(--color-text-muted); font-size: 11px; font-weight: 500; line-height: 17px; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+/* Name and machine sit on one baseline; short of room, the machine gives way before the name. */
+.blitz-group-name { flex: 0 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 6px; line-height: 1.4; }
+.blitz-group-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.blitz-group-detail { flex: 0 1000 auto; min-width: 44px; overflow: hidden; color: var(--color-text-muted); font-size: 12px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.blitz-buddies-mark { background: color-mix(in oklab, var(--color-highlight) 14%, transparent); color: var(--color-highlight); }
 
 /* The workspace over the board: the page itself, floating on the board's right
    side. It keeps this size while hidden, so opening a card lays nothing out again. */
@@ -248,7 +250,9 @@ html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar.has-mac-con
 .blitz-bar-rule { flex: none; width: 1px; height: 20px; background: color-mix(in oklab, var(--color-text) 14%, transparent); }
 .blitz-mode { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px 0 8px; border: 0; border-radius: 7px; background: color-mix(in oklab, var(--color-highlight) 14%, transparent); color: var(--color-highlight); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background-color .15s ease; }
 .blitz-mode:hover { background: color-mix(in oklab, var(--color-highlight) 22%, transparent); }
-.blitz-mode svg { fill: currentColor; }
+.blitz-mode svg:first-child { fill: currentColor; }
+.blitz-mode svg:nth-child(2), .blitz-mode:is(:hover, :focus-visible) svg:first-child { display: none; }
+.blitz-mode:is(:hover, :focus-visible) svg:nth-child(2) { display: block; }
 .blitz-pulse { flex: none; display: flex; align-items: center; gap: 2px; }
 .blitz-pulse-item { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
 .blitz-pulse-item:not(:disabled):hover { background: color-mix(in oklab, var(--color-text) 8%, transparent); }
@@ -282,5 +286,3 @@ html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar.has-mac-con
 .blitz-glyph.is-attention { color: #df9c31; }
 .blitz-glyph.is-live { color: var(--color-highlight); }
 .blitz-glyph.is-done { color: #3b82f6; }
-/* The machine is a quiet second word here, not a badge on every column. */
-.blitz-col .blitz-group-detail { padding: 0; background: none; font-size: 12px; font-weight: 400; vertical-align: baseline; }
