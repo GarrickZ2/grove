@@ -2,6 +2,7 @@ import { isIosClient } from "./utils/platform"
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
+import './styles'
 import App from './App.tsx'
 import { installExternalLinkInterceptor, installGlobalDragDropInterceptor } from './utils/openExternal'
 import { commandRegistry, initUserKeymap } from './keyboard'

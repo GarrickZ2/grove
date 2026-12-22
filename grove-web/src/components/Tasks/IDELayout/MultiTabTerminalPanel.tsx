@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import type { Task } from "../../../data/types";
-import { XTerminal } from "../TaskDetail/XTerminal";
+import { XTerminal } from "../../../lazyParts";
 import { useTerminalTheme } from "../../../context";
 
 export interface TerminalTab {

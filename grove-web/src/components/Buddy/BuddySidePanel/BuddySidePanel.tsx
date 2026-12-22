@@ -8,7 +8,7 @@ import { BuddySettings } from "./BuddySettings";
 import { BuddyRoutines } from "./BuddyRoutines";
 import { BuddyDelegations } from "./BuddyDelegations";
 import { useBuddyDelegationsContext } from "../delegations/buddyDelegationsContext";
-import { MemoryPage } from "../../Memory/MemoryPage";
+import { MemoryPage } from "../../../lazyPages";
 import { readBuddyPreference, writeBuddyPreference } from "../buddyStorage";
 
 export type BuddyPanelTab = "delegations" | "calls" | "routines" | "memory" | "settings";

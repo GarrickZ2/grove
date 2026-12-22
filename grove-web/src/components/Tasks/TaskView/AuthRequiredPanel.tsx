@@ -2,7 +2,7 @@ import { AlertTriangle, ChevronRight, Loader2, ShieldCheck } from "lucide-react"
 import { useRef } from "react";
 import { getApiHost } from "../../../api/client";
 import { Button } from "../../ui";
-import { XTerminal } from "../TaskDetail/XTerminal";
+import { XTerminal } from "../../../lazyParts";
 import { useOrbitConversation } from "./conversation/OrbitConversationContext";
 
 export interface AuthMethodOption {

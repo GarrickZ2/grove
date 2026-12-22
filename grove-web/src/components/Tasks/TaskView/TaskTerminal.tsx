@@ -2,7 +2,7 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { Terminal as TerminalIcon, ChevronRight, Maximize2, Minimize2 } from "lucide-react";
 import type { Task } from "../../../data/types";
-import { XTerminal } from "../TaskDetail/XTerminal";
+import { XTerminal } from "../../../lazyParts";
 import { useTerminalTheme } from "../../../context";
 
 interface TaskTerminalProps {

@@ -1,3 +1,8 @@
+import {
+  ConnectDialog, OrbitAutomationPage, OrbitDashboardPage, OrbitExtensionsPage, OrbitMemoryPage, OrbitProjectsPage,
+  OrbitSettingsPage, OrbitStatisticsPage, OrbitStudioPage, PublicSharePage, SharedTaskPage,
+} from "./lazyPages";
+import { preloadParts } from "./utils/lazyPart";
 import { BuddyOverlay } from "./components/Buddy/BuddyOverlay";
 import { BUDDY_NAVIGATE_EVENT } from "./components/Buddy/buddyNavigation";
 import { useBuddyOpen } from "./hooks/useBuddyOpen";
@@ -25,20 +30,11 @@ import { ORBIT_FOLD_MENU_EVENT, useBookFold, useLaptopFold } from "./hooks/useBo
 import { OrbitNewChat } from "./components/Orbit/OrbitNewChat";
 import { beginNewSession, endNewSession, newSessionShown, useNewSession } from "./components/Orbit/newSessionDrafts";
 import { LOCAL_TASK_ID, resolveLocalTask } from "./utils/localTask";
-import { OrbitSettingsPage } from "./orbit/settings/OrbitSettingsPage";
-import { OrbitDashboardPage } from "./orbit/dashboard/OrbitDashboardPage";
-import { OrbitStatisticsPage } from "./orbit/statistics/OrbitStatisticsPage";
 import { toggleBlitzMode, useBlitzMode, useBlitzSettings } from "./orbit/blitz/blitzMode";
 import { BlitzProvider } from "./orbit/blitz/blitzData";
 import { BlitzStage } from "./orbit/blitz/BlitzStage";
 import { useGlobalActiveChatId } from "./components/Tasks/TaskView/useActiveChatId";
-import { OrbitMemoryPage } from "./orbit/memory/OrbitMemoryPage";
-import { OrbitExtensionsPage } from "./orbit/extensions/OrbitExtensionsPage";
-import { OrbitAutomationPage } from "./orbit/automation/OrbitAutomationPage";
-import { ConnectDialog } from "./components/Config";
 import { TasksPage } from "./components/Tasks/TasksPage";
-import { OrbitStudioPage } from "./orbit/studio/OrbitStudioPage";
-import { OrbitProjectsPage } from "./orbit/projects/OrbitProjectsPage";
 import { WorkPage } from "./components/Work";
 import { MissingProjectState } from "./components/Projects/MissingProjectState";
 import { AddProjectDialog } from "./components/Projects/AddProjectDialog";
@@ -46,8 +42,6 @@ import { WelcomePage } from "./components/Welcome";
 import type { WelcomeAction } from "./components/Welcome/WelcomePage";
 import type { CodingTab } from "./components/Projects/AddProjectDialog";
 import { StandaloneReviewPage } from "./components/Review";
-import { PublicSharePage } from "./components/Share/PublicSharePage";
-import { SharedTaskPage } from "./components/Share/SharedTaskPage";
 import { ShareOpener } from "./components/Share/ShareOpener";
 import { HelpOverlay } from "./components/Tasks/HelpOverlay";
 import { GlobalAgentVoiceRuntime, GlobalAudioRecorder } from "./components/AI";
@@ -183,6 +177,12 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   const [restoredNavigation] = useState(readNavigationState);
   const [activeItem, setActiveItem] = useState(restoredNavigation?.page ?? "dashboard");
   const [connectOpen, setConnectOpen] = useState(false);
+  // Its file is read when it is first opened; it then stays, to close smoothly.
+  const [connectUsed, setConnectUsed] = useState(false);
+  const openConnect = useCallback(() => {
+    setConnectUsed(true);
+    setConnectOpen(true);
+  }, []);
   const { isMobile: viewportMobile, isTablet } = useIsMobile();
   const { config: globalConfig } = useConfig();
   // The AI page lives in Settings → Voice & AI.
@@ -908,7 +908,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       // Guard against typos / future nav-id renames so the tray can't
       // silently put the user on a page that doesn't exist.
       if (effectiveRoute === "connect") {
-        setConnectOpen(true);
+        openConnect();
       } else {
         setActiveItem(allowedRoutes.has(effectiveRoute) ? effectiveRoute : "dashboard");
       }
@@ -1000,7 +1000,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       window.removeEventListener("grove:activity-open", onActivityOpen);
 
     };
-  }, []);
+  }, [openConnect]);
 
 
   // Orbit New page → Session: the workspace host fades in instead of snapping in.
@@ -1427,6 +1427,11 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     globalOptionsRef.current = nextGlobalOptions;
   });
 
+  // The app is up: fetch what it left out at the start.
+  useEffect(() => {
+    if (!isLoading) preloadParts();
+  }, [isLoading]);
+
   useEffect(() => {
     registerGlobalCommands(() => buildCommands(globalOptionsRef.current));
   }, [registerGlobalCommands]);
@@ -1435,11 +1440,11 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     if (item === "buddies") {
       buddies.open();
     } else if (item === "connect") {
-      setConnectOpen(true);
+      openConnect();
     } else {
       openPage(item);
     }
-  }, [buddies, openPage]);
+  }, [buddies, openPage, openConnect]);
 
   const addProjectDialog = (
     <AddProjectDialog
@@ -1846,7 +1851,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       </div>
       </div>
       {addProjectDialog}
-      <ConnectDialog isOpen={connectOpen} onClose={() => setConnectOpen(false)} />
+      {connectUsed && <ConnectDialog isOpen={connectOpen} onClose={() => setConnectOpen(false)} />}
       <ShareOpener onOpened={(id) => setActiveItem(`shared:${id}`)} />
       {pageVisible && <CommandPalette />}
       {pageVisible && <ActionCommandPalette />}

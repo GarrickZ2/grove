@@ -7,7 +7,7 @@ import { useBuddyResource } from "../../../hooks/useBuddyResource";
 import { errorMessage } from "../../../utils/errorMessage";
 import { describeAutomationSchedule, describeSchedule, formatRelative, scheduleEnded } from "../../Automation/automationFormat";
 import { ToggleSwitch } from "../../Automation/ToggleSwitch";
-import { RoutineDialog } from "./RoutineDialog";
+import { RoutineDialog } from "../../../lazyPages";
 import { ConfirmDialog } from "../../Dialogs";
 
 function RoutineDescription({ text }: { text: string }) {

@@ -1,7 +1,52 @@
 import { defineConfig } from 'vite'
-import { resolve } from 'path'
+import { basename, resolve } from 'path'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+
+interface ModuleGraph {
+  getModuleIds: () => Iterable<string>
+  getModuleInfo: (id: string) => { isEntry: boolean; importedIds: readonly string[]; dynamicallyImportedIds: readonly string[] } | null
+}
+
+/**
+ * What a page needs to start goes into one file per set of pages that need
+ * it. Left alone, Rollup also splits it by which lazy part shares it, down to
+ * a file for each icon. Modules only lazy parts need are left to Rollup.
+ *
+ * What one page starts with and another reads later is kept apart too, so the
+ * second doesn't read all of the first page with it. The script a page runs
+ * is in no group: reading a group must never start a page.
+ */
+function startupChunks() {
+  let names: Map<string, string> | null = null
+  const group = (graph: ModuleGraph) => {
+    const reach = (from: string, lazy: boolean) => {
+      const seen = new Set([from])
+      const waiting = [from]
+      for (let id = waiting.pop(); id !== undefined; id = waiting.pop()) {
+        const info = graph.getModuleInfo(id)
+        for (const next of [...(info?.importedIds ?? []), ...(lazy ? info?.dynamicallyImportedIds ?? [] : [])]) {
+          if (!seen.has(next)) { seen.add(next); waiting.push(next) }
+        }
+      }
+      return seen
+    }
+    const users = new Map<string, string[]>()
+    const scripts = new Set<string>()
+    const entries = [...graph.getModuleIds()].filter((id) => graph.getModuleInfo(id)?.isEntry).sort()
+    const atStart = new Set<string>()
+    for (const entry of entries) {
+      scripts.add(entry)
+      for (const script of graph.getModuleInfo(entry)?.importedIds ?? []) if (/\/src\//.test(script)) scripts.add(script)
+      const page = basename(entry, '.html')
+      const started = reach(entry, false)
+      for (const id of started) atStart.add(id)
+      for (const id of reach(entry, true)) users.set(id, [...(users.get(id) ?? []), started.has(id) ? page : `${page}_later`])
+    }
+    return new Map([...users].filter(([id]) => atStart.has(id) && !scripts.has(id)).map(([id, pages]) => [id, pages.join('-')]))
+  }
+  return (id: string, graph: ModuleGraph) => (names ??= group(graph)).get(id)
+}
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -44,6 +89,7 @@ export default defineConfig(({ mode }) => ({
     // Keep production crash reports resolvable back to their TypeScript sources.
     sourcemap: true,
     rollupOptions: {
+      output: { manualChunks: startupChunks() },
       input: {
         main: resolve(__dirname, 'index.html'),
         radio: resolve(__dirname, 'radio.html'),

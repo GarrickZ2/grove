@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Working Buddies** — The light moving over “Working…” costs a fraction of what it did, and the text of a delegation in progress pulses again.
 - **Opening Grove from a phone or another computer** — The app's files are sent compressed, about 2.2 MB instead of 7.7 MB the first time, and kept by the browser until they change.
 - **Design panel, while hidden** — It no longer keeps reading the designs, or reports a page as failing to load to the agent because it could not be drawn out of sight. It catches up as soon as it is shown.
+- **Starting Grove** — Pages, the terminal and the Mermaid diagram code are read after the app is up instead of before, so there is over a quarter less to download before anything shows.
 
 ## [0.16.7] - 2026-12-18
 

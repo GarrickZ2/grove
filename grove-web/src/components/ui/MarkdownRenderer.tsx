@@ -61,7 +61,6 @@ const MARKDOWN_REHYPE_PLUGINS = [
   [rehypeSanitize, markdownSanitizeSchema],
   [rehypeKatex, { throwOnError: false, strict: false }],
 ] as NonNullable<Parameters<typeof ReactMarkdown>[0]["rehypePlugins"]>;
-import mermaid from "mermaid";
 import { VSCodeIcon } from "./VSCodeIcon";
 import { SketchChip } from "./SketchChip";
 import { DesignChip } from "./DesignChip";
@@ -177,6 +176,9 @@ function isDarkColor(color: string): boolean {
   return luminance < 0.5;
 }
 
+// Drawing diagrams takes a megabyte of code: read when the first one is drawn.
+const loadMermaid = () => import("mermaid").then((module) => module.default);
+
 function getMermaidConfig() {
   const bg = cssVar("--color-bg", "#0a0a0b");
   const bgSecondary = cssVar("--color-bg-secondary", "#141416");
@@ -286,19 +288,15 @@ export const MermaidBlock = memo(function MermaidBlock({ code, onPreviewClick }:
         document.getElementById(`d${id}`)?.remove();
       };
       cleanupStrayNodes();
-      try {
-        mermaid.initialize(getMermaidConfig());
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-        return () => { cancelled = true; };
-      }
       // Pre-validate: mermaid.render leaks a `#d{id}` temp container in document.body
       // on parse failure. parse({ suppressErrors: true }) lets us bail before render
       // ever touches the DOM — important during streaming when intermediate code
       // states are syntactically invalid.
-      mermaid
-        .parse(code, { suppressErrors: true })
-        .then((ok) => {
+      void loadMermaid()
+        .then(async (mermaid) => {
+          if (cancelled) return;
+          mermaid.initialize(getMermaidConfig());
+          const ok = await mermaid.parse(code, { suppressErrors: true });
           if (cancelled) return;
           if (ok === false) {
             // parse passed but returned false — try render for a detailed

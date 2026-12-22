@@ -1,5 +1,10 @@
 vi.hoisted(() => vi.stubEnv("VITE_BUDDIES_MOCK", "true"));
 import { listInstalledAgentConfigs } from "../../../api/marketplace";
+// Read at once here; in the app these come later.
+vi.mock("../../../lazyPages", async () => ({
+  MemoryPage: (await import("../../Memory/MemoryPage")).MemoryPage,
+  RoutineDialog: (await import("./RoutineDialog")).RoutineDialog,
+}));
 vi.mock("../../../api/marketplace", () => ({ listInstalledAgentConfigs: vi.fn() }));
 vi.mock("../../../hooks/useAgentCatalogRevision", () => ({ useAgentCatalogRevision: () => 0 }));
 import { act, useState } from "react";
