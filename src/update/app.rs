@@ -742,6 +742,7 @@ pub fn reopen_after_exit(app: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)] // Homebrew is not on Windows, and its paths use `/`.
     #[test]
     fn homebrew_cellar_path_maps_to_linked_binary() {
         let dir = tempfile::tempdir().unwrap();
