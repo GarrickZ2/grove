@@ -33,6 +33,7 @@
 .blitz-row.is-permission .blitz-row-title, .blitz-row.is-input .blitz-row-title { font-weight: 500; }
 .blitz-nested { padding-left: 30px; }
 .blitz-series-mark { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; background: color-mix(in oklab, var(--color-text) 9%, transparent); color: var(--color-text-muted); }
+.blitz-row .blitz-series-mark, .blitz-row .blitz-project-mark { margin-right: -2px; }
 .blitz-series-mark.is-card { width: 18px; height: 18px; }
 .blitz-series-toggle svg { transition: transform .15s ease; }
 .blitz-series-toggle svg.is-collapsed { transform: rotate(-90deg); }
@@ -159,8 +160,11 @@
 .blitz-head 
 .blitz-buddy-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin: -1px; }
 .blitz-groupby-then { color: var(--o-muted); }
-/* Its mark sits over the rows' Agent icons, its chevron right after the name, as on the group's own heading. */
-.blitz-subhead { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 10px; color: var(--color-text-muted); font-size: 12px; font-weight: 500; }
+/* Its mark sits over the rows' Agent icons, its chevron under the group's own, both in the column of the rows' dates. */
+.blitz-subhead { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 8px 4px 10px; color: var(--color-text-muted); font-size: 12px; font-weight: 500; }
+.blitz-group .orbit-task-section-heading { padding-right: 8px; }
+.blitz-group .orbit-task-section-toggle { flex: 1; min-width: 0; }
+.blitz-group .orbit-task-section-toggle > svg:last-child, .blitz-subhead > svg:last-child { flex: none; width: 13px; height: 13px; margin-left: auto; margin-right: -3px; }
 .blitz-subhead-mark { flex: none; display: inline-flex; width: 16px; margin-right: 4px; justify-content: center; }
 .blitz-col-section > h3 { margin: 0; }
 .blitz-col-subhead { width: 100%; min-height: 28px; border: 0; border-radius: 6px; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 0 6px; color: var(--o-muted); font-size: 12px; font-weight: 500; }
