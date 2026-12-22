@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, useLayoutEffect } from "react";
-import { ChevronDown, CloudOff, History, Pin, PinOff, Repeat, Monitor } from "lucide-react";
+import { ChevronDown, CloudOff, History, Pin, PinOff, Repeat } from "lucide-react";
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { Segmented, SearchField, shortAgo, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzOpenedByUser } from "./blitzMode";
@@ -9,7 +9,7 @@ import { justSwitched, keptScroll, useKept } from "./blitzStore";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { BlitzPickBar } from "./BlitzPickBar";
-import { GroupByMenu, GroupMark, GroupName, SessionMark, StateMark, StatusGlyph } from "./blitzParts";
+import { GroupByMenu, GroupName, HeadMark, SessionMark, StateMark } from "./blitzParts";
 import { MORE_SECTIONS, whereText } from "./blitzText";
 import "./blitz.css";
 
@@ -177,12 +177,12 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   const renderGroup = (group: BlitzGroup) => {
     const isCollapsed = collapsed[group.key] ?? false;
     return (
-      <div key={group.key} className={`orbit-section blitz-group is-${group.tone}`}>
+      <div key={group.key} className={`orbit-section blitz-group is-${group.tone}${settings.thenBy !== "none" && !query.trim() ? " is-split" : ""}`}>
         <div className="orbit-task-section-heading">
           <button type="button" className="orbit-task-section-toggle" aria-expanded={!isCollapsed} onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed }))}>
-            {group.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
-            <GroupMark group={group} size={18} />
+            <HeadMark group={group} by={query.trim() ? "project" : settings.groupBy} />
             <GroupName group={group} />
+            {group.tone === "attention" && settings.groupBy !== "status" && <span className="blitz-tone-dot" aria-hidden="true" />}
             <ChevronDown size={13} className={isCollapsed ? "is-collapsed" : ""} />
           </button>
         </div>
@@ -190,10 +190,9 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
           {group.sections ? sectionsOf(group).map((section) => (
             <div key={section.key} className="blitz-section">
               <button type="button" className="blitz-subhead" aria-expanded={!collapsed[section.key]} onClick={() => setCollapsed((c) => ({ ...c, [section.key]: !c[section.key] }))}>
-                {settings.thenBy === "status" ? <span className="blitz-subhead-mark"><StatusGlyph tone={section.tone} size={15} /></span> : section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
-                {settings.thenBy === "project" && <span className="blitz-subhead-mark"><GroupMark group={section} size={16} /></span>}
-                {settings.thenBy === "machine" && <span className="blitz-subhead-mark"><Monitor size={14} strokeWidth={1.8} aria-hidden="true" /></span>}
+                {settings.thenBy !== "none" && <HeadMark group={section} by={settings.thenBy} section />}
                 <GroupName group={section} />
+                {section.tone === "attention" && settings.thenBy !== "status" && <span className="blitz-tone-dot" aria-hidden="true" />}
                 <ChevronDown size={12} className={collapsed[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
               </button>
               {!collapsed[section.key] && renderEntries(section, SECTION_ROWS)}

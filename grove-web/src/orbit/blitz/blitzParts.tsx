@@ -63,6 +63,19 @@ export function StatusGlyph({ tone, size = 14 }: { tone: BlitzGroup["tone"]; siz
   );
 }
 
+/** The mark every heading starts with, so names line up; a group's sits on a tile, a section's is plain. */
+export function HeadMark({ group, by, section = false }: { group: BlitzGroup; by: BlitzGroupBy; section?: boolean }) {
+  const option = GROUP_OPTIONS.find((entry) => entry.id === by);
+  const Icon = option?.icon;
+  return (
+    <span className={`blitz-head-mark${section ? " is-section" : ""}`} aria-hidden="true">
+      {by === "status" ? <StatusGlyph tone={group.tone} size={section ? 14 : 16} />
+        : by === "project" ? <GroupMark group={group} size={section ? 16 : 18} />
+          : Icon && (section ? <Icon size={14} strokeWidth={1.8} /> : <span className="blitz-project-mark blitz-plain-mark"><Icon size={12} strokeWidth={2} /></span>)}
+    </span>
+  );
+}
+
 /** Picks how Sessions are grouped; the list and the board share it. Machine is offered once there is more than one. */
 export function GroupByMenu({ value, onChange, thenBy, onThenBy, multiMachine, compact = false }: { value: BlitzGroupBy; onChange: (value: BlitzGroupBy) => void; thenBy: BlitzGroupBy | "none"; onThenBy: (value: BlitzGroupBy | "none") => void; multiMachine: boolean; compact?: boolean }) {
   const { open, close, toggle, rootRef } = usePopover();

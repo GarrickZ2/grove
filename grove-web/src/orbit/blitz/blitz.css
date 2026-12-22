@@ -41,7 +41,6 @@
 .blitz-series-runs { position: relative; }
 .blitz-series-runs::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 17px; width: 1px; background: color-mix(in oklab, var(--color-text) 12%, transparent); }
 .blitz-tone-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #df9c31; }
-.blitz-group.is-attention .orbit-task-section-toggle { color: var(--color-text); }
 .blitz-more { color: var(--color-text-muted); font-size: 12px; padding-left: 35px; }
 .blitz-more:hover { color: var(--color-text); }
 .blitz-offline { display: flex; align-items: center; gap: 7px; margin: 14px 10px 0; color: var(--color-text-muted); font-size: 12px; }
@@ -183,12 +182,20 @@
 .blitz-groupby-then { color: var(--o-muted); }
 /* Its mark sits over the rows' Agent icons, its chevron under the group's own, both in the column of the rows' dates. */
 .blitz-subhead { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 8px 4px 10px; color: var(--color-text-muted); font-size: 12px; font-weight: 500; }
-.blitz-group .orbit-task-section-heading { padding-right: 8px; }
-.blitz-group .orbit-task-section-toggle { flex: 1; min-width: 0; font-size: 13px; }
-/* A heading's mark is larger than its rows' icons, on the same center line; names start where the rows' titles do. */
-.blitz-group .orbit-task-section-toggle > .blitz-project-mark { margin: 0 1px 0 -1px; border-radius: 5px; }
+.blitz-group .orbit-task-section-heading { padding: 0; }
+/* Two levels, told apart at a glance: a group is dark and bold, on a band of its own once it is split; a section is quiet. */
+.blitz-group .orbit-task-section-toggle { flex: 1; min-width: 0; height: 30px; padding: 0 8px 0 9px; border-radius: 8px; color: var(--color-text); font-size: 13px; font-weight: 600; }
+.blitz-group .orbit-task-section-toggle > svg:last-child { color: var(--color-text-muted); }
+.blitz-group.is-split .orbit-task-section-toggle { background: color-mix(in oklab, var(--color-text) 6%, transparent); }
+.blitz-group.is-split .orbit-task-section-toggle:hover { background: color-mix(in oklab, var(--color-text) 10%, transparent); }
+.blitz-group.is-split + .blitz-group { margin-top: 20px; }
+.blitz-section + .blitz-section { margin-top: 8px; }
+.blitz-head-mark { flex: none; display: inline-flex; width: 18px; margin-right: 1px; align-items: center; justify-content: center; }
+.blitz-head-mark .blitz-project-mark { border-radius: 5px; }
+.blitz-head-mark.is-section { width: 16px; margin-right: 2px; }
+.blitz-plain-mark { width: 18px; height: 18px; background: color-mix(in oklab, var(--color-text) 11%, transparent); }
+.blitz-col-head .blitz-head-mark { margin-right: 0; }
 .blitz-group .orbit-task-section-toggle > svg:last-child, .blitz-subhead > svg:last-child { flex: none; width: 13px; height: 13px; margin-left: auto; margin-right: -3px; }
-.blitz-subhead-mark { flex: none; display: inline-flex; width: 16px; margin-right: 2px; justify-content: center; }
 .blitz-col-section > h3 { margin: 0; }
 .blitz-col-subhead { width: 100%; min-height: 28px; border: 0; border-radius: 6px; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 0 6px; color: var(--o-muted); font-size: 12px; font-weight: 500; }
 .blitz-col-subhead:hover { background: var(--o-hover); color: var(--o-text); }

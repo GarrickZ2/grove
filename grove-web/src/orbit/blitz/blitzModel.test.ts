@@ -151,8 +151,9 @@ describe("Buddies and sections", () => {
     expect(working.sections!.map((s) => s.label).sort()).toEqual(["One", "Two"]);
     expect(working.sections!.every((s) => s.key.startsWith("working/"))).toBe(true);
     expect(groupItemsThen(items, "status", "none", NOW)[0].sections).toBeUndefined();
-    // A group whose Sessions all fall in one section shows no section heading.
-    expect(groups.find((g) => g.key === "idle")!.sections).toBeUndefined();
+    // A single Project is still named; a single state is not.
+    expect(groups.find((g) => g.key === "idle")!.sections).toHaveLength(1);
+    expect(groupItemsThen(items.filter((item) => !item.state), "project", "status", NOW)[0].sections).toBeUndefined();
   });
 });
 

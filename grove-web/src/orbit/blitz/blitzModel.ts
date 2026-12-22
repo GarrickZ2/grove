@@ -244,8 +244,8 @@ export function groupItemsThen(items: BlitzItem[], by: BlitzGroupBy, then: Blitz
     const sections = groupItems(groupMembers(group), then, now, manyMachines && by !== "machine")
       .filter((section) => section.entries.length > 0)
       .map((section) => ({ ...section, key: `${group.key}/${section.key}` }));
-    // One section says nothing the group does not: no heading for it.
-    return sections.length > 1 ? { ...group, sections } : group;
+    // A single state or period says little; a single Project or machine still tells whose the Sessions are.
+    return sections.length > 1 || (sections.length === 1 && (then === "project" || then === "machine")) ? { ...group, sections } : group;
   });
 }
 
