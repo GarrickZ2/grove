@@ -3,7 +3,7 @@ import { ChevronDown, CloudOff, History, Pin, PinOff, Repeat } from "lucide-reac
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { Segmented, SearchField, shortAgo, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzOpenedByUser } from "./blitzMode";
-import { connectedMachines, groupItemsThen, keepOrder, searchItems, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleSections, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { connectedMachines, groupItemsThen, keepOrder, searchItems, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleProjects, visibleSections, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { isOrdered, useBlitzOrders } from "./blitzOrder";
 import { MOVE_KEY, moveHandle } from "./groupDrag";
 import { useBlitzData } from "./blitzContext";
@@ -17,6 +17,9 @@ import { BlitzPickBar } from "./BlitzPickBar";
 import { GroupByMenu, GroupName, HeadMark, SessionMark, StateMark } from "./blitzParts";
 import { MORE_SECTIONS, whereText } from "./blitzText";
 import "./blitz.css";
+
+/** Where the number of Projects shown is kept, among the rows shown per group. */
+const PROJECTS = "#projects";
 
 interface BlitzSidebarListProps {
   /** Replays the swap-in motion when Blitz was just switched on. */
@@ -54,11 +57,12 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
 
   const multiMachine = connectedMachines(machines) > 1;
   const orders = useBlitzOrders();
+  const found = useMemo(() => (query.trim() ? searchItems(items, query) : groupItemsThen(items, settings.groupBy, settings.thenBy, now, multiMachine)), [items, query, settings.groupBy, settings.thenBy, now, multiMachine]);
+  const projectLimit = limits[PROJECTS] ?? SESSIONS_FIRST;
   const groups = useMemo(() => {
-    if (query.trim()) return searchItems(items, query);
-    const found = groupItemsThen(items, settings.groupBy, settings.thenBy, now, multiMachine);
-    return isOrdered(settings.groupBy) ? keepOrder(found, orders[settings.groupBy]) : found;
-  }, [items, query, settings.groupBy, settings.thenBy, now, multiMachine, orders]);
+    if (query.trim() || !isOrdered(settings.groupBy)) return found;
+    return keepOrder(settings.groupBy === "project" ? visibleProjects(found, projectLimit, openKey) : found, orders[settings.groupBy]);
+  }, [found, query, settings.groupBy, projectLimit, openKey, orders]);
   const offline = machines.filter((machine) => machine.status !== "this" && !machine.loaded && !machine.loading);
   const reading = machines.filter((machine) => machine.loading && !machine.loaded && (loaded || machine.status !== "this"));
 
@@ -104,7 +108,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
     if (next) { event.preventDefault(); next.focus(); }
   };
 
-  const renderSession = (item: BlitzItem, nested = false) => {
+  const renderSession = (item: BlitzItem, nested = false, inTask = false) => {
     const agent = resolveAgentIcon(item.agent);
     const AgentMark = agent.Component;
     const byProject = (settings.groupBy === "project" || settings.thenBy === "project") && !query;
@@ -126,7 +130,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
             : <SessionMark item={item} />}
           <span className="blitz-row-text">
             <span className="orbit-truncate blitz-row-title">{item.title}</span>
-            {!nested && <span className="orbit-truncate blitz-row-where">{whereText(item, multiMachine && settings.groupBy !== "machine" && settings.thenBy !== "machine" && !byProject, !byProject)}</span>}
+            {!nested && !inTask && <span className="orbit-truncate blitz-row-where">{whereText(item, multiMachine && settings.groupBy !== "machine" && settings.thenBy !== "machine" && !byProject, !byProject)}</span>}
           </span>
           {item.readonly && <History size={13} strokeWidth={1.7} className="orbit-session-readonly" aria-label="Read-only history" />}
           {item.state ? <StateMark state={item.state} /> : <span className="blitz-row-age">{age}</span>}
@@ -167,13 +171,13 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
     );
   };
 
-  const renderEntries = (group: BlitzGroup, rows = SESSIONS_FIRST) => {
+  const renderEntries = (group: BlitzGroup, rows = SESSIONS_FIRST, inTask = false) => {
     // Search results are one long list to look through, not a group to keep short.
     const first = query.trim() ? 50 : rows;
     const limit = limits[group.key] ?? first;
     const shown = visibleEntries(group, limit, openKey);
     return <>
-      {shown.map((entry) => (entry.kind === "session" ? renderSession(entry.item) : renderSeries(entry)))}
+      {shown.map((entry) => (entry.kind === "session" ? renderSession(entry.item, false, inTask) : renderSeries(entry)))}
       <SessionMoreRow
         hidden={group.entries.length - shown.length}
         extended={limit > first && group.entries.length > first}
@@ -214,7 +218,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
                 {section.tone === "attention" && settings.thenBy !== "status" && <span className="blitz-tone-dot" aria-hidden="true" />}
                 <ChevronDown size={12} className={collapsed[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
               </button>
-              {!collapsed[section.key] && renderEntries(section, SECTION_ROWS)}
+              {!collapsed[section.key] && renderEntries(section, SECTION_ROWS, settings.thenBy === "task")}
             </div>
           )) : renderEntries(group)}
           {group.sections && settings.thenBy !== "none" && (
@@ -251,6 +255,15 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
           {loaded && query.trim() && !groups.length && <p className="orbit-section-label">No session matches “{query.trim()}”.</p>}
           {loaded && !query.trim() && !items.length && <p className="orbit-section-label">No session yet in any project.</p>}
           {groups.map(renderGroup)}
+          {groupMove === "project" && (
+            <SessionMoreRow
+              label={MORE_SECTIONS.project}
+              hidden={found.length - groups.length}
+              extended={projectLimit > SESSIONS_FIRST && found.length > SESSIONS_FIRST}
+              onMore={() => setLimits((l) => ({ ...l, [PROJECTS]: projectLimit + SESSIONS_STEP }))}
+              onLess={() => setLimits((l) => ({ ...l, [PROJECTS]: SESSIONS_FIRST }))}
+            />
+          )}
           {reading.map((machine) => (
             <p key={machine.id} className="blitz-offline is-reading" role="status"><span className="blitz-reading-dot" aria-hidden="true" />Reading {machine.name}…</p>
           ))}

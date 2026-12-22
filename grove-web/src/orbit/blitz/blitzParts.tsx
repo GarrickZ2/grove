@@ -1,10 +1,10 @@
-import type { BlitzGroup, BlitzItem } from "./blitzModel";
+import { LOCAL_TASK_ID, ROUTINES, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { BuddyAvatar } from "../../components/Buddy/BuddyAvatar";
-import { Check, Layers, Sprout, type LucideIcon } from "lucide-react";
+import { Check, GitBranch, Laptop, Layers, Repeat, Sprout, type LucideIcon } from "lucide-react";
 import { useTheme } from "../../context";
 import { getProjectStyle } from "../../utils/projectStyle";
 import { usePopover } from "../ui";
-import { THEN_BY, type BlitzGroupBy } from "./blitzMode";
+import { THEN_BY, type BlitzGroupBy, type BlitzSplitBy } from "./blitzMode";
 import type { BlitzState } from "./blitzModel";
 import { GROUP_NOUN, GROUP_OPTIONS, STATE_LABEL } from "./blitzText";
 
@@ -64,9 +64,9 @@ export function StatusGlyph({ tone, size = 14 }: { tone: BlitzGroup["tone"]; siz
 }
 
 /** The mark every heading starts with, so names line up; a group's sits on a tile, a section's is plain. */
-export function HeadMark({ group, by, section = false }: { group: BlitzGroup; by: BlitzGroupBy; section?: boolean }) {
+export function HeadMark({ group, by, section = false }: { group: BlitzGroup; by: BlitzSplitBy; section?: boolean }) {
   const option = GROUP_OPTIONS.find((entry) => entry.id === by);
-  const Icon = option?.icon;
+  const Icon = by === "task" ? (group.key.endsWith(`|${LOCAL_TASK_ID}`) ? Laptop : group.key.endsWith(`|${ROUTINES}`) ? Repeat : GitBranch) : option?.icon;
   return (
     <span className={`blitz-head-mark${section ? " is-section" : ""}`} aria-hidden="true">
       {by === "status" ? <StatusGlyph tone={group.tone} size={section ? 14 : 16} />
@@ -77,13 +77,14 @@ export function HeadMark({ group, by, section = false }: { group: BlitzGroup; by
 }
 
 /** Picks how Sessions are grouped; the list and the board share it. Machine is offered once there is more than one. */
-export function GroupByMenu({ value, onChange, thenBy, onThenBy, multiMachine, compact = false }: { value: BlitzGroupBy; onChange: (value: BlitzGroupBy) => void; thenBy: BlitzGroupBy | "none"; onThenBy: (value: BlitzGroupBy | "none") => void; multiMachine: boolean; compact?: boolean }) {
+export function GroupByMenu({ value, onChange, thenBy, onThenBy, multiMachine, compact = false }: { value: BlitzGroupBy; onChange: (value: BlitzGroupBy) => void; thenBy: BlitzSplitBy | "none"; onThenBy: (value: BlitzSplitBy | "none") => void; multiMachine: boolean; compact?: boolean }) {
   const { open, close, toggle, rootRef } = usePopover();
   const current = GROUP_OPTIONS.find((option) => option.id === value) ?? GROUP_OPTIONS[0];
   const Icon = current.icon;
   const second = GROUP_OPTIONS.find((option) => option.id === thenBy);
   const offered = GROUP_OPTIONS.filter((option) => option.id !== "machine" || multiMachine || value === "machine");
-  const splits = offered.filter((option) => THEN_BY[value].includes(option.id));
+  const groupings = offered.filter((option): option is typeof option & { id: BlitzGroupBy } => option.id !== "task");
+  const splits = THEN_BY[value].flatMap((id) => offered.filter((option) => option.id === id));
   const row = (id: string, title: string, OptionIcon: LucideIcon | null, selected: boolean, pick: () => void) => (
     <button key={id} type="button" role="menuitemradio" aria-checked={selected} className={`blitz-menu-row${selected ? " is-selected" : ""}`} onClick={pick}>
       <span className="blitz-menu-row-ic" aria-hidden="true">{OptionIcon && <OptionIcon size={14} strokeWidth={1.8} />}</span>
@@ -100,7 +101,7 @@ export function GroupByMenu({ value, onChange, thenBy, onThenBy, multiMachine, c
         <div className="oui-pop blitz-groupby-menu" role="menu" aria-label="Group by">
           <div className="blitz-menu-label" aria-hidden="true">Group by</div>
           {/* Stays open: the split under it follows the choice. */}
-          {offered.map((option) => row(option.id, option.title, option.icon, option.id === value, () => onChange(option.id)))}
+          {groupings.map((option) => row(option.id, option.title, option.icon, option.id === value, () => onChange(option.id)))}
           <div className="blitz-menu-sep" role="separator" />
           <div className="blitz-menu-label" aria-hidden="true">Split each {GROUP_NOUN[value]} by</div>
           {row("none", "Nothing", null, thenBy === "none", () => { close(); onThenBy("none"); })}

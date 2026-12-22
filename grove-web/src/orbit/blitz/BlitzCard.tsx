@@ -70,6 +70,8 @@ export interface BlitzCardProps {
   multiMachine: boolean;
   /** The column already names the Project. */
   inProject?: boolean;
+  /** The section already names the Task: the card says which Agent it is instead. */
+  inTask?: boolean;
   onOpen: (item: BlitzItem) => void;
   onPick: (item: BlitzItem) => void;
   onPin: (item: BlitzItem) => void;
@@ -135,7 +137,7 @@ function Body({ item, live, preview, now, onAnswer, answering }: {
 }
 
 /** One Session on the board: where it is, what it is, and what it last said or is asking. */
-export function BlitzCard({ item, live, base, now, open, picked, compact, multiMachine, inProject = false, onOpen, onPick, onPin }: BlitzCardProps) {
+export function BlitzCard({ item, live, base, now, open, picked, compact, multiMachine, inProject = false, inTask = false, onOpen, onPick, onPin }: BlitzCardProps) {
   const [ref, inView] = useInView<HTMLElement>();
   const stamp = `${item.updatedAt ?? 0}:${item.state === "unread" ? "u" : ""}`;
   const needsPreview = !compact && (item.state === null || item.state === "unread" || item.state === "input");
@@ -155,7 +157,7 @@ export function BlitzCard({ item, live, base, now, open, picked, compact, multiM
     >
       <header className="blitz-card-head">
         {(!inProject || item.buddy) && <SessionMark item={item} size={16} />}
-        <span className="blitz-card-where">{whereText(item, multiMachine && !inProject, !inProject)}</span>
+        <span className="blitz-card-where">{inTask ? agent.label : whereText(item, multiMachine && !inProject, !inProject)}</span>
         <button type="button" className={`blitz-card-pinbtn${item.pinned ? " is-on" : ""}`} title={item.pinned ? "Unpin" : "Pin"} aria-label={item.pinned ? "Unpin" : "Pin"} onClick={(event) => { event.stopPropagation(); onPin(item); }}><Pin size={12} /></button>
         {!item.buddy && <span className="blitz-card-menu" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><BlitzSessionMenu item={item} triggerClassName="blitz-card-pinbtn" /></span>}
         <span className="blitz-card-agent" title={`${agent.label}${preview?.tools ? ` · ${preview.tools} tool calls` : ""}`}><AgentMark size={13} /></span>

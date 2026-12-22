@@ -1,5 +1,5 @@
 import { pageRows } from "../../components/Layout/sessionPaging";
-import type { BlitzGroupBy } from "./blitzMode";
+import type { BlitzGroupBy, BlitzSplitBy } from "./blitzMode";
 
 /**
  * Blitz: every Session of every Project on every machine, in one place. This
@@ -186,8 +186,23 @@ function byTime(items: BlitzItem[], now: number): BlitzGroup[] {
   return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
+/** The section of a Project for Tasks that hold nothing but a Routine's runs. */
+export const ROUTINES = "routines";
+
+/** By Task, but for Tasks a Routine made for its runs: one each would bury the user's own. */
+function byTask(items: BlitzItem[]): BlitzGroup[] {
+  const own = (item: BlitzItem) => !item.routine || isLive(item) || item.pinned || item.taskId === LOCAL_TASK_ID;
+  const taskOf = (item: BlitzItem) => `${item.machineKey ?? item.machineId}|${item.projectId}|${item.taskId}`;
+  const theirs = new Set(items.filter(own).map(taskOf));
+  return byKey(items, (item) => {
+    if (item.buddy) return { key: `${item.machineKey ?? item.machineId}|buddies`, label: "Buddies" };
+    if (theirs.has(taskOf(item))) return { key: taskOf(item), label: item.taskId === LOCAL_TASK_ID ? LOCAL_TASK_NAME : item.taskName };
+    return { key: `${item.machineKey ?? item.machineId}|${item.projectId}|${ROUTINES}`, label: "Routines" };
+  });
+}
+
 /** The groups for a grouping. */
-export function groupItems(items: BlitzItem[], groupBy: BlitzGroupBy, now: number = Date.now(), manyMachines = false): BlitzGroup[] {
+export function groupItems(items: BlitzItem[], groupBy: BlitzSplitBy, now: number = Date.now(), manyMachines = false): BlitzGroup[] {
   switch (groupBy) {
     case "status": return byState(items);
     case "project": {
@@ -196,6 +211,7 @@ export function groupItems(items: BlitzItem[], groupBy: BlitzGroupBy, now: numbe
         : { key: `${item.machineKey ?? item.machineId}|${item.projectId}`, label: item.projectName, projectId: item.projectId, detail: manyMachines ? item.machineName : undefined }));
     }
     case "machine": return byKey(items, (item) => ({ key: item.machineKey ?? item.machineId, label: item.machineName }));
+    case "task": return byTask(items);
     case "recent": return byTime(items, now);
   }
 }
@@ -226,6 +242,15 @@ export function visibleSections(sections: BlitzGroup[], limit: number, openKey: 
   return pageRows(sections, limit, (section) => groupMembers(section).some((item) => needsYou(item) || isLive(item) || item.key === openKey));
 }
 
+/**
+ * The Projects shown when grouped by Project: those last worked in, plus the ones a section would show too.
+ * Most Projects are not in use, and must not bury the few that are. Buddies always show.
+ */
+export function visibleProjects(groups: BlitzGroup[], limit: number, openKey: string | null): BlitzGroup[] {
+  const shown = new Set(visibleSections(groups.filter((group) => group.projectId), limit, openKey));
+  return groups.filter((group) => !group.projectId || shown.has(group));
+}
+
 /** Machines whose Sessions can be seen now; with one, naming it says nothing. */
 export function connectedMachines<T extends { status: string; loaded: boolean }>(machines: T[]): number {
   return machines.filter((machine) => machine.status === "this" || machine.loaded).length;
@@ -237,14 +262,14 @@ export function groupMembers(group: BlitzGroup): BlitzItem[] {
 }
 
 /** Groups by one grouping, each split into sections by a second. */
-export function groupItemsThen(items: BlitzItem[], by: BlitzGroupBy, then: BlitzGroupBy | "none", now: number, manyMachines = false): BlitzGroup[] {
+export function groupItemsThen(items: BlitzItem[], by: BlitzGroupBy, then: BlitzSplitBy | "none", now: number, manyMachines = false): BlitzGroup[] {
   const groups = groupItems(items, by, now, manyMachines);
   if (then === "none" || then === by) return groups;
   return groups.map((group) => {
     const sections = groupItems(groupMembers(group), then, now, manyMachines && by !== "machine")
       .filter((section) => section.entries.length > 0)
       .map((section) => ({ ...section, key: `${group.key}/${section.key}` }));
-    // A single state or period says little; a single Project or machine still tells whose the Sessions are.
+    // A single state, period or Task says little, and the rows name their Task themselves; a single Project or machine still tells whose the Sessions are.
     return sections.length > 1 || (sections.length === 1 && (then === "project" || then === "machine")) ? { ...group, sections } : group;
   });
 }

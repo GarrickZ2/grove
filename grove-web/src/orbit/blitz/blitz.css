@@ -214,6 +214,9 @@
 .blitz-subhead svg:last-child, .blitz-col-subhead > svg:last-child { flex: none; transition: transform .15s ease; }
 .blitz-subhead svg.is-collapsed, .blitz-col-subhead svg.is-collapsed { transform: rotate(-90deg); }
 .blitz-col .orbit-session-more { flex: none; min-height: 28px; padding: 0 6px; }
+/* What there is more of here is Projects: it starts where their headings do. */
+.blitz-list > .orbit-session-more { margin-top: 12px; padding-left: 9px; }
+.blitz-cols > .orbit-session-more { flex: none; flex-direction: column; align-items: flex-start; justify-content: flex-start; min-height: 0; padding: 0 12px 0 4px; white-space: nowrap; }
 .blitz-board-offline { display: inline-flex; align-items: center; gap: 5px; }
 /* A Buddy in the sheet: its page, with room at the header's end for the sheet's own buttons. */
 .blitz-sheet > .buddy-app { flex: 1; min-height: 0; height: auto; padding-top: 0; border-radius: inherit; --buddy-header-height: 44px; }

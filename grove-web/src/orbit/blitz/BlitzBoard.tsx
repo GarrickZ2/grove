@@ -5,7 +5,7 @@ import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { ChevronDown, ChevronLeft, ChevronRight, CloudOff, Inbox } from "lucide-react";
 import { Segmented, SearchField, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings } from "./blitzMode";
-import { connectedMachines, groupItemsThen, keepOrder, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleSections, withEveryState } from "./blitzModel";
+import { connectedMachines, groupItemsThen, keepOrder, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleProjects, visibleSections, withEveryState } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
 import { GroupByMenu, GroupName, HeadMark, StatusGlyph } from "./blitzParts";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
@@ -28,6 +28,9 @@ const EMPTY_NOTE: Record<string, string> = {
   unread: "Nothing new to read",
   idle: "No idle Session",
 };
+
+/** Where the number of Projects shown is kept, among the cards shown per group. */
+const PROJECTS = "#projects";
 
 interface BlitzBoardProps {
   /** Side by side covers the board: its title gives way in the top bar. */
@@ -65,7 +68,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
   const frozenState = sheet?.state ?? null;
   const placed = useMemo(() => (frozenKey ? items.map((item) => (item.key === frozenKey ? { ...item, state: frozenState } : item)) : items), [items, frozenKey, frozenState]);
   const byKey = useMemo(() => new Map(items.map((item) => [item.key, item])), [items]);
-  const sorted = useMemo(() => {
+  const found = useMemo(() => {
     if (query.trim()) return searchItems(placed, query);
     const base = groupItemsThen(placed, settings.groupBy, settings.thenBy, now, multiMachine);
     return settings.groupBy === "status" ? withEveryState(base) : base;
@@ -75,7 +78,8 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
   const orders = useBlitzOrders();
   const groupMove = !query.trim() && isOrdered(settings.groupBy) ? settings.groupBy : null;
   const sectionMove = isOrdered(settings.thenBy) ? settings.thenBy : null;
-  const groups = groupMove ? keepOrder(sorted, orders[groupMove]) : sorted;
+  const projectLimit = limits[PROJECTS] ?? SESSIONS_FIRST;
+  const groups = groupMove ? keepOrder(groupMove === "project" ? visibleProjects(found, projectLimit, frozenKey ?? null) : found, orders[groupMove]) : found;
   // The workspace covers the board's right side. It starts in the gap after a whole column, so
   // no card is cut in half; the columns keep their size, and the board scrolls only when the open card would be covered.
   const cols = useRef<HTMLDivElement>(null);
@@ -140,19 +144,19 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
     </>
   );
 
-  const renderCards = (entries: BlitzEntry[], inProject: boolean) => (
+  const renderCards = (entries: BlitzEntry[], inProject: boolean, inTask: boolean) => (
     <AnimatePresence initial={false} mode="popLayout">
       {entries.map((entry) => entry.kind === "session"
-        ? <BlitzCard key={entry.key} item={byKey.get(entry.key) ?? entry.item} live={live[entry.key]} base={baseOf(entry.item)} now={now} open={entry.key === sheet?.key} picked={picked.includes(entry.key)} compact={false} multiMachine={multiMachine && (!!query.trim() || (settings.groupBy !== "machine" && settings.thenBy !== "machine"))} inProject={inProject} onOpen={onOpen} onPick={(item) => togglePick(item.key)} onPin={togglePin} />
+        ? <BlitzCard key={entry.key} item={byKey.get(entry.key) ?? entry.item} live={live[entry.key]} base={baseOf(entry.item)} now={now} open={entry.key === sheet?.key} picked={picked.includes(entry.key)} compact={false} multiMachine={multiMachine && (!!query.trim() || (settings.groupBy !== "machine" && settings.thenBy !== "machine"))} inProject={inProject} inTask={inTask} onOpen={onOpen} onPick={(item) => togglePick(item.key)} onPin={togglePin} />
         : <BlitzSeriesCard key={entry.key} entry={entry} base={baseOf(entry.items[0])} now={now} compact={false} onOpen={onOpen} />)}
     </AnimatePresence>
   );
 
-  const renderEntries = (group: BlitzGroup, inProject: boolean, first = SESSIONS_FIRST) => {
+  const renderEntries = (group: BlitzGroup, inProject: boolean, first = SESSIONS_FIRST, inTask = false) => {
     const limit = limits[group.key] ?? first;
     const shown = visibleEntries(group, limit, sheet?.key ?? null);
     return <>
-      {renderCards(shown, inProject)}
+      {renderCards(shown, inProject, inTask)}
       <SessionMoreRow
         hidden={group.entries.length - shown.length}
         extended={limit > first && group.entries.length > first}
@@ -215,7 +219,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
                   <ChevronDown size={13} className={folded[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
                 </button>
               </h3>
-              {!folded[section.key] && renderEntries(section, !!section.projectId || !!group.projectId, SECTION_ROWS)}
+              {!folded[section.key] && renderEntries(section, !!section.projectId || !!group.projectId, SECTION_ROWS, settings.thenBy === "task")}
             </div>
           )) : renderEntries(group, !!group.projectId)}
           {group.sections && settings.thenBy !== "none" && (
@@ -247,6 +251,15 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
         <div ref={cols} className={`blitz-cols${sheet ? " has-sheet" : ""}${back ? " is-back" : ""}`} onClick={(event) => { if (sheet && !(event.target as Element).closest(".blitz-card, button, a, input, .blitz-col-head, .blitz-col-subhead")) onCloseSheet(); }}>
           {!loaded && !items.length && [0, 1, 2].map((n) => <div key={n} className="blitz-col is-loading"><span className="blitz-card-skeleton"><span /><span /></span></div>)}
           {(loaded || items.length > 0) && groups.map(renderColumn)}
+          {groupMove === "project" && (loaded || items.length > 0) && (
+            <SessionMoreRow
+              label={MORE_SECTIONS.project}
+              hidden={found.length - groups.length}
+              extended={projectLimit > SESSIONS_FIRST && found.length > SESSIONS_FIRST}
+              onMore={() => setLimits((l) => ({ ...l, [PROJECTS]: projectLimit + SESSIONS_STEP }))}
+              onLess={() => setLimits((l) => ({ ...l, [PROJECTS]: SESSIONS_FIRST }))}
+            />
+          )}
           {loaded && query.trim() && !groups.length && <p className="blitz-col-empty">No session matches “{query.trim()}”.</p>}
         </div>
       </LayoutGroup>

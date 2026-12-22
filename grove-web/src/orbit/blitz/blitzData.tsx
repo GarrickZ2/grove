@@ -168,7 +168,7 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
   const settledIn = loaded && !machines.some((machine) => machine.loading && !machine.loaded);
   useEffect(() => {
     if (!settledIn) return;
-    for (const by of ["project", "machine"] as const) noteGroups(by, groupItems(items, by).map((group) => group.key));
+    for (const by of ["project", "machine", "task"] as const) noteGroups(by, groupItems(items, by).map((group) => group.key));
   }, [settledIn, items]);
 
   const open = useCallback(async (target: BlitzOpenTarget): Promise<boolean> => {

@@ -1,19 +1,19 @@
 import { useSyncExternalStore } from "react";
-import type { BlitzGroupBy } from "./blitzMode";
+import type { BlitzSplitBy } from "./blitzMode";
 
 /**
- * The order of Projects and of machines, kept per browser and shared by the
+ * The order of Projects, of a Project's Tasks and of machines, kept per browser and shared by the
  * list and the board: theirs to set by dragging, never changed by what goes on
  * in them. Status and time have an order of their own.
  */
-export type BlitzOrdered = Extract<BlitzGroupBy, "project" | "machine">;
+export type BlitzOrdered = Extract<BlitzSplitBy, "project" | "machine" | "task">;
 export type BlitzOrders = Record<BlitzOrdered, string[]>;
 
 const KEY = "grove:orbit-blitz-order";
 const MOST = 1000;
-const NONE: BlitzOrders = { project: [], machine: [] };
+const NONE: BlitzOrders = { project: [], machine: [], task: [] };
 
-export const isOrdered = (by: BlitzGroupBy | "none"): by is BlitzOrdered => by === "project" || by === "machine";
+export const isOrdered = (by: BlitzSplitBy | "none"): by is BlitzOrdered => by === "project" || by === "machine" || by === "task";
 
 const machineOf = (key: string) => key.split("|")[0];
 
@@ -45,7 +45,7 @@ function read(): BlitzOrders {
   let saved: Partial<Record<BlitzOrdered, unknown>> = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") as typeof saved; } catch { /* Starts anew. */ }
   const keys = (value: unknown) => (Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : []);
-  cached = { project: keys(saved?.project), machine: keys(saved?.machine) };
+  cached = { project: keys(saved?.project), machine: keys(saved?.machine), task: keys(saved?.task) };
   return cached;
 }
 

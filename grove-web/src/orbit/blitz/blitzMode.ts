@@ -8,22 +8,24 @@ import { useSyncExternalStore } from "react";
  */
 export type BlitzView = "list" | "board";
 export type BlitzGroupBy = "status" | "project" | "machine" | "recent";
+/** What a group can be split by; Tasks only say something inside their Project. */
+export type BlitzSplitBy = BlitzGroupBy | "task";
 
 export interface BlitzSettings {
   on: boolean;
   view: BlitzView;
   groupBy: BlitzGroupBy;
   /** Sections inside each group; one of THEN_BY[groupBy]. */
-  thenBy: BlitzGroupBy | "none";
+  thenBy: BlitzSplitBy | "none";
 }
 
 /**
  * What each grouping can be split by. Any by any other, but for one: a Project
- * lives on one machine, so splitting it by machine would say nothing.
+ * lives on one machine, so it is split by its Tasks instead.
  */
-export const THEN_BY: Record<BlitzGroupBy, BlitzGroupBy[]> = {
+export const THEN_BY: Record<BlitzGroupBy, BlitzSplitBy[]> = {
   status: ["project", "machine", "recent"],
-  project: ["status", "recent"],
+  project: ["task", "status", "recent"],
   machine: ["project", "status", "recent"],
   recent: ["project", "status", "machine"],
 };
@@ -48,7 +50,7 @@ function load(): BlitzSettings {
     on,
     view: VIEWS.includes(saved.view as BlitzView) ? saved.view as BlitzView : "list",
     groupBy,
-    thenBy: THEN_BY[groupBy].includes(saved.thenBy as BlitzGroupBy) ? saved.thenBy as BlitzGroupBy : "none",
+    thenBy: THEN_BY[groupBy].includes(saved.thenBy as BlitzSplitBy) ? saved.thenBy as BlitzSplitBy : "none",
   };
 }
 
@@ -73,7 +75,7 @@ export function setBlitzGroupBy(groupBy: BlitzGroupBy) {
   const current = read();
   if (current.groupBy !== groupBy) write({ ...current, groupBy, thenBy: current.thenBy !== "none" && THEN_BY[groupBy].includes(current.thenBy) ? current.thenBy : "none" });
 }
-export function setBlitzThenBy(thenBy: BlitzGroupBy | "none") {
+export function setBlitzThenBy(thenBy: BlitzSplitBy | "none") {
   const current = read();
   if (current.thenBy !== thenBy && (thenBy === "none" || THEN_BY[current.groupBy].includes(thenBy))) write({ ...current, thenBy });
 }

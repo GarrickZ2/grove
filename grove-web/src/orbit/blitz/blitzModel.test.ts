@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { connectedMachines, groupItems, groupItemsThen, keepOrder, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem, visibleSections } from "./blitzModel";
+import { connectedMachines, groupItems, groupItemsThen, keepOrder, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem, visibleProjects, visibleSections } from "./blitzModel";
 import { THEN_BY } from "./blitzMode";
 import { previewFromEvents } from "./useTurnPreview";
 
@@ -174,7 +174,7 @@ describe("splitting a grouping", () => {
   it("offers no split that says nothing: a Project is on one machine", () => {
     expect(THEN_BY.project).not.toContain("machine");
     // Every other pair is offered.
-    expect(Object.fromEntries(Object.entries(THEN_BY).map(([by, splits]) => [by, splits.length]))).toEqual({ status: 3, project: 2, machine: 3, recent: 3 });
+    expect(Object.fromEntries(Object.entries(THEN_BY).map(([by, splits]) => [by, splits.length]))).toEqual({ status: 3, project: 3, machine: 3, recent: 3 });
     for (const [by, splits] of Object.entries(THEN_BY)) expect(splits).not.toContain(by);
   });
 });
@@ -187,6 +187,20 @@ describe("connectedMachines", () => {
   });
 });
 
+describe("a Project split by Task", () => {
+  it("has one section per Task, and one for the Tasks Routines made", () => {
+    const routine = { id: "r", name: "Nightly" };
+    const items = [item("a", { taskId: "_local" }), item("b"), item("c", { routine }), item("d", { taskId: "n1", routine }), item("e", { taskId: "n2", routine }), item("f", { taskId: "n3", routine, state: "working" })];
+    const [group] = groupItemsThen(items, "project", "task", NOW);
+    expect(Object.fromEntries(group.sections!.map((s) => [s.key.split("|").pop(), s.label]))).toEqual({ n3: "T", _local: "Local", t: "T", routines: "Routines" });
+    expect(find(group.sections!, "home|p/home|p|t")?.entries).toHaveLength(2);
+  });
+
+  it("stays whole with a single Task", () => {
+    expect(groupItemsThen([item("a"), item("b")], "project", "task", NOW)[0].sections).toBeUndefined();
+  });
+});
+
 describe("visibleSections", () => {
   const section = (key: string, state: BlitzItem["state"] = null): BlitzGroup => ({ key, label: key, tone: "plain", entries: [{ kind: "session", key: `${key}-s`, item: { key: `${key}-s`, state } as BlitzItem }] });
 
@@ -194,5 +208,10 @@ describe("visibleSections", () => {
     const sections = [section("a"), section("b"), section("c"), section("d"), section("e", "working"), section("f", "permission"), section("g")];
     expect(visibleSections(sections, 3, "g-s").map((s) => s.key)).toEqual(["a", "b", "c", "e", "f", "g"]);
     expect(visibleSections(sections, 8, null)).toHaveLength(7);
+  });
+
+  it("keeps Projects not in use back, never Buddies", () => {
+    const groups = [...["a", "b", "c", "d"].map((key) => ({ ...section(key), projectId: key })), section("buddies"), { ...section("e", "working"), projectId: "e" }];
+    expect(visibleProjects(groups, 2, "d-s").map((g) => g.key)).toEqual(["a", "b", "d", "buddies", "e"]);
   });
 });
