@@ -6,9 +6,11 @@
 
 /* ── Sidebar head ─────────────────────────────────────────── */
 .blitz-head { position: relative; z-index: 20; display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 10px; }
+/* The same button leaves Blitz as entered it; lit while Blitz is on. */
+.orbit-icon-button.blitz-entry-on[aria-pressed="true"] { color: var(--color-highlight); background: color-mix(in oklab, var(--color-highlight) 14%, transparent); }
+.orbit-icon-button.blitz-entry-on[aria-pressed="true"]:hover { background: color-mix(in oklab, var(--color-highlight) 22%, transparent); }
+.blitz-entry-on svg { fill: currentColor; }
 .blitz-head-row { display: flex; align-items: center; gap: 8px; min-height: 30px; }
-.blitz-head-row:first-child > :last-child { margin-left: auto; }
-.blitz-head-waiting { flex: none; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: color-mix(in oklab, var(--color-warning) 18%, transparent); color: var(--color-warning); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
 .blitz-search { flex: 1; min-width: 0; height: 30px; }
 .blitz-groupby { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--o-border); border-radius: var(--o-radius); background: var(--o-bg); color: var(--o-muted); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; transition: color .15s, border-color .15s; }
 .blitz-groupby.is-compact { width: 30px; padding: 0; justify-content: center; }

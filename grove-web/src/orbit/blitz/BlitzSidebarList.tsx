@@ -3,12 +3,11 @@ import { ChevronDown, CloudOff, History, Pin, PinOff, Repeat } from "lucide-reac
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { Segmented, SearchField, shortAgo, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzOpenedByUser } from "./blitzMode";
-import { connectedMachines, groupItemsThen, HOME_MACHINE, needsYou, searchItems, visibleEntries, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { connectedMachines, groupItemsThen, HOME_MACHINE, searchItems, visibleEntries, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { BlitzPickBar } from "./BlitzPickBar";
-import { BlitzModeButton } from "./BlitzHeader";
 import { GroupByMenu, GroupMark, GroupName, SessionMark, StateMark, StatusGlyph } from "./blitzParts";
 import { whereText } from "./blitzText";
 import "./blitz.css";
@@ -37,7 +36,6 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
 
   const multiMachine = connectedMachines(machines) > 1;
   const groups = useMemo(() => (query.trim() ? searchItems(items, query) : groupItemsThen(items, settings.groupBy, settings.thenBy, now, multiMachine)), [items, query, settings.groupBy, settings.thenBy, now, multiMachine]);
-  const waiting = items.filter(needsYou).length;
   const offline = machines.filter((machine) => machine.status !== "this" && !machine.loaded);
 
   // Entering Blitz with nothing open, it opens the Session at the top so there is work in front of the user.
@@ -186,11 +184,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   return (
     <>
       <div className={`orbit-project blitz-head orbit-ui${motion}`}>
-        <div className="blitz-head-row">
-          <BlitzModeButton />
-          {waiting > 0 && <span className="blitz-head-waiting" title={`${waiting} need you`}>{waiting}</span>}
-          <Segmented size="sm" ariaLabel="Blitz view" value={settings.view} onChange={setBlitzView} options={[{ value: "list", label: "List" }, { value: "board", label: "Board" }]} />
-        </div>
+        <Segmented size="sm" block ariaLabel="Blitz view" value={settings.view} onChange={setBlitzView} options={[{ value: "list", label: "List" }, { value: "board", label: "Board" }]} />
         <div className="blitz-head-row">
           <SearchField className="blitz-search" label="Search every session" value={query} onChange={setQuery} onKeyDown={(event) => { if (event.key === "Escape") setQuery(""); }} />
           <GroupByMenu value={settings.groupBy} onChange={setBlitzGroupBy} thenBy={settings.thenBy} onThenBy={setBlitzThenBy} multiMachine={multiMachine} compact />

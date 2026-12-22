@@ -73,7 +73,7 @@
 .orbit-sidebar.is-collapsed { inset: 0 auto auto 0; width: auto; height: 40px; border: 0; background: transparent; }
 .orbit-sidebar.is-collapsed:not(.has-mac-controls) .orbit-titlebar-actions { top: 4px; }
 .orbit-titlebar { position: relative; height: 32px; flex: none; }
-.orbit-titlebar-actions { position: absolute; top: 0; right: 14px; left: auto; display: flex; height: 32px; align-items: center; gap: 2px; }
+.orbit-titlebar-actions { position: absolute; top: 0; right: 12px; left: auto; display: flex; height: 32px; align-items: center; gap: 2px; }
 .orbit-sidebar.has-mac-controls .orbit-titlebar { height: 44px; }
 .orbit-sidebar.has-mac-controls .orbit-titlebar-actions { top: 11px; left: auto; }
 .orbit-sidebar.has-mac-controls.is-collapsed { height: 54px; }
@@ -81,7 +81,7 @@
 .orbit-sidebar.has-mac-controls.is-collapsed .orbit-titlebar-actions { top: 11px; left: 90px; }
 .orbit-sidebar.is-collapsed .orbit-titlebar { width: 194px; }
 .orbit-sidebar.is-collapsed:not(.has-mac-controls) .orbit-titlebar { width: 78px; }
-.orbit-header { position: relative; height: 44px; padding: 0 11px 0 15px; display: flex; align-items: center; gap: 2px; flex: none; }
+.orbit-header { position: relative; height: 44px; padding: 0 12px 0 15px; display: flex; align-items: center; gap: 2px; flex: none; }
 .orbit-brand { display: flex; align-items: center; flex: 1; }
 .orbit-header-actions { display: flex; align-items: center; min-width: 0; }
 /* The narrowest sidebar: the buttons give up a little width rather than cross the edge. */
