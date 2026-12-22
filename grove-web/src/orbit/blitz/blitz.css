@@ -163,9 +163,11 @@
 /* Its mark sits over the rows' Agent icons, its chevron under the group's own, both in the column of the rows' dates. */
 .blitz-subhead { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 8px 4px 10px; color: var(--color-text-muted); font-size: 12px; font-weight: 500; }
 .blitz-group .orbit-task-section-heading { padding-right: 8px; }
-.blitz-group .orbit-task-section-toggle { flex: 1; min-width: 0; }
+.blitz-group .orbit-task-section-toggle { flex: 1; min-width: 0; font-size: 13px; }
+/* A heading's mark is larger than its rows' icons, on the same center line; names start where the rows' titles do. */
+.blitz-group .orbit-task-section-toggle > .blitz-project-mark { margin: 0 1px 0 -1px; border-radius: 5px; }
 .blitz-group .orbit-task-section-toggle > svg:last-child, .blitz-subhead > svg:last-child { flex: none; width: 13px; height: 13px; margin-left: auto; margin-right: -3px; }
-.blitz-subhead-mark { flex: none; display: inline-flex; width: 16px; margin-right: 4px; justify-content: center; }
+.blitz-subhead-mark { flex: none; display: inline-flex; width: 16px; margin-right: 2px; justify-content: center; }
 .blitz-col-section > h3 { margin: 0; }
 .blitz-col-subhead { width: 100%; min-height: 28px; border: 0; border-radius: 6px; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 0 6px; color: var(--o-muted); font-size: 12px; font-weight: 500; }
 .blitz-col-subhead:hover { background: var(--o-hover); color: var(--o-text); }

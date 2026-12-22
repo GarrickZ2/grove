@@ -160,7 +160,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
         <div className="orbit-task-section-heading">
           <button type="button" className="orbit-task-section-toggle" aria-expanded={!isCollapsed} onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed }))}>
             {group.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
-            <GroupMark group={group} size={14} />
+            <GroupMark group={group} size={18} />
             <GroupName group={group} />
             <ChevronDown size={13} className={isCollapsed ? "is-collapsed" : ""} />
           </button>
@@ -169,8 +169,8 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
           {group.sections ? group.sections.map((section) => (
             <div key={section.key} className="blitz-section">
               <button type="button" className="blitz-subhead" aria-expanded={!collapsed[section.key]} onClick={() => setCollapsed((c) => ({ ...c, [section.key]: !c[section.key] }))}>
-                {settings.thenBy === "status" ? <span className="blitz-subhead-mark"><StatusGlyph tone={section.tone} size={13} /></span> : section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
-                {settings.thenBy === "project" && <span className="blitz-subhead-mark"><GroupMark group={section} size={14} /></span>}
+                {settings.thenBy === "status" ? <span className="blitz-subhead-mark"><StatusGlyph tone={section.tone} size={15} /></span> : section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
+                {settings.thenBy === "project" && <span className="blitz-subhead-mark"><GroupMark group={section} size={16} /></span>}
                 <GroupName group={section} />
                 <ChevronDown size={12} className={collapsed[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
               </button>
