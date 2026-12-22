@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sessions open in two Groves** — A Session that another Grove on this computer runs says which one, such as the desktop app or Grove Remote and its port, instead of naming the Agent. Continuing here asks first when a turn may be going on there.
 - **File links in Chats** — A `file://` link opens the file instead of doing nothing.
 - **Idle subagents** — They show as idle instead of “Status unknown”.
+- **Composer** — Pressing its bars keeps the input focused, so the cursor and the placeholder no longer show on top of each other.
 
 ## [0.16.7] - 2026-12-18
 

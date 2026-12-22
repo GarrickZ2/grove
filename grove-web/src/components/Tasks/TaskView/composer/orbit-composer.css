@@ -159,7 +159,7 @@
 /* Zone 2: input */
 .oc-body { padding: 6px 6px 0; }
 .oc-body[hidden], .oc-bar[hidden] { display: none; }
-.oc-body [contenteditable], .oc-body textarea { font-size: 14px; }
+.oc-body [contenteditable], .oc-body textarea, .oc-body .oc-placeholder { font-size: 14px; }
 
 /* Zone 3: tools (left), who + how (right) */
 .oc-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 8px; }
@@ -472,6 +472,7 @@ button.oc-plan-uri { display: block; max-width: 100%; text-align: left; }
 .oc-shell.is-phone .oc-body { padding: 4px 4px 0; }
 .oc-shell.is-phone .oc-body [contenteditable] { min-height: 44px; max-height: min(24dvh, 150px); padding-block: 10px; font-size: 16px; line-height: 1.45; }
 .oc-shell.is-phone .oc-body [contenteditable] + * , .oc-shell.is-phone .oc-body .pointer-events-none { font-size: 16px; }
+.oc-shell.is-phone .oc-body .oc-placeholder { top: 10px; line-height: 1.45; }
 .oc-shell.is-phone .oc-bar { gap: 2px; padding: 0 4px 4px; }
 .oc-shell.is-phone .oc-tool { width: 44px; height: 44px; }
 .oc-shell.is-phone .oc-tool svg { width: 19px; height: 19px; }

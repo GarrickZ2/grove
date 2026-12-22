@@ -57,6 +57,16 @@ describe("Orbit composer", () => {
     expect(chip.querySelector(".oc-live")).not.toBeNull();
   });
 
+  it("keeps the input focused when a bar is pressed, but not when its text is", () => {
+    act(() => root.render(
+      <OrbitComposer running statusBar={<div className="oc-status"><span id="bar" /></div>} orb={<span id="orb" />}><p id="text" /></OrbitComposer>,
+    ));
+    const pressed = (id: string) => !container.querySelector(id)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    expect(pressed("#bar")).toBe(true);
+    expect(pressed("#orb")).toBe(true);
+    expect(pressed("#text")).toBe(false);
+  });
+
   it("closes an open tray when its chip is clicked again", () => {
     const onTrayChange = vi.fn();
     const status = buildComposerStatus({ ...base, memoryCount: 2 });

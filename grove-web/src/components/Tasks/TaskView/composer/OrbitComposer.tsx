@@ -1,4 +1,4 @@
-import { memo, type DragEventHandler, type PointerEventHandler, type ReactNode, type Ref } from "react";
+import { memo, type DragEventHandler, type MouseEvent, type PointerEventHandler, type ReactNode, type Ref } from "react";
 import { ArrowUp, BookOpen, Check, ChevronsUp, Database, ExternalLink, KeyRound, ListChecks, Loader2, MessageSquarePlus, ShieldCheck, Square, Timer, X } from "lucide-react";
 import { useEscapeScope } from "../../../../keyboard/useEscapeScope";
 import { SubagentAvatar } from "../SubagentAvatar";
@@ -40,6 +40,15 @@ interface OrbitComposerProps {
 }
 
 /**
+ * A press on the composer's bars leaves the focus where it is. Otherwise the
+ * input loses it but WebKit keeps drawing its caret, over the placeholder.
+ */
+function keepFocus(event: MouseEvent<HTMLDivElement>) {
+  const target = event.target as HTMLElement;
+  if (target.closest(".oc-status, .oc-bar") && !target.closest(".oc-pop, .oc-menu, input, textarea, select")) event.preventDefault();
+}
+
+/**
  * Orbit composer frame: status zone and trays on top, input in the middle,
  * input tools bottom-left and "who and how" bottom-right. Pure layout — the
  * live pieces it's given (status bar, setup chip, usage ring, orb) are
@@ -50,6 +59,7 @@ export function OrbitComposer({ shellRef, className = "", running, phone = false
     <div
       ref={shellRef}
       className={`oc-shell${running ? " is-running" : ""}${phone ? " is-phone" : ""}${dragging ? " chatbox-drop-active" : ""} ${className}`}
+      onMouseDown={keepFocus}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}

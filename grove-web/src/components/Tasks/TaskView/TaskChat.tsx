@@ -11315,7 +11315,7 @@ export function TaskChat({
                   className={`relative flex ${isTerminalMode ? "items-start" : ""}`}
                 >
                   {isTerminalMode && (
-                    <span className="shrink-0 pl-4 pt-2 text-sm leading-7 font-mono text-[var(--color-text-muted)] select-none">
+                    <span className="shrink-0 pl-4 pt-2 text-sm leading-6 font-mono text-[var(--color-text-muted)] select-none">
                       $&nbsp;
                     </span>
                   )}
@@ -11330,7 +11330,7 @@ export function TaskChat({
                       </div>
                     ) : !hasContent && !isInputFocused && (
                       <div
-                        className={`pointer-events-none absolute top-2 truncate text-sm leading-7 text-[var(--color-text-muted)] select-none ${
+                        className={`oc-placeholder pointer-events-none absolute top-2 truncate text-sm leading-6 text-[var(--color-text-muted)] select-none ${
                           isTerminalMode ? "left-0 right-4" : "left-4 right-4"
                         }`}
                       >
