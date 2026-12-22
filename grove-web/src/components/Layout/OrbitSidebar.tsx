@@ -16,6 +16,7 @@ import { refreshRadioActivity } from "../../hooks/useRadioEvents";
 import { appIconAssetUrl } from "../../data/appIcons";
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { BlitzEntryButton } from "../../orbit/blitz/BlitzEntryButton";
+import { BlitzNewButton } from "../../orbit/blitz/BlitzHeader";
 import { BlitzSidebarList } from "../../orbit/blitz/BlitzSidebarList";
 import { setBlitzMode, useBlitzSettings } from "../../orbit/blitz/blitzMode";
 import { shortAgo, useNow } from "../../orbit/ui";
@@ -491,7 +492,8 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
       {!drawer && !(blitzBoard && collapsed) && <div className="orbit-titlebar" data-tauri-drag-region="deep">
         <div className="orbit-titlebar-actions">
           {!blitzBoard && <button className="orbit-icon-button" type="button" title={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={onCollapse}>{collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>}
-          {collapsed && !blitzBoard && <button className="orbit-icon-button" type="button" title="New task" aria-label="New task" disabled={!ready} onClick={() => onNavigate("tasks", { openNewTask: true })}><SquarePen size={17} /></button>}
+          {collapsed && blitz && !blitzBoard && <BlitzNewButton />}
+          {collapsed && !blitz && <button className="orbit-icon-button" type="button" title="New task" aria-label="New task" disabled={!ready} onClick={() => onNavigate("tasks", { openNewTask: true })}><SquarePen size={17} /></button>}
           {collapsed && <BlitzEntryButton active={blitz} onOpen={toggleBlitz} />}
           {collapsed && <OrbitUpdateEntry compact />}
         </div>
@@ -501,8 +503,8 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
         <div className="orbit-header-actions">
           <BlitzEntryButton active={blitz} onOpen={toggleBlitz} />
           <button className="orbit-icon-button" type="button" title="Notifications" aria-label="Notifications" aria-expanded={notificationOpen} onMouseDown={(event) => event.stopPropagation()} onClick={() => setNotificationOpen((open) => !open)}><Bell size={17} />{unreadCount > 0 && <span className="orbit-unread" />}</button>
-          {/* Blitz has its own search just below. */}
-          {!blitz && <button className="orbit-icon-button" type="button" title="Search" aria-label="Search" onClick={onSearch}><Search size={17} /></button>}
+          {/* Blitz has its own search just below, and no list of Tasks to start a Session from. */}
+          {blitz ? <BlitzNewButton /> : <button className="orbit-icon-button" type="button" title="Search" aria-label="Search" onClick={onSearch}><Search size={17} /></button>}
         </div>
         <OrbitNotificationPopover isOpen={notificationOpen} onClose={() => setNotificationOpen(false)} onNavigate={onNavigate} />
       </header>}

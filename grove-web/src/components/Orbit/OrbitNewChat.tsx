@@ -1,5 +1,5 @@
-import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type DragEvent, type ReactNode } from "react";
-import { Plus, Sparkle, BookOpen, ChevronDown, FileText, FlaskConical, Folder, FolderTree, GitBranch, Globe, Laptop, ListChecks, Mic, Paperclip, PenLine, Terminal, type LucideIcon } from "lucide-react";
+import { createElement, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type DragEvent, type ReactNode } from "react";
+import { Plus, Sparkle, BookOpen, ChevronDown, FileText, FlaskConical, Folder, FolderTree, GitBranch, Globe, Laptop, ListChecks, Mic, Monitor, Paperclip, PenLine, Terminal, type LucideIcon } from "lucide-react";
 import { createChat, listChats } from "../../api";
 import type { AgentConfigSelection } from "../../api/agentConfig";
 import { listInstalledAgentConfigs, type InstalledAgentConfig } from "../../api/marketplace";
@@ -32,6 +32,8 @@ import { liveChatKey } from "../../orbit/dashboard/liveChats";
 import { LOCAL_TASK_ID, taskLabel } from "../../orbit/dashboard/dashboardModel";
 import { shortAgo } from "../../orbit/ui/format";
 import { useNow } from "../../orbit/ui/useNow";
+import { BlitzContext } from "../../orbit/blitz/blitzContext";
+import { useBlitzMode } from "../../orbit/blitz/blitzMode";
 import { OrbitComposer, OrbitSendOrb } from "../Tasks/TaskView/composer/OrbitComposer";
 import { CallOrb } from "../Tasks/TaskView/call/CallBar";
 import { CallConnect } from "../Tasks/TaskView/call/CallConnect";
@@ -67,8 +69,9 @@ const CONTINUE_LIMIT = 3;
 const CLOCK_MS = 30_000;
 /** A tray list's height: its search field, its rows, up to `.picker-menu`'s max-height. */
 const pickerHeight = (rows: number) => Math.min(324, 56 + rows * 36);
-/** Attachments on their way to the Task or Project just picked in a workspace's tray. */
+/** Attachments on their way to the Task, Project or machine just picked in a workspace's tray. */
 let carriedAttachments: Attachment[] = [];
+const carryAttachments = (attachments: Attachment[]) => { carriedAttachments = attachments; };
 
 /** An Agent's choice from the last visit, checked against what it offers now. */
 function restoredSelection(agentId: string, agent: InstalledAgentConfig | undefined): AgentConfigSelection {
@@ -203,7 +206,8 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
   const [error, setError] = useState<string | null>(null);
   // Kept in memory only (a reload drops them); uploaded by TaskChat when the first prompt is sent.
   const [attachments, setAttachments] = useState<Attachment[]>(() => carriedAttachments);
-  useEffect(() => { carriedAttachments = []; }, []);
+  // Outside a workspace this page may only stand in until the Project is loaded: the workspace's own takes them next.
+  useEffect(() => { if (inWorkspace || phone) carriedAttachments = []; }, [inWorkspace, phone]);
   const attachCountersRef = useRef({
     image: attachments.filter((item) => item.type === "image").length,
     audio: attachments.filter((item) => item.type === "audio").length,
@@ -248,6 +252,24 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
   const leaveWorkspace = (page: string, data: Record<string, unknown>) => {
     carriedAttachments = attachments;
     onNavigate(page, data);
+  };
+  // Blitz works on every machine at once, so a new Session can start on any of them. Choosing one takes
+  // the window there: the Projects, Tasks, Agents and settings offered here are then that machine's own.
+  const blitz = useContext(BlitzContext);
+  const blitzOn = useBlitzMode();
+  const machines = blitzOn && !phone ? (blitz?.machines ?? []).filter((machine) => machine.status === "this" || machine.status === "online") : [];
+  const [goingTo, setGoingTo] = useState<string | null>(null);
+  const machine = machines.find((item) => (goingTo ? item.id === goingTo : item.status === "this"));
+  const chooseMachine = async (id: string) => {
+    const next = machines.find((item) => item.id === id);
+    if (!blitz || !next || goingTo || next.status === "this") return;
+    setGoingTo(id);
+    setError(null);
+    carryAttachments(attachments);
+    if (await blitz.newSession(id)) return;
+    carryAttachments([]);
+    setGoingTo(null);
+    setError(`Couldn't reach ${next.name}.`);
   };
   const inputRef = useRef<MentionEditableHandle>(null);
 
@@ -410,13 +432,13 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
     spawnAgents,
     spawnPersonas,
   });
-  const canSend = (!!text.trim() || attachments.length > 0) && !!agentId && projectReady && !sending;
+  const canSend = (!!text.trim() || attachments.length > 0) && !!agentId && projectReady && !sending && !goingTo;
 
   const callSettings = useCallSettings().settings;
   /** Off until loaded, so someone who turned calls off never sees the button flash. */
   const callEnabled = callSettings?.enabled === true;
   const [callNeedsService, setCallNeedsService] = useState(false);
-  const canCall = !!agentId && projectReady && !sending;
+  const canCall = !!agentId && projectReady && !sending && !goingTo;
   const startCall = (connected = false) => {
     if (!canCall) return;
     if (!connected && !callSettings?.providerId) { setCallNeedsService(true); return; }
@@ -444,6 +466,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
         : { text: text.trim(), config, chat, attachments });
       writeLastAgent(agentId);
       writeDraftHtml("");
+      carryAttachments([]);
       markSeen(STARTERS_DONE_KEY);
       setStartersDone(true);
       leaveComposerGhost(composerRef.current);
@@ -579,6 +602,16 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
               {composerInput}
             </OrbitComposer>
           <div className="orbit-new__context">
+            {machines.length > 1 && (
+              <TrayPicker
+                icon={<Monitor size={14} strokeWidth={1.7} />}
+                label={machine?.name ?? "Choose machine"}
+                searchPlaceholder="Search machines"
+                items={machines.map((item) => ({ id: item.id, label: item.name, icon: <Monitor size={14} strokeWidth={1.7} /> }))}
+                selectedId={machine?.id}
+                onSelect={(id) => void chooseMachine(id)}
+              />
+            )}
             <TrayPicker
               icon={selectedProject ? projectIcon(selectedProject.id) : <Folder size={14} strokeWidth={1.7} />}
               label={selectedProject?.name ?? "Choose project"}

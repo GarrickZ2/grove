@@ -1,5 +1,6 @@
 import { waitForIosTransport } from '../ios/transport';
 import { swapMachineView } from '../utils/machineView';
+import { invalidateAgentCatalog } from './agentCatalogChanges';
 // API client base configuration
 // Priority:
 //   1. window.__GROVE_API_BASE__ — injected by `grove web --remote-url` into index.html
@@ -79,6 +80,8 @@ export function setMachineApiBase(base: string | null, name?: string) {
   const leavingHome = machineBase === null;
   swapMachineView(machineBase ?? HOME_VIEW, base ?? HOME_VIEW);
   machineBase = base;
+  // Agents still being read are the last machine's.
+  invalidateAgentCatalog();
   try {
     if (base) sessionStorage.setItem(MACHINE_BASE_KEY, base);
     else sessionStorage.removeItem(MACHINE_BASE_KEY);

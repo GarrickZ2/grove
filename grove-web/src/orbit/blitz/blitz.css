@@ -167,6 +167,9 @@
 .blitz-toolbar .blitz-board-title { font-size: 13.5px; }
 .blitz-toolbar .blitz-search { height: 28px; }
 .blitz-toolbar .blitz-groupby { height: 28px; }
+.blitz-new { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; border-radius: var(--o-radius); background: var(--o-ink); color: var(--o-on-ink); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; transition: opacity .12s ease; }
+.blitz-new:hover { opacity: .88; }
+@media (max-width: 1240px) { .blitz-new { width: 28px; padding: 0; justify-content: center; } .blitz-new > span { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   .blitz-cols, .blitz-toolbar { animation: none; }

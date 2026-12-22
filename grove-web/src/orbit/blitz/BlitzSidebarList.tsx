@@ -6,6 +6,7 @@ import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzO
 import { connectedMachines, groupItemsThen, searchItems, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleSections, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
 import { justSwitched, keptScroll, useKept } from "./blitzStore";
+import { newSessionShown } from "../../components/Orbit/newSessionDrafts";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { BlitzPickBar } from "./BlitzPickBar";
@@ -66,7 +67,8 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
     // The list is there before the workspace is: what was open last gets time to come back.
     const timer = window.setTimeout(() => {
       openedFirst.current = true;
-      if (firstNow.current && !blitzOpenedByUser()) void open(firstNow.current);
+      // A new Session being written stays on screen.
+      if (firstNow.current && !blitzOpenedByUser() && !newSessionShown()) void open(firstNow.current);
     }, 2500);
     return () => window.clearTimeout(timer);
   }, [loaded, openKey, open, settings.view]);

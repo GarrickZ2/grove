@@ -15,6 +15,8 @@ import { ProjectMark, StateMark } from "./blitzParts";
 import { whereText } from "./blitzText";
 import { BlitzBrand, type BlitzHeaderActions } from "./BlitzHeader";
 import { BlitzBoard } from "./BlitzBoard";
+import { justSwitched, useKept } from "./blitzStore";
+import { useShownNewSession } from "../../components/Orbit/newSessionDrafts";
 import "./blitz.css";
 
 const ROOT_BOARD = "orbit-blitz-board";
@@ -45,13 +47,15 @@ export function BlitzStage({ actions, pageAsks, pageTitle }: { actions: BlitzHea
   // A page asked for from elsewhere (New, the command palette, a notification) comes up in the sheet too:
   // under the board it would look as if nothing happened.
   const [seenAsks, setSeenAsks] = useState(pageAsks);
-  const [page, setPage] = useState(false);
+  // Kept over a change of machine: the New page goes there with the choice.
+  const [page, setPage] = useKept("page", false);
+  const [back] = useState(justSwitched);
   if (seenAsks !== pageAsks) {
     setSeenAsks(pageAsks);
     if (board && !sheet) setPage(true);
   }
   if (page && (sheet || !board)) setPage(false);
-  const close = useCallback(() => { setSheet(null); setPage(false); }, [setSheet]);
+  const close = useCallback(() => { setSheet(null); setPage(false); }, [setSheet, setPage]);
   const [wide, setWide] = useState(false);
   const shown = sheetItem !== null || page;
 
@@ -77,6 +81,12 @@ export function BlitzStage({ actions, pageAsks, pageTitle }: { actions: BlitzHea
     if (openKey === sheetKey) followed.current = sheetKey;
     else if (wentTo && followed.current === sheetKey) { setSettled(wentTo.key); setSheet({ key: wentTo.key, state: wentTo.state }); }
   }, [openKey, sheetKey, wentTo, setSheet]);
+  // A page that has come to a Session (the first message made one) goes on as that Session's sheet.
+  const writing = useShownNewSession() !== null;
+  const became = board && page && !sheet && !writing && openKey ? openKey : null;
+  useEffect(() => {
+    if (became) setSheet({ key: became, state: null });
+  }, [became, setSheet]);
   // The list has the workspace beside it: coming back to the board starts from the board.
   useEffect(() => { if (!board && sheet) setSheet(null); }, [board, sheet, setSheet]);
 
@@ -138,7 +148,7 @@ export function BlitzStage({ actions, pageAsks, pageTitle }: { actions: BlitzHea
       <AnimatePresence>
         {board && <BlitzBoard key="board" hidden={showSplit} sheet={sheetItem ? sheet : page ? PAGE_SHEET : null} onOpen={openCard} onCloseSheet={close} actions={actions} />}
       </AnimatePresence>
-      <AnimatePresence>
+      <AnimatePresence initial={!back}>
         {shown && !showSplit && <BlitzSheet key="sheet" item={arrived && pageTitle ? null : sheetItem} title={pageTitle} arrived={arrived} unreachable={sheetKey !== null && unreachable === sheetKey} wide={wide} onWide={() => setWide(!wide)} onClose={close}>
           {buddyRequest && <BuddyNavigationContext.Provider value={navigation}><BuddyApp embedded onExit={close} request={buddyRequest} /></BuddyNavigationContext.Provider>}
         </BlitzSheet>}

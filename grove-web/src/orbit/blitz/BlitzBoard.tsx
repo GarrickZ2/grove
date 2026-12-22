@@ -11,7 +11,7 @@ import { GroupByMenu, GroupName, HeadMark, StatusGlyph } from "./blitzParts";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { fitSheet, readSheetWidth, SHEET_MIN, SHEET_RESIZED } from "./blitzSheetFit";
-import { BlitzAppActions, BlitzBrand, BlitzPulse, type BlitzHeaderActions } from "./BlitzHeader";
+import { BlitzAppActions, BlitzBrand, BlitzNewButton, BlitzPulse, type BlitzHeaderActions } from "./BlitzHeader";
 import { justSwitched, keptScroll, useKept } from "./blitzStore";
 import { MORE_SECTIONS } from "./blitzText";
 import { BlitzPickBar } from "./BlitzPickBar";
@@ -132,6 +132,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
             <span className="blitz-board-tools">
               <SearchField className="blitz-search" label="Search every session" value={query} onChange={setQuery} onKeyDown={(event) => { if (event.key === "Escape") setQuery(""); }} />
               <GroupByMenu value={settings.groupBy} onChange={setBlitzGroupBy} thenBy={settings.thenBy} onThenBy={setBlitzThenBy} multiMachine={multiMachine} />
+              <BlitzNewButton labelled />
               <BlitzAppActions {...actions} />
             </span>
     </>
@@ -140,7 +141,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
   const renderCards = (entries: BlitzEntry[], inProject: boolean) => (
     <AnimatePresence initial={false} mode="popLayout">
       {entries.map((entry) => entry.kind === "session"
-        ? <BlitzCard key={entry.key} item={byKey.get(entry.key) ?? entry.item} live={live[entry.key]} base={baseOf(entry.item)} now={now} open={entry.key === sheet?.key} picked={picked.includes(entry.key)} compact={false} multiMachine={multiMachine} inProject={inProject} onOpen={onOpen} onPick={(item) => togglePick(item.key)} onPin={togglePin} />
+        ? <BlitzCard key={entry.key} item={byKey.get(entry.key) ?? entry.item} live={live[entry.key]} base={baseOf(entry.item)} now={now} open={entry.key === sheet?.key} picked={picked.includes(entry.key)} compact={false} multiMachine={multiMachine && (!!query.trim() || (settings.groupBy !== "machine" && settings.thenBy !== "machine"))} inProject={inProject} onOpen={onOpen} onPick={(item) => togglePick(item.key)} onPin={togglePin} />
         : <BlitzSeriesCard key={entry.key} entry={entry} base={baseOf(entry.items[0])} now={now} compact={false} onOpen={onOpen} />)}
     </AnimatePresence>
   );

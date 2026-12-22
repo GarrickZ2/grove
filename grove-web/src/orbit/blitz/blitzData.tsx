@@ -11,7 +11,7 @@ import { BlitzContext, type BlitzData, type BlitzMachine, type BlitzOpenTarget, 
 import { buddySession } from "./blitzLoad";
 import { noteBlitzOpen, useBlitzSettings } from "./blitzMode";
 import { HOME_MACHINE, LOCAL_TASK_ID, LOCAL_TASK_NAME, sessionKey, type BlitzItem, type BlitzSession, type BlitzState } from "./blitzModel";
-import { isHere, openElsewhere, PENDING_OPEN_KEY, pollLive, reloadTask, setOpening, setPinned, syncMachines, useBlitzStore, useKept } from "./blitzStore";
+import { isHere, newElsewhere, openElsewhere, PENDING_OPEN_KEY, pollLive, reloadTask, setOpening, setPinned, syncMachines, useBlitzStore, useKept, type PendingOpen } from "./blitzStore";
 
 /**
  * Blitz's data, shared by the sidebar list and the board: the Sessions of
@@ -36,9 +36,9 @@ function readUnread(): Set<string> {
   }
 }
 
-/** The Session another machine was opened for, until the app is up there. */
-function readPending(): BlitzOpenTarget | null {
-  try { return JSON.parse(sessionStorage.getItem(PENDING_OPEN_KEY) ?? "null") as BlitzOpenTarget | null; } catch { return null; }
+/** What another machine was opened for, until the app is up there. */
+function readPending(): PendingOpen | null {
+  try { return JSON.parse(sessionStorage.getItem(PENDING_OPEN_KEY) ?? "null") as PendingOpen | null; } catch { return null; }
 }
 
 function stateOf(chat: LiveChat | undefined, unread: boolean): BlitzState {
@@ -69,7 +69,7 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
   // Opening a Session on another machine rebuilds the app there: its sheet comes back with it.
   const [sheet, setSheet] = useState<BlitzSheetTarget | null>(() => {
     const pending = readPending();
-    return pending ? { key: pending.key, state: pending.state ?? null } : null;
+    return pending && pending.page !== "new" ? { key: pending.key, state: pending.state ?? null } : null;
   });
 
   const machines = useMemo<BlitzMachine[]>(() => store.machines
@@ -176,7 +176,16 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
     return true;
   }, [navigate, buddies]);
 
-  // After a switch to another machine, open the Session that was asked for once its Projects are known.
+  const newSession = useCallback(async (machineId?: string): Promise<boolean> => {
+    noteBlitzOpen();
+    setOpening(null);
+    if (machineId && machineId !== hereId) return newElsewhere(machineId);
+    setSheet(null);
+    navigate("new");
+    return true;
+  }, [hereId, navigate]);
+
+  // After a switch to another machine, open what was asked for once its Projects are known.
   const hasProjects = projects.length > 0;
   const openBuddy = buddies.open;
   const inSheet = settings.view === "board";
@@ -185,7 +194,8 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
     const pending = readPending();
     if (!pending) return;
     try { sessionStorage.removeItem(PENDING_OPEN_KEY); } catch { /* Nothing pending. */ }
-    if (!pending.buddy) navigate("tasks", { projectId: pending.projectId, taskId: pending.taskId, chatId: pending.chatId, taskKnown: true, viewMode: "terminal" });
+    if (pending.page === "new") navigate("new", pending.projectId ? { projectId: pending.projectId } : undefined);
+    else if (!pending.buddy) navigate("tasks", { projectId: pending.projectId, taskId: pending.taskId, chatId: pending.chatId, taskKnown: true, viewMode: "terminal" });
     else if (!inSheet) openBuddy(pending.buddy.id);
   }, [hasProjects, navigate, openBuddy, inSheet]);
 
@@ -213,8 +223,8 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
   }, [setPicked]);
 
   const value = useMemo<BlitzData>(() => ({
-    items, live, machines, loaded, openKey, opening, open, sheet, setSheet, togglePin, picked, togglePick, setPicked, refresh, query, setQuery, baseOf, split, setSplit,
-  }), [items, live, machines, loaded, openKey, opening, open, sheet, setSheet, togglePin, picked, togglePick, refresh, query, setQuery, setPicked, baseOf, split]);
+    items, live, machines, loaded, openKey, opening, open, newSession, sheet, setSheet, togglePin, picked, togglePick, setPicked, refresh, query, setQuery, baseOf, split, setSplit,
+  }), [items, live, machines, loaded, openKey, opening, open, newSession, sheet, setSheet, togglePin, picked, togglePick, refresh, query, setQuery, setPicked, baseOf, split]);
 
   return <BlitzContext.Provider value={value}>{children}</BlitzContext.Provider>;
 }

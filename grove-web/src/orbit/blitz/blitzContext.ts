@@ -33,6 +33,8 @@ export interface BlitzData {
   opening: string | null;
   /** Open a Session in the workspace; false when its machine could not be reached. */
   open: (item: BlitzOpenTarget) => Promise<boolean>;
+  /** The New page, on another machine when one is named; false when it could not be reached. */
+  newSession: (machineId?: string) => Promise<boolean>;
   /** Board view: the Session whose workspace floats over the board, and its state when it was opened. */
   sheet: BlitzSheetTarget | null;
   setSheet: (sheet: BlitzSheetTarget | null) => void;

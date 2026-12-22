@@ -162,11 +162,14 @@ let switchedAt = 0;
 /** The app was just rebuilt for another machine: what comes back should look as if it never left. */
 export const justSwitched = () => Date.now() - switchedAt < 2500;
 
-/** Shows another machine's Session: the window goes to its machine, with what is known of it already in place. */
-export async function openElsewhere(target: BlitzOpenTarget): Promise<boolean> {
-  const machine = machineOf(target.machineId);
+/** What to open once the window is on another machine: a Session, or the New page in a Project of its. */
+export type PendingOpen = (BlitzOpenTarget & { page?: undefined }) | { page: "new"; projectId: string | null };
+
+/** The window goes to another machine, with what is known of it already in place, and opens `pending` there. */
+async function goTo(machineId: string, pending: PendingOpen): Promise<boolean> {
+  const machine = machineOf(machineId);
   if (!machine) return false;
-  try { sessionStorage.setItem(PENDING_OPEN_KEY, JSON.stringify(target)); } catch { /* Opens the machine only. */ }
+  try { sessionStorage.setItem(PENDING_OPEN_KEY, JSON.stringify(pending)); } catch { /* Opens the machine only. */ }
   const { addr } = machine;
   try {
     if (addr === null || machine.error || !machine.loaded) await switchMachine(machine);
@@ -174,7 +177,7 @@ export async function openElsewhere(target: BlitzOpenTarget): Promise<boolean> {
       const projects = (state.lists[machine.id]?.projects ?? []).map(projectFromListItem);
       const seen = workspaces.get(addr);
       const all = seen?.projects.length ? seen.projects : projects;
-      const project = [...(seen?.selectedProject ? [seen.selectedProject] : []), ...all].find((p) => p.id === target.projectId);
+      const project = [...(seen?.selectedProject ? [seen.selectedProject] : []), ...all].find((p) => p.id === pending.projectId);
       // Without this the app would first list the Projects, then open the last one used, and only then this one.
       if (project) workspaces.set(addr, { projects: all, currentProjectId: seen?.currentProjectId ?? null, selectedProject: project });
       switchedAt = Date.now();
@@ -186,6 +189,24 @@ export async function openElsewhere(target: BlitzOpenTarget): Promise<boolean> {
     try { sessionStorage.removeItem(PENDING_OPEN_KEY); } catch { /* Nothing pending. */ }
     return false;
   }
+}
+
+/** Shows another machine's Session. */
+export const openElsewhere = (target: BlitzOpenTarget) => goTo(target.machineId, target);
+
+/** The Project a new Session on a machine starts in: the one last shown there, else the one last worked in. */
+export function startingProject(list: MachineList | undefined, lastShown: string | null): string | null {
+  const usable = new Set((list?.projects ?? []).filter((p) => p.exists && !p.archived).map((p) => p.id));
+  if (lastShown && usable.has(lastShown)) return lastShown;
+  const latest = (list?.sessions ?? []).filter((s) => !s.buddy && usable.has(s.projectId)).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
+  return latest?.projectId ?? [...usable][0] ?? null;
+}
+
+/** The New page on another machine, so its Projects, Tasks and Agents are the ones to choose from. */
+export function newElsewhere(machineId: string): Promise<boolean> {
+  const addr = machineOf(machineId)?.addr;
+  const lastShown = addr == null ? null : workspaces.get(addr)?.selectedProject?.id ?? null;
+  return goTo(machineId, { page: "new", projectId: startingProject(state.lists[machineId], lastShown) });
 }
 
 const kept = new Map<string, unknown>();

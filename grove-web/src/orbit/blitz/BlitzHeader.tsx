@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Bell, Settings, X, Zap } from "lucide-react";
+import { Bell, Settings, SquarePen, X, Zap } from "lucide-react";
 import { useNotifications, useTheme } from "../../context";
 import { appIconAssetUrl } from "../../data/appIcons";
 import { LogoBrand } from "../../components/Layout/LogoBrand";
 import { OrbitNotificationPopover } from "../../components/Layout/OrbitNotificationPopover";
 import { OrbitUpdateEntry } from "../../components/Layout/OrbitUpdateEntry";
+import { useBlitzData } from "./blitzContext";
 import { setBlitzMode } from "./blitzMode";
 import type { BlitzItem } from "./blitzModel";
 
@@ -16,6 +17,16 @@ export interface BlitzHeaderActions {
 /** The mode Grove is in, and the way out of it: under the pointer the bolt turns into a cross. */
 export function BlitzModeButton() {
   return <button type="button" className="blitz-mode" title="Leave Blitz (⇧⌘A)" aria-label="Leave Blitz" onClick={() => setBlitzMode(false)}><Zap size={13} aria-hidden="true" /><X size={13} aria-hidden="true" />Blitz</button>;
+}
+
+/** Starts a Session: the New page, where its machine, Project, Task and Agent are chosen. */
+export function BlitzNewButton({ labelled = false }: { labelled?: boolean }) {
+  const { newSession } = useBlitzData();
+  return (
+    <button type="button" className={labelled ? "blitz-new" : "orbit-icon-button"} title="New session" aria-label="New session" onClick={() => void newSession()}>
+      <SquarePen size={labelled ? 14 : 17} aria-hidden="true" />{labelled && <span>New session</span>}
+    </button>
+  );
 }
 
 /** The board's top left, where the sidebar's head is otherwise: Grove, and the mode it is in. */
