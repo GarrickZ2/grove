@@ -4,6 +4,7 @@ pub mod auth;
 pub mod csrf;
 pub mod device_auth;
 pub mod error;
+pub(crate) mod frontend_files;
 pub mod handlers;
 pub(crate) mod mobile_banner;
 #[cfg(feature = "perf-monitor")]
@@ -21,7 +22,7 @@ pub use state::{init_file_watchers, shutdown_file_watchers};
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Request, State},
-    http::{header, Response, StatusCode, Uri},
+    http::{header, HeaderMap, Response, StatusCode, Uri},
     middleware::{self, Next},
     response::IntoResponse,
     routing::{any, delete, get, patch, post, put},
@@ -1447,83 +1448,19 @@ pub fn create_api_router() -> Router {
     v1
 }
 
-/// Cache-Control header value for an embedded asset, or None for the default.
-///
-/// Service workers must revalidate on every request so updates propagate
-/// within one navigation; everything else (Vite content-hashed assets,
-/// index.html served as SPA fallback) uses the browser's default heuristics.
-fn cache_control_for(path: &str) -> Option<&'static str> {
-    if path == "sw.js" {
-        Some("no-cache")
-    } else {
-        None
-    }
-}
-
-/// Axum middleware that applies the `cache_control_for` policy to responses.
-///
-/// Attached to the static-asset fallback on both code paths of `create_router`
-/// (the `ServeDir` debug branch AND the `serve_embedded` release branch), so
-/// the policy lives in exactly one place — `cache_control_for` — and both
-/// serving paths route through it. Because `.layer()` wraps the entire router,
-/// this runs on every request; the explicit policy check no-ops for any path
-/// `cache_control_for` returns `None` for, so the cost on non-matching
-/// requests is one string compare.
-async fn sw_cache_control_middleware(request: Request, next: Next) -> impl IntoResponse {
-    // axum exposes the URI's absolute path; cache_control_for expects the
-    // path trimmed of its leading slash (matches the form serve_embedded
-    // uses internally), so trim here for a single source of truth.
-    let path = request.uri().path().trim_start_matches('/').to_string();
-    let mut response = next.run(request).await;
-    if let Some(cc) = cache_control_for(&path) {
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            cc.parse().expect("static header value parses"),
-        );
-    }
-    response
-}
-
 /// Serve embedded static files
-async fn serve_embedded(uri: Uri) -> impl IntoResponse {
+async fn serve_embedded(uri: Uri, headers: HeaderMap) -> impl IntoResponse {
     let path = uri.path().trim_start_matches('/');
-
-    // Try to find the file, or fall back to index.html for SPA routing
-    let (file, serve_path) = if let Some(content) = FrontendAssets::get(path) {
-        (Some(content), path)
-    } else if path.is_empty() || !path.contains('.') || path.ends_with(".html") {
-        // For SPA: serve index.html for non-asset paths
-        (FrontendAssets::get("index.html"), "index.html")
-    } else {
-        (None, path)
-    };
-
-    match file {
-        Some(content) => {
-            let mime = mime_guess::from_path(serve_path).first_or_octet_stream();
-            // Cache-Control is applied by sw_cache_control_middleware on
-            // both router branches, so no inline header injection here.
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, mime.as_ref())
-                .body(Body::from(content.data.into_owned()))
-                .expect("build static file HTTP response")
-        }
-        None => {
-            // Final fallback to index.html
-            if let Some(index) = FrontendAssets::get("index.html") {
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                    .body(Body::from(index.data.into_owned()))
-                    .expect("build index.html HTTP response")
-            } else {
-                Response::builder()
-                    .status(StatusCode::NOT_FOUND)
-                    .body(Body::from("Not Found"))
-                    .expect("build 404 HTTP response")
-            }
-        }
+    // Every page of the app, and anything missing, is index.html.
+    let found = FrontendAssets::get(path)
+        .map(|file| (path, file))
+        .or_else(|| FrontendAssets::get("index.html").map(|file| ("index.html", file)));
+    match found {
+        Some((path, file)) => frontend_files::embedded_file(path, file, &headers),
+        None => Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Body::from("Not Found"))
+            .expect("build 404 HTTP response"),
     }
 }
 
@@ -1539,13 +1476,11 @@ pub(crate) fn with_frontend(api_router: Router, static_dir: Option<PathBuf>) -> 
     if let Some(dir) = static_dir {
         let index_file = dir.join("index.html");
         let serve_dir = ServeDir::new(&dir).not_found_service(ServeFile::new(&index_file));
-        api_router
-            .fallback_service(serve_dir)
-            .layer(middleware::from_fn(sw_cache_control_middleware))
+        let files = Router::new().fallback_service(serve_dir);
+        api_router.fallback_service(frontend_files::deliver(files))
     } else if has_embedded_assets() {
-        api_router
-            .fallback(serve_embedded)
-            .layer(middleware::from_fn(sw_cache_control_middleware))
+        let files = Router::new().fallback(serve_embedded);
+        api_router.fallback_service(frontend_files::deliver(files))
     } else {
         api_router
     }
@@ -2847,18 +2782,5 @@ mod tests {
             .unwrap();
         // The request reached the handler; the project intentionally does not exist.
         assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
-    }
-
-    #[test]
-    fn cache_control_for_sw_js_is_no_cache() {
-        assert_eq!(cache_control_for("sw.js"), Some("no-cache"));
-    }
-
-    #[test]
-    fn cache_control_for_other_paths_is_none() {
-        assert_eq!(cache_control_for("index.html"), None);
-        assert_eq!(cache_control_for("assets/main.js"), None);
-        assert_eq!(cache_control_for("manifest.json"), None);
-        assert_eq!(cache_control_for("icon-512.png"), None);
     }
 }

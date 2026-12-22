@@ -16,7 +16,7 @@
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Query, Request, WebSocketUpgrade},
-    http::{header, Response, StatusCode, Uri},
+    http::{HeaderMap, Response, StatusCode, Uri},
     middleware::{self, Next},
     response::IntoResponse,
     routing::{get, post},
@@ -206,7 +206,8 @@ fn create_radio_router(expected_token: Arc<String>) -> Router {
             radio_auth_middleware,
         ));
 
-    let static_routes = Router::new().fallback(serve_radio_embedded);
+    let static_routes =
+        super::frontend_files::deliver(Router::new().fallback(serve_radio_embedded));
 
     authed_routes.merge(static_routes)
 }
@@ -252,7 +253,7 @@ async fn radio_ws_handler(ws: WebSocketUpgrade) -> axum::response::Response {
 
 // ─── Embedded Static Files ─────────────────────────────────────────────────
 
-async fn serve_radio_embedded(uri: Uri) -> impl IntoResponse {
+async fn serve_radio_embedded(uri: Uri, headers: HeaderMap) -> impl IntoResponse {
     let path = uri.path().trim_start_matches('/');
 
     // Radio server serves two SPA entry points: the walkie-talkie (radio.html,
@@ -276,28 +277,14 @@ async fn serve_radio_embedded(uri: Uri) -> impl IntoResponse {
         (None, path)
     };
 
-    match file {
-        Some(content) => {
-            let mime = mime_guess::from_path(serve_path).first_or_octet_stream();
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, mime.as_ref())
-                .body(Body::from(content.data.into_owned()))
-                .expect("build static file HTTP response")
-        }
-        None => {
-            if let Some(index) = FrontendAssets::get("radio.html") {
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                    .body(Body::from(index.data.into_owned()))
-                    .expect("build radio.html HTTP response")
-            } else {
-                Response::builder()
-                    .status(StatusCode::NOT_FOUND)
-                    .body(Body::from("Not Found"))
-                    .expect("build 404 HTTP response")
-            }
-        }
+    let found = file
+        .map(|file| (serve_path, file))
+        .or_else(|| FrontendAssets::get("radio.html").map(|file| ("radio.html", file)));
+    match found {
+        Some((path, file)) => super::frontend_files::embedded_file(path, file, &headers),
+        None => Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Body::from("Not Found"))
+            .expect("build 404 HTTP response"),
     }
 }

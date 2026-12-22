@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Idle window** — Grove no longer checks several times a second which Chat is on screen.
 - **Buddies that watch the pointer** — Their eyes follow it with far less work, so moving the pointer stays smooth while a large Buddy is on screen.
 - **Working Buddies** — The light moving over “Working…” costs a fraction of what it did, and the text of a delegation in progress pulses again.
+- **Opening Grove from a phone or another computer** — The app's files are sent compressed, about 2.2 MB instead of 7.7 MB the first time, and kept by the browser until they change.
 
 ## [0.16.7] - 2026-12-18
 
