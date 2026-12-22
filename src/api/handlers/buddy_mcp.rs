@@ -148,6 +148,11 @@ pub fn streamable_service() -> StreamableHttpService<BuddyMcpService, LocalSessi
 mod tests {
     use super::*;
     use crate::storage::{buddies, database};
+
+    #[test]
+    fn every_tool_says_whether_it_changes_things() {
+        crate::api::handlers::session_mcp::assert_marked(BuddyMcpService::tool_router().list_all());
+    }
     #[test]
     fn buddy_tool_surface_excludes_graph_and_title_tools() {
         let names: Vec<_> = BuddyMcpService::tool_router()
@@ -357,6 +362,7 @@ pub(super) fn tool_list() -> Vec<rmcp::model::Tool> {
 #[tool_router]
 impl BuddyMcpService {
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "create_routine",
         description = "Create a scheduled prompt for this Buddy: recurring (schedule_cron, optionally bounded by starts_at / ends_at) or one-time (run_once_at). Timestamps are unix seconds. Runs always use the current Segment and Agent settings."
     )]
@@ -381,6 +387,7 @@ impl BuddyMcpService {
         success(crate::buddy::routines::list(&buddy).map_err(internal)?)
     }
     #[tool(
+        annotations(destructive_hint = true),
         name = "update_routine",
         description = "Update a Routine owned by this Buddy. Pass only what changes; everything else stays as it is. Set enabled to turn it on or off. Pass null for run_once_at, starts_at or ends_at to clear it."
     )]
@@ -393,6 +400,7 @@ impl BuddyMcpService {
         success(crate::buddy::routines::update(&buddy, &input.id, input.patch).map_err(internal)?)
     }
     #[tool(
+        annotations(destructive_hint = true),
         name = "delete_routine",
         description = "Delete a Routine owned by this Buddy. Cannot delete Memory organization."
     )]
@@ -406,6 +414,7 @@ impl BuddyMcpService {
         success(serde_json::json!({"deleted":true}))
     }
     #[tool(
+        annotations(destructive_hint = true),
         name = "run_routine",
         description = "Trigger this Buddy's Routine now, using the current Segment."
     )]
@@ -422,6 +431,7 @@ impl BuddyMcpService {
         )
     }
     #[tool(
+        annotations(destructive_hint = true),
         name = "send",
         description = "Send work or a message to a Session and, by default, get its outcome back. Pass session to message an existing Session (any Task or Project), or new to start one: target self for light research in your Local Task, task for an existing Task, new_task to create one; code changes belong in a Task of the target Project. A new Session runs your own Agent unless you pick one with new.agent (list_agents); config sets its model, mode or thought level. Results, failures and requests waiting for approval or input come back to you as messages, but only after you end your turn: they cannot reach you while it is running, so end your turn once you have sent. Never sleep, poll or re-read the Session to wait. A message to a busy Session waits until its current turn ends; set interrupt to stop that turn. Files the user sent you are not passed on by themselves: set forward_user_attachments to hand on their latest attachments, or list paths in attachments."
     )]
@@ -508,6 +518,7 @@ impl BuddyMcpService {
         success(crate::buddy::chat::all(&buddy).await.map_err(internal)?)
     }
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "message_buddy",
         description = "Send a message to another of the user's Buddies. It arrives in their conversation, waiting until they are free; they answer with message_buddy and reply_to only if a reply is useful, and that answer reaches you only after you end your turn, so don't wait for it inside one. Use it to ask or tell another Buddy something in their area; hand real work to Sessions with send. Don't reply just to acknowledge, and after a few messages back and forth without the user, stop and tell the user instead."
     )]
@@ -548,6 +559,7 @@ impl BuddyMcpService {
         )
     }
     #[tool(
+        annotations(destructive_hint = true),
         name = "cancel_followup",
         description = "Stop a follow-up: cancels the target Session's current turn and drops your queued messages there. You can message the Session again afterwards."
     )]
@@ -564,6 +576,7 @@ impl BuddyMcpService {
         )
     }
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "say",
         description = "Send the user one chat message: a short bubble of a sentence or two, the way a person presses send once they know what to say. This is the only way the user hears you: plain reply text is not a message to them. Call it again for each further bubble, in order. Add a card to show numbers, trends, timelines or how things relate instead of describing them, choices whenever your question asks the user to pick, so they can tap an answer, and react to answer with an emoji alone."
     )]
@@ -589,6 +602,7 @@ impl BuddyMcpService {
         )]))
     }
     #[tool(
+        annotations(destructive_hint = true),
         name = "change_look",
         description = "Change how you look in Grove: your shape and color, or a body you drew yourself as an SVG (image); where your eyes sit on it and their color; eye style, glasses, headwear, something on your face or neck, texture, and the one color your accessories share. Pass only what changes. Do it when the user asks you to change your look or to design one for yourself. When the presets can't give what they asked for (ears, a color not listed, a creature), draw it: read look_read_me first. Then tell them what you picked or drew."
     )]
@@ -616,6 +630,7 @@ impl BuddyMcpService {
         )]))
     }
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "stay_quiet",
         description = "Don't bother the user with this turn: nothing you say in it is shown to them, and they get no notification. Use it when a Routine, another Buddy or a finished Session woke you and the user has nothing to learn or decide. In a group, use it when a message wasn't really for you: nothing goes to the group. You keep working normally, so save anything worth remembering. Refused when the user sent the message or named you in a group, or when a Session failed or is waiting."
     )]
@@ -629,6 +644,7 @@ impl BuddyMcpService {
         success(serde_json::json!({"quiet":true}))
     }
     #[tool(
+        annotations(read_only_hint = true),
         name = "read_group",
         description = "Who is in a group you belong to, what each of them does and whether they are working, plus its messages newest last. Page back with before_seq. Outside a group, leave group empty to list your groups."
     )]
@@ -641,6 +657,7 @@ impl BuddyMcpService {
         success(crate::buddy::group::read(&buddy, &session, input).map_err(invalid)?)
     }
     #[tool(
+        annotations(destructive_hint = true),
         name = "manage_queue",
         description = "Work on a Session's queue, as the user can in the composer: edit or remove a queued prompt by its id from read_session, or send_now to stop the current turn so the next queued prompt runs (with nothing queued, this just stops the turn). The result is the queue afterwards."
     )]
@@ -653,6 +670,7 @@ impl BuddyMcpService {
         session_mcp::manage_queue(&SessionScope::Buddy(buddy), input).await
     }
     #[tool(
+        annotations(destructive_hint = true),
         name = "respond",
         description = "Answer a request a followed Session is waiting on, using the request_id from its waiting notice. option_id answers a permission (one-time options only); fields answers a form, decline refuses it. Only answer on the user's behalf when they asked you to or it is clearly safe; otherwise tell the user what is being asked."
     )]
@@ -665,6 +683,7 @@ impl BuddyMcpService {
         success(crate::buddy::delegations::respond(&buddy, input).map_err(internal)?)
     }
     #[tool(
+        annotations(destructive_hint = false),
         name = "create_project",
         description = "Create a Project. kind studio needs only a name. kind coding needs a source: new (empty folder name inside parent_dir, optionally git init), existing (register a folder), or clone (a Git URL, cloned into Grove's folder). Local folders must be inside the user's home; confirm the folder with the user first."
     )]
@@ -748,6 +767,7 @@ impl BuddyMcpService {
         session_mcp::search_sessions(&SessionScope::Buddy(buddy), input)
     }
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "create_task",
         description = "Create a Task in a Repo or Studio Project, optionally with notes and attachments (listed in the notes by path). Code changes must run in a Task of the target Project."
     )]

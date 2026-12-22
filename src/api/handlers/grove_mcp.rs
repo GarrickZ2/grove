@@ -289,6 +289,7 @@ impl GroveMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = false),
         name = "create_project",
         description = "Create a Project. kind studio needs only a name. kind coding needs a source: new (empty folder name inside parent_dir, optionally git init), existing (register a folder), or clone (a Git URL, cloned into Grove's folder). Local folders must be inside the user's home; confirm the folder with the user first."
     )]
@@ -316,6 +317,7 @@ impl GroveMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "create_task",
         description = "Create a Task (its own git worktree, or Studio folder) in a Project, optionally with notes its Agents read. send with new can create one for you too."
     )]
@@ -384,6 +386,7 @@ impl GroveMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "send",
         description = "Hand work or a message to a Session and get its outcome: session for an existing one, or new to start one (new.task to use an existing Task, otherwise a Task named new.title is created; new.agent from list_agents, otherwise the user's default Agent). config switches model / mode / thought level. By default this waits for the turn to finish and returns the Agent's final message; if it comes back running, call wait with the session. A waiting outcome carries the request it needs answered."
     )]
@@ -425,6 +428,7 @@ impl GroveMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "respond",
         description = "Answer what a Session waits on, with the request_id from its waiting outcome: option_id answers a permission (one-time options only), fields answers a form, decline refuses it. Only answer for the user when they asked you to or it is clearly safe; otherwise tell the user what is being asked."
     )]
@@ -445,6 +449,7 @@ impl GroveMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "manage_queue",
         description = "Work on a Session's queue, as the user can in the composer: edit or remove a queued prompt by its id from read_session, or send_now to stop the current turn so the next queued prompt runs (with nothing queued, this just stops the turn). The result is the queue afterwards."
     )]
@@ -456,6 +461,7 @@ impl GroveMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "stop",
         description = "Stop a Session's current turn. It keeps its context and its queue."
     )]
@@ -479,6 +485,7 @@ impl GroveMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "message_buddy",
         description = "Tell one of the user's Buddies something. It reads it in its own conversation and answers the user there, not you."
     )]
@@ -494,6 +501,7 @@ impl GroveMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "create_routine",
         description = "Schedule a prompt for a Session: one-time (run_once_at, unix seconds) or recurring (schedule_cron, 5-field cron in the computer's local time, optionally bounded by starts_at / ends_at). target self (default) delivers it to that Session once its turn is free; new_chat starts a new Session in its Task with the same Agent on each run."
     )]
@@ -535,6 +543,7 @@ impl GroveMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "update_routine",
         description = "Change a Routine in a Task. Pass only what changes; enabled turns it on or off; null for run_once_at, starts_at or ends_at clears it."
     )]
@@ -551,7 +560,11 @@ impl GroveMcpService {
         }
     }
 
-    #[tool(name = "delete_routine", description = "Delete a Routine in a Task.")]
+    #[tool(
+        annotations(destructive_hint = true),
+        name = "delete_routine",
+        description = "Delete a Routine in a Task."
+    )]
     async fn delete_routine(
         &self,
         Parameters(input): Parameters<RoutineRef>,
@@ -950,6 +963,11 @@ pub(crate) fn tool_names() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_tool_says_whether_it_changes_things() {
+        crate::api::handlers::session_mcp::assert_marked(GroveMcpService::tool_router().list_all());
+    }
 
     #[test]
     fn a_permission_becomes_a_question_with_one_time_options() {

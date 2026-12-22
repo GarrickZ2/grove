@@ -1158,6 +1158,7 @@ impl GroveMcpServer {
     }
 
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "create_routine",
         description = "Schedule a prompt to be delivered later in this Task. One-time by default (run_once_at, unix seconds), or recurring with schedule_cron (5-field cron, machine local time), optionally bounded by starts_at / ends_at. target `self` (default) delivers it back to this chat as a new message once its turn is free; `new_chat` starts a new chat in this Task with your Agent on each run. Use it to come back to something later (check CI, follow up after a wait) instead of sleeping or polling. Get the current time with `date +%s`."
     )]
@@ -1198,6 +1199,7 @@ impl GroveMcpServer {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "update_routine",
         description = "Change a Routine of this Task. Pass only what changes; everything else stays as it is. Set enabled to turn it on or off. Pass null for run_once_at, starts_at or ends_at to clear it. target `self` points it at this chat."
     )]
@@ -1218,6 +1220,7 @@ impl GroveMcpServer {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "delete_routine",
         description = "Delete a Routine of this Task."
     )]
@@ -1237,6 +1240,7 @@ impl GroveMcpServer {
 
     /// Create a new skill entry in a local package, then author it with your own tools
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "skill_create",
         description = "Create a new skill in a local (writable) package, then author its content YOURSELF. Upserts the package: reused if it already exists as a local package, created if new (fails if the name is a read-only git package). Grove only writes a SKILL.md scaffold (name + description front-matter) and returns the absolute skill directory path. After calling this, use YOUR OWN file tools (Write/Edit) to fill in the SKILL.md body and add any sub-files (scripts/, references/, assets/) under that directory — Grove does not need to be told when you're done. The skill then appears in Grove's Explore tab; the user installs/associates it manually."
     )]
@@ -1405,6 +1409,7 @@ impl GroveMcpServer {
 
     /// Draw / modify a sketch in the current Studio task.
     #[tool(
+        annotations(destructive_hint = true),
         name = "sketch_draw",
         description = "Draw or modify a sketch in the current Studio task. `sketch` is the sketch name (auto-created if no sketch with that name exists). `elements` is an ordered array of Excalidraw elements plus Grove pseudo-elements (`restoreCheckpoint` first to continue from a prior state, `delete` to remove elements, `cameraUpdate` for viewport hints). Returns a new checkpoint_id; save it and pass it back via `restoreCheckpoint` on the next call to append incrementally. Call `grove_sketch_read_me` once for the format reference, and `grove_sketch_read` before editing an existing sketch."
     )]
@@ -1602,6 +1607,7 @@ impl GroveMcpServer {
 
     /// Reply to review comments (supports batch)
     #[tool(
+        annotations(destructive_hint = true),
         name = "reply_review",
         description = "Reply to one or more code review comments. Supports batch replies to reduce tool calls. Call grove_read_review first to get comment IDs. You can also mark comments as resolved by setting resolve=true — only the original comment creator (matched by agent_name + role) is allowed to resolve."
     )]
@@ -1744,6 +1750,7 @@ impl GroveMcpServer {
     /// Add review comments. Supports three levels: inline (code lines), file (entire file),
     /// project (overall). Use for code review, questions, improvements, or visualizing plans.
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "add_comment",
         description = "Create review comments. Three levels: 'inline' (specific lines), 'file' (entire file), 'project' (overall feedback). Use for code review, raising questions, suggesting improvements, or visualizing implementation plans by marking key points. Pass array with one item to create single comment, multiple items for batch. To comment on a linked project, set the item's project_id (listed by grove_read_review) and give file_path relative to that project's root."
     )]
@@ -1923,6 +1930,7 @@ impl GroveMcpServer {
 
     /// Complete the current task: commit, sync (rebase), and merge
     #[tool(
+        annotations(destructive_hint = true),
         name = "complete_task",
         description = "Complete the current Grove task in one operation. This will: (1) commit all changes with your message, (2) sync with target branch via rebase, (3) merge into target branch. If rebase conflicts occur, resolve them and call this tool again. IMPORTANT: ONLY call this tool when the user explicitly requests task completion. NEVER call it automatically or proactively."
     )]
@@ -2975,6 +2983,11 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[test]
+    fn every_tool_says_whether_it_changes_things() {
+        crate::api::handlers::session_mcp::assert_marked(GroveMcpServer::tool_router().list_all());
+    }
 
     // MCP tests mutate HOME and the global DB connection — serialize with every
     // other test module that does the same (storage + handler tests) via the

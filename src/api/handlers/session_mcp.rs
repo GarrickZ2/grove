@@ -49,3 +49,20 @@ pub(super) async fn manage_queue(
         Err(error) => Ok(failed(error)),
     }
 }
+
+/// Agents decide from these marks whether to ask the user before a call, and
+/// take a tool without any as one that may destroy things.
+#[cfg(test)]
+pub(crate) fn assert_marked(tools: Vec<rmcp::model::Tool>) {
+    assert!(!tools.is_empty());
+    for tool in tools {
+        let marked = tool.annotations.as_ref().is_some_and(|hints| {
+            hints.read_only_hint == Some(true) || hints.destructive_hint.is_some()
+        });
+        assert!(
+            marked,
+            "{}: say read_only_hint = true, or whether it is destructive_hint",
+            tool.name
+        );
+    }
+}

@@ -347,6 +347,10 @@ Style::default().fg(Color::Yellow)      // ❌
 
 A client of the Grove server like the GUI: REST + the chat WebSocket, never local storage. Keep it to talking with agents and managing projects, tasks and sessions — GUI-only features (resources, automation, memory, git operations) stay in the GUI.
 
+### MCP tools
+
+Every tool Grove offers says what it does to things: `read_only_hint = true`, or `destructive_hint` (false only when it adds and never changes or removes). Agents ask the user by these marks, and take a tool without them as destructive. A test in each server fails for one that is missing.
+
 ### Plugins
 
 A change to the plugin API ships with its docs in the same commit:

@@ -362,6 +362,7 @@ const WORKING_MEMORY_TOOLS: &[&str] = &[
 #[tool_router]
 impl AgentGraphMcpService {
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "memory_append_log",
         description = "Append one immutable short-term Memory Log from the current Grove task/chat. Use it for durable learnings such as decisions, corrections, user preferences, non-obvious project knowledge, or reusable experience. Supply title, tags, and description only; Grove derives the trusted project, task, chat, and agent identity from this MCP connection. Multiple logs may be appended from one task.",
         output_schema = rmcp::handler::server::tool::schema_for_type::<AppendMemoryLogOutput>()
@@ -431,6 +432,7 @@ impl AgentGraphMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "graph_spawn",
         description = "Create a new sibling Session in your task and auto-establish caller→child edge. Blocks until the spawned ACP agent is ready (90s timeout). Returns session_id + capabilities."
     )]
@@ -447,6 +449,7 @@ impl AgentGraphMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "graph_send",
         description = "Deliver a message to another Session in your task. Requires a caller→to outgoing edge. The target sees the message as a user prompt wrapped in a `<grove-meta>{...}</grove-meta>` envelope (JSON inside). The envelope's `system-prompt` field carries the human-readable framing (sender name, session id, kind=send, msg_id) and the `message` field carries your raw text. If the target is busy, the message waits until its current turn ends; set interrupt to stop that turn so it reads this next, keeping its context (use this to correct something you already sent: it replaces your unanswered message). The target's final response comes back to you automatically as a new message, but only after you end your turn: it cannot reach you while your turn is running, so after sending, finish any other work and end your turn. Never sleep, poll or keep the turn open to wait. Single-in-flight: you cannot message a target again until it has answered and you have read that answer."
     )]
@@ -512,6 +515,7 @@ impl AgentGraphMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "manage_queue",
         description = "Work on a Session's queue, as the user can in the composer: edit or remove a queued prompt by its id from read_session, or send_now to stop the current turn so the next queued prompt runs (with nothing queued, this just stops the turn). The result is the queue afterwards."
     )]
@@ -544,6 +548,7 @@ impl AgentGraphMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "set_title",
         description = "Rename the current Session's title. Broadcasts changes to update frontend UI and menu tray."
     )]
@@ -560,6 +565,7 @@ impl AgentGraphMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "speak",
         description = "Send one concise voice touchpoint to the user for this Session. Use only when Agent Voice has been enabled by the Session instruction. Speak a short standalone update or reminder, not the full response; always provide the complete response in normal text as well.",
         output_schema = rmcp::handler::server::tool::schema_for_type::<crate::speech::SpeakResult>()
@@ -573,6 +579,7 @@ impl AgentGraphMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "ask_form",
         description = "Ask the user to fill out a structured form when you need several decisions at once — much better than asking many questions in plain text. Question types: single_choice, multi_choice, text, textarea, number, rating (fixed 1-5 stars), boolean (fixed Yes/No). Every question is skippable by the user; choice questions automatically include a 'Custom' free-text input — do NOT add a custom option to your `options` list. Returns immediately with status='created' once the form is dispatched to the UI. Your turn ends normally after this call — the user's answers will arrive as a separate user prompt in the next turn (formatted as a numbered markdown list where each line is `N. <question title>: <answer>`), so do not poll, do not call other tools waiting on the response, and do not assume the user has answered before that next prompt arrives."
     )]
@@ -593,6 +600,7 @@ impl AgentGraphMcpService {
 
     /// Run a browser tool
     #[tool(
+        annotations(destructive_hint = true),
         name = "browser",
         description = "Run an agent-browser tool. `tool` is the tool name (open, snapshot, click, ...) and `args` its arguments, exactly as agent-browser defines them; the result is agent-browser's own. Call browser_help for the tool list, a tool's definition, or agent-browser's guide."
     )]
@@ -624,6 +632,7 @@ impl AgentGraphMcpService {
 
     /// Run a computer tool
     #[tool(
+        annotations(destructive_hint = true),
         name = "computer",
         description = "Run an agent-desktop tool on the user's computer. `tool` is the tool name (snapshot, click, screenshot, ...) and `args` its arguments, exactly as agent-desktop defines them; the result is agent-desktop's own. The user approves this chat session before its first call. Call computer_help for the tool list, a tool's definition, or agent-desktop's guide."
     )]
@@ -1148,6 +1157,13 @@ pub fn build_router() -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_tool_says_whether_it_changes_things() {
+        crate::api::handlers::session_mcp::assert_marked(
+            AgentGraphMcpService::tool_router().list_all(),
+        );
+    }
 
     /// One capability, two scopes: both servers must offer it identically.
     #[test]

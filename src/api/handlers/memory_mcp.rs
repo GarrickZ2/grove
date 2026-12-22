@@ -159,6 +159,7 @@ impl MemoryMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
         name = "memory_create_entity",
         description = "Create and register one long-term Memory Entity, then return its managed Markdown path for body editing. Leave the YAML frontmatter unchanged; use memory_update_entity_metadata for later metadata changes. base_score is an integer from 0 through 80 inclusive. Tags are structured key/value objects; icon is optional per Tag and there is no Entity-level icon.",
         output_schema = rmcp::handler::server::tool::schema_for_type::<CreateEntityOutput>()
@@ -186,6 +187,7 @@ impl MemoryMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "memory_update_entity_metadata",
         description = "Update a Memory Entity's title, description, and/or tags using Grove's validated YAML serializer. Omitted fields remain unchanged; pass an empty tags array to clear tags. The Markdown body is preserved. The list/search projection updates when the organization Run is published. Do not directly edit YAML frontmatter.",
         output_schema = rmcp::handler::server::tool::schema_for_type::<UpdateEntityMetadataOutput>()
@@ -211,6 +213,7 @@ impl MemoryMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "memory_delete_entity",
         description = "Delete one managed long-term Memory Entity by entity_id. Grove removes its Markdown file, SQLite projection, and every Relation that references it. Returns deleted=false when the Entity does not exist.",
         output_schema = rmcp::handler::server::tool::schema_for_type::<DeleteEntityOutput>()
@@ -351,6 +354,7 @@ impl MemoryMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "memory_update_relations",
         description = "Atomically apply Relation changes as an array of JSON objects, never JSON-encoded strings. Each object uses op='upsert' or op='delete'. Upsert requires source_entity_id, target_entity_id, relation_type, and an integer base_score from 0 through 80; it preserves access_count and identifies an existing Relation by the same source, target, and type. To change those identity fields, delete the old Relation and upsert a new one. Delete requires relation_id.",
         output_schema = rmcp::handler::server::tool::schema_for_type::<UpdateRelationsOutput>()
@@ -405,6 +409,7 @@ impl MemoryMcpService {
     }
 
     #[tool(
+        annotations(destructive_hint = true),
         name = "memory_mark_organization_finished",
         description = "Publish the final organization summary and the base score for each managed Entity, and finish the Memory Run. Every base_score must be an integer from 0 through 80 inclusive. Call exactly once after Entity and Relation work is complete. Finishing the Run does not end the underlying Chat Session.",
         output_schema = rmcp::handler::server::tool::schema_for_type::<FinishOutput>()
@@ -985,6 +990,13 @@ pub fn streamable_service() -> StreamableHttpService<MemoryMcpService, LocalSess
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_tool_says_whether_it_changes_things() {
+        crate::api::handlers::session_mcp::assert_marked(
+            MemoryMcpService::tool_router().list_all(),
+        );
+    }
 
     fn schema_fields(
         schema: &serde_json::Map<String, serde_json::Value>,
