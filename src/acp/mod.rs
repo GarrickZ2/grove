@@ -12,6 +12,7 @@ mod compaction;
 mod cursors;
 mod idle;
 mod input_attention;
+mod notification_text;
 pub(crate) use idle::ActivityGuard;
 mod plans;
 mod session_info;
@@ -2878,6 +2879,15 @@ async fn handle_request_permission(
     // "bash". Falls back gracefully if raw_input is missing or not the
     // shape we expect.
     let desc = enrich_permission_description(&title, &args.tool_call.fields.raw_input);
+    let notice = notification_text::permission(
+        args.tool_call.fields.title.as_deref().unwrap_or_default(),
+        args.tool_call.fields.name.as_deref(),
+        args.tool_call.fields.raw_input.as_ref(),
+    );
+    let notice = child_title
+        .as_ref()
+        .map(|name| format!("{name} · {notice}"))
+        .unwrap_or(notice);
     let primary_title = child_title
         .as_ref()
         .map(|name| format!("{name} · {primary_title}"))
@@ -2926,9 +2936,9 @@ async fn handle_request_permission(
             &state.task_id,
             state.chat_id.as_deref(),
             "Permission Required",
-            &desc,
+            &notice,
             AcpNotificationEvent::PermissionRequired,
-            Some(&options),
+            Some((&desc, &options)),
         );
     }
 
@@ -8492,7 +8502,8 @@ async fn drive_session(
                         // below picks up the next queued message if any.
                         let summary = handle
                             .final_reply()
-                            .map(|reply| truncate_chars(&reply, 80))
+                            .map(|reply| notification_text::reply(&reply, 80))
+                            .filter(|summary| !summary.is_empty())
                             .unwrap_or_else(|| "Agent finished responding".to_string());
                         let quiet = handle.quiet_turn.load(std::sync::atomic::Ordering::Relaxed);
                         // A cancelled turn was stopped on purpose, so there is nothing to announce.
@@ -12793,7 +12804,7 @@ fn notify_acp_event(
     label: &str,
     message: &str,
     event: AcpNotificationEvent,
-    options: Option<&[PermOptionData]>,
+    permission: Option<(&str, &[PermOptionData])>,
 ) {
     use crate::hooks::{self, HookFact, HookKind};
 
@@ -12804,10 +12815,9 @@ fn notify_acp_event(
     };
 
     // Full permission payload for surfaces that render Approve/Deny directly.
-    // `message` carries the permission description at both call sites, so
-    // remote consumers get the real text, not an empty placeholder.
-    let permission = options.map(|opts| crate::radio::PermissionInfo {
-        description: message.to_string(),
+    // They get the full description; `message` is its short form.
+    let permission = permission.map(|(description, opts)| crate::radio::PermissionInfo {
+        description: description.to_string(),
         options: opts
             .iter()
             .map(|option| crate::radio::PermissionOptionInfo {

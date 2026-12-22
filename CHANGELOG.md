@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Opening Grove from a phone or another computer** — The app's files are sent compressed, about 2.2 MB instead of 7.7 MB the first time, and kept by the browser until they change.
 - **Design panel, while hidden** — It no longer keeps reading the designs, or reports a page as failing to load to the agent because it could not be drawn out of sight. It catches up as soon as it is shown.
 - **Starting Grove** — Pages, the terminal and the Mermaid diagram code are read after the app is up instead of before, so there is over a quarter less to download before anything shows.
+- **Notifications** — A permission request names the tool and its arguments in words instead of JSON, a command is said once, and a finished reply is shown without its Markdown marks.
 
 ## [0.16.7] - 2026-12-18
 

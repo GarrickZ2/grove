@@ -77,7 +77,7 @@ pub(super) async fn request(
             "Permission Required",
             &description,
             super::AcpNotificationEvent::PermissionRequired,
-            Some(&options),
+            Some((&description, &options)),
         );
     }
     tokio::select! {
