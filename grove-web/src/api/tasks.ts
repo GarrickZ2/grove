@@ -1153,7 +1153,15 @@ export interface ChatHistoryOptions {
   includeToolDetails?: boolean;
 }
 
+/** Which Grove on that computer runs a Session: "desktop", "remote" or "web". */
+export interface SessionOwner {
+  kind?: string;
+  port?: number;
+}
+
 interface TakeControlResponse {
+  /** Not taken: a turn may be going on there. */
+  maybe_busy?: boolean;
   success: boolean;
 }
 
@@ -1190,15 +1198,17 @@ export async function readFile(path: string): Promise<{ path: string; content: s
 }
 
 /**
- * Take control of a remote session (kill the current owner)
+ * Take control of a remote session (kill the current owner). With `onlyIfIdle`
+ * it is left alone, and `maybe_busy` set, unless no turn is going on there.
  */
 export async function takeControl(
   projectId: string,
   taskId: string,
-  chatId: string
+  chatId: string,
+  onlyIfIdle = false,
 ): Promise<TakeControlResponse> {
   return apiClient.post<undefined, TakeControlResponse>(
-    `/api/v1/projects/${projectId}/tasks/${taskId}/chats/${chatId}/take-control`
+    `/api/v1/projects/${projectId}/tasks/${taskId}/chats/${chatId}/take-control${onlyIfIdle ? "?only_if_idle=true" : ""}`
   );
 }
 

@@ -165,7 +165,7 @@ import {
   type AgentVoicePlaybackStatus,
   type AgentVoiceSessionState,
 } from "../../../utils/agentVoice";
-import type { SessionConfigOption } from "../../../api/tasks";
+import type { SessionConfigOption, SessionOwner } from "../../../api/tasks";
 import {
   configCategoryMatches,
   configDropdownValues,
@@ -314,6 +314,7 @@ import { OrbitLiveWorkHeader, OrbitSettledWorkHeader } from "./conversation/Orbi
 import { OrbitPermissionRecord, OrbitPermissionRequest } from "./conversation/OrbitPermissionCard";
 import { SessionApprovalRequest } from "./conversation/SessionApprovalRequest";
 import { OrbitReadOnlyCard } from "./conversation/OrbitReadOnlyCard";
+import { OpenElsewhereCard } from "./conversation/OpenElsewhereCard";
 import { readOnlyCopy } from "./conversation/readOnlyCopy";
 import { isStalePermissionError, resolveStalePermission, stalePermissionId } from "./conversation/permissionCard";
 import { liveGroupTail, summarizeLiveWork } from "./conversation/liveWork";
@@ -1042,7 +1043,7 @@ interface PerChatState {
   planFilePath: string;
   planFileContent: string;
   isRemoteSession: boolean;
-  remoteOwnerName: string;
+  remoteOwner: SessionOwner | null;
   /** Unsent composer draft — innerHTML of the contentEditable input,
    * preserves text plus any slash/file chips. Restored on chat switch so a
    * half-typed message isn't lost when the user peeks at another chat. */
@@ -1113,7 +1114,7 @@ function reduceChatEventForCache(
     case "remote_session":
       state.isConnected = false;
       state.isRemoteSession = true;
-      state.remoteOwnerName = msg.agent_name || "Unknown";
+      state.remoteOwner = msg.owner ?? null;
       break;
     case "error": {
       const msgText = msg.message ?? "";
@@ -1451,7 +1452,7 @@ function defaultPerChatState(): PerChatState {
     promptSuggestions: [],
     isConnected: false,
     isRemoteSession: false,
-    remoteOwnerName: "",
+    remoteOwner: null,
     promptCaps: { image: false, audio: false, embeddedContext: false },
     forkCapable: false,
     steeringCapable: false,
@@ -3508,8 +3509,10 @@ export function TaskChat({
 
   // ─── Read-only observation mode state ──────────────────────────────────
   const [isRemoteSession, setIsRemoteSession] = useState(false);
-  const [remoteOwnerName, setRemoteOwnerName] = useState("");
+  const [remoteOwner, setRemoteOwner] = useState<SessionOwner | null>(null);
   const [isTakingControl, setIsTakingControl] = useState(false);
+  /** The chat whose other Grove may be in a turn, waiting for a yes to stop it. */
+  const [confirmTakeChatId, setConfirmTakeChatId] = useState<string | null>(null);
   const [isSavingToNote, setIsSavingToNote] = useState(false);
   const [saveToNoteDone, setSaveToNoteDone] = useState(false);
   const pollingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -4852,7 +4855,7 @@ export function TaskChat({
       planFilePath,
       planFileContent,
       isRemoteSession,
-      remoteOwnerName,
+      remoteOwner,
       draftHtml: editableRef.current?.innerHTML ?? "",
       draftAttachments: attachmentsRef.current,
       contextUsage,
@@ -4890,7 +4893,7 @@ export function TaskChat({
     planFilePath,
     planFileContent,
     isRemoteSession,
-    remoteOwnerName,
+    remoteOwner,
     contextUsage,
     pendingMessages,
   ]);
@@ -4951,7 +4954,7 @@ export function TaskChat({
       planFilePathRef.current = cached.planFilePath;
       setShowPlanFile(!!cached.planFileContent);
       setIsRemoteSession(cached.isRemoteSession);
-      setRemoteOwnerName(cached.remoteOwnerName);
+      setRemoteOwner(cached.remoteOwner);
       setContextUsage(cached.contextUsage);
     } else {
       setMessages(restoredMessages);
@@ -4989,7 +4992,7 @@ export function TaskChat({
       planFilePathRef.current = "";
       setShowPlanFile(false);
       setIsRemoteSession(false);
-      setRemoteOwnerName("");
+      setRemoteOwner(null);
     }
     if (!cached) setImportCapable(false);
     importRequestRef.current += 1;
@@ -6997,7 +7000,7 @@ export function TaskChat({
           setConnectPhase(null);
           setConnectPhaseStartedAt(null);
           setIsRemoteSession(true);
-          setRemoteOwnerName(msg.agent_name || "Unknown");
+          setRemoteOwner(msg.owner ?? null);
           break;
         case "terminal_execute":
           // User-initiated terminal command — show as terminal user message
@@ -7128,7 +7131,7 @@ export function TaskChat({
       // If session is gone, auto-exit read-only mode
       if (!res.session) {
         setIsRemoteSession(false);
-        setRemoteOwnerName("");
+        setRemoteOwner(null);
         setChatConnectionStatus(chatId, "disconnected");
       }
     };
@@ -7683,13 +7686,18 @@ export function TaskChat({
     [],
   );
 
-  /** Take control of a remote session */
-  const handleTakeControl = useCallback(async () => {
+  /** Take over a session another Grove runs; `stopTurn` even in the middle of a turn. */
+  const handleTakeControl = useCallback(async (stopTurn = false) => {
     if (!activeChatId || isTakingControl) return;
     setIsTakingControl(true);
     let ok = true;
     try {
-      await takeControl(projectId, taskId, activeChatId);
+      const taken = await takeControl(projectId, taskId, activeChatId, !stopTurn);
+      if (taken.maybe_busy) {
+        setIsTakingControl(false);
+        setConfirmTakeChatId(activeChatId);
+        return;
+      }
     } catch {
       ok = false;
     }
@@ -7706,7 +7714,7 @@ export function TaskChat({
     }
     // Clear polling and remote state
     setIsRemoteSession(false);
-    setRemoteOwnerName("");
+    setRemoteOwner(null);
     // Resolve any pending permission requests (session was killed, permissions are void)
     setShowPermissionPanel(false);
     setMessages((prev) =>
@@ -12364,27 +12372,19 @@ export function TaskChat({
             >
               {isRemoteSession && (
                 <div className="absolute inset-x-0 bottom-full z-20 mb-3">
-                  <div className="flex items-center justify-between gap-3 rounded-[22px] border border-[color-mix(in_srgb,var(--color-warning)_28%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-4 py-2.5 shadow-[0_10px_28px_rgba(0,0,0,0.12)] backdrop-blur-md">
-                    <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--color-warning)]">
-                      <Eye className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">
-                        Read-only — controlled by{" "}
-                        <strong>{remoteOwnerName}</strong>
-                      </span>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={handleTakeControl}
-                      disabled={isTakingControl}
-                      className="h-7 shrink-0 rounded-full px-3 text-xs text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] hover:text-[var(--color-text)]"
-                    >
-                      {isTakingControl ? (
-                        <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                      ) : null}
-                      Take Control
-                    </Button>
-                  </div>
+                  <OpenElsewhereCard owner={remoteOwner} taking={isTakingControl} onContinue={() => void handleTakeControl()} />
+                  <ConfirmDialog
+                    isOpen={confirmTakeChatId !== null && confirmTakeChatId === activeChatId}
+                    variant="warning"
+                    title="Stop what it's doing there?"
+                    message="The agent may be in the middle of a turn in the other Grove. Continuing here stops that turn and cancels any approval it is waiting for."
+                    confirmLabel="Stop and continue here"
+                    onCancel={() => setConfirmTakeChatId(null)}
+                    onConfirm={() => {
+                      setConfirmTakeChatId(null);
+                      void handleTakeControl(true);
+                    }}
+                  />
                 </div>
               )}
 

@@ -308,7 +308,7 @@ async fn send_message(
             "auth_required" => fail(
                 "the agent needs you to sign in; open the session with `grove cli` or the web UI",
             ),
-            "remote_session" => fail("this session is owned by another Grove process"),
+            "remote_session" => fail("this session is open in another Grove"),
             "complete" | "turn_interrupted" if accepted => {
                 if let Some(form) = session.forms.first() {
                     eprintln!(

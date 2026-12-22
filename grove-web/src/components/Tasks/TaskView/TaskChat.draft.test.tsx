@@ -1,7 +1,7 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createChat, getChatHistory, listChats, type ChatSessionResponse } from "../../../api";
+import { createChat, getChatHistory, listChats, takeControl, type ChatSessionResponse } from "../../../api";
 import type { RadioEventCallbacks } from "../../../hooks/useRadioEvents";
 import type { BottomOriginTurnListHandle } from "./BottomOriginTurnList";
 import { TaskChat } from "./TaskChat";
@@ -27,6 +27,7 @@ vi.mock("./conversation/SessionApprovalRequest", () => ({ SessionApprovalRequest
 vi.mock("../../../api", () => ({
   listChats: vi.fn(),
   createChat: vi.fn(),
+  takeControl: vi.fn(),
   listArchivedChats: vi.fn(async () => []),
   getChatHistory: vi.fn(async () => ({ events: [], total: 0, session: null })),
   getConfig: vi.fn(async () => ({ layout: {} })),
@@ -72,7 +73,10 @@ vi.mock("../../ui", () => ({
   DropdownMenu: () => null,
 }));
 vi.mock("../TaskDetail/XTerminal", () => ({ XTerminal: () => null }));
-vi.mock("../../Dialogs/ConfirmDialog", () => ({ ConfirmDialog: () => null }));
+vi.mock("../../Dialogs/ConfirmDialog", () => ({
+  ConfirmDialog: ({ isOpen, title, confirmLabel, onConfirm, onCancel }: { isOpen: boolean; title: string; confirmLabel?: string; onConfirm: () => void; onCancel: () => void }) =>
+    isOpen ? <div role="dialog">{title}<button onClick={onCancel}>Cancel</button><button onClick={onConfirm}>{confirmLabel}</button></div> : null,
+}));
 vi.mock("./taskChatVirtualScroll", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./taskChatVirtualScroll")>();
   return { ...actual, shouldVirtualizeTaskChat: (...args: Parameters<typeof actual.shouldVirtualizeTaskChat>) => mocks.forceVirtualization || actual.shouldVirtualizeTaskChat(...args) };
@@ -116,7 +120,7 @@ class ChatSocket extends EventTarget {
     ChatSocket.instances.set(chatId, this);
     queueMicrotask(() => {
       if (mocks.remoteSession) {
-        this.receive({ type: "remote_session", agent_name: "Codex" });
+        this.receive({ type: "remote_session", agent_name: "Codex", owner: { kind: "remote", port: 3900 } });
         this.close();
       } else this.receive({ type: "session_ready" });
     });
@@ -178,17 +182,42 @@ describe("TaskChat draft isolation during session completion", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows read only and take control after the remote owner closes the socket", async () => {
+  it("shows which Grove has the session after the remote owner closes the socket", async () => {
     mocks.remoteSession = true;
     await render();
     await openChat("A");
     expect(container.textContent).toContain("Read only");
-    expect(container.textContent).toContain("Take Control");
+    expect(container.textContent).toContain("Open in Grove Remote · port 3900");
+    expect(container.textContent).toContain("Continue here");
+    expect(container.textContent).not.toContain("controlled by");
     expect(container.textContent).not.toMatch(/Connect Failed|failed to connect|Connection closed before/);
     await openChat("B");
     await openChat("A");
     expect(container.textContent).toContain("Read only");
     expect(container.textContent).not.toMatch(/Connect Failed|failed to connect|Connection closed before/);
+  });
+
+  it("asks before stopping a turn that may be going on in the other Grove", async () => {
+    mocks.remoteSession = true;
+    vi.mocked(takeControl).mockReset().mockResolvedValueOnce({ success: false, maybe_busy: true }).mockResolvedValue({ success: true });
+    await render();
+    await openChat("A");
+    const press = (label: string) => act(async () => {
+      [...document.querySelectorAll("button")].find((button) => button.textContent === label)!.click();
+    });
+    await press("Continue here");
+    expect(vi.mocked(takeControl).mock.lastCall?.slice(2)).toEqual(["A", true]);
+    expect(document.body.textContent).toContain("Stop what it's doing there?");
+    await press("Cancel");
+    expect(takeControl).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("Open in Grove Remote");
+
+    vi.mocked(takeControl).mockResolvedValueOnce({ success: false, maybe_busy: true });
+    await press("Continue here");
+    mocks.remoteSession = false;
+    await press("Stop and continue here");
+    expect(vi.mocked(takeControl).mock.lastCall?.slice(2)).toEqual(["A", false]);
+    expect(container.textContent).not.toContain("Open in Grove Remote");
   });
 
   it("shows a read-only session as history and never connects its agent", async () => {

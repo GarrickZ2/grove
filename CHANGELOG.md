@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Starting Grove** — Pages, the terminal and the Mermaid diagram code are read after the app is up instead of before, so there is over a quarter less to download before anything shows.
 - **Notifications** — A permission request names the tool and its arguments in words instead of JSON, a command is said once, and a finished reply is shown without its Markdown marks.
 - **Code editor** — Opens without the internet: it comes with Grove now instead of from a CDN.
+- **Sessions open in two Groves** — A Session that another Grove on this computer runs says which one, such as the desktop app or Grove Remote and its port, instead of naming the Agent. Continuing here asks first when a turn may be going on there.
 
 ## [0.16.7] - 2026-12-18
 

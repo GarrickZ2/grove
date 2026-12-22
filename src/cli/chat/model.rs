@@ -1348,7 +1348,9 @@ impl Session {
                 }
             }
             "remote_session" => {
-                self.remote_owner = Some(s(value, "agent_name").unwrap_or_default());
+                let owner = value.get("owner").cloned().unwrap_or_default();
+                let owner = serde_json::from_value::<crate::acp::owner::SessionOwner>(owner);
+                self.remote_owner = Some(owner.unwrap_or_default().label());
             }
             "auth_required" => {
                 self.auth_required =

@@ -13,6 +13,7 @@ mod cursors;
 mod idle;
 mod input_attention;
 mod notification_text;
+pub mod owner;
 pub(crate) use idle::ActivityGuard;
 mod plans;
 mod session_info;
@@ -1520,6 +1521,8 @@ pub enum SocketCommand {
         option_id: String,
     },
     Kill,
+    /// Who runs the session, and whether a turn is going on.
+    Status,
 }
 
 /// Unix socket 响应
@@ -1527,7 +1530,13 @@ pub enum SocketCommand {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SocketResponse {
     Ok,
-    Error { message: String },
+    Error {
+        message: String,
+    },
+    Status {
+        owner: owner::SessionOwner,
+        busy: bool,
+    },
 }
 
 /// Session 访问方式（本地进程内 vs 远程 socket）
@@ -12586,6 +12595,10 @@ async fn dispatch_socket_command(handle: &AcpSessionHandle, cmd: SocketCommand) 
             handle.request_shutdown();
             SocketResponse::Ok
         }
+        SocketCommand::Status => SocketResponse::Status {
+            owner: owner::SessionOwner::this_process(),
+            busy: handle.is_busy.load(std::sync::atomic::Ordering::Relaxed),
+        },
     }
 }
 

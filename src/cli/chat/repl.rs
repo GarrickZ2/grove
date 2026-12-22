@@ -1758,10 +1758,13 @@ impl App {
         }
         match kind.as_str() {
             "queue_message_gone" => self.flash("That message was already sent"),
-            "remote_session" => self.notice(
-                Level::Warn,
-                "Another Grove process owns this session — showing it read-only.",
-            ),
+            "remote_session" => {
+                let owner = self.session.remote_owner.clone().unwrap_or_default();
+                self.notice(
+                    Level::Warn,
+                    format!("{owner} has this session open — showing it read-only."),
+                );
+            }
             "auth_required" => {
                 let agent = self.session.auth_required.clone().unwrap_or_default();
                 self.notice(

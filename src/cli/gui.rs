@@ -758,6 +758,7 @@ pub async fn execute(port: u16, remote_url: Option<String>) {
         crate::hooks::set_active_base_url(callback_url);
     } else {
         crate::hooks::record_server_base_url(callback_url);
+        crate::acp::owner::mark_desktop();
     }
 
     let tauri_app = tauri::Builder::default()

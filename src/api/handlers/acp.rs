@@ -453,6 +453,9 @@ enum ServerMessage {
     RemoteSession {
         owner_pid: u32,
         agent_name: String,
+        /// Which Grove that is; none when it doesn't say.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        owner: Option<acp::owner::SessionOwner>,
     },
     ModeChanged {
         mode_id: String,
@@ -953,6 +956,7 @@ impl From<AcpUpdate> for ServerMessage {
                 detail,
                 description,
                 options,
+                ..
             } => ServerMessage::PermissionRequest {
                 id,
                 title,
@@ -1197,7 +1201,7 @@ async fn handle_acp_ws(
         if let Some(ref chat_id) = config.chat_id {
             let session_key_check =
                 format!("{}:{}:{}", config.project_key, config.task_id, chat_id);
-            if let Some(acp::SessionAccess::Remote { .. }) = acp::discover_session(
+            if let Some(acp::SessionAccess::Remote { sock_path, .. }) = acp::discover_session(
                 &config.project_key,
                 &config.task_id,
                 chat_id,
@@ -1212,6 +1216,7 @@ async fn handle_acp_ws(
                         .as_ref()
                         .map(|m| m.agent_name.clone())
                         .unwrap_or_else(|| "Unknown".to_string()),
+                    owner: acp::owner::ask(&sock_path).await.map(|(owner, _)| owner),
                 };
                 if let Ok(json) = serde_json::to_string(&msg) {
                     let _ = ws_sender.send(Message::Text(json.into())).await;
@@ -3607,6 +3612,16 @@ pub async fn get_chat_history(
 #[derive(Serialize)]
 pub struct TakeControlResponse {
     pub success: bool,
+    /// Not taken: the owner is in a turn, or doesn't say.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_busy: bool,
+}
+
+#[derive(Default, Deserialize)]
+pub struct TakeControlQuery {
+    /// Leave the session alone unless its owner says that no turn is going on.
+    #[serde(default)]
+    pub only_if_idle: bool,
 }
 
 #[derive(Serialize)]
@@ -3619,6 +3634,7 @@ pub struct ReconnectChatResponse {
 /// Kill the remote session owner so the Web frontend can take over.
 pub async fn take_control(
     Path((project_id, task_id, chat_id)): Path<(String, String, String)>,
+    Query(query): Query<TakeControlQuery>,
 ) -> Result<Json<TakeControlResponse>, AcpError> {
     crate::storage::buddies::ensure_session_writable(&chat_id)
         .map_err(|e| AcpError::BadRequest(e.to_string()))?;
@@ -3628,6 +3644,14 @@ pub async fn take_control(
 
     match acp::discover_session(&project_key, &task_id, &chat_id, &session_key) {
         Some(acp::SessionAccess::Remote { sock_path, .. }) => {
+            if query.only_if_idle && !matches!(acp::owner::ask(&sock_path).await, Some((_, false)))
+            {
+                return Ok(Json(TakeControlResponse {
+                    success: false,
+                    maybe_busy: true,
+                }));
+            }
+
             // Send Kill command to the remote owner
             let kill_cmd = acp::SocketCommand::Kill;
             let _ = acp::send_socket_command(&sock_path, &kill_cmd)
@@ -3640,11 +3664,17 @@ pub async fn take_control(
             // owner's own window reconnects and takes the session back.
             wait_until_released(&project_key, &task_id, &chat_id, &session_key).await?;
 
-            Ok(Json(TakeControlResponse { success: true }))
+            Ok(Json(TakeControlResponse {
+                success: true,
+                maybe_busy: false,
+            }))
         }
         Some(acp::SessionAccess::Local(_)) | None => {
             // Already local or no session — success
-            Ok(Json(TakeControlResponse { success: true }))
+            Ok(Json(TakeControlResponse {
+                success: true,
+                maybe_busy: false,
+            }))
         }
     }
 }
