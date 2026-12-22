@@ -190,10 +190,15 @@ export function XTerminal({
       fitAddon: FitAddon,
       getWs: () => WebSocket | null,
     ): ResizeObserver => {
+      let fitted = "";
       const observer = new ResizeObserver(() => {
         // Fit locally immediately so the layout is snappy and correct
         const { offsetWidth, offsetHeight } = mount;
         if (offsetWidth === 0 || offsetHeight === 0) return;
+        // Hidden and shown again at the same size: keep the scroll position.
+        const size = `${offsetWidth}x${offsetHeight}`;
+        if (size === fitted) return;
+        fitted = size;
         try {
           fitAddon.fit();
         } catch (e) {

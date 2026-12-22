@@ -422,11 +422,15 @@ interface OrbitDockProps {
 /**
  * A dock that grows from 0 to `size` with a spring when it opens. The content
  * keeps its full size while the clip animates, so terminals and editors never
- * reflow through tiny sizes. Closed docks stay mounted (keep-alive) but inert.
+ * reflow through tiny sizes. Closed docks stay mounted (keep-alive) but inert,
+ * and once the close animation ends they leave layout, so a heavy hidden panel
+ * costs the page nothing.
  */
 export function OrbitDock({ open, axis, size, resizing = false, className, style, children }: OrbitDockProps) {
   const reduced = useReducedMotion();
   const prop = axis === "x" ? "width" : "height";
+  const [away, setAway] = useState(!open);
+  if (open && away) setAway(false);
   const transition = reduced || resizing
     ? { duration: 0 }
     : { type: "spring" as const, duration: 0.46, bounce: 0.16 };
@@ -437,8 +441,9 @@ export function OrbitDock({ open, axis, size, resizing = false, className, style
       initial={false}
       animate={{ [prop]: open ? size : 0 }}
       transition={transition}
+      onAnimationComplete={() => { if (!open) setAway(true); }}
     >
-      <div className="ows-dock-inner" style={{ [prop]: size }} aria-hidden={!open} inert={!open}>{children}</div>
+      <div className="ows-dock-inner" style={{ [prop]: size, display: away && !open ? "none" : undefined }} aria-hidden={!open} inert={!open}>{children}</div>
     </motion.div>
   );
 }

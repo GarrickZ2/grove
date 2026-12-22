@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Blitz** — The sidebar lists the Sessions of every Project at once, with the same rows and marks as one Project's list. Those waiting on you, working, or finished and unread come first, then the rest by last activity, however long ago that was; group them by Project if you like. Sessions a Routine started sit folded at the bottom until one needs you. Switch with the ⚡ button (it counts what waits on you), ⇧⌘A or the palette; with nothing open, the Session at the top opens.
 
+### Fixed
+
+- **Slow window with a very large diff** — The Review file tree draws only the rows in view, a closed panel no longer slows down typing and clicking, and a panel that was closed when Grove was last used isn't loaded until you open it.
+
 ## [0.16.7] - 2026-12-18
 
 ### Added

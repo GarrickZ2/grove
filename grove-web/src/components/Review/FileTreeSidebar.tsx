@@ -1,9 +1,11 @@
 import { useEscapeScope } from "../../keyboard/useEscapeScope";
-import { useState, useRef, useEffect, type ReactNode } from 'react';
+import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { Virtuoso } from 'react-virtuoso';
 import type { DiffFile } from '../../api/review';
 import type { DirEntry } from '../../api/tasks';
 import { FolderOpen, Folder, Search, MessageSquare, FilePlus, FolderPlus, Copy, FileText, Eye, EyeOff, Settings, X, Plus, Info, SquareArrowOutUpRight, FolderSearch } from 'lucide-react';
+import { ancestorDirs, buildTree, flattenTree, type DirNode, type FileNode, type TreeRow } from './fileTree';
 import { ExternalFileDragHandle, VSCodeIcon, type TaskFileDragLocation } from '../ui';
 
 interface FileCommentCount {
@@ -40,22 +42,6 @@ interface FileTreeSidebarProps {
    *  its jump-to-first-unviewed logic stays in sync with this filter. */
   hideViewed?: boolean;
   onToggleHideViewed?: () => void;
-}
-
-interface DirNode {
-  name: string;
-  path: string;
-  children: (DirNode | FileNode)[];
-}
-
-interface FileNode {
-  name: string;
-  path: string;
-  file: DiffFile;
-}
-
-function isDirNode(n: DirNode | FileNode): n is DirNode {
-  return 'children' in n;
 }
 
 export function FileTreeSidebar({
@@ -101,25 +87,71 @@ export function FileTreeSidebar({
     parentPath: string;
     depth: number;
   } | null>(null);
-  const virtualInputRef = useRef<HTMLInputElement>(null);
+
+  // Folders the user (or the selection) opened or closed. Any other folder is
+  // open, except in lazy dir mode (onExpandDir provided), where it starts closed.
+  const [expandedDirs, setExpandedDirs] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(ancestorDirs(selectedFile).map((dir) => [dir, true])),
+  );
+  const expandedByDefault = !onExpandDir;
+
+  // Selecting a file opens the folders above it, once: closing one afterwards sticks.
+  const [revealedFile, setRevealedFile] = useState(selectedFile);
+  if (revealedFile !== selectedFile) {
+    setRevealedFile(selectedFile);
+    const closed = ancestorDirs(selectedFile).filter((dir) => expandedDirs.get(dir) !== true);
+    if (closed.length > 0) {
+      setExpandedDirs(new Map([...expandedDirs, ...closed.map((dir) => [dir, true] as const)]));
+    }
+  }
 
   // Filter files by search query and viewed status
-  const filteredFiles = files.filter((f) => {
-    // 1. Search Query Filter
-    if (searchQuery && !f.new_path.toLowerCase().includes(searchQuery.toLowerCase())) {
-      return false;
-    }
-    // 2. Hide Viewed Filter (always show the active/selected file so user doesn't lose context)
-    if (hideViewed && getFileViewedStatus && f.new_path !== selectedFile) {
-      const viewedStatus = getFileViewedStatus(f.new_path);
-      if (viewedStatus === 'viewed') {
-        return false;
+  const tree = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    return buildTree(files.filter((f) => {
+      if (query && !f.new_path.toLowerCase().includes(query)) return false;
+      // Always show the selected file so the user doesn't lose context
+      if (hideViewed && getFileViewedStatus && f.new_path !== selectedFile) {
+        return getFileViewedStatus(f.new_path) !== 'viewed';
       }
-    }
-    return true;
-  });
+      return true;
+    }));
+  }, [files, searchQuery, hideViewed, getFileViewedStatus, selectedFile]);
 
-  const tree = buildTree(filteredFiles);
+  // In lazy dir mode, load the folders above a newly selected file.
+  const loadedForRef = useRef(selectedFile);
+  useEffect(() => {
+    if (loadedForRef.current === selectedFile) return;
+    loadedForRef.current = selectedFile;
+    if (!onExpandDir) return;
+    const above = new Set(ancestorDirs(selectedFile));
+    const nextDir = (nodes: typeof tree) =>
+      nodes.find((node): node is DirNode => 'children' in node && above.has(node.path));
+    let dir = nextDir(tree);
+    while (dir) {
+      onExpandDir(dir.path).catch(console.error);
+      dir = nextDir(dir.children);
+    }
+  }, [selectedFile, onExpandDir, tree]);
+
+  const rows = useMemo(
+    () => flattenTree(tree, (path) => expandedDirs.get(path) ?? expandedByDefault, creatingVirtual),
+    [tree, expandedDirs, expandedByDefault, creatingVirtual],
+  );
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+
+  const handleToggleDir = (path: string, expanded: boolean) => {
+    if (!expanded && onExpandDir) {
+      // After the dir expands, preload diffs for the newly-revealed files
+      onExpandDir(path).then((entries) => {
+        if (!onLoadFileDiff) return;
+        for (const entry of entries) {
+          if (!entry.is_dir) onLoadFileDiff(entry.path).catch(console.error);
+        }
+      }).catch(console.error);
+    }
+    setExpandedDirs((prev) => new Map(prev).set(path, !expanded));
+  };
 
   // Close context menu on click outside
   const handleCloseContextMenu = () => {
@@ -202,6 +234,51 @@ export function FileTreeSidebar({
     setCreatingVirtual(null);
   };
 
+  const dragLocation = viewMode === 'full' && projectId && taskId ? { projectId, taskId } : undefined;
+  const renderRow = (row: TreeRow) => {
+    if (row.kind === 'input') {
+      return (
+        // flow-root keeps the input's margins inside the box Virtuoso measures
+        <div style={{ display: 'flow-root' }}>
+          <VirtualPathInput
+            type={row.type}
+            depth={row.depth}
+            onSubmit={handleSubmitVirtualPath}
+            onCancel={handleCancelVirtualPath}
+          />
+        </div>
+      );
+    }
+    if (row.kind === 'dir') {
+      return (
+        <DirRow
+          node={row.node}
+          depth={row.depth}
+          expanded={row.expanded}
+          viewMode={viewMode}
+          isContextTarget={contextMenu?.targetPath === row.node.path}
+          onToggle={handleToggleDir}
+          onContextMenu={handleContextMenu}
+        />
+      );
+    }
+    const path = row.node.path;
+    return (
+      <FileRow
+        node={row.node}
+        depth={row.depth}
+        isActive={selectedFile === path}
+        viewMode={viewMode}
+        commentInfo={fileCommentCounts?.get(path)}
+        viewedStatus={getFileViewedStatus?.(path) ?? 'none'}
+        isContextTarget={contextMenu?.targetPath === path}
+        onSelectFile={onSelectFile}
+        onContextMenu={handleContextMenu}
+        dragLocation={dragLocation}
+      />
+    );
+  };
+
   return (
     <div className={`diff-sidebar ${collapsed ? 'collapsed' : ''}`} onClick={handleCloseContextMenu}>
       {summary}
@@ -260,39 +337,16 @@ export function FileTreeSidebar({
         document.body
       )}
 
-      <div className="diff-sidebar-list">
-        {/* Root level virtual path input */}
-        {creatingVirtual && creatingVirtual.parentPath === '' && (
-          <VirtualPathInput
-            type={creatingVirtual.type}
-            depth={0}
-            onSubmit={handleSubmitVirtualPath}
-            onCancel={handleCancelVirtualPath}
-            inputRef={virtualInputRef}
+      <div className="diff-sidebar-list" ref={setListEl}>
+        {listEl && (
+          <Virtuoso
+            customScrollParent={listEl}
+            data={rows}
+            computeItemKey={(_, row) => rowKey(row)}
+            increaseViewportBy={300}
+            itemContent={(_, row) => renderRow(row)}
           />
         )}
-
-        {tree.map((node) => (
-          <TreeNode
-            key={isDirNode(node) ? node.path : node.path}
-            node={node}
-            depth={0}
-            selectedFile={selectedFile}
-            onSelectFile={onSelectFile}
-            fileCommentCounts={fileCommentCounts}
-            getFileViewedStatus={getFileViewedStatus}
-            onContextMenu={handleContextMenu}
-            contextMenuPath={contextMenu?.targetPath ?? null}
-            creatingVirtual={creatingVirtual}
-            onSubmitVirtualPath={handleSubmitVirtualPath}
-            onCancelVirtualPath={handleCancelVirtualPath}
-            virtualInputRef={virtualInputRef}
-            viewMode={viewMode}
-            onExpandDir={onExpandDir}
-            onLoadFileDiff={onLoadFileDiff}
-            dragLocation={viewMode === 'full' && projectId && taskId ? { projectId, taskId } : undefined}
-          />
-        ))}
       </div>
 
       {/* Context Menu (portaled to body to escape transformed ancestors) */}
@@ -357,14 +411,14 @@ function VirtualPathInput({
   depth,
   onSubmit,
   onCancel,
-  inputRef,
 }: {
   type: 'file' | 'directory';
   depth: number;
   onSubmit: (name: string) => void;
   onCancel: () => void;
-  inputRef: React.RefObject<HTMLInputElement | null>;
 }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { inputRef.current?.focus(); }, []);
   const Icon = type === 'file' ? FilePlus : FolderPlus;
 
   return (
@@ -393,152 +447,60 @@ function VirtualPathInput({
   );
 }
 
-function TreeNode({
-  node,
-  depth,
-  selectedFile,
-  onSelectFile,
-  fileCommentCounts,
-  getFileViewedStatus,
-  onContextMenu,
-  contextMenuPath,
-  creatingVirtual,
-  onSubmitVirtualPath,
-  onCancelVirtualPath,
-  virtualInputRef,
-  viewMode,
-  onExpandDir,
-  onLoadFileDiff,
-  dragLocation,
-}: {
-  node: DirNode | FileNode;
+function rowKey(row: TreeRow): string {
+  return row.kind === 'input' ? 'input' : `${row.kind}:${row.node.path}`;
+}
+
+type RowContextMenu = (e: React.MouseEvent, path: string, isDirectory: boolean) => void;
+
+function DirRow({ node, depth, expanded, viewMode, isContextTarget, onToggle, onContextMenu }: {
+  node: DirNode;
   depth: number;
-  selectedFile: string | null;
+  expanded: boolean;
+  viewMode: 'diff' | 'full';
+  isContextTarget: boolean;
+  onToggle: (path: string, expanded: boolean) => void;
+  onContextMenu: RowContextMenu;
+}) {
+  return (
+    <button
+      className={`diff-sidebar-item ${isContextTarget ? 'context-target' : ''}`}
+      style={{ paddingLeft: depth * 12 + 12 }}
+      onClick={() => onToggle(node.path, expanded)}
+      onContextMenu={(e) => onContextMenu(e, node.path, true)}
+    >
+      {viewMode === 'full' ? (
+        <VSCodeIcon filename={node.name.split('/').pop() || node.name} isFolder isOpen={expanded} size={14} />
+      ) : expanded ? (
+        <FolderOpen style={{ width: 14, height: 14, color: 'var(--color-text-muted)', flexShrink: 0 }} />
+      ) : (
+        <Folder style={{ width: 14, height: 14, color: 'var(--color-text-muted)', flexShrink: 0 }} />
+      )}
+      <span style={{ opacity: 0.85, fontWeight: 500 }}>{node.name}</span>
+    </button>
+  );
+}
+
+function FileRow({ node, depth, isActive, viewMode, commentInfo, viewedStatus, isContextTarget, onSelectFile, onContextMenu, dragLocation }: {
+  node: FileNode;
+  depth: number;
+  isActive: boolean;
+  viewMode: 'diff' | 'full';
+  commentInfo?: FileCommentCount;
+  viewedStatus: 'none' | 'viewed' | 'updated';
+  isContextTarget: boolean;
   onSelectFile: (path: string) => void;
-  fileCommentCounts?: Map<string, FileCommentCount>;
-  getFileViewedStatus?: (path: string) => 'none' | 'viewed' | 'updated';
-  onContextMenu?: (e: React.MouseEvent, path: string, isDirectory: boolean) => void;
-  contextMenuPath?: string | null;
-  creatingVirtual?: { type: 'file' | 'directory'; parentPath: string; depth: number } | null;
-  onSubmitVirtualPath?: (name: string) => void;
-  onCancelVirtualPath?: () => void;
-  virtualInputRef?: React.RefObject<HTMLInputElement | null>;
-  viewMode?: 'diff' | 'full';
-  onExpandDir?: (dirPath: string) => Promise<DirEntry[]>;
-  onLoadFileDiff?: (filePath: string, fromRef?: string, toRef?: string) => Promise<void>;
+  onContextMenu: RowContextMenu;
   dragLocation?: Omit<TaskFileDragLocation, 'path'>;
 }) {
-  // In lazy dir mode (onExpandDir provided) start collapsed, UNLESS the selected file is
-  // a descendant of this directory — in which case start expanded so the file is visible.
-  const isAncestorOfSelected = isDirNode(node) && !!selectedFile?.startsWith(node.path + '/');
-  const [expanded, setExpanded] = useState(() => !onExpandDir || isAncestorOfSelected);
-  // Track which selectedFile we last auto-expanded for, to avoid re-expanding after user collapses.
-  const autoExpandedForRef = useRef<string | null>(isAncestorOfSelected ? selectedFile : null);
-
-  // Auto-expand when selectedFile changes to a descendant of this directory.
-  useEffect(() => {
-    if (!isDirNode(node)) return;
-    if (!selectedFile || !selectedFile.startsWith(node.path + '/')) return;
-    if (autoExpandedForRef.current === selectedFile) return;
-    autoExpandedForRef.current = selectedFile;
-    // Auto-expand when an ancestor of `selectedFile`. The ref guard above
-    // ensures we don't re-expand after user collapses, so this is a one-shot
-    // sync from external prop change.
-    setExpanded(true);
-    // In lazy-load mode, also trigger dir load so children become available.
-    if (onExpandDir) onExpandDir(node.path).catch(console.error);
-  }, [selectedFile]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (creatingVirtual && virtualInputRef?.current) {
-      virtualInputRef.current.focus();
-    }
-  }, [creatingVirtual, virtualInputRef]);
-
-  if (isDirNode(node)) {
-    // Check if we should show inline input after this directory
-    const shouldShowInput = creatingVirtual && creatingVirtual.parentPath === node.path && expanded;
-
-    return (
-      <>
-        <button
-          className={`diff-sidebar-item ${contextMenuPath === node.path ? 'context-target' : ''}`}
-          style={{ paddingLeft: depth * 12 + 12 }}
-          onClick={() => {
-            if (!expanded && onExpandDir) {
-              // After the dir expands, preload diffs for the newly-revealed files
-              onExpandDir(node.path).then((entries) => {
-                if (onLoadFileDiff) {
-                  entries.forEach((entry) => {
-                    if (!entry.is_dir) {
-                      onLoadFileDiff(entry.path).catch(console.error);
-                    }
-                  });
-                }
-              }).catch(console.error);
-            }
-            setExpanded(!expanded);
-          }}
-          onContextMenu={(e) => onContextMenu?.(e, node.path, true)}
-        >
-          {viewMode === 'full' ? (
-            <VSCodeIcon filename={node.name.split('/').pop() || node.name} isFolder isOpen={expanded} size={14} />
-          ) : expanded ? (
-            <FolderOpen style={{ width: 14, height: 14, color: 'var(--color-text-muted)', flexShrink: 0 }} />
-          ) : (
-            <Folder style={{ width: 14, height: 14, color: 'var(--color-text-muted)', flexShrink: 0 }} />
-          )}
-          <span style={{ opacity: 0.85, fontWeight: 500 }}>{node.name}</span>
-        </button>
-        {expanded && (
-          <>
-            {shouldShowInput && (
-              <VirtualPathInput
-                type={creatingVirtual.type}
-                depth={creatingVirtual.depth}
-                onSubmit={onSubmitVirtualPath!}
-                onCancel={onCancelVirtualPath!}
-                inputRef={virtualInputRef!}
-              />
-            )}
-            {node.children.map((child) => (
-              <TreeNode
-                key={isDirNode(child) ? child.path : child.path}
-                node={child}
-                depth={depth + 1}
-                selectedFile={selectedFile}
-                onSelectFile={onSelectFile}
-                fileCommentCounts={fileCommentCounts}
-                getFileViewedStatus={getFileViewedStatus}
-                onContextMenu={onContextMenu}
-                contextMenuPath={contextMenuPath}
-                creatingVirtual={creatingVirtual}
-                onSubmitVirtualPath={onSubmitVirtualPath}
-                onCancelVirtualPath={onCancelVirtualPath}
-                virtualInputRef={virtualInputRef}
-                viewMode={viewMode}
-                onExpandDir={onExpandDir}
-                onLoadFileDiff={onLoadFileDiff}
-                dragLocation={dragLocation}
-              />
-            ))}
-          </>
-        )}
-      </>
-    );
-  }
-
   const file = node.file;
-  const isActive = selectedFile === file.new_path;
-  const commentInfo = fileCommentCounts?.get(file.new_path);
-  const viewedStatus = getFileViewedStatus?.(file.new_path) ?? 'none';
 
   return (
     <button
-      className={`diff-sidebar-item group ${isActive ? 'active' : ''} ${file.is_virtual ? 'virtual' : ''} ${contextMenuPath === file.new_path ? 'context-target' : ''}`}
+      className={`diff-sidebar-item group ${isActive ? 'active' : ''} ${file.is_virtual ? 'virtual' : ''} ${isContextTarget ? 'context-target' : ''}`}
       style={{ paddingLeft: depth * 12 + 12 }}
       onClick={() => onSelectFile(file.new_path)}
-      onContextMenu={(e) => onContextMenu?.(e, file.new_path, false)}
+      onContextMenu={(e) => onContextMenu(e, file.new_path, false)}
       title={file.is_virtual ? 'Planned file (not yet created)' : file.change_type === 'renamed' ? `${file.old_path} → ${file.new_path}` : undefined}
       draggable
       onDragStart={(e) => {
@@ -616,75 +578,6 @@ function StatusIcon({ changeType, isVirtual, isUntracked }: { changeType: string
       {letter}
     </span>
   );
-}
-
-/** Build a tree of directories and files from flat DiffFile list */
-function buildTree(files: DiffFile[]): (DirNode | FileNode)[] {
-  const root: DirNode = { name: '', path: '', children: [] };
-
-  for (const file of files) {
-    const rawPath = file.new_path;
-    const isDirPlaceholder = rawPath.endsWith('/');
-    const parts = rawPath.replace(/\/$/, '').split('/');
-    let current = root;
-
-    for (let i = 0; i < parts.length - 1; i++) {
-      const dirName = parts[i];
-      const dirPath = parts.slice(0, i + 1).join('/');
-      let existing = current.children.find((c) => isDirNode(c) && c.name === dirName) as
-        | DirNode
-        | undefined;
-      if (!existing) {
-        existing = { name: dirName, path: dirPath, children: [] };
-        current.children.push(existing);
-      }
-      current = existing;
-    }
-
-    if (isDirPlaceholder) {
-      const dirName = parts[parts.length - 1];
-      const dirPath = parts.join('/');
-      if (!current.children.find((c) => isDirNode(c) && c.name === dirName)) {
-        current.children.push({ name: dirName, path: dirPath, children: [] });
-      }
-    } else {
-      current.children.push({
-        name: parts[parts.length - 1],
-        path: file.new_path,
-        file,
-      });
-    }
-  }
-
-  // Sort: dirs first, then files, alphabetically
-  const sortNodes = (nodes: (DirNode | FileNode)[]) => {
-    nodes.sort((a, b) => {
-      const aIsDir = isDirNode(a) ? 0 : 1;
-      const bIsDir = isDirNode(b) ? 0 : 1;
-      if (aIsDir !== bIsDir) return aIsDir - bIsDir;
-      return a.name.localeCompare(b.name);
-    });
-    for (const n of nodes) {
-      if (isDirNode(n)) sortNodes(n.children);
-    }
-  };
-  sortNodes(root.children);
-
-  // Collapse single-child directories
-  const collapse = (nodes: (DirNode | FileNode)[]): (DirNode | FileNode)[] => {
-    return nodes.map((n) => {
-      if (!isDirNode(n)) return n;
-      n.children = collapse(n.children);
-      // If this dir has exactly one child which is also a dir, merge them
-      if (n.children.length === 1 && isDirNode(n.children[0])) {
-        const child = n.children[0];
-        return { ...child, name: `${n.name}/${child.name}` };
-      }
-      return n;
-    });
-  };
-
-  return collapse(root.children);
 }
 
 function AutoViewedRulesModal({

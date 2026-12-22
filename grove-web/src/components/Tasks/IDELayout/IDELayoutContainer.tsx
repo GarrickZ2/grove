@@ -325,8 +325,8 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       if (orbitDesk) initial = withAgentRule(migrateToOrbitSlots(initial, terminalPosition));
       return {
         ...initial,
-        visitedAux: initial.auxType ? [initial.auxType] : [],
-        visitedInfo: initial.infoType ? [initial.infoType] : [],
+        visitedAux: initial.auxVisible && initial.auxType ? [initial.auxType] : [],
+        visitedInfo: initial.infoVisible && initial.infoType ? [initial.infoType] : [],
         visitedBottom: initial.bottomVisible,
       };
     });
