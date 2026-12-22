@@ -195,7 +195,9 @@ function getMermaidConfig() {
     themeVariables: {
       darkMode,
       background: "transparent",
-      fontFamily: "inherit",
+      // Mermaid measures labels by this name; "inherit" is measured as some
+      // other font, and text overflows its box.
+      fontFamily: getComputedStyle(document.body).fontFamily || "sans-serif",
       primaryColor: bgSecondary,
       primaryTextColor: text,
       primaryBorderColor: border,

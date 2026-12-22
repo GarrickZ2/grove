@@ -84,7 +84,7 @@ pub async fn start() -> Result<RadioServerInfo, String> {
         .map_err(|e| format!("Failed to generate TLS cert: {}", e))?;
 
     // Install rustls crypto provider (idempotent)
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let tls_config = axum_server::tls_rustls::RustlsConfig::from_pem(
         cert_pem.into_bytes(),
@@ -112,8 +112,10 @@ pub async fn start() -> Result<RadioServerInfo, String> {
         shutdown_handle.shutdown();
     });
 
+    let server = axum_server::from_tcp_rustls(listener, tls_config)
+        .map_err(|e| format!("Failed to start TLS server: {}", e))?;
     tokio::spawn(async move {
-        axum_server::from_tcp_rustls(listener, tls_config)
+        server
             .handle(handle)
             .serve(app.into_make_service())
             .await

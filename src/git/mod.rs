@@ -196,7 +196,7 @@ fn extract_log_entry(commit: &gix::Commit<'_>) -> Option<GixLogEntry> {
     let committer_time = commit
         .committer()
         .ok()
-        .map(|sig| sig.time.seconds)
+        .map(|sig| sig.seconds())
         .unwrap_or(0);
     let tree_id = commit.tree_id().ok()?.to_hex().to_string();
     let time_ago = chrono::DateTime::<chrono::Utc>::from_timestamp(committer_time, 0)

@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockResolvedValue({ deviceId: id, signingKey: key });
   vi.mocked(listen).mockImplementation(async (_event, callback) => {
     changed = () => callback({ event: 'grove-remote-auth-changed', id: 1, payload: null });
-    return vi.fn();
+    return () => {};
   });
   vi.spyOn(apiClient, 'get').mockResolvedValue({ required: true });
   vi.mocked(getAuthSession).mockResolvedValue({ device: { id, name: 'Mac', client: 'Mac', trusted: true, created_at: 1, last_used_at: 1 }, required: true });

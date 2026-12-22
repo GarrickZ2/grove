@@ -75,7 +75,7 @@ vi.mock("../../utils/agentIcon", () => ({ agentIconComponent: () => () => null, 
 
 let host: HTMLDivElement;
 let root: Root;
-let onDone: ReturnType<typeof vi.fn>;
+let onDone: ReturnType<typeof vi.fn<() => void>>;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mocks.patchAgent.mockClear();

@@ -1,9 +1,19 @@
-import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from "react";
-import Editor, { type Monaco } from "@monaco-editor/react";
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from "react";
+import type { EditorProps, Monaco } from "@monaco-editor/react";
 import { X, FileCode, Eye, Columns2, Loader2, Save, Maximize2, Minimize2, PanelLeftOpen, PanelLeftClose, RefreshCw, AlertCircle, ZoomIn, ZoomOut } from "lucide-react";
 import { Button, downloadViaIframe, FullFilePreview, getPreviewType, ImageLightbox, isVirtualizedMarkdownPreview } from "../../ui";
 import { getPreviewRenderer } from "../../Review/previewRenderers";
 import { useMachineHtmlAssets } from "./machineHtmlAssets";
+
+const MonacoEditor = lazy(() => import("./MonacoEditor"));
+
+function Editor(props: EditorProps) {
+  return (
+    <Suspense fallback={<div className="flex h-full items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-[var(--color-text-muted)]" /></div>}>
+      <MonacoEditor {...props} />
+    </Suspense>
+  );
+}
 
 function rewriteHtmlUrls(html: string, projectId: string, taskId: string, parentDir: string): string {
   const apiBase = `/api/v1/projects/${projectId}/tasks/${taskId}/file/raw?path=`;

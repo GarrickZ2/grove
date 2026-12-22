@@ -557,7 +557,6 @@ pub fn init(app: &AppHandle, port: u16) -> tauri::Result<()> {
     let app_for_click = app.clone();
     let _tray = TrayIconBuilder::with_id("grove-tray")
         .icon(icon)
-        .icon_as_template(false)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |_app, event: MenuEvent| match event.id().as_ref() {

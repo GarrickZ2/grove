@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import { basename, resolve } from 'path'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -48,6 +48,21 @@ function startupChunks() {
   return (id: string, graph: ModuleGraph) => (names ??= group(graph)).get(id)
 }
 
+/** Monaco's source maps are 40 MB in the app, and no crash of ours is in them. */
+function dropMonacoSourceMaps(): Plugin {
+  return {
+    name: 'drop-monaco-source-maps',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      for (const [name, file] of Object.entries(bundle)) {
+        if (!/\/(MonacoEditor|(editor|ts|css|html|json)\.worker)-[^/]+$/.test(name)) continue
+        if (name.endsWith('.map')) delete bundle[name]
+        else if (file.type === 'chunk') file.code = file.code.replace(/\n\/\/# sourceMappingURL=\S+\s*$/, '\n')
+      }
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
   plugins: [
@@ -75,6 +90,7 @@ export default defineConfig(({ mode }) => ({
       },
     }),
     tailwindcss(),
+    dropMonacoSourceMaps(),
   ],
   // In perf mode, swap react-dom for the profiling-enabled build so
   // <Profiler onRender> actually fires in our perf-build bundle. The

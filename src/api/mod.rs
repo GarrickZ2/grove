@@ -1494,7 +1494,7 @@ pub fn create_router(
 ) -> Router {
     // Unconditionally install the default CryptoProvider for Rustls
     // so that tokio-tungstenite TLS handshakes in proxy mode work flawlessly
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -2568,7 +2568,7 @@ pub async fn start_server(
     // ── TLS branch ───────────────────────────────────────────────────────
     if is_mobile && !matches!(tls_mode, crate::cli::web::TlsMode::Off) {
         // Rustls requires an explicit crypto provider
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let lan_ip = get_lan_ip();
 
@@ -2611,7 +2611,7 @@ pub async fn start_server(
         // though it isn't on the default port.
         crate::hooks::record_server_base_url(format!("https://127.0.0.1:{}", port));
 
-        axum_server::from_tcp_rustls(listener, tls_config)
+        axum_server::from_tcp_rustls(listener, tls_config)?
             .serve(app.into_make_service())
             .await
             .map_err(std::io::Error::other)?;

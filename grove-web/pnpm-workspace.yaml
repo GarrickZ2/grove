@@ -4,3 +4,10 @@ allowBuilds:
   esbuild: true
 onlyBuiltDependencies:
   - esbuild
+overrides:
+  # The stylesheet and the renderer inside rehype-katex must be the same KaTeX.
+  katex: ^0.19.1
+  # Excalidraw pins versions with known advisories.
+  nanoid@<3.3.18: ^3.3.20
+  nanoid@>=4.0.0 <5.1.16: ^5.1.16
+  lodash-es@<4.18.1: ^4.18.1

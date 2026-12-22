@@ -70,7 +70,7 @@ fn process_memory(_pid: u32, rss: u64) -> Option<u64> {
 
 #[derive(Default)]
 struct Sampler {
-    system: System,
+    system: Option<System>,
     last: Option<Instant>,
     snapshot: Option<ProcessSnapshot>,
     // Keep ownership when a managed child is reparented, but never across PID reuse.
@@ -344,9 +344,10 @@ fn rollup_processes(
 }
 
 fn sample() -> Result<ProcessSnapshot, StatusCode> {
-    let mut sampler = SAMPLER
+    let mut guard = SAMPLER
         .lock()
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let sampler = &mut *guard;
     if sampler
         .last
         .is_some_and(|at| at.elapsed() < Duration::from_millis(1500))
@@ -359,20 +360,24 @@ fn sample() -> Result<ProcessSnapshot, StatusCode> {
     let ready = sampler
         .last
         .is_some_and(|at| at.elapsed() < Duration::from_secs(60));
-    if sampler.system.cpus().is_empty() {
-        sampler.system.refresh_cpu_list(CpuRefreshKind::new());
+    let system = match &mut sampler.system {
+        Some(system) => system,
+        none => none.insert(System::new().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?),
+    };
+    if system.cpus().is_empty() {
+        system.refresh_cpu_list(CpuRefreshKind::nothing());
     }
-    sampler.system.refresh_processes_specifics(
+    system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::new()
+        ProcessRefreshKind::nothing()
             .with_memory()
             .with_cpu()
             .with_environ(UpdateKind::OnlyIfNotSet),
     );
     // sysinfo initializes the logical CPU list on CPU refresh. Use that count,
     // not physical cores, to express CPU as a percentage of host capacity.
-    let cpu_count = sampler.system.cpus().len().max(1);
+    let cpu_count = system.cpus().len().max(1);
     let sessions = load_session_labels().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let names: HashMap<_, _> = crate::storage::agent_registry::get()
         .agents
@@ -383,8 +388,7 @@ fn sample() -> Result<ProcessSnapshot, StatusCode> {
         .into_iter()
         .map(|session| (session.pid, session))
         .collect();
-    let mut processes: Vec<_> = sampler
-        .system
+    let mut processes: Vec<_> = system
         .processes()
         .iter()
         .map(|(pid, p)| {

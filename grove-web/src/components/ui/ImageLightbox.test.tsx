@@ -12,7 +12,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 describe("ImageLightbox Escape isolation", () => {
   let host: HTMLDivElement;
   let root: Root;
-  let closeWorkspace: ReturnType<typeof vi.fn>;
+  let closeWorkspace: ReturnType<typeof vi.fn<() => void>>;
   let disposeWorkspace: () => void;
 
   beforeEach(() => {

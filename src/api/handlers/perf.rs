@@ -18,7 +18,8 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 /// Single shared System instance — sysinfo's CPU% is computed as the delta
 /// between two consecutive refreshes, so reusing the same instance across
 /// requests is required to get meaningful numbers.
-static SYS: Lazy<Mutex<System>> = Lazy::new(|| Mutex::new(System::new()));
+static SYS: Lazy<Mutex<System>> =
+    Lazy::new(|| Mutex::new(System::new().expect("sysinfo unavailable")));
 
 #[derive(Serialize)]
 pub struct SysInfoResponse {
@@ -61,7 +62,7 @@ pub async fn sysinfo_handler() -> Json<SysInfoResponse> {
     sys.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
         true,
-        ProcessRefreshKind::new().with_memory().with_cpu(),
+        ProcessRefreshKind::nothing().with_memory().with_cpu(),
     );
     let proc = sys.process(pid);
     Json(SysInfoResponse {

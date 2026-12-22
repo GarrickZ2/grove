@@ -157,7 +157,7 @@ impl Socket {
             .as_str()
             .filter(|url| url.starts_with("wss://"))
             .ok_or_else(|| Error::Rejected("no Socket Mode URL".into()))?;
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (stream, _) = tokio::time::timeout(
             Duration::from_secs(20),
             tokio_tungstenite::connect_async(url),

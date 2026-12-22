@@ -260,7 +260,7 @@ pub fn auto_register_cwd_if_git_repo() {
     let Ok(repo) = gix::discover(&cwd) else {
         return;
     };
-    let Some(work_dir) = repo.work_dir() else {
+    let Some(work_dir) = repo.workdir() else {
         return;
     };
     let git_root = work_dir.to_string_lossy().to_string();

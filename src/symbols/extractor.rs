@@ -77,7 +77,7 @@ fn extract_with(
         let mut name_node: Option<(SymbolKind, &str, u32, u32)> = None;
         let mut container: Option<String> = None;
 
-        for cap in m.captures {
+        for cap in m.captures() {
             let cname = capture_names[cap.index as usize];
             let node = cap.node;
             if let Some(rest) = cname.strip_prefix("def.") {
