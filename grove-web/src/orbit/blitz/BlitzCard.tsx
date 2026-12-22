@@ -8,7 +8,6 @@ import type { LiveChat } from "../dashboard/liveChats";
 import { labelFor } from "../../utils/permissionOptions";
 import { shortAgo } from "../ui";
 import type { BlitzEntry, BlitzItem } from "./blitzModel";
-import { HOME_MACHINE } from "./blitzModel";
 import { SessionMark, StateMark } from "./blitzParts";
 import { STATE_LABEL, whereText } from "./blitzText";
 import { useTurnPreview, type TurnPreview } from "./useTurnPreview";
@@ -155,7 +154,7 @@ export function BlitzCard({ item, live, base, now, open, picked, compact, multiM
     >
       <header className="blitz-card-head">
         {(!inProject || item.buddy) && <SessionMark item={item} size={16} />}
-        <span className="blitz-card-where">{whereText(item, multiMachine && item.machineId !== HOME_MACHINE && !inProject, !inProject)}</span>
+        <span className="blitz-card-where">{whereText(item, multiMachine && !inProject, !inProject)}</span>
         <button type="button" className={`blitz-card-pinbtn${item.pinned ? " is-on" : ""}`} title={item.pinned ? "Unpin" : "Pin"} aria-label={item.pinned ? "Unpin" : "Pin"} onClick={(event) => { event.stopPropagation(); onPin(item); }}><Pin size={12} /></button>
         <span className="blitz-card-agent" title={`${agent.label}${preview?.tools ? ` · ${preview.tools} tool calls` : ""}`}><AgentMark size={13} /></span>
         {item.state ? <StateMark state={item.state} /> : <span className="blitz-card-age">{age}</span>}
@@ -177,7 +176,7 @@ export function BlitzSeriesCard({ entry, base, now, compact, onOpen }: {
   const [ref, inView] = useInView<HTMLElement>();
   const preview = useTurnPreview({ key: latest.key, base, projectId: latest.projectId, taskId: latest.taskId, chatId: latest.chatId, stamp: `${latest.updatedAt ?? 0}:` }, inView && !compact);
   return (
-    <CardShell ref={ref} label={`${entry.routine.name}, ${entry.items.length} runs`} className={`blitz-card is-series${compact ? " is-compact" : ""}`} onClick={() => onOpen(latest)}>
+    <CardShell ref={ref} label={entry.routine.name} className={`blitz-card is-series${compact ? " is-compact" : ""}`} onClick={() => onOpen(latest)}>
       <header className="blitz-card-head">
         <span className="blitz-series-mark is-card" aria-hidden="true"><Repeat size={11} strokeWidth={2} /></span>
         <span className="blitz-card-where">{entry.projectName} · Routine</span>
@@ -189,7 +188,6 @@ export function BlitzSeriesCard({ entry, base, now, compact, onOpen }: {
         : preview?.reply ? <p className="blitz-card-reply">{preview.reply}</p> : null)}
       {!compact && (
         <footer className="blitz-card-foot">
-          <span className="blitz-card-meta">{entry.items.length} runs</span>
           <span className="blitz-runs" onClick={(event) => event.stopPropagation()}>
             {entry.items.slice(0, 6).map((run) => (
               <button key={run.key} type="button" className="blitz-run" title={`${run.title}${run.updatedAt ? ` · ${shortAgo(run.updatedAt, now)} ago` : ""}`} aria-label={`Open run ${run.title}`} onClick={() => onOpen(run)} />

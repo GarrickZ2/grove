@@ -27,7 +27,6 @@
 .blitz-row-where { color: var(--color-text-muted); font-size: 11.5px; line-height: 1.3; }
 .blitz-row .orbit-session { align-items: center; }
 .blitz-row-age { flex: none; color: var(--color-text-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.blitz-row-count { flex: none; min-width: 18px; height: 16px; padding: 0 5px; box-sizing: border-box; border-radius: 8px; background: color-mix(in oklab, var(--color-text) 8%, transparent); color: var(--color-text-muted); font-size: 10.5px; font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .blitz-row:hover .blitz-row-age, .blitz-row:focus-within .blitz-row-age,
 .blitz-row:hover .blitz-row-count, .blitz-row:focus-within .blitz-row-count,
 .blitz-row:not(.is-pinned):hover .orbit-status, .blitz-row:not(.is-pinned):focus-within .orbit-status { visibility: hidden; }
@@ -67,10 +66,28 @@
 
 .blitz-cols { flex: 1; min-height: 0; display: flex; gap: 12px; padding: 14px 16px 16px; overflow-x: auto; overflow-y: hidden; }
 .blitz-col { flex: 1 1 296px; min-width: 280px; max-width: 400px; min-height: 0; display: flex; flex-direction: column; }
+/* Folding a column away narrows it to a strip; its neighbours slide up to it. */
+.blitz-col { overflow: hidden; transition: flex-grow .28s var(--blitz-ease), flex-basis .28s var(--blitz-ease), min-width .28s var(--blitz-ease), max-width .28s var(--blitz-ease); }
+.blitz-col.is-closed { flex: 0 0 44px; min-width: 44px; max-width: 44px; }
+.blitz-col > .blitz-col-body { min-width: 276px; animation: blitz-rows-in .22s var(--blitz-ease) backwards; }
+.blitz-col-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-left: auto; border: 0; border-radius: 6px; background: transparent; color: var(--o-muted); cursor: pointer; }
+.blitz-col-fold:hover { background: var(--o-hover); color: var(--o-text); }
+.blitz-col-strip { flex: 1; min-height: 0; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 11px 0; border: 0; border-radius: 8px; background: color-mix(in oklab, var(--color-text) 3%, transparent); color: var(--o-muted); font: inherit; cursor: pointer; animation: blitz-rows-in .22s var(--blitz-ease) backwards; }
+.blitz-col-strip:hover { background: color-mix(in oklab, var(--color-text) 6%, transparent); color: var(--o-text); }
+.blitz-col-strip .blitz-col-folded-label { max-height: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The board moves by dragging it anywhere; an arrow stands on each side with more columns. */
+.blitz-cols { -webkit-user-select: none; user-select: none; }
+.blitz-cols.is-panning, .blitz-cols.is-panning * { cursor: grabbing !important; }
+.blitz-edge { position: absolute; z-index: 1; top: 0; bottom: 14px; width: 64px; display: flex; align-items: center; pointer-events: none; opacity: 0; transition: opacity .18s ease; }
+.blitz-edge.is-left { left: 0; justify-content: flex-start; padding-left: 10px; box-sizing: border-box; background: linear-gradient(90deg, var(--blitz-surface), transparent); }
+.blitz-edge.is-right { right: 0; justify-content: flex-end; padding-right: 10px; box-sizing: border-box; background: linear-gradient(270deg, var(--blitz-surface), transparent); }
+.blitz-edge.is-on { opacity: 1; }
+.blitz-edge-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--blitz-card-line-hover); border-radius: 50%; background: var(--blitz-card); color: var(--o-text); cursor: pointer; transition: background-color .12s ease; }
+.blitz-edge.is-on .blitz-edge-btn { pointer-events: auto; }
+.blitz-edge-btn:hover { background: var(--blitz-card-hover); }
 .blitz-col.is-loading { justify-content: flex-start; padding: 14px; }
 .blitz-col-head { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px; }
 .blitz-col-head h2 { flex: 0 1 auto; min-width: 0; margin: 0; font-size: 13px; font-weight: 500; letter-spacing: -.005em; }
-.blitz-col-count { position: relative; top: .5px; flex: none; color: var(--o-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 /* No box around a column: the cards make it. The scrollbar shows only while the pointer is there. */
 .blitz-col-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px 2px 16px; }
 .orbit-ui .blitz-col-body.oui-scroll { scrollbar-color: transparent transparent; scrollbar-gutter: auto; }
@@ -83,13 +100,14 @@
 .blitz-cols { animation: blitz-cols-in .26s var(--blitz-ease) backwards; }
 @keyframes blitz-cols-in { from { opacity: 0; } }
 
+/* Edges are real borders: WebKit, which the desktop app draws with, paints a half-pixel shadow dark on some sides and not at all on others. */
 /* ── Cards ────────────────────────────────────────────────── */
-.blitz-card { position: relative; flex: none; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px 11px; border-radius: 8px; background: var(--blitz-card); box-shadow: 0 0 0 .5px var(--o-border-strong), 0 1px 1px color-mix(in srgb, #000 4%, transparent); cursor: pointer; outline: none; transition: background-color .12s ease, box-shadow .12s ease; overflow: hidden; }
-.blitz-card:hover { background: var(--blitz-card-hover); }
-.blitz-card:focus-visible { box-shadow: 0 0 0 1.5px var(--o-accent); }
-.blitz-card.is-permission, .blitz-card.is-input { box-shadow: 0 0 0 1px color-mix(in srgb, #df9c31 55%, transparent), 0 1px 1px color-mix(in srgb, #000 4%, transparent); }
+.blitz-card { position: relative; flex: none; display: flex; flex-direction: column; gap: 5px; padding: 9px 11px 10px; border-radius: 8px; background: var(--blitz-card); border: 1px solid var(--blitz-card-line); cursor: pointer; outline: none; transition: background-color .12s ease, border-color .12s ease; overflow: hidden; }
+.blitz-card:hover { background: var(--blitz-card-hover); border-color: var(--blitz-card-line-hover); }
+.blitz-card:focus-visible { border-color: var(--o-accent); box-shadow: inset 0 0 0 1px var(--o-accent); }
+.blitz-card.is-permission, .blitz-card.is-input { border-color: color-mix(in srgb, #df9c31 60%, var(--blitz-card)); }
 @keyframes blitz-flow { from { background-position: 0 100%; } to { background-position: 0 -100%; } }
-.blitz-card.is-open { background: var(--blitz-card-hover); box-shadow: 0 0 0 1.5px var(--o-accent); }
+.blitz-card.is-open { background: var(--blitz-card-hover); border-color: var(--o-accent); box-shadow: inset 0 0 0 1px var(--o-accent); }
 /* Picked for side by side: a corner tick, so it never reads as the card that is open. */
 .blitz-card.is-picked { background: color-mix(in oklab, var(--color-highlight) 7%, var(--color-bg)); }
 .blitz-card.is-picked::after { content: ""; position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; background: var(--color-highlight); clip-path: polygon(100% 0, 100% 100%, 0 100%); }
@@ -126,7 +144,7 @@
 .blitz-card-skeleton > span { display: block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--o-selected), var(--o-hover), var(--o-selected)); background-size: 200% 100%; animation: blitz-shimmer 1.3s linear infinite; }
 .blitz-card-skeleton > span:last-child { width: 62%; }
 @keyframes blitz-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-.blitz-card.is-compact { padding: 8px 10px 8px 12px; gap: 3px; }
+.blitz-card.is-compact { padding: 7px 9px 7px 11px; gap: 3px; }
 .blitz-card.is-compact .blitz-card-title { font-size: 13px; font-weight: 500; -webkit-line-clamp: 1; }
 .blitz-runs { margin-left: auto; display: inline-flex; gap: 4px; }
 .blitz-run { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in oklab, var(--color-text) 22%, transparent); cursor: pointer; transition: transform .12s, background-color .12s; }
@@ -154,7 +172,8 @@
 @media (prefers-reduced-motion: reduce) {
   .blitz-cols, .blitz-toolbar { animation: none; }
   .blitz-card-skeleton > span { animation: none; }
-  .blitz-group-rows, .blitz-pickbar { animation: none; }
+  .blitz-group-rows, .blitz-pickbar, .blitz-col-strip, .blitz-col > .blitz-col-body { animation: none; }
+  .blitz-col { transition-duration: 1ms; }
 }
 /* In the sidebar the menu spans the search row, so it never runs past the sidebar's edge. */
 .blitz-head .oui-pop-anchor { position: static; }
@@ -264,13 +283,10 @@ html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar.has-mac-con
 .blitz-pulse { flex: none; display: flex; align-items: center; gap: 2px; }
 .blitz-pulse-item { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
 .blitz-pulse-item:not(:disabled):hover { background: color-mix(in oklab, var(--color-text) 8%, transparent); }
-.blitz-pulse-item b { color: var(--color-text); font-weight: 600; font-variant-numeric: tabular-nums; }
-.blitz-pulse-item.is-none { opacity: .55; cursor: default; }
 .blitz-pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: #df9c31; }
 .blitz-pulse-item.is-working .blitz-pulse-dot { background: var(--color-highlight); }
 .blitz-pulse-item.is-unread .blitz-pulse-dot { background: #3b82f6; }
-.blitz-pulse-item.is-none .blitz-pulse-dot { background: color-mix(in oklab, var(--color-text) 30%, transparent); }
-.blitz-pulse-item:is(.is-needs, .is-working):not(.is-none) .blitz-pulse-dot { animation: blitz-pulse 1.8s ease-out infinite; }
+.blitz-pulse-item:is(.is-needs, .is-working) .blitz-pulse-dot { animation: blitz-pulse 1.8s ease-out infinite; }
 @keyframes blitz-pulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); } to { box-shadow: 0 0 0 6px transparent; } }
 .blitz-app-actions { position: relative; display: flex; align-items: center; gap: 2px; }
 .blitz-app-actions .blitz-bar-rule { margin: 0 6px 0 2px; }
@@ -278,7 +294,7 @@ html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar.has-mac-con
 .blitz-toolbar .blitz-board-offline { min-width: 0; color: var(--color-text-muted); font-size: 12px; }
 .blitz-toolbar .blitz-search { flex: 0 1 240px; min-width: 120px; }
 .blitz-toolbar .blitz-board-tools { min-width: 0; }
-@media (max-width: 1240px) { .blitz-pulse-label { display: none; } .blitz-toolbar .blitz-search { flex-basis: 170px; } }
+@media (max-width: 1240px) { .blitz-toolbar .blitz-search { flex-basis: 170px; } }
 @media (prefers-reduced-motion: reduce) { .blitz-pulse-dot { animation: none !important; } }
 /* Nothing shows past the sheet's far edge: the board ends where the sheet begins. */
 .blitz-cols.has-sheet { clip-path: inset(0 calc(var(--blitz-sheet-width) + var(--blitz-sheet-gap) + 6px) 0 0); }
@@ -288,9 +304,19 @@ html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar.has-mac-con
   --blitz-surface: color-mix(in oklab, var(--color-bg) 99%, var(--color-text) 1%);
   --blitz-card: color-mix(in oklab, var(--color-bg), white 80%);
   --blitz-card-hover: color-mix(in oklab, var(--blitz-card), var(--color-text) 2.5%);
+  --blitz-card-line: color-mix(in oklab, var(--blitz-surface), var(--color-text) 9%);
+  --blitz-card-line-hover: color-mix(in oklab, var(--blitz-surface), var(--color-text) 18%);
 }
-.orbit-blitz-board[data-theme="dark"] { --blitz-card: color-mix(in oklab, var(--color-bg) 91%, var(--color-text) 9%); }
+.orbit-blitz-board[data-theme="dark"] { --blitz-card: color-mix(in oklab, var(--color-bg) 91%, var(--color-text) 9%); --blitz-card-line: color-mix(in oklab, var(--color-bg), var(--color-text) 15%); --blitz-card-line-hover: color-mix(in oklab, var(--color-bg), var(--color-text) 24%); }
 .blitz-glyph { flex: none; color: var(--o-muted); }
 .blitz-glyph.is-attention { color: #df9c31; }
 .blitz-glyph.is-live { color: var(--color-highlight); }
 .blitz-glyph.is-done { color: #3b82f6; }
+/* A machine still being read, for the first time. */
+.blitz-reading-dot { flex: none; width: 7px; height: 7px; margin: 0 3px; border-radius: 50%; background: var(--color-highlight); animation: blitz-reading 1.1s ease-in-out infinite alternate; }
+@keyframes blitz-reading { from { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .blitz-reading-dot { animation: none; } }
+/* Back from a change of machine: already there, not coming in. */
+.blitz-list.is-back .blitz-group-rows, .blitz-cols.is-back, .blitz-cols.is-back .blitz-col-strip, .blitz-cols.is-back .blitz-col > .blitz-col-body { animation: none; }
+.blitz-col-subhead { width: 100%; }
+.blitz-col-subhead > svg:last-child { margin-left: auto; margin-right: 4px; }

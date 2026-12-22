@@ -18,14 +18,14 @@ export interface BlitzSettings {
 }
 
 /**
- * What each grouping can be split by. A Project lives on one machine, so a
- * Project never splits by machine; Status already sorts its own groups by time.
+ * What each grouping can be split by. Any by any other, but for one: a Project
+ * lives on one machine, so splitting it by machine would say nothing.
  */
 export const THEN_BY: Record<BlitzGroupBy, BlitzGroupBy[]> = {
-  status: ["project", "machine"],
+  status: ["project", "machine", "recent"],
   project: ["status", "recent"],
-  machine: ["project", "status"],
-  recent: ["project", "status"],
+  machine: ["project", "status", "recent"],
+  recent: ["project", "status", "machine"],
 };
 
 const KEY = "grove:orbit-blitz";

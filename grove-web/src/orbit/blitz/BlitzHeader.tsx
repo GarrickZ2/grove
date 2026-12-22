@@ -36,16 +36,17 @@ const PULSE = [
   { id: "unread", label: "Unread", has: (item: BlitzItem) => item.state === "unread" },
 ];
 
-/** What every Session is up to, in three counts; each opens the next one like it. */
+/** What Sessions are up to: a state shows while any is in it, and opens the next one. */
 export function BlitzPulse({ items, openKey, onOpen }: { items: BlitzItem[]; openKey: string | null; onOpen: (item: BlitzItem) => void }) {
   return (
     <span className="blitz-pulse" role="group" aria-label="Sessions by state">
       {PULSE.map(({ id, label, has }) => {
         const found = items.filter(has);
-        const next = found[(found.findIndex((item) => item.key === openKey) + 1) % (found.length || 1)];
+        if (!found.length) return null;
+        const next = found[(found.findIndex((item) => item.key === openKey) + 1) % found.length];
         return (
-          <button key={id} type="button" className={`blitz-pulse-item is-${id}${found.length ? "" : " is-none"}`} disabled={!next} title={next ? `Open the next: ${next.title}` : label} aria-label={`${label}: ${found.length}`} onClick={() => next && onOpen(next)}>
-            <span className="blitz-pulse-dot" aria-hidden="true" /><b>{found.length}</b><span className="blitz-pulse-label">{label}</span>
+          <button key={id} type="button" className={`blitz-pulse-item is-${id}`} title={`Open the next: ${next.title}`} onClick={() => onOpen(next)}>
+            <span className="blitz-pulse-dot" aria-hidden="true" /><span className="blitz-pulse-label">{label}</span>
           </button>
         );
       })}

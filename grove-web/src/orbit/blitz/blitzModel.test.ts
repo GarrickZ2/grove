@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { connectedMachines, groupItems, groupItemsThen, keepOrder, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { connectedMachines, groupItems, groupItemsThen, keepOrder, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem, visibleSections } from "./blitzModel";
 import { THEN_BY } from "./blitzMode";
 import { previewFromEvents } from "./useTurnPreview";
 
@@ -172,6 +172,8 @@ describe("staying put", () => {
 describe("splitting a grouping", () => {
   it("offers no split that says nothing: a Project is on one machine", () => {
     expect(THEN_BY.project).not.toContain("machine");
+    // Every other pair is offered.
+    expect(Object.fromEntries(Object.entries(THEN_BY).map(([by, splits]) => [by, splits.length]))).toEqual({ status: 3, project: 2, machine: 3, recent: 3 });
     for (const [by, splits] of Object.entries(THEN_BY)) expect(splits).not.toContain(by);
   });
 });
@@ -181,5 +183,15 @@ describe("connectedMachines", () => {
     const own = { status: "this", loaded: true };
     expect(connectedMachines([own, { status: "offline", loaded: false }, { status: "online", loaded: false }])).toBe(1);
     expect(connectedMachines([own, { status: "online", loaded: true }])).toBe(2);
+  });
+});
+
+describe("visibleSections", () => {
+  const section = (key: string, state: BlitzItem["state"] = null): BlitzGroup => ({ key, label: key, tone: "plain", entries: [{ kind: "session", key: `${key}-s`, item: { key: `${key}-s`, state } as BlitzItem }] });
+
+  it("shows the first few, and any other with work, a question or the open Session", () => {
+    const sections = [section("a"), section("b"), section("c"), section("d"), section("e", "working"), section("f", "permission"), section("g")];
+    expect(visibleSections(sections, 3, "g-s").map((s) => s.key)).toEqual(["a", "b", "c", "e", "f", "g"]);
+    expect(visibleSections(sections, 8, null)).toHaveLength(7);
   });
 });

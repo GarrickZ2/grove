@@ -499,10 +499,10 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
       {!collapsed && <header className="orbit-header">
         <span className="orbit-brand" aria-label="Grove"><LogoBrand icon={appIcon === "classic" ? undefined : <img src={appIconAssetUrl(appIcon, theme.isLight)} width={35} height={35} alt="" />} /></span>
         <div className="orbit-header-actions">
-          {/* Blitz has its own search just below. First, so that leaving it out moves no other button. */}
-          {!blitz && <button className="orbit-icon-button" type="button" title="Search" aria-label="Search" onClick={onSearch}><Search size={17} /></button>}
           <BlitzEntryButton active={blitz} onOpen={toggleBlitz} />
           <button className="orbit-icon-button" type="button" title="Notifications" aria-label="Notifications" aria-expanded={notificationOpen} onMouseDown={(event) => event.stopPropagation()} onClick={() => setNotificationOpen((open) => !open)}><Bell size={17} />{unreadCount > 0 && <span className="orbit-unread" />}</button>
+          {/* Blitz has its own search just below. */}
+          {!blitz && <button className="orbit-icon-button" type="button" title="Search" aria-label="Search" onClick={onSearch}><Search size={17} /></button>}
         </div>
         <OrbitNotificationPopover isOpen={notificationOpen} onClose={() => setNotificationOpen(false)} onNavigate={onNavigate} />
       </header>}

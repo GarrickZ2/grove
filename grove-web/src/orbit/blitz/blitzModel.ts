@@ -20,6 +20,8 @@ export interface BlitzSession {
   /** Unique across machines; equals the live-activity key on this machine. */
   key: string;
   machineId: string;
+  /** The machine's own id, the same whichever machine the window shows. */
+  machineKey?: string;
   machineName: string;
   projectId: string;
   projectName: string;
@@ -190,10 +192,10 @@ export function groupItems(items: BlitzItem[], groupBy: BlitzGroupBy, now: numbe
     case "status": return byState(items);
     case "project": {
       return byKey(items, (item) => (item.buddy
-        ? { key: `${item.machineId}|buddies`, label: "Buddies", detail: manyMachines ? item.machineName : undefined }
-        : { key: `${item.machineId}|${item.projectId}`, label: item.projectName, projectId: item.projectId, detail: manyMachines ? item.machineName : undefined }));
+        ? { key: `${item.machineKey ?? item.machineId}|buddies`, label: "Buddies", detail: manyMachines ? item.machineName : undefined }
+        : { key: `${item.machineKey ?? item.machineId}|${item.projectId}`, label: item.projectName, projectId: item.projectId, detail: manyMachines ? item.machineName : undefined }));
     }
-    case "machine": return byKey(items, (item) => ({ key: item.machineId, label: item.machineName }));
+    case "machine": return byKey(items, (item) => ({ key: item.machineKey ?? item.machineId, label: item.machineName }));
     case "recent": return byTime(items, now);
   }
 }
@@ -212,6 +214,16 @@ export function searchItems(items: BlitzItem[], query: string): BlitzGroup[] {
 /** Rows the list shows in a group: the first `limit`, plus what is running or needs the user and the open one. */
 export function visibleEntries(group: BlitzGroup, limit: number, openKey: string | null): BlitzEntry[] {
   return pageRows(group.entries, limit, (entry) => entry.kind === "session" && (needsYou(entry.item) || isLive(entry.item) || entry.key === openKey));
+}
+
+/** A split group starts with this many of its sections, and each with this many rows: every group stays in reach. */
+export const SECTIONS_FIRST = 3;
+export const SECTION_ROWS = 3;
+export const SECTIONS_STEP = 5;
+
+/** The sections a split group shows: the first `limit`, plus any with work going on, waiting, or open. */
+export function visibleSections(sections: BlitzGroup[], limit: number, openKey: string | null): BlitzGroup[] {
+  return pageRows(sections, limit, (section) => groupMembers(section).some((item) => needsYou(item) || isLive(item) || item.key === openKey));
 }
 
 /** Machines whose Sessions can be seen now; with one, naming it says nothing. */

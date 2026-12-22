@@ -25,5 +25,8 @@ export function whereText(item: BlitzItem, withMachine: boolean, withProject = t
   return parts.join(" / ") || "Local";
 }
 
+/** The row that opens more of a split group's sections. */
+export const MORE_SECTIONS: Record<BlitzGroupBy, string> = { status: "Show more", project: "More Projects", machine: "More machines", recent: "Show earlier" };
+
 /** One group of each grouping, for the menu's "Split each … by". */
 export const GROUP_NOUN: Record<BlitzGroupBy, string> = { status: "status", project: "Project", machine: "machine", recent: "period" };

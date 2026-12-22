@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { Project, Task } from "../data/types";
 import { readNavigationState } from "../utils/navigationState";
 import { getApiBaseUrl } from "../api/client";
-import { workspaces } from "./workspaceSnapshots";
+import { normalizeProjectType, projectFromListItem, workspaces } from "./workspaceSnapshots";
 import {
   listProjects,
   getProject,
@@ -14,7 +14,6 @@ import {
   renameProject as apiRenameProject,
   archiveProject as apiArchiveProject,
   restoreProject as apiRestoreProject,
-  type ProjectListItem,
   type ProjectResponse,
   type TaskResponse,
 } from "../api";
@@ -46,12 +45,6 @@ interface ProjectContextType {
 }
 
 const ProjectContext = createContext<ProjectContextType | undefined>(undefined);
-
-/** Normalize API project_type to the frontend union type. */
-function normalizeProjectType(apiType: string | undefined): 'repo' | 'studio' {
-  if (apiType === 'studio') return 'studio';
-  return 'repo'; // default for undefined, 'repo', and any future types
-}
 
 // Convert API TaskResponse to frontend Task type
 function convertTask(task: TaskResponse): Task {
@@ -86,23 +79,6 @@ function convertProject(project: ProjectResponse): Project {
   };
 }
 
-// Convert ProjectListItem to a minimal Project (without full tasks)
-function convertProjectListItem(item: ProjectListItem): Project {
-  return {
-    id: item.id,
-    name: item.name,
-    path: item.path,
-    currentBranch: "", // Will be loaded when selected
-    tasks: [], // Will be loaded when selected
-    localTask: null, // Will be loaded when selected
-    addedAt: new Date(item.added_at),
-    taskCount: item.task_count,
-    isGitRepo: item.is_git_repo,
-    exists: item.exists,
-    projectType: normalizeProjectType(item.project_type),
-    archived: item.archived,
-  };
-}
 
 
 export function ProjectProvider({ children }: { children: ReactNode }) {
@@ -127,7 +103,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       if (isInitial) setIsLoading(true);
       setError(null);
       const response = await listProjects();
-      setProjects(response.projects.map(convertProjectListItem));
+      setProjects(response.projects.map(projectFromListItem));
       setCurrentProjectId(response.current_project_id);
       if (isInitial) {
         let savedProjectId: string | null = null;

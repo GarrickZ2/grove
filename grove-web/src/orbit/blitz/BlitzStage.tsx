@@ -107,14 +107,14 @@ export function BlitzStage({ actions, pageAsks, pageTitle }: { actions: BlitzHea
   const openCard = useCallback((item: BlitzItem) => {
     setUnreachable(null);
     setSheet({ key: item.key, state: item.state });
-    if (item.buddy) return;
+    if (item.buddy && item.machineId === HOME_MACHINE) return;
     // The workspace still holds it from last time: nothing to load.
     if (item.key === openKey && !pageTitle) return;
     void open(item).then((reached) => { if (!reached) setUnreachable(item.key); });
   }, [open, openKey, pageTitle, setSheet]);
 
   // A Buddy's own page, without its list, in place of the workspace.
-  const buddyId = sheetItem?.buddy?.id ?? null;
+  const buddyId = sheetItem?.machineId === HOME_MACHINE ? sheetItem.buddy?.id ?? null : null;
   const buddyRequest = useMemo(() => (buddyId ? { id: buddyId, revision: 0 } : undefined), [buddyId]);
   // A Session a Buddy points to opens where the Buddy was.
   const navigation = useMemo(() => ({
@@ -148,7 +148,7 @@ export function BlitzStage({ actions, pageAsks, pageTitle }: { actions: BlitzHea
           {board && <BlitzBrand />}
           <span className="blitz-split-mark" aria-hidden="true"><Columns2 size={14} /></span>
           <h1 className="blitz-board-title">Side by side</h1>
-          <span className="blitz-board-stats"><span>{splitItems.length} sessions</span>{away > 0 && <span>{away} on another machine left out</span>}</span>
+          <span className="blitz-board-stats">{away > 0 && <span>Those on another machine are left out</span>}</span>
           <span className="blitz-board-tools">
             <button type="button" className="blitz-board-back" onClick={() => setSplit(false)} title="Close side by side (the picks stay)"><X size={14} aria-hidden="true" />Close</button>
           </span>

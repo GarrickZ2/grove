@@ -11,10 +11,13 @@ export interface BlitzMachine {
   status: MachineStatus | "this";
   /** Why its Sessions could not be read, if they could not. */
   error: string | null;
+  /** Its Sessions are listed: as just read, or as they were last time. */
   loaded: boolean;
+  /** Being read now. */
+  loading: boolean;
 }
 
-export interface BlitzOpenTarget { machineId: string; projectId: string; taskId: string; chatId: string; buddy?: { id: string } | null }
+export interface BlitzOpenTarget { key: string; state?: BlitzItem["state"]; machineId: string; projectId: string; taskId: string; chatId: string; buddy?: { id: string } | null }
 
 export interface BlitzSheetTarget { key: string; state: BlitzItem["state"] }
 
@@ -26,6 +29,8 @@ export interface BlitzData {
   loaded: boolean;
   /** The Session open in the workspace. */
   openKey: string | null;
+  /** The Session asked for and not on screen yet: marked at once. */
+  opening: string | null;
   /** Open a Session in the workspace; false when its machine could not be reached. */
   open: (item: BlitzOpenTarget) => Promise<boolean>;
   /** Board view: the Session whose workspace floats over the board, and its state when it was opened. */

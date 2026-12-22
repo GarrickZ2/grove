@@ -2,17 +2,21 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { createPortal } from "react-dom";
 import { useSlotElement } from "../../components/Tasks/IDELayout/useSlotElement";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
-import { ChevronDown, CloudOff, Inbox } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, CloudOff, Inbox } from "lucide-react";
 import { Segmented, SearchField, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings } from "./blitzMode";
-import { connectedMachines, groupItemsThen, keepOrder, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem, visibleEntries, withEveryState } from "./blitzModel";
+import { connectedMachines, groupItemsThen, keepOrder, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleSections, withEveryState } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
 import { GroupByMenu, GroupMark, GroupName, StatusGlyph } from "./blitzParts";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { fitSheet, readSheetWidth, SHEET_MIN, SHEET_RESIZED } from "./blitzSheetFit";
 import { BlitzAppActions, BlitzBrand, BlitzPulse, type BlitzHeaderActions } from "./BlitzHeader";
+import { justSwitched, keptScroll, useKept } from "./blitzStore";
+import { MORE_SECTIONS } from "./blitzText";
 import { BlitzPickBar } from "./BlitzPickBar";
+import { BlitzBoardEdges } from "./BlitzBoardEdges";
+import { readFoldedColumns, saveFoldedColumns } from "./boardPan";
 import { BlitzCard, BlitzSeriesCard } from "./BlitzCard";
 
 const EMPTY_NOTE: Record<string, string> = {
@@ -42,8 +46,14 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
   const { items, live, machines, loaded, togglePin, picked, togglePick, query, setQuery, baseOf } = useBlitzData();
   const now = useNow(30_000);
   // Cards listed per group once "Show more" was used, and the second groups folded away.
-  const [limits, setLimits] = useState<Record<string, number>>({});
-  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const [limits, setLimits] = useKept<Record<string, number>>("board-rows", {});
+  const [folded, setFolded] = useKept<Record<string, boolean>>("board-folded", {});
+  const [foldedCols, setFoldedCols] = useState(readFoldedColumns);
+  const foldColumn = (key: string) => {
+    const next = foldedCols.includes(key) ? foldedCols.filter((k) => k !== key) : [...foldedCols, key];
+    setFoldedCols(next);
+    saveFoldedColumns(next);
+  };
   const multiMachine = connectedMachines(machines) > 1;
   // The open Session's card keeps its place while its chat is open (reading it
   // would otherwise move it out of "Done, unread" under the pointer); it moves
@@ -60,13 +70,23 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
   // Project and machine columns keep the order they came up in: work going on in
   // one lights it up, and never slides the others about. Status and time have a fixed order of their own.
   const pinnedOrder = loaded && !query.trim() && (settings.groupBy === "project" || settings.groupBy === "machine");
-  const [order, setOrder] = useState<{ by: string; keys: string[] }>({ by: "", keys: [] });
+  const [order, setOrder] = useKept<{ by: string; keys: string[] }>("board-order", { by: "", keys: [] });
   const known = order.by === settings.groupBy ? order.keys : [];
   if (pinnedOrder && sorted.some((group) => !known.includes(group.key))) setOrder({ by: settings.groupBy, keys: [...known, ...sorted.map((g) => g.key).filter((key) => !known.includes(key))] });
   const groups = pinnedOrder ? keepOrder(sorted, known) : sorted;
   // The workspace covers the board's right side. It starts in the gap after a whole column, so
   // no card is cut in half; the columns keep their size, and the board scrolls only when the open card would be covered.
   const cols = useRef<HTMLDivElement>(null);
+  // The window went to another machine: the board comes back as it was, where it was.
+  const [back] = useState(justSwitched);
+  useLayoutEffect(() => {
+    const node = cols.current;
+    if (!node) return;
+    if (back) node.scrollLeft = keptScroll.get("board") ?? 0;
+    const keep = () => { keptScroll.set("board", node.scrollLeft); };
+    node.addEventListener("scroll", keep, { passive: true });
+    return () => node.removeEventListener("scroll", keep);
+  }, [back]);
   const sheetKey = sheet?.key ?? null;
   useLayoutEffect(() => {
     const node = cols.current;
@@ -98,7 +118,8 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
     window.addEventListener(SHEET_RESIZED, refit);
     return () => { observer.disconnect(); window.removeEventListener(SHEET_RESIZED, refit); node.style.removeProperty("--blitz-cols-w"); };
   }, [sheetKey]);
-  const offline = machines.filter((machine) => machine.status !== "this" && !machine.loaded);
+  const offline = machines.filter((machine) => machine.status !== "this" && !machine.loaded && !machine.loading);
+  const reading = machines.filter((machine) => machine.loading && !machine.loaded);
   // The window's top bar holds the board's title and tools, as it holds a Task's panels.
   const toolbar = useSlotElement("orbit-window-toolbar");
   const headInner: ReactNode = (
@@ -106,6 +127,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
             <BlitzBrand />
             <Segmented size="sm" ariaLabel="Blitz view" value={settings.view} onChange={setBlitzView} options={[{ value: "list", label: "List" }, { value: "board", label: "Board" }]} />
             <BlitzPulse items={items} openKey={sheet?.key ?? null} onOpen={onOpen} />
+            {reading.map((machine) => <span key={machine.id} className="blitz-board-offline" role="status"><span className="blitz-reading-dot" aria-hidden="true" /><span className="orbit-truncate">Reading {machine.name}…</span></span>)}
             {offline.map((machine) => <span key={machine.id} className="blitz-board-offline" title={`${machine.name} ${machine.error ?? "is offline"}: its Sessions are not listed`}><CloudOff size={13} aria-hidden="true" /><span className="orbit-truncate">{machine.name}</span></span>)}
             <span className="blitz-board-tools">
               <SearchField className="blitz-search" label="Search every session" value={query} onChange={setQuery} onKeyDown={(event) => { if (event.key === "Escape") setQuery(""); }} />
@@ -123,19 +145,22 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
     </AnimatePresence>
   );
 
-  const renderEntries = (group: BlitzGroup, inProject: boolean) => {
-    const limit = limits[group.key] ?? SESSIONS_FIRST;
+  const renderEntries = (group: BlitzGroup, inProject: boolean, first = SESSIONS_FIRST) => {
+    const limit = limits[group.key] ?? first;
     const shown = visibleEntries(group, limit, sheet?.key ?? null);
     return <>
       {renderCards(shown, inProject)}
       <SessionMoreRow
         hidden={group.entries.length - shown.length}
-        extended={limit > SESSIONS_FIRST && group.entries.length > SESSIONS_FIRST}
+        extended={limit > first && group.entries.length > first}
         onMore={() => setLimits((l) => ({ ...l, [group.key]: limit + SESSIONS_STEP }))}
-        onLess={() => setLimits((l) => ({ ...l, [group.key]: SESSIONS_FIRST }))}
+        onLess={() => setLimits((l) => ({ ...l, [group.key]: first }))}
       />
     </>;
   };
+
+  // Every state shows; of anything else, the first few and those with something going on.
+  const sectionsOf = (group: BlitzGroup) => (settings.thenBy === "status" ? group.sections ?? [] : visibleSections(group.sections ?? [], limits[`${group.key}#`] ?? SECTIONS_FIRST, sheet?.key ?? null));
 
   const renderColumn = (group: BlitzGroup) => {
     // An empty live column stays as a slim strip: its place is kept, but it never pushes work off screen.
@@ -144,35 +169,58 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
         <div key={group.key} className={`blitz-col is-folded is-empty is-${group.tone}`} title={EMPTY_NOTE[group.key]} aria-label={`${group.label}: ${EMPTY_NOTE[group.key]}`}>
           <StatusGlyph tone={group.tone} />
           <span className="blitz-col-folded-label">{group.label}</span>
-          <span className="blitz-col-count">0</span>
         </div>
       );
     }
+    const closed = !query.trim() && foldedCols.includes(group.key);
     return (
-      <section key={group.key} className={`blitz-col is-${group.tone}`} aria-label={group.label}>
+      <section
+        key={group.key}
+        className={`blitz-col is-${group.tone}${closed ? " is-closed" : ""}`}
+        aria-label={group.label}
+        // The open chat starts in the gap after a whole column, wherever that is now.
+        onTransitionEnd={(event) => { if (event.target === event.currentTarget && event.propertyName === "min-width") window.dispatchEvent(new Event(SHEET_RESIZED)); }}
+      >
+        {closed ? (
+          <button type="button" className="blitz-col-strip" aria-expanded={false} aria-label={`Expand ${group.label}`} title={`Expand ${group.label}`} onClick={() => foldColumn(group.key)}>
+            <ChevronRight size={14} aria-hidden="true" />
+            {settings.groupBy === "status" ? <StatusGlyph tone={group.tone} /> : group.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
+            <GroupMark group={group} size={18} />
+            <span className="blitz-col-folded-label">{group.label}</span>
+          </button>
+        ) : <>
         <header className="blitz-col-head">
           {settings.groupBy === "status" ? <StatusGlyph tone={group.tone} /> : group.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
           <GroupMark group={group} size={18} />
           <h2><GroupName group={group} /></h2>
-          <span className="blitz-col-count">{group.entries.length}</span>
+          {!query.trim() && <button type="button" className="blitz-col-fold" aria-expanded aria-label={`Collapse ${group.label}`} title="Collapse" onClick={() => foldColumn(group.key)}><ChevronLeft size={14} aria-hidden="true" /></button>}
         </header>
         <div className="blitz-col-body oui-scroll">
           {!group.entries.length && <p className="blitz-col-empty"><Inbox size={14} aria-hidden="true" />{EMPTY_NOTE[group.key] ?? "Empty"}</p>}
-          {group.sections ? group.sections.map((section) => (
+          {group.sections ? sectionsOf(group).map((section) => (
             <div key={section.key} className="blitz-col-section">
               <h3>
                 <button type="button" className="blitz-col-subhead" aria-expanded={!folded[section.key]} onClick={() => setFolded((f) => ({ ...f, [section.key]: !f[section.key] }))}>
                   {settings.thenBy === "status" ? <StatusGlyph tone={section.tone} size={13} /> : section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
                   <GroupMark group={section} size={14} />
                   <GroupName group={section} />
-                  <span className="blitz-col-count">{section.entries.length}</span>
                   <ChevronDown size={13} className={folded[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
                 </button>
               </h3>
-              {!folded[section.key] && renderEntries(section, !!section.projectId || !!group.projectId)}
+              {!folded[section.key] && renderEntries(section, !!section.projectId || !!group.projectId, SECTION_ROWS)}
             </div>
           )) : renderEntries(group, !!group.projectId)}
+          {group.sections && settings.thenBy !== "none" && (
+            <SessionMoreRow
+              label={MORE_SECTIONS[settings.thenBy]}
+              hidden={group.sections.length - sectionsOf(group).length}
+              extended={(limits[`${group.key}#`] ?? SECTIONS_FIRST) > SECTIONS_FIRST}
+              onMore={() => setLimits((l) => ({ ...l, [`${group.key}#`]: (l[`${group.key}#`] ?? SECTIONS_FIRST) + SECTIONS_STEP }))}
+              onLess={() => setLimits((l) => ({ ...l, [`${group.key}#`]: SECTIONS_FIRST }))}
+            />
+          )}
         </div>
+        </>}
       </section>
     );
   };
@@ -180,7 +228,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
   return (
     <motion.div
       className="blitz-board orbit-ui"
-      initial={{ opacity: 0 }}
+      initial={back ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.18 }}
@@ -188,12 +236,13 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
       {toolbar ? (hidden ? null : createPortal(<div className="blitz-toolbar orbit-ui">{headInner}</div>, toolbar)) : <header className="blitz-board-head">{headInner}</header>}
       <LayoutGroup id="blitz-board">
         {/* A click on the board's empty space puts the open chat away. */}
-        <div ref={cols} className={`blitz-cols${sheet ? " has-sheet" : ""}`} onClick={(event) => { if (sheet && !(event.target as Element).closest(".blitz-card, button, a, input, .blitz-col-head, .blitz-col-subhead")) onCloseSheet(); }}>
-          {!loaded && [0, 1, 2].map((n) => <div key={n} className="blitz-col is-loading"><span className="blitz-card-skeleton"><span /><span /></span></div>)}
-          {loaded && groups.map(renderColumn)}
+        <div ref={cols} className={`blitz-cols${sheet ? " has-sheet" : ""}${back ? " is-back" : ""}`} onClick={(event) => { if (sheet && !(event.target as Element).closest(".blitz-card, button, a, input, .blitz-col-head, .blitz-col-subhead")) onCloseSheet(); }}>
+          {!loaded && !items.length && [0, 1, 2].map((n) => <div key={n} className="blitz-col is-loading"><span className="blitz-card-skeleton"><span /><span /></span></div>)}
+          {(loaded || items.length > 0) && groups.map(renderColumn)}
           {loaded && query.trim() && !groups.length && <p className="blitz-col-empty">No session matches “{query.trim()}”.</p>}
         </div>
       </LayoutGroup>
+      <BlitzBoardEdges cols={cols} hidden={hidden || sheet !== null} />
       {picked.length > 0 && !hidden && <BlitzPickBar />}
     </motion.div>
   );
