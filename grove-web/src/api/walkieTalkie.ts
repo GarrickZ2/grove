@@ -57,6 +57,8 @@ export type RadioEvent =
       /** Populated when status==="permission_required". */
       permission?: {
         description: string;
+        /** In a few words, for a list. */
+        summary?: { title: string; detail?: string };
         options: Array<{ option_id: string; name: string; kind: string }>;
       };
       /** Display fields filled by acp/mod.rs::emit() for menubar tray etc. */

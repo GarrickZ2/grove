@@ -116,11 +116,15 @@ export const OrbitPermissionRecord = memo(function OrbitPermissionRecord({ messa
   const Icon = outcome === "cancelled" ? AlertTriangle : outcome === "allowed" ? ShieldCheck : ShieldX;
   const label = outcome === "cancelled" ? "Cancelled" : outcome === "allowed" ? "Allowed" : "Denied";
   const heading = message.title || message.description;
+  // On one line, with the whole of it in the tooltip.
+  const detail = message.detail?.trim();
+  const showDetail = Boolean(detail) && !heading.includes(detail!) && !looksLikeMarkdownDocument(detail!);
   return (
     <div className={`ocv-decision-record is-${outcome}`}>
       <Icon className="ocv-decision-record-icon" aria-hidden="true" />
       <span className="ocv-decision-record-outcome">{label}</span>
       <span className="ocv-decision-record-title" title={heading}>{heading}</span>
+      {showDetail && <span className="ocv-decision-record-detail" title={detail}>{detail}</span>}
       {/* A denial needs no restating; an allow says which kind. */}
       {resolved && outcome === "allowed" && (
         <span className="ocv-decision-record-choice" title={resolved}>{resolved}</span>

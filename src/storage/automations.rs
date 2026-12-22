@@ -1439,6 +1439,7 @@ mod tests {
             id: "permission-1".to_string(),
             title: None,
             detail: None,
+            summary: None,
             description: "Allow access?".to_string(),
             options: Vec::new(),
         };

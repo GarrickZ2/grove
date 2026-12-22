@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { AlertTriangle, CornerDownLeft, MessageCircleQuestion, Pin, Repeat, ShieldAlert } from "lucide-react";
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import type { PermissionOption } from "../../utils/permissionOptions";
-import { inlineOptions, splitPermission } from "../dashboard/dashboardModel";
+import { inlineOptions, permissionLines } from "../dashboard/dashboardModel";
 import type { LiveChat } from "../dashboard/liveChats";
 import { labelFor } from "../../utils/permissionOptions";
 import { shortAgo } from "../ui";
@@ -80,10 +80,10 @@ export interface BlitzCardProps {
 /** What a permission asks, and its answers. */
 export function PermissionAsk({ live, onAnswer, answering }: { live: LiveChat; onAnswer: (option: PermissionOption) => void; answering: string | null }) {
   if (!live.permission) return null;
-  const { title, code } = splitPermission(live.permission.description);
+  const { title, code } = permissionLines(live.permission);
   return (
     <div className="blitz-card-ask">
-      <p className="blitz-card-line is-attention"><ShieldAlert size={13} aria-hidden="true" />{title}</p>
+      <p className="blitz-card-line is-attention" title={live.permission.description}><ShieldAlert size={13} aria-hidden="true" />{title}</p>
       {code && <code className="blitz-card-code">{code}</code>}
       <div className="blitz-card-actions" onClick={(event) => event.stopPropagation()}>
         {inlineOptions(live.permission.options).map((option) => (

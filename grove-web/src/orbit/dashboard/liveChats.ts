@@ -1,6 +1,6 @@
 import { compactConversationText } from "../../components/Tasks/TaskView/conversationPreview";
 import type { NodeStatus, RadioEvent } from "../../api/walkieTalkie";
-import type { PermissionOption } from "../../utils/permissionOptions";
+import type { PermissionOption, PermissionSummary } from "../../utils/permissionOptions";
 
 /** One live agent session, as the radio channel reports it. */
 export interface LiveChat {
@@ -9,7 +9,7 @@ export interface LiveChat {
   chatId: string;
   status: NodeStatus;
   waitingForInput: boolean;
-  permission: { description: string; options: PermissionOption[] } | null;
+  permission: { description: string; summary?: PermissionSummary; options: PermissionOption[] } | null;
   /** The user prompt the agent is working on (only while busy). */
   prompt: string | null;
   agent: string | null;
@@ -36,7 +36,7 @@ const num = (value: unknown) => (typeof value === "number" && Number.isFinite(va
 
 function parsePermission(value: unknown): LiveChat["permission"] {
   if (!value || typeof value !== "object") return null;
-  const { description, options } = value as { description?: unknown; options?: unknown };
+  const { description, summary, options } = value as { description?: unknown; summary?: unknown; options?: unknown };
   const parsed = Array.isArray(options)
     ? options.filter((option): option is PermissionOption =>
       !!option && typeof option === "object"
@@ -44,7 +44,13 @@ function parsePermission(value: unknown): LiveChat["permission"] {
       && typeof (option as PermissionOption).name === "string"
       && typeof (option as PermissionOption).kind === "string")
     : [];
-  return { description: typeof description === "string" ? description : "", options: parsed };
+  return { description: typeof description === "string" ? description : "", summary: parseSummary(summary), options: parsed };
+}
+
+function parseSummary(value: unknown): PermissionSummary | undefined {
+  const { title, detail } = (value ?? {}) as { title?: unknown; detail?: unknown };
+  const name = str(title);
+  return name ? { title: name, detail: str(detail) ?? undefined } : undefined;
 }
 
 /** A row of `activity_snapshot` (see `acp::snapshot_active_chats`), or null when malformed. */

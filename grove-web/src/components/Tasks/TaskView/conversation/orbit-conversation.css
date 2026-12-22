@@ -409,6 +409,7 @@
 .ocv-decision-record.is-denied .ocv-decision-record-icon, .ocv-decision-record.is-denied .ocv-decision-record-outcome { color: var(--color-error); }
 .ocv-decision-record.is-cancelled .ocv-decision-record-icon, .ocv-decision-record.is-cancelled .ocv-decision-record-outcome { color: var(--color-warning); }
 .ocv-decision-record-title { min-width: 0; overflow: hidden; color: var(--color-text); text-overflow: ellipsis; white-space: nowrap; }
+.ocv-decision-record-detail { flex: 0 1 auto; min-width: 60px; max-width: 45%; overflow: hidden; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
 .ocv-decision-record-choice { flex: none; max-width: 38%; overflow: hidden; color: var(--ocv-faint); text-overflow: ellipsis; white-space: nowrap; }
 .ocv-decision-record-choice::before { content: "·"; margin-right: 7px; }
 

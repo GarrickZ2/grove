@@ -1007,6 +1007,7 @@ mod tests {
                 id: "perm-1".into(),
                 title: None,
                 detail: None,
+                summary: None,
                 description: "git push origin main".into(),
                 options: vec![PermOptionData {
                     option_id: "allow".into(),

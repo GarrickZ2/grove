@@ -64,6 +64,7 @@ pub(super) async fn request(
             id: request_id.clone(),
             title: Some(request.title.clone()),
             detail,
+            summary: None,
             description: description.clone(),
             options: options.clone(),
         },

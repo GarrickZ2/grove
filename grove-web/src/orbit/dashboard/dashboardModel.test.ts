@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HookEntryResponse } from "../../api/hooks";
 import type { Task } from "../../data/types";
-import { buildNeedsYou, inlineOptions, sortInFlight, splitPermission, taskActivity } from "./dashboardModel";
+import { buildNeedsYou, inlineOptions, permissionLines, sortInFlight, splitPermission, taskActivity } from "./dashboardModel";
 import { liveChatKey, type LiveChat, type LiveChats } from "./liveChats";
 
 function chat(patch: Partial<LiveChat>): LiveChat {
@@ -28,6 +28,17 @@ describe("splitPermission", () => {
     expect(splitPermission("Run command: pnpm vitest run")).toEqual({ title: "Run command", code: "pnpm vitest run" });
     expect(splitPermission("  Edit   src/App.tsx ")).toEqual({ title: "Edit src/App.tsx", code: null });
     expect(splitPermission("")).toEqual({ title: "Permission requested", code: null });
+  });
+});
+
+describe("permissionLines", () => {
+  it("prefers the short form, and falls back to the description", () => {
+    const description = 'MCP Tool app_run [call_mcp_tool] · {"Arguments":{}}';
+    const lines = (summary?: { title: string; detail?: string }) => permissionLines({ description, summary, options: [] });
+    expect(lines({ title: "app_run · Desk · load", detail: "name: trades" })).toEqual({ title: "app_run · Desk · load", code: "name: trades" });
+    expect(lines({ title: "app_list (grove_agent)" })).toEqual({ title: "app_list (grove_agent)", code: null });
+    expect(lines().title).toContain("MCP Tool app_run");
+    expect(permissionLines(null).title).toBe("Permission requested");
   });
 });
 

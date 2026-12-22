@@ -32,8 +32,8 @@ describe("liveChatsReducer", () => {
     expect(state[key]).toMatchObject({ status: "busy", prompt: "Fix the build", since: 1, todoTotal: 3 });
     state = liveChatsReducer(state, { type: "status", now: 5, event: status({ prompt: "Fix the build" }) });
     expect(state[key]).toMatchObject({ since: 1, agent: "claude", todoCompleted: 1, todoTotal: 3 });
-    state = liveChatsReducer(state, { type: "status", now: 9, event: status({ status: "permission_required", permission: { description: "Edit file", options: [] } }) });
-    expect(state[key]).toMatchObject({ status: "permission_required", prompt: null, since: 9 });
+    state = liveChatsReducer(state, { type: "status", now: 9, event: status({ status: "permission_required", permission: { description: "Edit file", summary: { title: "Edit", detail: "a.ts" }, options: [] } }) });
+    expect(state[key]).toMatchObject({ status: "permission_required", prompt: null, since: 9, permission: { summary: { title: "Edit", detail: "a.ts" } } });
     state = liveChatsReducer(state, { type: "status", now: 12, event: status({ status: "disconnected" }) });
     expect(state).toEqual({});
   });

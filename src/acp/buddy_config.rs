@@ -411,6 +411,7 @@ mod concurrency_tests {
         *handle.pending_permission.lock().unwrap() = Some(("perm".into(), tx));
         *handle.last_permission_info.lock().unwrap() = Some(crate::radio::PermissionInfo {
             description: "git push".into(),
+            summary: None,
             options: ["allow_once", "allow_always"]
                 .map(|kind| crate::radio::PermissionOptionInfo {
                     option_id: kind.into(),

@@ -1550,6 +1550,7 @@ mod tests {
             id: id.into(),
             title: None,
             detail: None,
+            summary: None,
             description: format!("desc-{}", id),
             options: Vec::new(),
         }

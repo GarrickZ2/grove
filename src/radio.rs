@@ -356,7 +356,28 @@ pub enum TargetMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PermissionInfo {
     pub description: String,
+    /// The request in a few words, for a list. `description` says all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<PermissionSummary>,
     pub options: Vec<PermissionOptionInfo>,
+}
+
+/// What a request wants to do, and with what.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionSummary {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl std::fmt::Display for PermissionSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.title)?;
+        match &self.detail {
+            Some(detail) => write!(f, " · {detail}"),
+            None => Ok(()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

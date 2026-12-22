@@ -854,6 +854,9 @@ pub enum AcpUpdate {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
+        /// In a few words, for the lists of what waits on the user.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<crate::radio::PermissionSummary>,
         description: String,
         options: Vec<PermOptionData>,
     },
@@ -2887,7 +2890,12 @@ async fn handle_request_permission(
         .filter(|title| !title.trim().is_empty())
         .or_else(|| args.tool_call.fields.name.clone())
         .unwrap_or_else(|| "Permission Required".to_owned());
-    let detail = permission_input_detail(&args.tool_call.fields.raw_input);
+    let (primary_title, detail) =
+        notification_text::mcp_card(&primary_title, args.tool_call.fields.raw_input.as_ref())
+            .unwrap_or_else(|| {
+                let detail = permission_input_detail(&args.tool_call.fields.raw_input);
+                (primary_title, detail)
+            });
     let title = args.tool_call.fields.title.clone().unwrap_or_default();
     let title = match args.tool_call.fields.name.as_deref() {
         Some(name) if title.is_empty() => name.to_string(),
@@ -2899,15 +2907,15 @@ async fn handle_request_permission(
     // "bash". Falls back gracefully if raw_input is missing or not the
     // shape we expect.
     let desc = enrich_permission_description(&title, &args.tool_call.fields.raw_input);
-    let notice = notification_text::permission(
+    let mut summary = notification_text::permission(
         args.tool_call.fields.title.as_deref().unwrap_or_default(),
         args.tool_call.fields.name.as_deref(),
         args.tool_call.fields.raw_input.as_ref(),
     );
-    let notice = child_title
-        .as_ref()
-        .map(|name| format!("{name} · {notice}"))
-        .unwrap_or(notice);
+    if let Some(name) = &child_title {
+        summary.title = format!("{name} · {}", summary.title);
+    }
+    let notice = summary.to_string();
     let primary_title = child_title
         .as_ref()
         .map(|name| format!("{name} · {primary_title}"))
@@ -2944,6 +2952,7 @@ async fn handle_request_permission(
             id: request_id.clone(),
             title: Some(primary_title),
             detail,
+            summary: Some(summary),
             description: desc.clone(),
             options: options.clone(),
         },
@@ -9620,6 +9629,7 @@ impl AcpSessionHandle {
                 };
                 let permission = PermissionInfo {
                     description: description.clone(),
+                    summary: None,
                     options: options
                         .iter()
                         .map(|option| PermissionOptionInfo {
@@ -10438,11 +10448,13 @@ impl AcpSessionHandle {
                     AcpUpdate::Busy { value: false } => (Some(self.derive_node_status()), None),
                     AcpUpdate::PermissionRequest {
                         description,
+                        summary,
                         options,
                         ..
                     } => {
                         let info = PermissionInfo {
                             description: description.clone(),
+                            summary: summary.clone(),
                             options: options
                                 .iter()
                                 .map(|o| crate::radio::PermissionOptionInfo {
@@ -12866,6 +12878,7 @@ fn notify_acp_event(
     // They get the full description; `message` is its short form.
     let permission = permission.map(|(description, opts)| crate::radio::PermissionInfo {
         description: description.to_string(),
+        summary: None,
         options: opts
             .iter()
             .map(|option| crate::radio::PermissionOptionInfo {
@@ -13722,6 +13735,7 @@ mod tests {
             id: "perm-late".to_string(),
             title: None,
             detail: None,
+            summary: None,
             description: "run a command".to_string(),
             options: vec![PermOptionData {
                 option_id: "allow".to_string(),
@@ -13768,6 +13782,7 @@ mod tests {
                 id: "perm-active".to_string(),
                 title: None,
                 detail: None,
+                summary: None,
                 description: "run a command".to_string(),
                 options: vec![PermOptionData {
                     option_id: "allow".to_string(),
@@ -13837,6 +13852,7 @@ mod tests {
                 id: "perm-delayed".to_string(),
                 title: None,
                 detail: None,
+                summary: None,
                 description: "run a command".to_string(),
                 options: vec![],
             },

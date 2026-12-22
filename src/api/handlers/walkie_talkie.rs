@@ -146,7 +146,7 @@ enum ServerMessage {
         chat_id: String,
         status: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        permission: Option<PermissionInfo>,
+        permission: Option<Box<PermissionInfo>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         project_name: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -362,7 +362,7 @@ pub async fn handle_walkie_talkie_ws_inner(socket: WebSocket) {
                             task_id,
                             chat_id,
                             status,
-                            permission,
+                            permission: permission.map(Box::new),
                             project_name,
                             task_name,
                             chat_title,

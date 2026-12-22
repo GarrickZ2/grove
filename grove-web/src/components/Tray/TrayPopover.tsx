@@ -33,7 +33,7 @@ import { apiClient } from "../../api/client";
 import { MarkdownRenderer } from "../ui/MarkdownRenderer";
 import type { RetentionPolicyWire } from "../../api/config";
 import { labelFor, orderOptions } from "../../utils/permissionOptions";
-import type { PermissionOption } from "../../utils/permissionOptions";
+import type { PermissionOption, PermissionSummary } from "../../utils/permissionOptions";
 export type { PermissionOption } from "../../utils/permissionOptions";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -53,6 +53,8 @@ export interface ChatItem {
   entered_state_at: number;
   done_duration_ms: number | null;
   pending_options: PermissionOption[] | null;
+  /** In one line; `pending_description` is all of it. */
+  pending_summary: string | null;
   pending_description: string | null;
   prompt: string | null;
   message: string | null;
@@ -183,6 +185,7 @@ function chatItemFromSnapshot(s: ChatSnapshot, now: number): ChatItem | null {
       ...base,
       status: "running",
       pending_options: null,
+      pending_summary: null,
       pending_description: null,
       prompt: s.prompt ?? null,
     };
@@ -192,11 +195,17 @@ function chatItemFromSnapshot(s: ChatSnapshot, now: number): ChatItem | null {
       ...base,
       status: "permission",
       pending_options: s.permission?.options ?? null,
+      pending_summary: summaryLine(s.permission),
       pending_description: s.permission?.description ?? null,
       prompt: s.prompt ?? null,
     };
   }
   return null;
+}
+
+function summaryLine(permission: { summary?: PermissionSummary } | null | undefined): string | null {
+  const summary = permission?.summary;
+  return summary ? [summary.title, summary.detail].filter(Boolean).join(" · ") : null;
 }
 
 interface TrayShowConfig {
@@ -223,7 +232,7 @@ export interface ChatSnapshot {
   chat_title?: string | null;
   agent?: string | null;
   status: "idle" | "busy" | "permission_required";
-  permission?: { description: string; options: PermissionOption[] } | null;
+  permission?: { description: string; summary?: PermissionSummary; options: PermissionOption[] } | null;
   prompt?: string | null;
   todo_completed?: number | null;
   todo_total?: number | null;
@@ -490,6 +499,7 @@ export function TrayPopover({ platform }: { platform: TrayPlatform }) {
               entered_state_at: ts,
               done_duration_ms: Math.max(0, ts - startedAt),
               pending_options: null,
+              pending_summary: null,
               pending_description: null,
             });
             changed = true;
@@ -565,6 +575,7 @@ export function TrayPopover({ platform }: { platform: TrayPlatform }) {
               entered_state_at: isFreshTurn ? ts : existing.entered_state_at,
               done_duration_ms: null,
               pending_options: null,
+              pending_summary: null,
               pending_description: null,
               prompt: payload?.prompt ?? existing?.prompt ?? null,
               message: null,
@@ -591,6 +602,7 @@ export function TrayPopover({ platform }: { platform: TrayPlatform }) {
               entered_state_at: ts,
               done_duration_ms: null,
               pending_options: payload?.permission?.options ?? null,
+              pending_summary: summaryLine(payload?.permission),
               pending_description: payload?.permission?.description ?? null,
               prompt: isFreshTurn ? null : existing.prompt,
               message: null,
@@ -612,6 +624,7 @@ export function TrayPopover({ platform }: { platform: TrayPlatform }) {
                 entered_state_at: ts,
                 done_duration_ms: ts - startedAt,
                 pending_options: null,
+                pending_summary: null,
                 pending_description: null,
                 message: payload?.message ?? null,
                 todo_completed:
@@ -1223,7 +1236,7 @@ function PermissionCard({
   const provenance = provenanceOf(item);
   const elapsed =
     item.running_started_at != null ? formatDuration(now - item.running_started_at) : null;
-  const desc = oneLine(item.pending_description, 140);
+  const desc = oneLine(item.pending_summary ?? item.pending_description, 140);
   const opts = item.pending_options ? orderOptions(item.pending_options) : [];
   const primary = opts[0];
   const secondary = opts.slice(1);

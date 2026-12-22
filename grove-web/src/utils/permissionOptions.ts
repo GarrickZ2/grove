@@ -5,6 +5,12 @@ export interface PermissionOption {
   kind: string;
 }
 
+/** What a request wants to do and with what, in a few words. Servers before it existed send none. */
+export interface PermissionSummary {
+  title: string;
+  detail?: string;
+}
+
 /**
  * ACP's `PermissionOptionKind` only has 4 canonical values (allow/reject ×
  * once/always) — but agents can send *multiple* options that map to the

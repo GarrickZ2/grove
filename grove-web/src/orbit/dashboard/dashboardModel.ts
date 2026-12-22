@@ -34,6 +34,13 @@ function oneLine(text: string, max: number) {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+/** A request's title and code chip: Grove's own short form, else made from its description. */
+export function permissionLines(permission: LiveChat["permission"]): { title: string; code: string | null } {
+  const summary = permission?.summary;
+  if (!summary) return splitPermission(permission?.description ?? "");
+  return { title: oneLine(summary.title, 90), code: summary.detail ? oneLine(summary.detail, 80) : null };
+}
+
 /**
  * Agent permission descriptions are usually `Title` or `Title: detail`
  * (e.g. "Run command: pnpm vitest run"). Keep the title readable and move
@@ -74,7 +81,7 @@ export function buildNeedsYou(
     covered.add(`${chat.taskId}:`);
     const source = [taskLabel(chat.taskId, taskNames.get(chat.taskId)), chat.chatTitle].filter(Boolean).join(" · ");
     if (chat.status === "permission_required") {
-      const { title, code } = splitPermission(chat.permission?.description ?? "");
+      const { title, code } = permissionLines(chat.permission);
       live.push({
         id: `perm:${liveChatKey(chat.projectId, chat.taskId, chat.chatId)}`,
         kind: "permission", title, source, code,
