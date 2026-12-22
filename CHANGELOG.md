@@ -7,9 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-22
+
 ### Added
 
 - **Blitz** — The sidebar lists the Sessions of every Project at once, with the same rows and marks as one Project's list. Those waiting on you, working, or finished and unread come first, then the rest by last activity, however long ago that was; group them by Project if you like. Sessions a Routine started sit folded at the bottom until one needs you. Switch with the ⚡ button (it counts what waits on you), ⇧⌘A or the palette; with nothing open, the Session at the top opens.
+- **Grove Apps** — Ask an Agent for a small tool, form or tracker and it builds one with its own window and data, kept under Extensions › Apps. It runs in a sandbox, and you allow each folder and website it asks for. Only for yourself so far: sharing one is not built yet.
+- **Tasks from the New page** — Make a Task there without leaving the page.
+
+### Changed
+
+- **Session lists in the sidebar** — Five Sessions show at first and eight more at a time, with their dates.
+- **MCP tools** — Every Grove tool says whether it only reads, adds, or may change and remove things, so Agents know when to ask you.
+- **ACP 5.10.0** — Updated agent-client-protocol. Rewind now needs an Agent that uses ACP v2.
 
 ### Fixed
 
@@ -29,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Notifications** — A permission request names the tool and its arguments in words instead of JSON, a command is said once, and a finished reply is shown without its Markdown marks. The tray, Blitz and the Dashboard say a request the same way, and a call on an App names the App.
 - **Code editor** — Opens without the internet: it comes with Grove now instead of from a CDN.
 - **Sessions open in two Groves** — A Session that another Grove on this computer runs says which one, such as the desktop app or Grove Remote and its port, instead of naming the Agent. Continuing here asks first when a turn may be going on there.
+- **File links in Chats** — A `file://` link opens the file instead of doing nothing.
+- **Idle subagents** — They show as idle instead of “Status unknown”.
 
 ## [0.16.7] - 2026-12-18
 
