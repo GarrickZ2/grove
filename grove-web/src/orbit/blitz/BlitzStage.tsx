@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useSlotElement } from "../../components/Tasks/IDELayout/useSlotElement";
 import { AnimatePresence, motion } from "framer-motion";
 import { Columns2, Maximize2, X } from "lucide-react";
+import { BuddyApp } from "../../components/Buddy/BuddyApp";
+import { BUDDY_NAVIGATE_EVENT, BuddyNavigationContext, type BuddyNavigationTarget } from "../../components/Buddy/buddyNavigation";
 import { BlitzSheet } from "./BlitzSheet";
 import { TaskChat } from "../../components/Tasks/TaskView/TaskChat";
 import { resolveAgentIcon } from "../../utils/agentIcon";
@@ -11,6 +13,7 @@ import { HOME_MACHINE, type BlitzItem } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
 import { ProjectMark, StateMark } from "./blitzParts";
 import { whereText } from "./blitzText";
+import { BlitzBrand, type BlitzHeaderActions } from "./BlitzHeader";
 import { BlitzBoard } from "./BlitzBoard";
 import "./blitz.css";
 
@@ -30,7 +33,7 @@ const ARRIVE_MS = 1500;
  * board under it never moves. Picked Sessions open side by side over either
  * view, each a live chat.
  */
-export function BlitzStage({ pageAsks, pageTitle }: { /** Grows each time the user asks for a page. */ pageAsks: number; /** The page behind the board when it is not a workspace. */ pageTitle: string }) {
+export function BlitzStage({ actions, pageAsks, pageTitle }: { actions: BlitzHeaderActions; /** Grows each time the user asks for a page. */ pageAsks: number; /** The page behind the board when it is not a workspace. */ pageTitle: string }) {
   const settings = useBlitzSettings();
   const { open, openKey, items, picked, setPicked, split, setSplit, sheet, setSheet } = useBlitzData();
   const [unreachable, setUnreachable] = useState<string | null>(null);
@@ -57,7 +60,7 @@ export function BlitzStage({ pageAsks, pageTitle }: { /** Grows each time the us
   const showSplit = settings.on && split && splitItems.length >= 2;
 
   // The workspace is shown once it holds the Session asked for, never the one before it.
-  const here = sheetItem !== null && sheetItem.machineId === HOME_MACHINE;
+  const here = sheetItem !== null && !sheetItem.buddy && sheetItem.machineId === HOME_MACHINE;
   if (here && openKey === sheetKey && settled !== sheetKey) setSettled(sheetKey);
   if (!sheetKey && settled) setSettled(null);
   const arrived = page || (here && settled === sheetKey);
@@ -102,13 +105,26 @@ export function BlitzStage({ pageAsks, pageTitle }: { /** Grows each time the us
   }, [shown, close]);
 
   const openCard = useCallback((item: BlitzItem) => {
-    if (item.buddy) { void open(item); return; }
     setUnreachable(null);
     setSheet({ key: item.key, state: item.state });
+    if (item.buddy) return;
     // The workspace still holds it from last time: nothing to load.
     if (item.key === openKey && !pageTitle) return;
     void open(item).then((reached) => { if (!reached) setUnreachable(item.key); });
   }, [open, openKey, pageTitle, setSheet]);
+
+  // A Buddy's own page, without its list, in place of the workspace.
+  const buddyId = sheetItem?.buddy?.id ?? null;
+  const buddyRequest = useMemo(() => (buddyId ? { id: buddyId, revision: 0 } : undefined), [buddyId]);
+  // A Session a Buddy points to opens where the Buddy was.
+  const navigation = useMemo(() => ({
+    interfaceName: "Grove",
+    navigate: async (target: BuddyNavigationTarget) => {
+      const item = items.find((entry) => entry.machineId === HOME_MACHINE && !entry.buddy && entry.projectId === target.projectId && entry.chatId === target.chatId);
+      setSheet(item ? { key: item.key, state: item.state } : null);
+      window.dispatchEvent(new CustomEvent(BUDDY_NAVIGATE_EVENT, { detail: { page: "tasks", data: { projectId: target.projectId, taskId: target.taskId, chatId: target.chatId, taskKnown: true, viewMode: target.review ? "review" : "terminal" } } }));
+    },
+  }), [items, setSheet]);
 
   useEffect(() => {
     document.documentElement.classList.toggle(ROOT_SPLIT, showSplit);
@@ -120,13 +136,16 @@ export function BlitzStage({ pageAsks, pageTitle }: { /** Grows each time the us
   return (
     <>
       <AnimatePresence>
-        {board && <BlitzBoard key="board" hidden={showSplit} sheet={sheetItem ? sheet : page ? PAGE_SHEET : null} onOpen={openCard} onCloseSheet={close} />}
+        {board && <BlitzBoard key="board" hidden={showSplit} sheet={sheetItem ? sheet : page ? PAGE_SHEET : null} onOpen={openCard} onCloseSheet={close} actions={actions} />}
       </AnimatePresence>
       <AnimatePresence>
-        {shown && !showSplit && <BlitzSheet key="sheet" item={arrived && pageTitle ? null : sheetItem} title={pageTitle} arrived={arrived} unreachable={sheetKey !== null && unreachable === sheetKey} wide={wide} onWide={() => setWide(!wide)} onClose={close} />}
+        {shown && !showSplit && <BlitzSheet key="sheet" item={arrived && pageTitle ? null : sheetItem} title={pageTitle} arrived={arrived} unreachable={sheetKey !== null && unreachable === sheetKey} wide={wide} onWide={() => setWide(!wide)} onClose={close}>
+          {buddyRequest && <BuddyNavigationContext.Provider value={navigation}><BuddyApp embedded onExit={close} request={buddyRequest} /></BuddyNavigationContext.Provider>}
+        </BlitzSheet>}
       </AnimatePresence>
       {showSplit && toolbar && createPortal(
         <div className="blitz-toolbar orbit-ui">
+          {board && <BlitzBrand />}
           <span className="blitz-split-mark" aria-hidden="true"><Columns2 size={14} /></span>
           <h1 className="blitz-board-title">Side by side</h1>
           <span className="blitz-board-stats"><span>{splitItems.length} sessions</span>{away > 0 && <span>{away} on another machine left out</span>}</span>

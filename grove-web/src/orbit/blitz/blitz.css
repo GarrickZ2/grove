@@ -40,6 +40,7 @@
 .blitz-series-runs { position: relative; }
 .blitz-series-runs::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 17px; width: 1px; background: color-mix(in oklab, var(--color-text) 12%, transparent); }
 .blitz-group-count { color: var(--color-text-muted); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; opacity: .8; }
+.blitz-group.is-empty .orbit-task-section-toggle { cursor: default; color: var(--color-text-muted); opacity: .65; }
 .blitz-tone-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #df9c31; }
 .blitz-group.is-attention .orbit-task-section-toggle { color: var(--color-text); }
 .blitz-more { color: var(--color-text-muted); font-size: 12px; padding-left: 35px; }
@@ -59,8 +60,6 @@
 .blitz-board-head { flex: none; display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--o-border); }
 .blitz-board-title { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
 .blitz-board-stats { display: flex; align-items: center; gap: 10px; color: var(--o-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.blitz-board-stats .is-attention { color: var(--o-warn); font-weight: 500; }
-.blitz-board-stats .is-live { color: var(--o-accent); font-weight: 500; }
 .blitz-board-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .blitz-board-tools .blitz-search { width: 240px; flex: none; }
 .blitz-board-back { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--o-border); border-radius: var(--o-radius); background: var(--o-bg); color: var(--o-text); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
@@ -73,12 +72,8 @@
 .blitz-col-head { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 14px; }
 .blitz-col-head h2 { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: .01em; }
 .blitz-col-count { color: var(--o-muted); font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.blitz-col-fold { margin-left: auto; display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: transparent; color: var(--o-muted); cursor: pointer; }
-.blitz-col-fold:hover { background: var(--o-hover); color: var(--o-text); }
 .blitz-col-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 10px; }
 .blitz-col-empty { display: flex; align-items: center; gap: 7px; margin: 4px 6px; padding: 14px 10px; border: 1px dashed var(--o-border); border-radius: 10px; color: var(--o-muted); font-size: 12px; }
-.blitz-col-more { flex: none; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--o-muted); font: inherit; font-size: 12px; cursor: pointer; }
-.blitz-col-more:hover { background: var(--o-hover); color: var(--o-text); }
 .blitz-col.is-folded { flex: none; width: 44px; min-width: 44px; align-items: center; justify-content: flex-start; gap: 10px; padding: 14px 0; border: 0; cursor: pointer; color: var(--o-muted); font: inherit; }
 .blitz-col.is-folded:hover { color: var(--o-text); box-shadow: inset 0 0 0 1px var(--o-border-strong); }
 .blitz-col.is-folded.is-empty { cursor: default; opacity: .7; }
@@ -172,32 +167,52 @@
 .blitz-head 
 .blitz-buddy-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin: -1px; }
 .blitz-groupby-then { color: var(--o-muted); }
-.blitz-subhead { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 6px 10px 2px 14px; color: var(--color-text-muted); font-size: 11.5px; font-weight: 500; }
+.blitz-subhead { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 6px 10px 2px 14px; color: var(--color-text-muted); font-size: 11.5px; font-weight: 500; }
 .blitz-subhead .blitz-group-count { margin-left: 0; }
-.blitz-col-subhead { display: flex; align-items: center; gap: 6px; padding: 8px 2px 2px; color: var(--o-muted); font-size: 11.5px; font-weight: 600; }
-.blitz-col-subhead:first-child { padding-top: 0; }
+.blitz-col-section > h3 { margin: 0; }
+.blitz-col-subhead { width: 100%; min-height: 28px; border: 0; border-radius: 7px; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 4px; color: var(--o-muted); font-size: 11.5px; font-weight: 600; }
+.blitz-col-subhead:hover { background: var(--o-hover); color: var(--o-text); }
+.blitz-subhead:hover { color: var(--color-text); }
+.blitz-col-subhead .blitz-col-count { margin-left: auto; }
+.blitz-subhead svg:last-child, .blitz-col-subhead > svg { flex: none; transition: transform .15s ease; }
+.blitz-subhead svg.is-collapsed, .blitz-col-subhead svg.is-collapsed { transform: rotate(-90deg); }
+.blitz-col .orbit-session-more { flex: none; min-height: 28px; padding: 0 6px; }
+.blitz-board-offline { display: inline-flex; align-items: center; gap: 5px; }
+/* A Buddy in the sheet: its page, with room at the header's end for the sheet's own buttons. */
+.blitz-sheet > .buddy-app { flex: 1; min-height: 0; height: auto; padding-top: 0; border-radius: inherit; --buddy-header-height: 44px; }
+.blitz-sheet .buddy-conversation-header.is-centered { padding: 0 84px 0 14px; }
+.blitz-sheet .buddy-header-leading { display: none; }
+.blitz-sheet .buddy-header-center { position: static; flex: 0 1 auto; min-width: 0; max-width: none; transform: none; }
+.blitz-sheet .buddy-header-pill { height: 30px; box-shadow: none; }
+.blitz-sheet .buddy-round-button { height: 30px; min-width: 30px; }
+.blitz-sheet .buddy-round-button:not(.has-label) { width: 30px; }
+.blitz-sheet .buddy-conversation-header.is-centered { border-bottom: 1px solid var(--color-border); }
+.blitz-sheet .buddy-conversation > .space-y-3 { padding-inline: 24px; }
 .blitz-col-section { display: flex; flex-direction: column; gap: 8px; }
 .blitz-col-section + .blitz-col-section { margin-top: 6px; }
-.blitz-group-detail { margin-left: 6px; color: var(--color-text-muted); font-weight: 400; font-size: .92em; }
+.blitz-group-detail { display: inline-block; max-width: 140px; margin-left: 7px; padding: 0 6px; overflow: hidden; border-radius: 5px; background: color-mix(in oklab, var(--color-text) 7%, transparent); color: var(--color-text-muted); font-size: 11px; font-weight: 500; line-height: 17px; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 
 /* The workspace over the board: the page itself, floating on the board's right
    side. It keeps this size while hidden, so opening a card lays nothing out again. */
-:root { --blitz-sheet-w: 56vw; --blitz-sheet-gap: 10px; --blitz-sheet-head: 44px; --blitz-sheet-width: clamp(560px, var(--blitz-sheet-w), calc(100vw - 340px)); }
-.orbit-blitz-board .orbit-workspace-host { position: absolute; z-index: 36; top: var(--blitz-sheet-gap); right: var(--blitz-sheet-gap); bottom: var(--blitz-sheet-gap); width: var(--blitz-sheet-width); height: auto; padding-top: var(--blitz-sheet-head); border-radius: 14px; background: var(--color-bg); overflow: hidden; visibility: hidden; opacity: 0; transition: opacity .14s ease, visibility 0s .14s; }
+/* Its edges line up with the board's columns: same top, bottom, corners and gap. */
+:root { --blitz-sheet-w: 56vw; --blitz-sheet-top: 14px; --blitz-sheet-gap: 16px; --blitz-sheet-head: 44px; --blitz-sheet-width: clamp(520px, var(--blitz-sheet-snap, var(--blitz-sheet-w)), calc(100vw - 300px)); }
+.orbit-blitz-board .orbit-workspace-host { position: absolute; z-index: 36; top: var(--blitz-sheet-top); right: var(--blitz-sheet-gap); bottom: var(--blitz-sheet-gap); width: var(--blitz-sheet-width); height: auto; padding-top: var(--blitz-sheet-head); border-radius: 12px; background: var(--color-bg); overflow: hidden; visibility: hidden; opacity: 0; transition: opacity .14s ease, visibility 0s .14s; }
 .orbit-blitz-sheet .orbit-workspace-host { visibility: visible; opacity: 1; transition: opacity .14s ease; }
 .orbit-blitz-board .orbit-workspace-host::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--blitz-sheet-head); border-bottom: 1px solid var(--color-border); }
 /* Its own top bar comes with it. */
-.orbit-blitz-board #orbit-workspace-toolbar { position: fixed; z-index: 1; top: calc(env(safe-area-inset-top) + var(--orbit-header-height, 40px) + var(--blitz-sheet-gap) + 7px); right: calc(env(safe-area-inset-right) + var(--blitz-sheet-gap) + 76px); width: calc(var(--blitz-sheet-width) - 90px); height: 30px; visibility: hidden; opacity: 0; transition: opacity .14s ease, visibility 0s .14s; }
-.orbit-blitz-board .has-mac-controls #orbit-workspace-toolbar { top: calc(env(safe-area-inset-top) + 54px + var(--blitz-sheet-gap) + 7px); }
+.orbit-blitz-board #orbit-workspace-toolbar { position: fixed; z-index: 1; top: calc(env(safe-area-inset-top) + var(--orbit-header-height, 40px) + var(--blitz-sheet-top) + 7px); right: calc(env(safe-area-inset-right) + var(--blitz-sheet-gap) + 76px); width: calc(var(--blitz-sheet-width) - 90px); height: 30px; visibility: hidden; opacity: 0; transition: opacity .14s ease, visibility 0s .14s; }
+.orbit-blitz-board .has-mac-controls #orbit-workspace-toolbar { top: calc(env(safe-area-inset-top) + 54px + var(--blitz-sheet-top) + 7px); }
 .orbit-blitz-sheet #orbit-workspace-toolbar { visibility: visible; opacity: 1; transition: opacity .14s ease; }
 
 /* What is behind it: the shadow, and the Session's name until the workspace has it. */
-.blitz-sheet { position: absolute; z-index: 35; top: var(--blitz-sheet-gap); right: var(--blitz-sheet-gap); bottom: var(--blitz-sheet-gap); width: var(--blitz-sheet-width); display: flex; flex-direction: column; border-radius: 14px; background: var(--color-bg); box-shadow: 0 0 0 1px var(--o-border-strong), 0 24px 60px -16px rgba(15, 23, 42, .3), 0 6px 16px -6px rgba(15, 23, 42, .14); }
+.blitz-sheet { position: absolute; z-index: 35; top: var(--blitz-sheet-top); right: var(--blitz-sheet-gap); bottom: var(--blitz-sheet-gap); width: var(--blitz-sheet-width); display: flex; flex-direction: column; border-radius: 12px; background: var(--color-bg); box-shadow: 0 0 0 1px var(--o-border-strong), var(--o-shadow-2); }
+/* The workspace fades in with a header of its own; the stand-in is gone by then. */
+.blitz-sheet[aria-hidden="true"] .blitz-sheet-head > * { visibility: hidden; }
 .blitz-sheet-head { flex: none; display: flex; align-items: center; gap: 8px; height: var(--blitz-sheet-head); padding: 0 84px 0 14px; border-bottom: 1px solid var(--color-border); color: var(--o-text); font-size: 13px; font-weight: 600; }
 .blitz-sheet-wait { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--o-muted); font-size: 13px; animation: blitz-sheet-wait .2s ease .25s backwards; }
 @keyframes blitz-sheet-wait { from { opacity: 0; } }
-.blitz-sheet-tools { position: absolute; z-index: 37; top: calc(var(--blitz-sheet-gap) + 8px); right: calc(var(--blitz-sheet-gap) + 10px); display: flex; gap: 2px; }
-.blitz-sheet-grip { position: absolute; z-index: 38; top: calc(var(--blitz-sheet-gap) + 14px); bottom: calc(var(--blitz-sheet-gap) + 14px); right: calc(var(--blitz-sheet-gap) + var(--blitz-sheet-width) - 4px); width: 8px; cursor: col-resize; touch-action: none; }
+.blitz-sheet-tools { position: absolute; z-index: 37; top: calc(var(--blitz-sheet-top) + 8px); right: calc(var(--blitz-sheet-gap) + 10px); display: flex; gap: 2px; }
+.blitz-sheet-grip { position: absolute; z-index: 38; top: calc(var(--blitz-sheet-top) + 14px); bottom: calc(var(--blitz-sheet-gap) + 14px); right: calc(var(--blitz-sheet-gap) + var(--blitz-sheet-width) - 4px); width: 8px; cursor: col-resize; touch-action: none; }
 .blitz-sheet-grip::after { content: ""; position: absolute; inset: 0 3px; border-radius: 1px; background: var(--o-accent); opacity: 0; transition: opacity .15s; }
 .blitz-sheet-grip:hover::after, .blitz-sheet-grip:focus-visible::after { opacity: .7; }
 /* Side by side: a chat fills its pane edge to edge, one rounded frame and no second one inside. */
@@ -206,13 +221,13 @@
   .orbit-blitz-board .orbit-workspace-host, .orbit-blitz-board #orbit-workspace-toolbar { transition: none; }
 }
 
-.orbit-blitz-wide { --blitz-sheet-width: calc(100vw - 20px); }
+.orbit-blitz-wide { --blitz-sheet-width: calc(100vw - 32px); }
 /* Any other page (New, Settings) floats the same way, under the sheet's own title. */
-.orbit-blitz-board .orbit-page-host { position: absolute; z-index: 36; top: calc(var(--blitz-sheet-gap) + var(--blitz-sheet-head)); right: var(--blitz-sheet-gap); bottom: var(--blitz-sheet-gap); width: var(--blitz-sheet-width); height: auto; margin: 0; max-width: none; border-radius: 0 0 14px 14px; background: var(--color-bg); overflow: auto; visibility: hidden; opacity: 0; transition: opacity .14s ease, visibility 0s .14s; }
+.orbit-blitz-board .orbit-page-host { position: absolute; z-index: 36; top: calc(var(--blitz-sheet-top) + var(--blitz-sheet-head)); right: var(--blitz-sheet-gap); bottom: var(--blitz-sheet-gap); width: var(--blitz-sheet-width); height: auto; margin: 0; max-width: none; border-radius: 0 0 12px 12px; background: var(--color-bg); overflow: auto; visibility: hidden; opacity: 0; transition: opacity .14s ease, visibility 0s .14s; }
 .orbit-blitz-sheet .orbit-page-host { visibility: visible; opacity: 1; transition: opacity .14s ease; }
 /* Room to scroll the last column out from under the sheet, without touching any column's size. */
 .blitz-cols { position: relative; }
-.blitz-cols.has-sheet::after { content: ""; position: absolute; top: 0; left: var(--blitz-cols-w, 100%); width: calc(var(--blitz-sheet-width) + 10px); height: 1px; }
+.blitz-cols.has-sheet::after { content: ""; position: absolute; top: 0; left: var(--blitz-cols-w, 100%); width: calc(var(--blitz-sheet-width) + 20px); height: 1px; }
 
 /* Group by: two short lists of the same rows. */
 .oui-pop.blitz-groupby-menu { width: 196px; padding: 5px; }
@@ -226,7 +241,37 @@
 .blitz-menu-row.is-selected .blitz-menu-row-ic, .blitz-menu-row-check { color: var(--o-accent); }
 .blitz-menu-row-check { margin-left: auto; }
 /* The board has only the Blitz button beside it, so its top bar starts further left. */
-.orbit-blitz-board .orbit-workspace-toolbar.is-collapsed { left: 42px; }
-.orbit-blitz-board .orbit-workspace-toolbar.is-collapsed.has-mac-controls { left: 124px; }
-body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed:has(.blitz-toolbar) { left: 76px; }
-body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed.has-mac-controls:has(.blitz-toolbar) { left: 158px; }
+
+/* The board's top bar stands in for the sidebar too: same surface as the sidebar, tall enough for Grove's own mark. */
+.orbit-blitz-board { --orbit-header-height: 56px; }
+.orbit-blitz-board .orbit-window-header { background: linear-gradient(180deg, color-mix(in srgb, var(--color-highlight) 5%, transparent), transparent), color-mix(in oklab, var(--color-bg) 94.5%, var(--color-text) 5.5%); }
+html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar { left: 15px; right: 16px; }
+html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar:not(.has-mac-controls) { top: 13px; }
+html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar.has-mac-controls { left: 92px; }
+.orbit-blitz-board .blitz-toolbar { padding: 0; }
+.blitz-brand { flex: none; display: flex; align-items: center; gap: 12px; }
+.blitz-bar-rule { flex: none; width: 1px; height: 20px; background: color-mix(in oklab, var(--color-text) 14%, transparent); }
+.blitz-mode { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px 0 8px; border: 0; border-radius: 7px; background: color-mix(in oklab, var(--color-highlight) 14%, transparent); color: var(--color-highlight); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background-color .15s ease; }
+.blitz-mode:hover { background: color-mix(in oklab, var(--color-highlight) 22%, transparent); }
+.blitz-mode svg { fill: currentColor; }
+.blitz-pulse { flex: none; display: flex; align-items: center; gap: 2px; }
+.blitz-pulse-item { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.blitz-pulse-item:not(:disabled):hover { background: color-mix(in oklab, var(--color-text) 8%, transparent); }
+.blitz-pulse-item b { color: var(--color-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.blitz-pulse-item.is-none { opacity: .55; cursor: default; }
+.blitz-pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: #df9c31; }
+.blitz-pulse-item.is-working .blitz-pulse-dot { background: var(--color-highlight); }
+.blitz-pulse-item.is-unread .blitz-pulse-dot { background: #3b82f6; }
+.blitz-pulse-item.is-none .blitz-pulse-dot { background: color-mix(in oklab, var(--color-text) 30%, transparent); }
+.blitz-pulse-item:is(.is-needs, .is-working):not(.is-none) .blitz-pulse-dot { animation: blitz-pulse 1.8s ease-out infinite; }
+@keyframes blitz-pulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); } to { box-shadow: 0 0 0 6px transparent; } }
+.blitz-app-actions { position: relative; display: flex; align-items: center; gap: 2px; }
+.blitz-app-actions .blitz-bar-rule { margin: 0 6px 0 2px; }
+.blitz-app-actions .orbit-notification-menu { top: calc(100% + 8px); right: 0; left: auto; width: 320px; }
+.blitz-toolbar .blitz-board-offline { min-width: 0; color: var(--color-text-muted); font-size: 12px; }
+.blitz-toolbar .blitz-search { flex: 0 1 240px; min-width: 120px; }
+.blitz-toolbar .blitz-board-tools { min-width: 0; }
+@media (max-width: 1240px) { .blitz-pulse-label { display: none; } .blitz-toolbar .blitz-search { flex-basis: 170px; } }
+@media (prefers-reduced-motion: reduce) { .blitz-pulse-dot { animation: none !important; } }
+/* Nothing shows past the sheet's far edge: the board ends where the sheet begins. */
+.blitz-cols.has-sheet { clip-path: inset(0 calc(var(--blitz-sheet-width) + var(--blitz-sheet-gap) + 6px) 0 0); }

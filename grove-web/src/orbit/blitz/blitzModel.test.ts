@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupItems, groupItemsThen, keepOrder, recentWork, searchItems, visibleEntries, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { groupItems, groupItemsThen, keepOrder, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { THEN_BY } from "./blitzMode";
 import { previewFromEvents } from "./useTurnPreview";
 
@@ -19,22 +19,18 @@ describe("status grouping", () => {
       item("idle"), item("done", { state: "unread" }), item("busy", { state: "working" }),
       item("perm", { state: "permission" }), item("ask", { state: "input" }),
     ], "status", NOW);
-    expect(groups.map((g) => g.key)).toEqual(["needs", "working", "unread", "recent"]);
+    expect(groups.map((g) => g.key)).toEqual(["needs", "working", "unread", "idle"]);
     expect(keys(find(groups, "needs"))).toEqual(["perm", "ask"]);
   });
 
-  it("keeps the last working days as recent work after days off, never emptying the list", () => {
-    const old = (n: number) => NOW - 10 * DAY - n * DAY;
-    const groups = groupItems([item("a", { updatedAt: old(0) }), item("b", { updatedAt: old(1) }), item("c", { updatedAt: old(9) })], "status", NOW);
-    expect(keys(find(groups, "recent"))).toEqual(["a", "b", "c"]);
+  it("puts everything not running under Idle by last activity, however old, pinned first", () => {
+    const groups = groupItems([item("old", { updatedAt: NOW - 90 * DAY }), item("new"), item("pin", { pinned: true, updatedAt: NOW - 40 * DAY }), item("bud", { updatedAt: NOW - DAY, buddy: { id: "b", avatar: null, status: "idle", waiting: 0 } })], "status", NOW);
+    expect(groups.map((g) => g.key)).toEqual(["idle"]);
+    expect(keys(groups[0])).toEqual(["pin", "new", "bud", "old"]);
   });
 
-  it("sends what is older than the working set to a folded Earlier group", () => {
-    const list = Array.from({ length: 12 }, (_, i) => item(`s${i}`, { updatedAt: NOW - i * DAY }));
-    const groups = groupItems(list, "status", NOW);
-    expect(keys(find(groups, "recent"))).toHaveLength(6);
-    expect(find(groups, "earlier")?.folded).toBe(true);
-    expect(keys(find(groups, "earlier"))).toHaveLength(6);
+  it("can show the empty states too, in a fixed order", () => {
+    expect(withEveryState(groupItems([item("w", { state: "working" })], "status", NOW)).map((g) => `${g.key} ${g.entries.length}`)).toEqual(["needs 0", "working 1", "unread 0", "idle 0"]);
   });
 
   it("folds a Routine's runs into one row, unless a run is live", () => {
@@ -43,17 +39,11 @@ describe("status grouping", () => {
       item("run1", { routine, updatedAt: NOW - 1 }), item("run2", { routine, updatedAt: NOW - 2 }),
       item("run3", { routine, state: "input" }), item("mine"),
     ], "status", NOW);
-    const series = find(groups, "routines")?.entries[0];
+    const series = find(groups, "idle")?.entries.find((e) => e.kind === "series");
     expect(series?.kind).toBe("series");
     expect(series && series.kind === "series" ? series.items.map((i) => i.key) : []).toEqual(["run1", "run2"]);
     expect(keys(find(groups, "needs"))).toEqual(["run3"]);
-    expect(keys(find(groups, "recent"))).toEqual(["mine"]);
-  });
-
-  it("does not count Routine runs as the user's working days", () => {
-    const routine = { id: "r1", name: "Sync" };
-    const recent = recentWork([item("mine", { updatedAt: NOW - 5 * DAY })].concat([item("run", { routine })]).filter((i) => !i.routine));
-    expect([...recent]).toEqual(["mine"]);
+    expect(keys(find(groups, "idle"))[0]).toBe("mine");
   });
 });
 
@@ -74,7 +64,7 @@ describe("other groupings", () => {
 
   it("groups by time, newest first", () => {
     const groups = groupItems([item("old", { updatedAt: NOW - 40 * DAY }), item("now"), item("yday", { updatedAt: NOW - DAY })], "recent", NOW);
-    expect(groups.map((g) => g.label)).toEqual(["Today", "Yesterday", "Earlier"]);
+    expect(groups.map((g) => g.label)).toEqual(["Today", "Yesterday", "Older"]);
   });
 
   it("returns nothing for no Session", () => {
@@ -94,7 +84,7 @@ describe("search", () => {
 });
 
 describe("visibleEntries", () => {
-  const group: BlitzGroup = { key: "g", label: "G", tone: "plain", limit: 1, entries: ["1", "2", "3", "4"].map((k) => ({ kind: "session", key: k, item: item(k, k === "3" ? { state: "input" } : {}) })) };
+  const group: BlitzGroup = { key: "g", label: "G", tone: "plain", entries: ["1", "2", "3", "4"].map((k) => ({ kind: "session", key: k, item: item(k, k === "3" ? { state: "input" } : {}) })) };
   it("cuts at the limit but keeps what needs the user and the open one", () => {
     expect(visibleEntries(group, 1, "4").map((e) => e.key)).toEqual(["1", "3", "4"]);
   });
@@ -132,10 +122,10 @@ describe("Buddies and sections", () => {
   const buddy = (key: string, status: "idle" | "working" | "waiting", state: BlitzItem["state"] = null) =>
     item(key, { title: key, projectName: "Buddy", buddy: { id: key, avatar: null, status, waiting: 0 }, state });
 
-  it("keeps idle Buddies in their own group and live ones with the live work", () => {
+  it("places Buddies by what they are doing, like any Session", () => {
     const groups = groupItems([buddy("ada", "idle"), buddy("bo", "working", "working"), item("s1")], "status", NOW);
-    expect(groups.map((g) => g.key)).toEqual(["working", "buddies", "recent"]);
-    expect(groups[1].entries.map((e) => e.key)).toEqual(["ada"]);
+    expect(groups.map((g) => g.key)).toEqual(["working", "idle"]);
+    expect(groups[1].entries.map((e) => e.key).sort()).toEqual(["ada", "s1"]);
   });
 
   it("groups Buddies as one group by project, never as their own Projects", () => {
@@ -143,8 +133,8 @@ describe("Buddies and sections", () => {
     expect(groups.map((g) => g.label).sort()).toEqual(["Buddies", "One"]);
   });
 
-  it("names the machine on every Project group once Sessions come from more than one", () => {
-    const groups = groupItems([item("s1", { projectId: "p1", projectName: "Shop", machineName: "Studio" }), item("s2", { machineId: "m2", machineName: "Work", projectId: "p1", projectName: "Shop" })], "project", NOW);
+  it("names the machine on every Project group once there is more than one, reachable or not", () => {
+    const groups = groupItems([item("s1", { projectId: "p1", projectName: "Shop", machineName: "Studio" }), item("s2", { machineId: "m2", machineName: "Work", projectId: "p1", projectName: "Shop" })], "project", NOW, true);
     expect(groups.map((g) => `${g.label}@${g.detail}`).sort()).toEqual(["Shop@Studio", "Shop@Work"]);
     const one = groupItems([item("s1", { projectId: "p1", projectName: "Shop" })], "project", NOW);
     expect(one[0].detail).toBeUndefined();
@@ -162,7 +152,7 @@ describe("Buddies and sections", () => {
     expect(working.sections!.every((s) => s.key.startsWith("working/"))).toBe(true);
     expect(groupItemsThen(items, "status", "none", NOW)[0].sections).toBeUndefined();
     // A group whose Sessions all fall in one section shows no section heading.
-    expect(groups.find((g) => g.key === "recent")!.sections).toBeUndefined();
+    expect(groups.find((g) => g.key === "idle")!.sections).toBeUndefined();
   });
 });
 
@@ -170,7 +160,7 @@ describe("staying put", () => {
   it("does not move a Session, or its Project, because its Agent is connecting", () => {
     const list = [item("a", { projectId: "one", updatedAt: NOW }), item("b", { projectId: "two", updatedAt: NOW - DAY, state: "connecting" })];
     expect(groupItems(list, "project", NOW).map((g) => g.projectId)).toEqual(["one", "two"]);
-    expect(groupItems(list, "status", NOW).map((g) => g.key)).toEqual(["recent"]);
+    expect(groupItems(list, "status", NOW).map((g) => g.key)).toEqual(["idle"]);
   });
 
   it("keeps columns in the order on screen when work starts in another, new ones last", () => {

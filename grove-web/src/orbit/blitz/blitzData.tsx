@@ -26,6 +26,18 @@ const REMOTE_LIVE_MS = 10_000;
 const PARALLEL = 6;
 const PENDING_OPEN_KEY = "grove:blitz-pending-open";
 
+const UNREAD_KEY = "grove:blitz-unread";
+
+/** Sessions that finished unread, kept across a reload. */
+function readUnread(): Set<string> {
+  try {
+    const keys: unknown = JSON.parse(localStorage.getItem(UNREAD_KEY) ?? "[]");
+    return new Set(Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
 interface Source { id: string; name: string; base: string | null }
 
 async function inBatches<T, R>(items: T[], run: (item: T) => Promise<R>): Promise<R[]> {
@@ -254,7 +266,7 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
   const seenKey = active && settings.view === "board" && sheet?.key !== openKey ? null : openKey;
 
   // Finished while the user looked elsewhere: unread until opened or busy again.
-  const [unread, setUnread] = useState<{ previous: Record<string, LiveChat>; keys: Set<string> }>({ previous: {}, keys: new Set() });
+  const [unread, setUnread] = useState<{ previous: Record<string, LiveChat>; keys: Set<string> }>(() => ({ previous: {}, keys: readUnread() }));
   if (unread.previous !== live) {
     const keys = new Set(unread.keys);
     for (const [key, chat] of Object.entries(live)) {
@@ -269,6 +281,11 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
     keys.delete(seenKey);
     setUnread({ previous: unread.previous, keys });
   }
+
+  useEffect(() => {
+    // The newest ones: Sessions deleted since would otherwise pile up here.
+    try { localStorage.setItem(UNREAD_KEY, JSON.stringify([...unread.keys].slice(-200))); } catch { /* kept for this page only */ }
+  }, [unread.keys]);
 
   const items = useMemo<BlitzItem[]>(() => sessions.map((session) => {
     const chat = live[session.key];

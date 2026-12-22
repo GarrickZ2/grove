@@ -1834,7 +1834,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                   </motion.div>
                 </div>
               )}
-              {!isMobile && <BlitzStage pageAsks={pageAsks} pageTitle={activeItem === "new" ? "New" : ORBIT_PAGE_TITLES[activeItem] ?? (phonePluginPage ? pluginPageTitle(phonePluginPage) : "")} />}
+              {!isMobile && <BlitzStage actions={{ onSettings: () => openPage("settings"), onNavigate: handleNavigate }} pageAsks={pageAsks} pageTitle={activeItem === "new" ? "New" : ORBIT_PAGE_TITLES[activeItem] ?? (phonePluginPage ? pluginPageTitle(phonePluginPage) : "")} />}
               {selectedProject && !selectedProject.exists &&
                 activeItem !== "projects" && activeItem !== "settings" && (
                   <div className="absolute inset-0 z-40 bg-[var(--color-bg)] flex items-center justify-center">

@@ -2,12 +2,16 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { createPortal } from "react-dom";
 import { useSlotElement } from "../../components/Tasks/IDELayout/useSlotElement";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
-import { ChevronsLeft, Inbox } from "lucide-react";
+import { ChevronDown, CloudOff, Inbox } from "lucide-react";
 import { Segmented, SearchField, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings } from "./blitzMode";
-import { groupItemsThen, keepOrder, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { groupItemsThen, keepOrder, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem, visibleEntries, withEveryState } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
 import { GroupByMenu, ProjectMark } from "./blitzParts";
+import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
+import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
+import { fitSheet, readSheetWidth, SHEET_MIN, SHEET_RESIZED } from "./blitzSheetFit";
+import { BlitzAppActions, BlitzBrand, BlitzPulse, type BlitzHeaderActions } from "./BlitzHeader";
 import { BlitzPickBar } from "./BlitzPickBar";
 import { BlitzCard, BlitzSeriesCard } from "./BlitzCard";
 
@@ -15,17 +19,8 @@ const EMPTY_NOTE: Record<string, string> = {
   needs: "Nothing is waiting on you",
   working: "No Agent is working",
   unread: "Nothing new to read",
+  idle: "No idle Session",
 };
-
-/** In Status, the three live columns stay put even when empty, so the board's shape never jumps. */
-function withLiveColumns(groups: BlitzGroup[]): BlitzGroup[] {
-  const live: BlitzGroup[] = [
-    { key: "needs", label: "Needs you", tone: "attention", entries: [], limit: 50 },
-    { key: "working", label: "Working", tone: "live", entries: [], limit: 50 },
-    { key: "unread", label: "Done, unread", tone: "done", entries: [], limit: 50 },
-  ];
-  return [...live.map((column) => groups.find((g) => g.key === column.key) ?? column), ...groups.filter((g) => !live.some((c) => c.key === g.key))];
-}
 
 interface BlitzBoardProps {
   /** Side by side covers the board: its title gives way in the top bar. */
@@ -34,6 +29,7 @@ interface BlitzBoardProps {
   sheet: { key: string; state: BlitzItem["state"] } | null;
   onOpen: (item: BlitzItem) => void;
   onCloseSheet: () => void;
+  actions: BlitzHeaderActions;
 }
 
 /**
@@ -41,11 +37,12 @@ interface BlitzBoardProps {
  * Cards move between columns as their Sessions change state. A card opens in
  * the workspace, floating over the board, which stays as it is.
  */
-export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet }: BlitzBoardProps) {
+export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, actions }: BlitzBoardProps) {
   const settings = useBlitzSettings();
   const { items, live, machines, loaded, togglePin, picked, togglePick, query, setQuery, baseOf } = useBlitzData();
   const now = useNow(30_000);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // Cards listed per group once "Show more" was used, and the second groups folded away.
+  const [limits, setLimits] = useState<Record<string, number>>({});
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const multiMachine = machines.length > 1;
   // The open Session's card keeps its place while its chat is open (reading it
@@ -57,9 +54,9 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet }: Blit
   const byKey = useMemo(() => new Map(items.map((item) => [item.key, item])), [items]);
   const sorted = useMemo(() => {
     if (query.trim()) return searchItems(placed, query);
-    const base = groupItemsThen(placed, settings.groupBy, settings.thenBy, now);
-    return settings.groupBy === "status" ? withLiveColumns(base) : base;
-  }, [placed, query, settings.groupBy, settings.thenBy, now]);
+    const base = groupItemsThen(placed, settings.groupBy, settings.thenBy, now, multiMachine);
+    return settings.groupBy === "status" ? withEveryState(base) : base;
+  }, [placed, query, settings.groupBy, settings.thenBy, now, multiMachine]);
   // Project and machine columns keep the order they came up in: work going on in
   // one lights it up, and never slides the others about. Status and time have a fixed order of their own.
   const pinnedOrder = loaded && !query.trim() && (settings.groupBy === "project" || settings.groupBy === "machine");
@@ -67,38 +64,53 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet }: Blit
   const known = order.by === settings.groupBy ? order.keys : [];
   if (pinnedOrder && sorted.some((group) => !known.includes(group.key))) setOrder({ by: settings.groupBy, keys: [...known, ...sorted.map((g) => g.key).filter((key) => !known.includes(key))] });
   const groups = pinnedOrder ? keepOrder(sorted, known) : sorted;
-  // The sheet covers the board's right side. The columns keep their place and size;
-  // the board only gains room to scroll, and brings a card the sheet would cover into view.
+  // The workspace covers the board's right side. It starts in the gap after a whole column, so
+  // no card is cut in half; the columns keep their size, and the board scrolls only when the open card would be covered.
   const cols = useRef<HTMLDivElement>(null);
+  const sheetKey = sheet?.key ?? null;
   useLayoutEffect(() => {
     const node = cols.current;
-    if (!node || !sheet) return;
-    node.style.setProperty("--blitz-cols-w", `${node.scrollWidth}px`);
-    const column = node.querySelector(".blitz-card.is-open")?.closest(".blitz-col");
-    const cover = document.querySelector(".blitz-sheet");
-    if (!column || !cover) return;
-    const over = column.getBoundingClientRect().right + 12 - (node.getBoundingClientRect().right - 10 - (cover as HTMLElement).offsetWidth);
-    if (over > 0) node.scrollTo({ left: node.scrollLeft + over, behavior: "smooth" });
-    return () => { node.style.removeProperty("--blitz-cols-w"); };
-  }, [sheet]);
-  const total = items.length;
-  const waiting = items.filter((i) => i.state === "permission" || i.state === "input").length;
-  const working = items.filter((i) => i.state === "working").length;
-
+    if (!node || sheetKey === null) return;
+    const root = document.documentElement;
+    const fit = (keep: boolean) => {
+      const columns = [...node.querySelectorAll<HTMLElement>(".blitz-col")];
+      if (!columns.length) return;
+      const spans = columns.map((column) => ({ left: column.offsetLeft, right: column.offsetLeft + column.offsetWidth }));
+      node.style.setProperty("--blitz-cols-w", `${spans[spans.length - 1].right + 16}px`);
+      const open = columns.findIndex((column) => column.querySelector(".blitz-card.is-open"));
+      const board = node.clientWidth;
+      const now = parseFloat(root.style.getPropertyValue("--blitz-sheet-snap"));
+      // Going from card to card leaves it all where it is while the card's column is in full view.
+      const seen = node.scrollLeft + board - 16 - now;
+      if (keep && open >= 0 && spans[open].left >= node.scrollLeft && spans[open].right <= seen && spans.some((span) => Math.abs(span.right + 12 - seen) < 2)) return;
+      const want = Math.min(Math.max(readSheetWidth() ?? board * 0.56, SHEET_MIN), board - 300);
+      const next = fitSheet({ columns: spans, open, board, scroll: node.scrollLeft, want });
+      root.style.setProperty("--blitz-sheet-snap", `${next?.width ?? want}px`);
+      const over = open >= 0 ? spans[open].right + 28 + want - board : 0;
+      const to = next ? next.scroll : Math.max(node.scrollLeft, over);
+      if (Math.abs(to - node.scrollLeft) > 1) node.scrollTo({ left: to, behavior: "smooth" });
+    };
+    fit(true);
+    const refit = () => fit(false);
+    let width = node.clientWidth;
+    const observer = new ResizeObserver(() => { if (node.clientWidth !== width) { width = node.clientWidth; refit(); } });
+    observer.observe(node);
+    window.addEventListener(SHEET_RESIZED, refit);
+    return () => { observer.disconnect(); window.removeEventListener(SHEET_RESIZED, refit); node.style.removeProperty("--blitz-cols-w"); };
+  }, [sheetKey]);
+  const offline = machines.filter((machine) => machine.status !== "this" && !machine.loaded);
   // The window's top bar holds the board's title and tools, as it holds a Task's panels.
   const toolbar = useSlotElement("orbit-window-toolbar");
   const headInner: ReactNode = (
     <>
-            <h1 className="blitz-board-title">Blitz</h1>
+            <BlitzBrand />
             <Segmented size="sm" ariaLabel="Blitz view" value={settings.view} onChange={setBlitzView} options={[{ value: "list", label: "List" }, { value: "board", label: "Board" }]} />
-            <span className="blitz-board-stats">
-              {waiting > 0 && <span className="is-attention">{waiting} need you</span>}
-              {working > 0 && <span className="is-live">{working} working</span>}
-              <span>{total} in all</span>
-            </span>
+            <BlitzPulse items={items} openKey={sheet?.key ?? null} onOpen={onOpen} />
+            {offline.map((machine) => <span key={machine.id} className="blitz-board-offline" title={`${machine.name} ${machine.error ?? "is offline"}: its Sessions are not listed`}><CloudOff size={13} aria-hidden="true" /><span className="orbit-truncate">{machine.name}</span></span>)}
             <span className="blitz-board-tools">
               <SearchField className="blitz-search" label="Search every session" value={query} onChange={setQuery} onKeyDown={(event) => { if (event.key === "Escape") setQuery(""); }} />
               <GroupByMenu value={settings.groupBy} onChange={setBlitzGroupBy} thenBy={settings.thenBy} onThenBy={setBlitzThenBy} multiMachine={multiMachine} />
+              <BlitzAppActions {...actions} />
             </span>
     </>
   );
@@ -111,10 +123,21 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet }: Blit
     </AnimatePresence>
   );
 
+  const renderEntries = (group: BlitzGroup, inProject: boolean) => {
+    const limit = limits[group.key] ?? SESSIONS_FIRST;
+    const shown = visibleEntries(group, limit, sheet?.key ?? null);
+    return <>
+      {renderCards(shown, inProject)}
+      <SessionMoreRow
+        hidden={group.entries.length - shown.length}
+        extended={limit > SESSIONS_FIRST && group.entries.length > SESSIONS_FIRST}
+        onMore={() => setLimits((l) => ({ ...l, [group.key]: limit + SESSIONS_STEP }))}
+        onLess={() => setLimits((l) => ({ ...l, [group.key]: SESSIONS_FIRST }))}
+      />
+    </>;
+  };
+
   const renderColumn = (group: BlitzGroup) => {
-    const isFolded = folded[group.key] ?? !!group.folded;
-    const limit = expanded[group.key] ? group.entries.length : 24;
-    const shown = group.entries.slice(0, limit);
     // An empty live column stays as a slim strip: its place is kept, but it never pushes work off screen.
     if (!group.entries.length && EMPTY_NOTE[group.key]) {
       return (
@@ -122,14 +145,6 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet }: Blit
           <span className="blitz-col-folded-label">{group.label}</span>
           <span className="blitz-col-count">0</span>
         </div>
-      );
-    }
-    if (isFolded) {
-      return (
-        <button key={group.key} type="button" className={`blitz-col is-folded is-${group.tone}`} title={`Show ${group.label}`} onClick={() => setFolded((f) => ({ ...f, [group.key]: false }))}>
-          <span className="blitz-col-folded-label">{group.label}</span>
-          <span className="blitz-col-count">{group.entries.length}</span>
-        </button>
       );
     }
     return (
@@ -140,32 +155,23 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet }: Blit
           {group.projectId && <ProjectMark projectId={group.projectId} size={18} />}
           <h2>{group.label}{group.detail && <span className="blitz-group-detail">{group.detail}</span>}</h2>
           <span className="blitz-col-count">{group.entries.length}</span>
-          {group.folded && <button type="button" className="blitz-col-fold" title="Fold" aria-label={`Fold ${group.label}`} onClick={() => setFolded((f) => ({ ...f, [group.key]: true }))}><ChevronsLeft size={13} /></button>}
         </header>
         <div className="blitz-col-body oui-scroll">
           {!group.entries.length && <p className="blitz-col-empty"><Inbox size={14} aria-hidden="true" />{EMPTY_NOTE[group.key] ?? "Empty"}</p>}
-          {group.sections ? group.sections.map((section) => {
-            const sectionLimit = expanded[section.key] ? section.entries.length : section.limit;
-            return (
-              <div key={section.key} className="blitz-col-section">
-                <h3 className="blitz-col-subhead">
+          {group.sections ? group.sections.map((section) => (
+            <div key={section.key} className="blitz-col-section">
+              <h3>
+                <button type="button" className="blitz-col-subhead" aria-expanded={!folded[section.key]} onClick={() => setFolded((f) => ({ ...f, [section.key]: !f[section.key] }))}>
+                  <ChevronDown size={13} className={folded[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
                   {section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
                   {section.projectId && <ProjectMark projectId={section.projectId} size={14} />}
                   <span className="orbit-truncate">{section.label}{section.detail && <span className="blitz-group-detail">{section.detail}</span>}</span>
                   <span className="blitz-col-count">{section.entries.length}</span>
-                </h3>
-                {renderCards(section.entries.slice(0, sectionLimit), !!section.projectId || !!group.projectId)}
-                {section.entries.length > sectionLimit && (
-                  <button type="button" className="blitz-col-more" onClick={() => setExpanded((e) => ({ ...e, [section.key]: true }))}>Show {section.entries.length - sectionLimit} more</button>
-                )}
-              </div>
-            );
-          }) : <>
-            {renderCards(shown, !!group.projectId)}
-            {group.entries.length > limit && (
-              <button type="button" className="blitz-col-more" onClick={() => setExpanded((e) => ({ ...e, [group.key]: true }))}>Show {group.entries.length - limit} more</button>
-            )}
-          </>}
+                </button>
+              </h3>
+              {!folded[section.key] && renderEntries(section, !!section.projectId || !!group.projectId)}
+            </div>
+          )) : renderEntries(group, !!group.projectId)}
         </div>
       </section>
     );

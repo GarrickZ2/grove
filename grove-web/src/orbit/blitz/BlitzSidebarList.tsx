@@ -3,7 +3,7 @@ import { ChevronDown, CloudOff, History, Pin, PinOff, Repeat, Zap } from "lucide
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { Segmented, SearchField, shortAgo, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzOpenedByUser } from "./blitzMode";
-import { groupItemsThen, HOME_MACHINE, needsYou, searchItems, visibleEntries, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { groupItemsThen, HOME_MACHINE, needsYou, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
@@ -11,6 +11,12 @@ import { BlitzPickBar } from "./BlitzPickBar";
 import { GroupByMenu, ProjectMark, SessionMark, StateMark } from "./blitzParts";
 import { whereText } from "./blitzText";
 import "./blitz.css";
+
+/** Status always lists its states, empty ones too: "0 need you" is worth seeing. */
+function grouped(...args: Parameters<typeof groupItemsThen>): BlitzGroup[] {
+  const groups = groupItemsThen(...args);
+  return args[1] === "status" && args[0].length > 0 ? withEveryState(groups) : groups;
+}
 
 interface BlitzSidebarListProps {
   /** Replays the swap-in motion when Blitz was just switched on. */
@@ -35,7 +41,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   const listRef = useRef<HTMLDivElement>(null);
 
   const multiMachine = machines.length > 1;
-  const groups = useMemo(() => (query.trim() ? searchItems(items, query) : groupItemsThen(items, settings.groupBy, settings.thenBy, now)), [items, query, settings.groupBy, settings.thenBy, now]);
+  const groups = useMemo(() => (query.trim() ? searchItems(items, query) : grouped(items, settings.groupBy, settings.thenBy, now, multiMachine)), [items, query, settings.groupBy, settings.thenBy, now, multiMachine]);
   const waiting = items.filter(needsYou).length;
   const offline = machines.filter((machine) => machine.status !== "this" && !machine.loaded);
 
@@ -128,7 +134,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
         </div>
         {isOpen && <div className="blitz-series-runs">{entry.items.slice(0, expanded[entry.key] ? undefined : 8).map((item) => renderSession(item, true))}
           {entry.items.length > 8 && !expanded[entry.key] && (
-            <button type="button" className="orbit-row orbit-session blitz-more blitz-nested" onClick={() => setExpanded((e) => ({ ...e, [entry.key]: true }))}>{entry.items.length - 8} earlier runs</button>
+            <button type="button" className="orbit-row orbit-session blitz-more blitz-nested" onClick={() => setExpanded((e) => ({ ...e, [entry.key]: true }))}>Show {entry.items.length - 8} more runs</button>
           )}
         </div>}
       </div>
@@ -137,7 +143,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
 
   const renderEntries = (group: BlitzGroup) => {
     // Search results are one long list to look through, not a group to keep short.
-    const first = query.trim() ? group.limit : SESSIONS_FIRST;
+    const first = query.trim() ? 50 : SESSIONS_FIRST;
     const limit = limits[group.key] ?? first;
     const shown = visibleEntries(group, limit, openKey);
     return <>
@@ -152,29 +158,31 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   };
 
   const renderGroup = (group: BlitzGroup) => {
-    const isCollapsed = collapsed[group.key] ?? !!group.folded;
+    const isCollapsed = collapsed[group.key] ?? false;
+    const empty = group.entries.length === 0;
     return (
-      <div key={group.key} className={`orbit-section blitz-group is-${group.tone}`}>
+      <div key={group.key} className={`orbit-section blitz-group is-${group.tone}${empty ? " is-empty" : ""}`}>
         <div className="orbit-task-section-heading">
-          <button type="button" className="orbit-task-section-toggle" aria-expanded={!isCollapsed} onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed }))}>
-            {group.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
+          <button type="button" className="orbit-task-section-toggle" aria-expanded={!isCollapsed && !empty} disabled={empty} onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed }))}>
+            {group.tone === "attention" && !empty && <span className="blitz-tone-dot" aria-hidden="true" />}
             {group.projectId && <ProjectMark projectId={group.projectId} size={14} />}
             <span>{group.label}</span>
             {group.detail && <span className="blitz-group-detail">{group.detail}</span>}
             <span className="blitz-group-count">{group.entries.length}</span>
-            <ChevronDown size={13} className={isCollapsed ? "is-collapsed" : ""} />
+            {!empty && <ChevronDown size={13} className={isCollapsed ? "is-collapsed" : ""} />}
           </button>
         </div>
-        {!isCollapsed && <div className="blitz-group-rows">
+        {!isCollapsed && !empty && <div className="blitz-group-rows">
           {group.sections ? group.sections.map((section) => (
             <div key={section.key} className="blitz-section">
-              <div className="blitz-subhead">
+              <button type="button" className="blitz-subhead" aria-expanded={!collapsed[section.key]} onClick={() => setCollapsed((c) => ({ ...c, [section.key]: !c[section.key] }))}>
                 {section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
                 {section.projectId && <ProjectMark projectId={section.projectId} size={12} />}
                 <span className="orbit-truncate">{section.label}{section.detail && <span className="blitz-group-detail">{section.detail}</span>}</span>
                 <span className="blitz-group-count">{section.entries.length}</span>
-              </div>
-              {renderEntries(section)}
+                <ChevronDown size={12} className={collapsed[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
+              </button>
+              {!collapsed[section.key] && renderEntries(section)}
             </div>
           )) : renderEntries(group)}
         </div>}

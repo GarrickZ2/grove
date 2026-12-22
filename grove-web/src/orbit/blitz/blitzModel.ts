@@ -6,11 +6,9 @@ import type { BlitzGroupBy } from "./blitzMode";
  * module is pure: it turns the Session lists and live activity into the groups
  * the sidebar list and the board both draw.
  *
- * What it answers is "what is still in my hands": live Sessions (asking,
- * working, finished unread) first, then the ones touched on the user's last few
- * working days (counted in days the user worked, not calendar days, so a few
- * days off empties nothing), then Routine output folded one row per Routine,
- * and the rest under Earlier, which search reaches as well.
+ * Status is what a Session is doing: needing the user, working, finished
+ * unread, or idle. When it was last touched only orders the rows; grouping by
+ * time is a grouping of its own. A Routine's runs fold into one row.
  */
 
 export const HOME_MACHINE = "home";
@@ -54,17 +52,13 @@ export type BlitzEntry =
   | { kind: "session"; key: string; item: BlitzItem }
   | { kind: "series"; key: string; routine: { id: string; name: string }; projectName: string; items: BlitzItem[] };
 
-export type BlitzGroupTone = "attention" | "live" | "done" | "plain" | "muted";
+export type BlitzGroupTone = "attention" | "live" | "done" | "plain";
 
 export interface BlitzGroup {
   key: string;
   label: string;
   tone: BlitzGroupTone;
   entries: BlitzEntry[];
-  /** Rows shown before "Show more". */
-  limit: number;
-  /** Starts folded (Earlier). */
-  folded?: boolean;
   /** Set when the group is one Project. */
   projectId?: string;
   /** A quieter second part of the label: the machine of a Project group. */
@@ -113,58 +107,33 @@ function fold(items: BlitzItem[]): { own: BlitzItem[]; series: BlitzEntry[] } {
 
 const dayOf = (at: number) => new Date(at).setHours(0, 0, 0, 0);
 
-/** Working days counted back from the user's latest one. */
-export const RECENT_DAYS = 3;
-/** The working set is never shorter than this while there are older Sessions. */
-export const RECENT_MIN = 6;
+const STATE_GROUP: Record<Exclude<BlitzState, null | "connecting">, string> = { permission: "needs", input: "needs", working: "working", unread: "unread" };
+const LIVE_GROUPS: BlitzGroup[] = [
+  { key: "needs", label: "Needs you", tone: "attention", entries: [] },
+  { key: "working", label: "Working", tone: "live", entries: [] },
+  { key: "unread", label: "Done, unread", tone: "done", entries: [] },
+];
+const IDLE_GROUP: BlitzGroup = { key: "idle", label: "Idle", tone: "plain", entries: [] };
 
-/**
- * The user's own Sessions from their last few working days: the days on which
- * they touched one, so time off does not empty the list.
- */
-export function recentWork(own: BlitzItem[]): Set<string> {
-  const sorted = own.filter((item) => item.updatedAt !== null).sort(byRecent);
-  const days: number[] = [];
-  const picked = new Set<string>();
-  for (const item of sorted) {
-    const day = dayOf(item.updatedAt!);
-    if (!days.includes(day)) days.push(day);
-    if (days.length > RECENT_DAYS && picked.size >= RECENT_MIN) break;
-    picked.add(item.key);
-  }
-  return picked;
+/** Pinned first, then the most recent, a Routine's row placed by its latest run. */
+function idleEntries(items: BlitzItem[]): BlitzEntry[] {
+  const { own, series } = fold(items);
+  const pinned = (entry: BlitzEntry) => Number(entry.kind === "session" && entry.item.pinned);
+  return [...own.map(sessionEntry), ...series].sort((a, b) => pinned(b) - pinned(a) || entryTime(b) - entryTime(a));
 }
 
-const STATE_GROUP: Record<Exclude<BlitzState, null | "connecting">, { key: string; label: string; tone: BlitzGroupTone }> = {
-  permission: { key: "needs", label: "Needs you", tone: "attention" },
-  input: { key: "needs", label: "Needs you", tone: "attention" },
-  working: { key: "working", label: "Working", tone: "live" },
-  unread: { key: "unread", label: "Done, unread", tone: "done" },
-};
-
-const ORDER = ["needs", "working", "unread", "buddies", "recent", "routines", "earlier"];
-
+/** The four states, in a fixed order; ones with nothing in them are left out. */
 function byState(items: BlitzItem[]): BlitzGroup[] {
-  const groups = new Map<string, BlitzGroup>();
-  const add = (key: string, label: string, tone: BlitzGroupTone, entry: BlitzEntry, limit: number, folded = false) => {
-    const group = groups.get(key) ?? { key, label, tone, entries: [], limit, folded };
-    group.entries.push(entry);
-    groups.set(key, group);
-  };
-  for (const item of items.filter(isLive).sort(compareItems)) {
-    const group = STATE_GROUP[item.state as keyof typeof STATE_GROUP];
-    add(group.key, group.label, group.tone, sessionEntry(item), 50);
-  }
-  // Buddies are few and long-lived: they keep their own group while idle.
-  for (const item of items.filter((item) => item.buddy && !isLive(item)).sort(compareItems)) add("buddies", "Buddies", "plain", sessionEntry(item), 50);
-  const { own, series } = fold(items.filter((item) => !isLive(item) && !item.buddy));
-  const recent = recentWork(own.filter((item) => !item.routine));
-  for (const item of own.sort(compareItems)) {
-    if (item.pinned || recent.has(item.key)) add("recent", "Recent work", "plain", sessionEntry(item), 50);
-    else add("earlier", "Earlier", "muted", sessionEntry(item), 12, true);
-  }
-  for (const entry of series) add("routines", "Routines", "plain", entry, 50);
-  return ORDER.flatMap((key) => (groups.has(key) ? [groups.get(key)!] : []));
+  const live = items.filter(isLive).sort(compareItems);
+  return withEveryState([
+    ...LIVE_GROUPS.map((group) => ({ ...group, entries: live.filter((item) => STATE_GROUP[item.state as keyof typeof STATE_GROUP] === group.key).map(sessionEntry) })),
+    { ...IDLE_GROUP, entries: idleEntries(items.filter((item) => !isLive(item))) },
+  ]).filter((group) => group.entries.length > 0);
+}
+
+/** Status groups with the empty states put back, so "nothing is waiting" can be seen and nothing jumps. */
+export function withEveryState(groups: BlitzGroup[]): BlitzGroup[] {
+  return [...LIVE_GROUPS, IDLE_GROUP].map((state) => groups.find((group) => group.key === state.key) ?? state);
 }
 
 /** Live first, then the rest by recency, Routine rows after the Sessions. */
@@ -173,7 +142,7 @@ function within(items: BlitzItem[]): BlitzEntry[] {
   return [...own.sort(compareItems).map(sessionEntry), ...series];
 }
 
-function byKey(items: BlitzItem[], keyOf: (item: BlitzItem) => { key: string; label: string; projectId?: string; detail?: string }, limit: number): BlitzGroup[] {
+function byKey(items: BlitzItem[], keyOf: (item: BlitzItem) => { key: string; label: string; projectId?: string; detail?: string }): BlitzGroup[] {
   const buckets = new Map<string, { key: string; label: string; projectId?: string; detail?: string; items: BlitzItem[] }>();
   for (const item of items) {
     const { key, label, projectId, detail } = keyOf(item);
@@ -185,7 +154,7 @@ function byKey(items: BlitzItem[], keyOf: (item: BlitzItem) => { key: string; la
     .map((bucket) => ({ bucket, top: [...bucket.items].sort(compareItems)[0] }))
     .sort((a, b) => compareItems(a.top, b.top))
     .map(({ bucket }): BlitzGroup => ({
-      key: bucket.key, label: bucket.label, limit, entries: within(bucket.items), projectId: bucket.projectId, detail: bucket.detail,
+      key: bucket.key, label: bucket.label, entries: within(bucket.items), projectId: bucket.projectId, detail: bucket.detail,
       tone: bucket.items.some(needsYou) ? "attention" : bucket.items.some(isLive) ? "live" : "plain",
     }));
 }
@@ -193,13 +162,13 @@ function byKey(items: BlitzItem[], keyOf: (item: BlitzItem) => { key: string; la
 const DAY = 86_400_000;
 
 function dayBucket(at: number | null, now: number): { key: string; label: string } {
-  if (at == null) return { key: "4", label: "Earlier" };
+  if (at == null) return { key: "4", label: "Older" };
   const midnight = dayOf(now);
   if (at >= midnight) return { key: "0", label: "Today" };
   if (at >= midnight - DAY) return { key: "1", label: "Yesterday" };
-  if (at >= midnight - 6 * DAY) return { key: "2", label: "This week" };
-  if (at >= midnight - 29 * DAY) return { key: "3", label: "This month" };
-  return { key: "4", label: "Earlier" };
+  if (at >= midnight - 6 * DAY) return { key: "2", label: "Last 7 days" };
+  if (at >= midnight - 29 * DAY) return { key: "3", label: "Last 30 days" };
+  return { key: "4", label: "Older" };
 }
 
 function byTime(items: BlitzItem[], now: number): BlitzGroup[] {
@@ -208,7 +177,7 @@ function byTime(items: BlitzItem[], now: number): BlitzGroup[] {
   const entries = [...own.map(sessionEntry), ...series].sort((a, b) => entryTime(b) - entryTime(a));
   for (const entry of entries) {
     const { key, label } = dayBucket(entryTime(entry) || null, now);
-    const group = groups.get(key) ?? { key, label, tone: "plain" as const, entries: [], limit: 12, folded: key === "4" };
+    const group = groups.get(key) ?? { key, label, tone: "plain" as const, entries: [] };
     group.entries.push(entry);
     groups.set(key, group);
   }
@@ -216,17 +185,15 @@ function byTime(items: BlitzItem[], now: number): BlitzGroup[] {
 }
 
 /** The groups for a grouping. */
-export function groupItems(items: BlitzItem[], groupBy: BlitzGroupBy, now: number = Date.now()): BlitzGroup[] {
+export function groupItems(items: BlitzItem[], groupBy: BlitzGroupBy, now: number = Date.now(), manyMachines = false): BlitzGroup[] {
   switch (groupBy) {
     case "status": return byState(items);
     case "project": {
-      // With Sessions from more than one machine every Project group names its machine, the one this window shows too.
-      const manyMachines = new Set(items.map((item) => item.machineId)).size > 1;
       return byKey(items, (item) => (item.buddy
         ? { key: `${item.machineId}|buddies`, label: "Buddies", detail: manyMachines ? item.machineName : undefined }
-        : { key: `${item.machineId}|${item.projectId}`, label: item.projectName, projectId: item.projectId, detail: manyMachines ? item.machineName : undefined }), 6);
+        : { key: `${item.machineId}|${item.projectId}`, label: item.projectName, projectId: item.projectId, detail: manyMachines ? item.machineName : undefined }));
     }
-    case "machine": return byKey(items, (item) => ({ key: item.machineId, label: item.machineName }), 10);
+    case "machine": return byKey(items, (item) => ({ key: item.machineId, label: item.machineName }));
     case "recent": return byTime(items, now);
   }
 }
@@ -239,7 +206,7 @@ export function searchItems(items: BlitzItem[], query: string): BlitzGroup[] {
     const text = `${item.title} ${item.projectName} ${item.taskName} ${item.machineName} ${item.routine?.name ?? ""}`.toLowerCase();
     return words.every((word) => text.includes(word));
   }).sort(compareItems);
-  return hits.length ? [{ key: "results", label: "Results", tone: "plain", entries: hits.map(sessionEntry), limit: 50 }] : [];
+  return hits.length ? [{ key: "results", label: "Results", tone: "plain", entries: hits.map(sessionEntry) }] : [];
 }
 
 /** Rows the list shows in a group: the first `limit`, plus what is running or needs the user and the open one. */
@@ -253,13 +220,13 @@ export function groupMembers(group: BlitzGroup): BlitzItem[] {
 }
 
 /** Groups by one grouping, each split into sections by a second. */
-export function groupItemsThen(items: BlitzItem[], by: BlitzGroupBy, then: BlitzGroupBy | "none", now: number): BlitzGroup[] {
-  const groups = groupItems(items, by, now);
+export function groupItemsThen(items: BlitzItem[], by: BlitzGroupBy, then: BlitzGroupBy | "none", now: number, manyMachines = false): BlitzGroup[] {
+  const groups = groupItems(items, by, now, manyMachines);
   if (then === "none" || then === by) return groups;
   return groups.map((group) => {
-    const sections = groupItems(groupMembers(group), then, now)
+    const sections = groupItems(groupMembers(group), then, now, manyMachines && by !== "machine")
       .filter((section) => section.entries.length > 0)
-      .map((section) => ({ ...section, key: `${group.key}/${section.key}`, limit: Math.min(section.limit, 6), folded: false }));
+      .map((section) => ({ ...section, key: `${group.key}/${section.key}` }));
     // One section says nothing the group does not: no heading for it.
     return sections.length > 1 ? { ...group, sections } : group;
   });

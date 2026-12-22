@@ -46,7 +46,7 @@ function BuddyEvents({ data }: { data: ReturnType<typeof useBuddies> }) {
   return null;
 }
 
-export function BuddyApp({ onExit = () => {}, request }: { onExit?: () => void; request?: { id?: string; create?: boolean; revision: number } }) {
+export function BuddyApp({ onExit = () => {}, request, embedded = false }: { /** Only the conversation and its panel, inside another page: no list of Buddies. */ embedded?: boolean; onExit?: () => void; request?: { id?: string; create?: boolean; revision: number } }) {
   const data = useBuddies();
   const groups = useBuddyGroups();
   const at = useBuddyAt();
@@ -71,7 +71,7 @@ export function BuddyApp({ onExit = () => {}, request }: { onExit?: () => void; 
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [disbandId, setDisbandId] = useState<string | null>(null);
   const [disbanding, setDisbanding] = useState(false);
-  const [handledRequest, setHandledRequest] = useState(request);
+  const [handledRequest, setHandledRequest] = useState(embedded ? undefined : request);
   if (request !== handledRequest) {
     setHandledRequest(request);
     if (request?.id?.startsWith(GROUP_REF_PREFIX)) { showGroup(request.id.slice(GROUP_REF_PREFIX.length)); setConversationOpen(true); }
@@ -92,7 +92,7 @@ export function BuddyApp({ onExit = () => {}, request }: { onExit?: () => void; 
     void openOnMachine(section, target).catch((reason) => setError(errorMessage(reason)));
   };
   const reduceMotion = useReducedMotion();
-  const [panelOpen, setPanelOpen] = useState(() => readBuddyPreference("panel-open", "false") === "true");
+  const [panelOpen, setPanelOpen] = useState(() => !embedded && readBuddyPreference("panel-open", "false") === "true");
   const [panelTab, setPanelTab] = useState<BuddyPanelTab>("delegations");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readBuddyPreference("sidebar-collapsed", "false") === "true");
   const toggleSidebar = () => { setSidebarCollapsed(!sidebarCollapsed); writeBuddyPreference("sidebar-collapsed", String(!sidebarCollapsed)); };
@@ -114,7 +114,7 @@ export function BuddyApp({ onExit = () => {}, request }: { onExit?: () => void; 
     setOpenFile(null);
     setPanelTab(tab);
     if (phone) setSheetOpen(true);
-    else { setPanelOpen(true); writeBuddyPreference("panel-open", "true"); }
+    else { setPanelOpen(true); if (!embedded) writeBuddyPreference("panel-open", "true"); }
   };
   const openSettings = (id: string) => { select(id); showPanel("settings"); };
   // A call card or the call bar's Transcript asks for this Buddy's Calls tab.
@@ -134,7 +134,7 @@ export function BuddyApp({ onExit = () => {}, request }: { onExit?: () => void; 
     if (phone) { setSheetOpen(!sheetOpen); setOpenFile(null); return; }
     const next = !(panelOpen || !!file);
     setOpenFile(null);
-    setPanelOpen(next); writeBuddyPreference("panel-open", String(next));
+    setPanelOpen(next); if (!embedded) writeBuddyPreference("panel-open", String(next));
   };
   useBuddyBackSwipe({ enabled: phone && conversationOpen && !sheetOpen && !creating && !creatingGroup && !archiveId && !deleteId && !disbandId, pageRef, onBack: back });
   useEscapeScope(phone && sheetOpen && !archiveId, () => setSheetOpen(false));
@@ -150,8 +150,8 @@ export function BuddyApp({ onExit = () => {}, request }: { onExit?: () => void; 
   };
   const exit = <button type="button" className="buddy-exit" aria-label="Back to Grove" title="Back to Grove" onClick={onExit}><ChevronLeft size={16} />Grove</button>;
   const multiMachine = machines.length > 0;
-  const hasList = listed.length >= 2 || multiMachine;
-  const single = listed.length === 1 && !multiMachine;
+  const hasList = !embedded && (listed.length >= 2 || multiMachine);
+  const single = !embedded && listed.length === 1 && !multiMachine;
   const selectedId = group?.id ?? data.selectedId;
   const file = openFile && openFile.owner === selectedId ? openFile.path : null;
   const shownPanel = phone ? sheetOpen : panelOpen || !!file;
@@ -201,7 +201,7 @@ export function BuddyApp({ onExit = () => {}, request }: { onExit?: () => void; 
     return true;
   };
   const groupPanel = (closable: boolean, close: () => void) => group && <BuddyGroupPanel group={group} buddies={data.items} closable={closable} onChanged={groupsChanged} onDisband={() => setDisbandId(group.id)} onOpenBuddy={select} onClose={close} />;
-  return <FileLinkContext.Provider value={fileLink}><BuddyDelegationsContext.Provider value={delegationContext}><div className={`buddy-app${hasMacControls ? " has-mac-controls" : ""}${phone ? " is-phone" : ""}${showConversation || empty ? " is-conversation-open" : ""}${single ? " is-single" : ""}${collapsed ? " is-sidebar-collapsed" : ""}`}>
+  return <FileLinkContext.Provider value={fileLink}><BuddyDelegationsContext.Provider value={delegationContext}><div className={`buddy-app${hasMacControls ? " has-mac-controls" : ""}${phone ? " is-phone" : ""}${showConversation || empty ? " is-conversation-open" : ""}${single ? " is-single" : ""}${collapsed ? " is-sidebar-collapsed" : ""}${embedded ? " is-embedded" : ""}`}>
     {!BUDDIES_MOCK_ENABLED && <BuddyEvents data={data} />}
     {listShown && <BuddySidebar machines={multiMachine ? machines : undefined} onOpenMachine={openOn} onCreateOnMachine={(section, kind) => (kind === "group" ? setGroupingOn : setCreatingOn)(section)} exit={exit} toggle={phone ? undefined : sidebarToggle(true)} loading={data.loading} error={phone && !conversationOpen ? error || data.error : null} onRetry={() => { setError(null); void data.refresh(); }} items={listed} unread={unread} selectedId={selectedId} viewingId={viewingId} phone={phone} onSelect={select} onCreate={() => createFrom()} onCreateGroup={data.items.length >= 2 ? () => setCreatingGroup(true) : undefined} onBuddySettings={openSettings} onDelete={(id) => { setError(null); if (isGroup(id)) setDisbandId(id); else setDeleteId(id); }} onPin={pin} onMarkRead={markRead} onMarkUnread={markUnread} onReorder={(ids) => { setOrder(ids); void data.reorder(ids).then(groupsChanged).catch((reason) => { setOrder(null); setError(errorMessage(reason)); }); }} />}
     <main ref={pageRef} className="buddy-main">{(error || data.error) && <div role="alert">{error || data.error}<button type="button" onClick={() => { setError(null); void data.refresh(); }}>Retry</button></div>}
