@@ -168,7 +168,6 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
             {group.tone === "attention" && !empty && <span className="blitz-tone-dot" aria-hidden="true" />}
             <GroupMark group={group} size={14} />
             <GroupName group={group} />
-            <span className="blitz-group-count">{group.entries.length}</span>
             {!empty && <ChevronDown size={13} className={isCollapsed ? "is-collapsed" : ""} />}
           </button>
         </div>
@@ -179,7 +178,6 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
                 {section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
                 <GroupMark group={section} size={12} />
                 <GroupName group={section} />
-                <span className="blitz-group-count">{section.entries.length}</span>
                 <ChevronDown size={12} className={collapsed[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
               </button>
               {!collapsed[section.key] && renderEntries(section)}

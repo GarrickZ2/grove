@@ -18,6 +18,7 @@ import { resolveAgentIcon } from "../../utils/agentIcon";
 import { BlitzEntryButton } from "../../orbit/blitz/BlitzEntryButton";
 import { BlitzSidebarList } from "../../orbit/blitz/BlitzSidebarList";
 import { setBlitzMode, useBlitzSettings } from "../../orbit/blitz/blitzMode";
+import { shortAgo, useNow } from "../../orbit/ui";
 import { OrbitMachineEntry } from "./OrbitMachineMenu";
 import { OrbitUpdateEntry } from "./OrbitUpdateEntry";
 import { OrbitSharedSection } from "../Share/OrbitSharedSection";
@@ -111,6 +112,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
   const blitz = blitzSettings.on;
   // The board has no sidebar to open, and shows no one Project a new Task would go to.
   const blitzBoard = blitz && blitzSettings.view === "board";
+  const now = useNow(30_000);
   const [shownBlitz, setShownBlitz] = useState(blitz);
   const [swapped, setSwapped] = useState(false);
   if (shownBlitz !== blitz) { setShownBlitz(blitz); setSwapped(true); }
@@ -198,7 +200,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
       if (!detail || detail.projectId !== projectId) return;
       const key = `${detail.projectId}:${detail.taskId}`;
       sessionRefreshGeneration.current[key] = (sessionRefreshGeneration.current[key] ?? 0) + 1;
-      setSessions((previous) => previous[key] ? { ...previous, [key]: promoteSession(previous[key], detail.chatId) } : previous);
+      setSessions((previous) => previous[key] ? { ...previous, [key]: promoteSession(previous[key], detail.chatId).map((chat) => chat.id === detail.chatId ? { ...chat, updated_at: new Date().toISOString() } : chat) } : previous);
     };
     window.addEventListener("grove:session-local-activity", onActivity);
     return () => window.removeEventListener("grove:session-local-activity", onActivity);
@@ -408,6 +410,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
     const target: Target = { kind: "session", projectId: projectId ?? "", taskId, chatId: chat.id, name: chat.title || "Untitled session" };
     const agent = resolveAgentIcon(chat.agent);
     const AgentMark = agent.Component;
+    const activeAt = Date.parse(chat.updated_at ?? chat.created_at);
     return (
       <div key={chat.id} className={`orbit-session-row${selected ? " is-selected" : ""}${chat.pinned ? " is-pinned" : ""}${toggle ? " is-parent" : ""}${taskId === "_local" && depth === 0 ? " is-local" : ""}`}>
         {toggle && <button type="button" className="orbit-session-toggle" aria-expanded={toggle.open} aria-label={toggle.open ? `Collapse ${target.name}` : `Expand ${target.name}`} onClick={toggle.onToggle}><ChevronRight size={13} strokeWidth={1.8} className={toggle.open ? "is-open" : undefined} /></button>}
@@ -417,6 +420,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
           {chat.readonly && <History size={13} strokeWidth={1.7} className="orbit-session-readonly" aria-label="Read-only history"><title>Read-only history</title></History>}
           {summary && <span className="orbit-session-count" aria-label={`${summary.count} spawned sessions`}>{summary.count}</span>}
           {indicator && <span className={`orbit-status${indicator === "waiting" ? " is-waiting" : indicator === "completed" ? " is-completed" : ""}`} title={indicatorLabel(indicator) ?? undefined} aria-label={indicatorLabel(indicator) ?? undefined} />}
+          {!indicator && activeAt > 0 && <span className="orbit-session-age">{shortAgo(activeAt, now)}</span>}
         </button>
         <button type="button" className="orbit-session-pin" title={chat.pinned ? "Unpin" : "Pin to top"} aria-label={chat.pinned ? `Unpin ${target.name}` : `Pin ${target.name} to top`} aria-pressed={!!chat.pinned} onClick={() => void togglePinned(taskId, chat)}>
           <Pin size={14} strokeWidth={1.7} className="orbit-pin-icon" /><PinOff size={14} strokeWidth={1.7} className="orbit-unpin-icon" />

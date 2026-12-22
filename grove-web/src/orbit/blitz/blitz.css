@@ -18,6 +18,8 @@
 .blitz-project-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; }
 .blitz-row .orbit-session { gap: 9px; padding-right: 8px; }
 .blitz-row .orbit-session-pin { right: 3px; }
+/* One button here, not two: the title keeps its length under the pointer. */
+.orbit-session-row.blitz-row:is(:hover, :focus-within) .orbit-session { padding-right: 36px; }
 .blitz-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 5px 0; }
 .blitz-row-title { line-height: 1.3; }
 .blitz-row-where { color: var(--color-text-muted); font-size: 11.5px; line-height: 1.3; }
@@ -27,7 +29,6 @@
 .blitz-row:hover .blitz-row-age, .blitz-row:focus-within .blitz-row-age,
 .blitz-row:hover .blitz-row-count, .blitz-row:focus-within .blitz-row-count,
 .blitz-row:not(.is-pinned):hover .orbit-status, .blitz-row:not(.is-pinned):focus-within .orbit-status { visibility: hidden; }
-.blitz-row.is-pinned .blitz-row-age { display: none; }
 .blitz-row.is-picked { background: color-mix(in oklab, var(--color-highlight) 12%, transparent); box-shadow: inset 2px 0 0 var(--color-highlight); }
 .blitz-row.is-permission .blitz-row-title, .blitz-row.is-input .blitz-row-title { font-weight: 500; }
 .blitz-nested { padding-left: 30px; }
@@ -37,7 +38,6 @@
 .blitz-series-toggle svg.is-collapsed { transform: rotate(-90deg); }
 .blitz-series-runs { position: relative; }
 .blitz-series-runs::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 17px; width: 1px; background: color-mix(in oklab, var(--color-text) 12%, transparent); }
-.blitz-group-count { color: var(--color-text-muted); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; opacity: .8; }
 .blitz-group.is-empty .orbit-task-section-toggle { cursor: default; color: var(--color-text-muted); opacity: .65; }
 .blitz-tone-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #df9c31; }
 .blitz-group.is-attention .orbit-task-section-toggle { color: var(--color-text); }
@@ -161,7 +161,6 @@
 .blitz-buddy-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin: -1px; }
 .blitz-groupby-then { color: var(--o-muted); }
 .blitz-subhead { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 6px 10px 2px 14px; color: var(--color-text-muted); font-size: 11.5px; font-weight: 500; }
-.blitz-subhead .blitz-group-count { margin-left: 0; }
 .blitz-col-section > h3 { margin: 0; }
 .blitz-col-subhead { width: 100%; min-height: 28px; border: 0; border-radius: 6px; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 0 6px; color: var(--o-muted); font-size: 12px; font-weight: 500; }
 .blitz-col-subhead:hover { background: var(--o-hover); color: var(--o-text); }

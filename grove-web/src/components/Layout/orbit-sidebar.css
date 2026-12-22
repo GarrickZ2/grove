@@ -222,7 +222,12 @@ body:has(.orbit-update-compact) .orbit-workspace-toolbar.is-collapsed.has-mac-co
 .orbit-more-button:hover, .orbit-more-button[aria-expanded="true"] { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
 .orbit-row-menu:has(.orbit-session-live-slot > *) .orbit-session-fallback { display: none; }
 /* Pin: revealed on hover beside the menu; a pinned session keeps it visible at the row's end. */
-.orbit-session-pin { position: absolute; top: 50%; transform: translateY(-50%); right: 33px; display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+.orbit-session-pin { position: absolute; top: 50%; transform: translateY(-50%); right: 33px; display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); cursor: pointer; opacity: 0; pointer-events: none; }
+/* When it was last active; the row's buttons take its place under the pointer. */
+.orbit-session-age { flex: none; margin-left: auto; color: var(--color-text-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.orbit-session-count + .orbit-session-age { margin-left: 0; }
+.orbit-session-row:hover .orbit-session-age, .orbit-session-row:focus-within .orbit-session-age { display: none; }
+.orbit-sidebar.is-drawer .orbit-session-row .orbit-session-age { display: block; }
 .orbit-session-pin:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
 .orbit-session-row.is-pinned .orbit-session-pin { color: var(--color-warning); }
 .orbit-session-row:hover .orbit-session-pin, .orbit-session-row:focus-within .orbit-session-pin, .orbit-session-row.is-pinned .orbit-session-pin { opacity: 1; pointer-events: auto; }

@@ -240,7 +240,8 @@ describe("Orbit sidebar", () => {
     act(() => window.dispatchEvent(new CustomEvent("grove:session-local-activity", { detail: { projectId: "other", taskId: "task-a", chatId: "b" } })));
     expect(titles()).toEqual(["First", "Second"]);
     act(() => window.dispatchEvent(new CustomEvent("grove:session-local-activity", { detail: { projectId: "p1", taskId: "task-a", chatId: "b" } })));
-    expect(titles()).toEqual(["Second", "First"]);
+    // Its date moves with it.
+    expect(titles()).toEqual(["Secondnow", "First"]);
   });
   it("lists five sessions, opens eight more at a time and goes back", async () => {
     vi.mocked(listChats).mockImplementation(async (_project, task) => task === "_local" ? Array.from({ length: 20 }, (_, i) => chat(`c${i}`, `Chat ${i}`)) : []);
