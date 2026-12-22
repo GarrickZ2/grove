@@ -1,4 +1,5 @@
 import type { BlitzItem } from "./blitzModel";
+import type { BlitzGroup } from "./blitzModel";
 import { BuddyAvatar } from "../../components/Buddy/BuddyAvatar";
 import { Check, Layers, type LucideIcon } from "lucide-react";
 import { useTheme } from "../../context";
@@ -32,6 +33,18 @@ export function StateMark({ state }: { state: BlitzState }) {
   const label = STATE_LABEL[state];
   const cls = state === "permission" || state === "input" ? " is-waiting" : state === "unread" ? " is-completed" : "";
   return <span className={`orbit-status${cls}`} title={label} aria-label={label} />;
+}
+
+/** A status heading's glyph: what each of the four states looks like at a glance. */
+export function StatusGlyph({ tone, size = 14 }: { tone: BlitzGroup["tone"]; size?: number }) {
+  return (
+    <svg className={`blitz-glyph is-${tone}`} width={size} height={size} viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <circle cx="7" cy="7" r="5.75" stroke="currentColor" strokeWidth="1.5" strokeDasharray={tone === "plain" ? "2 1.6" : undefined} />
+      {tone === "attention" && <path d="M7 4.2v3.2M7 9.6v.1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />}
+      {tone === "live" && <path d="M7 3.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" />}
+      {tone === "done" && <path d="m4.6 7.1 1.7 1.7 3.1-3.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
+    </svg>
+  );
 }
 
 /** Picks how Sessions are grouped; the list and the board share it. Machine is offered once there is more than one. */

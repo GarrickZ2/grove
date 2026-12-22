@@ -56,7 +56,7 @@
 .blitz-pickbar-go:disabled { opacity: .4; cursor: default; }
 
 /* ── Board ────────────────────────────────────────────────── */
-.blitz-board { position: absolute; inset: 0 auto 0 0; width: 100%; z-index: 30; display: flex; flex-direction: column; min-height: 0; background: var(--color-bg); }
+.blitz-board { position: absolute; inset: 0 auto 0 0; width: 100%; z-index: 30; display: flex; flex-direction: column; min-height: 0; background: var(--blitz-surface); }
 .blitz-board-head { flex: none; display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--o-border); }
 .blitz-board-title { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
 .blitz-board-stats { display: flex; align-items: center; gap: 10px; color: var(--o-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
@@ -66,45 +66,41 @@
 .blitz-board-back:hover { border-color: var(--o-border-strong); }
 
 .blitz-cols { flex: 1; min-height: 0; display: flex; gap: 12px; padding: 14px 16px 16px; overflow-x: auto; overflow-y: hidden; }
-.blitz-col { flex: 1 1 296px; min-width: 280px; max-width: 420px; min-height: 0; display: flex; flex-direction: column; border-radius: 12px; background: color-mix(in oklab, var(--color-text) 2.6%, var(--color-bg)); box-shadow: inset 0 0 0 1px var(--o-border); }
-.blitz-col.is-attention { background: color-mix(in oklab, var(--color-warning) 5%, var(--color-bg)); }
+.blitz-col { flex: 1 1 296px; min-width: 280px; max-width: 400px; min-height: 0; display: flex; flex-direction: column; }
 .blitz-col.is-loading { justify-content: flex-start; padding: 14px; }
-.blitz-col-head { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 14px; }
-.blitz-col-head h2 { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: .01em; }
-.blitz-col-count { color: var(--o-muted); font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.blitz-col-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 10px; }
+.blitz-col-head { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px; }
+.blitz-col-head h2 { min-width: 0; margin: 0; overflow: hidden; font-size: 13px; font-weight: 500; letter-spacing: -.005em; text-overflow: ellipsis; white-space: nowrap; }
+.blitz-col-count { flex: none; color: var(--o-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+/* No box around a column: the cards make it. The scrollbar shows only while the pointer is there. */
+.blitz-col-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px 2px 16px; }
+.orbit-ui .blitz-col-body.oui-scroll { scrollbar-color: transparent transparent; scrollbar-gutter: auto; }
+.orbit-ui .blitz-col:hover .blitz-col-body.oui-scroll { scrollbar-color: var(--o-track) transparent; }
 .blitz-col-empty { display: flex; align-items: center; gap: 7px; margin: 4px 6px; padding: 14px 10px; border: 1px dashed var(--o-border); border-radius: 10px; color: var(--o-muted); font-size: 12px; }
 .blitz-col.is-folded { flex: none; width: 44px; min-width: 44px; align-items: center; justify-content: flex-start; gap: 10px; padding: 14px 0; border: 0; cursor: pointer; color: var(--o-muted); font: inherit; }
-.blitz-col.is-folded:hover { color: var(--o-text); box-shadow: inset 0 0 0 1px var(--o-border-strong); }
 .blitz-col.is-folded.is-empty { cursor: default; opacity: .7; }
-.blitz-col.is-folded.is-empty:hover { color: var(--o-muted); box-shadow: inset 0 0 0 1px var(--o-border); }
-.blitz-col-folded-label { writing-mode: vertical-rl; font-size: 12.5px; font-weight: 600; letter-spacing: .02em; }
+.blitz-col-folded-label { writing-mode: vertical-rl; font-size: 12px; font-weight: 500; letter-spacing: .02em; }
 
 .blitz-cols { animation: blitz-cols-in .26s var(--blitz-ease) backwards; }
 @keyframes blitz-cols-in { from { opacity: 0; } }
 
 /* ── Cards ────────────────────────────────────────────────── */
-.blitz-card { position: relative; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 9px; border-radius: 10px; background: var(--color-bg); box-shadow: 0 0 0 1px var(--o-border), var(--o-shadow-1); cursor: pointer; outline: none; transition: box-shadow .18s ease; overflow: hidden; }
-.blitz-card:hover { box-shadow: 0 0 0 1px var(--o-border-strong), var(--o-shadow-2); }
-.blitz-card:focus-visible { box-shadow: 0 0 0 1px var(--o-accent), var(--o-ring-selected); }
-.blitz-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: transparent; }
-.blitz-card.is-permission::before, .blitz-card.is-input::before { background: #df9c31; }
-.blitz-card.is-unread::before { background: #3b82f6; }
-.blitz-card.is-working::before, .blitz-card.is-connecting::before { background: linear-gradient(180deg, transparent, var(--color-highlight), transparent); background-size: 100% 200%; animation: blitz-flow 1.6s linear infinite; }
+.blitz-card { position: relative; flex: none; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px 11px; border-radius: 8px; background: var(--blitz-card); box-shadow: 0 0 0 .5px var(--o-border-strong), 0 1px 1px color-mix(in srgb, #000 4%, transparent); cursor: pointer; outline: none; transition: background-color .12s ease, box-shadow .12s ease; overflow: hidden; }
+.blitz-card:hover { background: var(--blitz-card-hover); }
+.blitz-card:focus-visible { box-shadow: 0 0 0 1.5px var(--o-accent); }
+.blitz-card.is-permission, .blitz-card.is-input { box-shadow: 0 0 0 1px color-mix(in srgb, #df9c31 55%, transparent), 0 1px 1px color-mix(in srgb, #000 4%, transparent); }
 @keyframes blitz-flow { from { background-position: 0 100%; } to { background-position: 0 -100%; } }
-.blitz-card.is-open { box-shadow: 0 0 0 1.5px var(--o-accent), var(--o-ring-selected); }
+.blitz-card.is-open { background: var(--blitz-card-hover); box-shadow: 0 0 0 1.5px var(--o-accent); }
 /* Picked for side by side: a corner tick, so it never reads as the card that is open. */
 .blitz-card.is-picked { background: color-mix(in oklab, var(--color-highlight) 7%, var(--color-bg)); }
 .blitz-card.is-picked::after { content: ""; position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; background: var(--color-highlight); clip-path: polygon(100% 0, 100% 100%, 0 100%); }
 /* Over the board, clear of the sheet on its right. */
 .blitz-board > .blitz-pickbar { position: absolute; z-index: 2; left: 16px; bottom: 16px; margin: 0; }
-.blitz-card-head { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--o-muted); font-size: 11.5px; }
+.blitz-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; color: var(--o-muted); font-size: 12px; }
 .blitz-card-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .blitz-card-age { flex: none; font-variant-numeric: tabular-nums; }
-.blitz-card-pin { flex: none; color: var(--color-warning); }
-.blitz-card-title { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.35; color: var(--o-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.blitz-card-prompt { margin: 0; padding-left: 8px; border-left: 2px solid var(--o-border); color: var(--o-muted); font-size: 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.blitz-card-reply { margin: 0; color: var(--o-text); font-size: 12.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; opacity: .88; }
+.blitz-card-title { margin: 0; font-size: 13px; font-weight: 500; line-height: 1.4; letter-spacing: -.005em; color: var(--o-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.blitz-card-prompt { margin: 0; color: var(--o-muted); font-size: 12px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.blitz-card-reply { margin: 0; color: var(--o-muted); font-size: 12px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .blitz-card-turn, .blitz-card-work, .blitz-card-ask { display: flex; flex-direction: column; gap: 6px; }
 .blitz-card-line { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 500; }
 .blitz-card-line.is-attention { color: var(--o-warn); }
@@ -122,8 +118,8 @@
 .blitz-card-plan-n { color: var(--o-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .blitz-card-foot { display: flex; align-items: center; gap: 10px; min-width: 0; margin-top: 1px; color: var(--o-muted); font-size: 11.5px; }
 .blitz-card-agent, .blitz-card-meta { display: inline-flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.blitz-card-pinbtn { margin-left: auto; display: inline-flex; width: 22px; height: 22px; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: transparent; color: var(--o-muted); cursor: pointer; opacity: 0; transition: opacity .12s; }
-.blitz-card:hover .blitz-card-pinbtn, .blitz-card-pinbtn.is-on { opacity: 1; }
+.blitz-card-pinbtn { flex: none; display: none; width: 18px; height: 18px; align-items: center; justify-content: center; border: 0; border-radius: 5px; background: transparent; color: var(--o-muted); cursor: pointer; }
+.blitz-card:is(:hover, :focus-within) .blitz-card-pinbtn, .blitz-card-pinbtn.is-on { display: inline-flex; }
 .blitz-card-pinbtn.is-on { color: var(--color-warning); }
 .blitz-card-pinbtn:hover { background: var(--o-hover); color: var(--o-text); }
 .blitz-card-skeleton { display: flex; flex-direction: column; gap: 6px; }
@@ -132,7 +128,6 @@
 @keyframes blitz-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 .blitz-card.is-compact { padding: 8px 10px 8px 12px; gap: 3px; }
 .blitz-card.is-compact .blitz-card-title { font-size: 13px; font-weight: 500; -webkit-line-clamp: 1; }
-.blitz-card.is-series { background: color-mix(in oklab, var(--color-text) 1.5%, var(--color-bg)); }
 .blitz-runs { margin-left: auto; display: inline-flex; gap: 4px; }
 .blitz-run { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in oklab, var(--color-text) 22%, transparent); cursor: pointer; transition: transform .12s, background-color .12s; }
 .blitz-run:first-child { background: var(--color-highlight); }
@@ -158,7 +153,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .blitz-cols, .blitz-toolbar { animation: none; }
-  .blitz-card::before, .blitz-card-skeleton > span { animation: none; }
+  .blitz-card-skeleton > span { animation: none; }
   .blitz-group-rows, .blitz-pickbar { animation: none; }
 }
 /* In the sidebar the menu spans the search row, so it never runs past the sidebar's edge. */
@@ -170,11 +165,11 @@
 .blitz-subhead { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 6px 10px 2px 14px; color: var(--color-text-muted); font-size: 11.5px; font-weight: 500; }
 .blitz-subhead .blitz-group-count { margin-left: 0; }
 .blitz-col-section > h3 { margin: 0; }
-.blitz-col-subhead { width: 100%; min-height: 28px; border: 0; border-radius: 7px; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 4px; color: var(--o-muted); font-size: 11.5px; font-weight: 600; }
+.blitz-col-subhead { width: 100%; min-height: 28px; border: 0; border-radius: 6px; background: transparent; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 0 6px; color: var(--o-muted); font-size: 12px; font-weight: 500; }
 .blitz-col-subhead:hover { background: var(--o-hover); color: var(--o-text); }
 .blitz-subhead:hover { color: var(--color-text); }
-.blitz-col-subhead .blitz-col-count { margin-left: auto; }
-.blitz-subhead svg:last-child, .blitz-col-subhead > svg { flex: none; transition: transform .15s ease; }
+.blitz-col-subhead > .orbit-truncate { min-width: 0; }
+.blitz-subhead svg:last-child, .blitz-col-subhead > svg:last-child { flex: none; transition: transform .15s ease; }
 .blitz-subhead svg.is-collapsed, .blitz-col-subhead svg.is-collapsed { transform: rotate(-90deg); }
 .blitz-col .orbit-session-more { flex: none; min-height: 28px; padding: 0 6px; }
 .blitz-board-offline { display: inline-flex; align-items: center; gap: 5px; }
@@ -244,7 +239,7 @@
 
 /* The board's top bar stands in for the sidebar too: same surface as the sidebar, tall enough for Grove's own mark. */
 .orbit-blitz-board { --orbit-header-height: 56px; }
-.orbit-blitz-board .orbit-window-header { background: linear-gradient(180deg, color-mix(in srgb, var(--color-highlight) 5%, transparent), transparent), color-mix(in oklab, var(--color-bg) 94.5%, var(--color-text) 5.5%); }
+.orbit-blitz-board .orbit-window-header { background: var(--blitz-surface); }
 html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar { left: 15px; right: 16px; }
 html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar:not(.has-mac-controls) { top: 13px; }
 html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar.has-mac-controls { left: 92px; }
@@ -275,3 +270,17 @@ html.orbit-blitz-board .orbit-window-header .orbit-workspace-toolbar.has-mac-con
 @media (prefers-reduced-motion: reduce) { .blitz-pulse-dot { animation: none !important; } }
 /* Nothing shows past the sheet's far edge: the board ends where the sheet begins. */
 .blitz-cols.has-sheet { clip-path: inset(0 calc(var(--blitz-sheet-width) + var(--blitz-sheet-gap) + 6px) 0 0); }
+
+/* One quiet surface for bar and board; only the cards stand off it. */
+.orbit-blitz-board {
+  --blitz-surface: color-mix(in oklab, var(--color-bg) 99%, var(--color-text) 1%);
+  --blitz-card: color-mix(in oklab, var(--color-bg), white 80%);
+  --blitz-card-hover: color-mix(in oklab, var(--blitz-card), var(--color-text) 2.5%);
+}
+.orbit-blitz-board[data-theme="dark"] { --blitz-card: color-mix(in oklab, var(--color-bg) 91%, var(--color-text) 9%); }
+.blitz-glyph { flex: none; color: var(--o-muted); }
+.blitz-glyph.is-attention { color: #df9c31; }
+.blitz-glyph.is-live { color: var(--color-highlight); }
+.blitz-glyph.is-done { color: #3b82f6; }
+/* The machine is a quiet second word here, not a badge on every column. */
+.blitz-col .blitz-group-detail { padding: 0; background: none; font-size: 12px; font-weight: 400; vertical-align: baseline; }

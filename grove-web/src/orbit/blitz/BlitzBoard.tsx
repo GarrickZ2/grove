@@ -7,7 +7,7 @@ import { Segmented, SearchField, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings } from "./blitzMode";
 import { groupItemsThen, keepOrder, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem, visibleEntries, withEveryState } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
-import { GroupByMenu, ProjectMark } from "./blitzParts";
+import { GroupByMenu, ProjectMark, StatusGlyph } from "./blitzParts";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
 import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { fitSheet, readSheetWidth, SHEET_MIN, SHEET_RESIZED } from "./blitzSheetFit";
@@ -142,6 +142,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
     if (!group.entries.length && EMPTY_NOTE[group.key]) {
       return (
         <div key={group.key} className={`blitz-col is-folded is-empty is-${group.tone}`} title={EMPTY_NOTE[group.key]} aria-label={`${group.label}: ${EMPTY_NOTE[group.key]}`}>
+          <StatusGlyph tone={group.tone} />
           <span className="blitz-col-folded-label">{group.label}</span>
           <span className="blitz-col-count">0</span>
         </div>
@@ -150,8 +151,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
     return (
       <section key={group.key} className={`blitz-col is-${group.tone}`} aria-label={group.label}>
         <header className="blitz-col-head">
-          {group.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
-          {group.tone === "live" && group.entries.length > 0 && <span className="orbit-status" aria-hidden="true" />}
+          {settings.groupBy === "status" ? <StatusGlyph tone={group.tone} /> : group.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
           {group.projectId && <ProjectMark projectId={group.projectId} size={18} />}
           <h2>{group.label}{group.detail && <span className="blitz-group-detail">{group.detail}</span>}</h2>
           <span className="blitz-col-count">{group.entries.length}</span>
@@ -162,11 +162,11 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
             <div key={section.key} className="blitz-col-section">
               <h3>
                 <button type="button" className="blitz-col-subhead" aria-expanded={!folded[section.key]} onClick={() => setFolded((f) => ({ ...f, [section.key]: !f[section.key] }))}>
-                  <ChevronDown size={13} className={folded[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
-                  {section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
+                  {settings.thenBy === "status" ? <StatusGlyph tone={section.tone} size={13} /> : section.tone === "attention" && <span className="blitz-tone-dot" aria-hidden="true" />}
                   {section.projectId && <ProjectMark projectId={section.projectId} size={14} />}
                   <span className="orbit-truncate">{section.label}{section.detail && <span className="blitz-group-detail">{section.detail}</span>}</span>
                   <span className="blitz-col-count">{section.entries.length}</span>
+                  <ChevronDown size={13} className={folded[section.key] ? "is-collapsed" : ""} aria-hidden="true" />
                 </button>
               </h3>
               {!folded[section.key] && renderEntries(section, !!section.projectId || !!group.projectId)}

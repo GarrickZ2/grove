@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useRef, useState, type MouseEvent } from "react";
 import { motion } from "framer-motion";
-import { AlertTriangle, CornerDownLeft, MessageCircleQuestion, Pin, Repeat, ShieldAlert, Wrench } from "lucide-react";
+import { AlertTriangle, CornerDownLeft, MessageCircleQuestion, Pin, Repeat, ShieldAlert } from "lucide-react";
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import type { PermissionOption } from "../../utils/permissionOptions";
 import { inlineOptions, splitPermission } from "../dashboard/dashboardModel";
@@ -128,8 +128,7 @@ function Body({ item, live, preview, now, onAnswer, answering }: {
   if (!preview || (!preview.reply && !preview.prompt)) return <p className="blitz-card-hint">No reply yet</p>;
   return (
     <div className="blitz-card-turn">
-      {preview.prompt && <p className="blitz-card-prompt">{preview.prompt}</p>}
-      {preview.reply && <p className="blitz-card-reply">{preview.reply}</p>}
+      <p className="blitz-card-reply">{preview.reply || preview.prompt}</p>
       {preview.failed && <p className="blitz-card-line is-error"><AlertTriangle size={12} aria-hidden="true" />The last turn did not finish</p>}
     </div>
   );
@@ -155,20 +154,16 @@ export function BlitzCard({ item, live, base, now, open, picked, compact, multiM
       onClick={click}
     >
       <header className="blitz-card-head">
-        <SessionMark item={item} size={18} />
+        {(!inProject || item.buddy) && <SessionMark item={item} size={16} />}
         <span className="blitz-card-where">{whereText(item, multiMachine && item.machineId !== HOME_MACHINE && !inProject, !inProject)}</span>
-        {item.pinned && <Pin size={11} className="blitz-card-pin" aria-label="Pinned" />}
+        <button type="button" className={`blitz-card-pinbtn${item.pinned ? " is-on" : ""}`} title={item.pinned ? "Unpin" : "Pin"} aria-label={item.pinned ? "Unpin" : "Pin"} onClick={(event) => { event.stopPropagation(); onPin(item); }}><Pin size={12} /></button>
+        <span className="blitz-card-agent" title={`${agent.label}${preview?.tools ? ` · ${preview.tools} tool calls` : ""}`}><AgentMark size={13} /></span>
         {item.state ? <StateMark state={item.state} /> : <span className="blitz-card-age">{age}</span>}
       </header>
       <h3 className="blitz-card-title">{item.title}</h3>
       {!compact && <Body item={item} live={live} preview={preview} now={now} onAnswer={answer} answering={answering} />}
-      {!compact && (
-        <footer className="blitz-card-foot">
-          <span className="blitz-card-agent"><AgentMark size={12} />{agent.label}</span>
-          {preview?.tools ? <span className="blitz-card-meta"><Wrench size={11} aria-hidden="true" />{preview.tools}</span> : null}
-          {item.routine && <span className="blitz-card-meta"><Repeat size={11} aria-hidden="true" />{item.routine.name}</span>}
-          <button type="button" className={`blitz-card-pinbtn${item.pinned ? " is-on" : ""}`} title={item.pinned ? "Unpin" : "Pin"} aria-label={item.pinned ? "Unpin" : "Pin"} onClick={(event) => { event.stopPropagation(); onPin(item); }}><Pin size={12} /></button>
-        </footer>
+      {!compact && item.routine && (
+        <footer className="blitz-card-foot"><span className="blitz-card-meta"><Repeat size={11} aria-hidden="true" />{item.routine.name}</span></footer>
       )}
     </CardShell>
   );
