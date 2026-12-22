@@ -18,15 +18,18 @@ const IDLE_POLL_MS = 8000;
 interface Options {
   isChatBusy?: boolean;
   lastChatIdleAt?: number;
+  /** Whether the panel is on screen. */
+  inView: boolean;
 }
 
 /**
  * The task's designs and their comments, kept current. The agent edits the
  * files directly, so this polls: quickly while the chat is busy, slowly
- * otherwise, and not at all while the window is hidden (a hidden window
- * cannot render pages for the agent, so it should not claim to be watching).
+ * otherwise, and not at all while the panel or the window is hidden (pages
+ * cannot be rendered for the agent there, so it should not claim to be
+ * watching). It reads everything again as soon as it is shown.
  */
-export function useDesignData(projectId: string, taskId: string, { isChatBusy, lastChatIdleAt }: Options) {
+export function useDesignData(projectId: string, taskId: string, { isChatBusy, lastChatIdleAt, inView }: Options) {
   const scope = `${projectId}/${taskId}`;
   const [data, setData] = useState<{ scope: string; designs: Design[]; comments: DesignComment[]; me: string | null } | null>(null);
   const [session, setSession] = useState<{ scope: string; token: string } | null>(null);
@@ -61,6 +64,7 @@ export function useDesignData(projectId: string, taskId: string, { isChatBusy, l
   }, [projectId, taskId, scope]);
 
   useEffect(() => {
+    if (!inView) return;
     let timer: number | undefined;
     const tick = () => {
       if (!document.hidden) void reload();
@@ -73,11 +77,12 @@ export function useDesignData(projectId: string, taskId: string, { isChatBusy, l
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [reload, isChatBusy, lastChatIdleAt]);
+  }, [reload, isChatBusy, lastChatIdleAt, inView]);
 
   // Comments: read again as soon as anyone changes them, here or on a share link.
-  useCommentsChanged(projectId, taskId, reload);
-  useEffect(() => watchSharedDesignComments(projectId, () => void reload()), [projectId, reload]);
+  const reloadShown = useCallback(() => { if (inView) void reload(); }, [inView, reload]);
+  useCommentsChanged(projectId, taskId, reloadShown);
+  useEffect(() => watchSharedDesignComments(projectId, reloadShown), [projectId, reloadShown]);
 
   const current = data?.scope === scope ? data : null;
 

@@ -33,6 +33,7 @@ import { reviewEntry } from "./CommentList";
 import { DesignThread } from "./DesignThread";
 import type { ThreadChanges } from "./threadChanges";
 import { OPEN_DESIGN_EVENT, takePendingOpen, type OpenDesignDetail } from "./designModel";
+import { useInView } from "../../../hooks/useInView";
 import { forgetDesignPages, useDesignData } from "./useDesignData";
 import "./design.css";
 
@@ -128,7 +129,8 @@ function DesignPicker({ designs, current, onShow, onImport, importing, onExport 
  */
 export function DesignPage({ projectId, taskId, isChatBusy, lastChatIdleAt, shared, empty, bare, onHasDesign }: Props) {
   const scope = `${projectId}/${taskId}`;
-  const { designs, comments, token, error, reload, patch } = useDesignData(projectId, taskId, { isChatBusy, lastChatIdleAt });
+  const [panel, inView] = useInView<HTMLDivElement>();
+  const { designs, comments, token, error, reload, patch } = useDesignData(projectId, taskId, { isChatBusy, lastChatIdleAt, inView });
   const [showing, setShowing] = useState<Showing>(() => {
     const asked = takePendingOpen(projectId, taskId);
     return { scope, design: asked?.design ?? null, page: asked?.page ?? null };
@@ -303,7 +305,7 @@ export function DesignPage({ projectId, taskId, isChatBusy, lastChatIdleAt, shar
   if (!designs || !token) return <PanelLoading />;
   if (!design) {
     return empty ?? (
-      <div className="design-panel">
+      <div className="design-panel" ref={panel}>
         {importer}
         {systemPrompt}
         <PanelEmpty
@@ -348,8 +350,8 @@ export function DesignPage({ projectId, taskId, isChatBusy, lastChatIdleAt, shar
     designs.find((entry) => entry.slug === slug)?.pages.find((entry) => entry.file === file)?.title ?? file;
 
   return (
-    <div className="design-panel">
-      {shared ? null : <DesignCaptureHost projectId={projectId} taskId={taskId} token={token} designs={designs} onCaptured={captured} />}
+    <div className="design-panel" ref={panel}>
+      {shared || !inView ? null : <DesignCaptureHost projectId={projectId} taskId={taskId} token={token} designs={designs} onCaptured={captured} />}
       {importer}
       {systemPrompt}
       <div className="design-stage">

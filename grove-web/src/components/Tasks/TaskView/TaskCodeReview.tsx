@@ -86,8 +86,7 @@ export function TaskCodeReview({
   linkedProjects,
 }: TaskCodeReviewProps) {
   const { projects } = useProject();
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const inView = useInView(bodyRef);
+  const [bodyRef, inView] = useInView<HTMLDivElement>();
   const ownName = projects.find((p) => p.id === projectId)?.name ?? "This task";
   const targets = useMemo<ProjectTarget[]>(() => [
     ...(hasOwnReview ? [{ projectId, taskId, name: ownName, isGitRepo, linked: false }] : []),

@@ -28,6 +28,8 @@ const LOAD_TIMEOUT_MS = 20_000;
  * stored render is older than the page, this draws it in a hidden frame and
  * uploads the image and the page check; `design_read` hands them to the agent.
  * One page at a time, any design of the task, whether or not it is on screen.
+ * Mount it only while the panel is: a frame in a hidden panel has no size, and
+ * what it reports would stand as the page's render.
  */
 export function DesignCaptureHost({ projectId, taskId, token, designs, onCaptured }: Props) {
   const [job, setJob] = useState<Job | null>(null);
@@ -62,6 +64,7 @@ export function DesignCaptureHost({ projectId, taskId, token, designs, onCapture
     if (!job) return;
     const { design, page } = job;
     let done = false;
+    let gone = false;
     const finish = async (report: DesignReport | null, failure?: string) => {
       if (done) return;
       done = true;
@@ -80,6 +83,8 @@ export function DesignCaptureHost({ projectId, taskId, token, designs, onCapture
           failure = `The page could not be drawn as an image (${(cause as Error).message})`;
         }
       }
+      // Hidden or closed halfway: the page is drawn again when the panel is back.
+      if (gone) return;
       if (failure) checked = { ...checked, issues: [...checked.issues, { message: failure }] };
       try {
         await uploadDesignCapture(projectId, taskId, design, page.file, { version: page.version, image, report: checked });
@@ -99,6 +104,7 @@ export function DesignCaptureHost({ projectId, taskId, token, designs, onCapture
     const timeout = window.setTimeout(() => void finish(null, "The page did not finish loading"), LOAD_TIMEOUT_MS);
     return () => {
       done = true;
+      gone = true;
       window.clearTimeout(settle);
       window.clearTimeout(timeout);
     };
