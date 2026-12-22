@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Composer light while an Agent works** — It no longer repaints the page on every frame, which cost more the longer the page was.
 - **Long replies while they stream** — Only the end of the reply is drawn again as text arrives, so a long one stays as smooth as a short one.
 - **Switching to a Chat with long replies** — Chats with a lot of text draw only the turns near the view, not just those with more than 50 turns.
+- **Very large files in Code Review** — A file with more than 300 lines draws only the lines near the view, so one with thousands of changed lines opens and scrolls like a short one.
 
 ## [0.16.7] - 2026-12-18
 

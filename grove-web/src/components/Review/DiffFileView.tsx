@@ -8,6 +8,8 @@ import { CommentCard, CommentForm, ReplyForm } from './InlineComment';
 import { ChevronRight, ChevronDown, ChevronUp, Copy, Check, List, MessageSquare, MessageSquarePlus, ChevronsUpDown, ChevronsDownUp, Eye, Maximize2, Minimize2, Trash2, X } from 'lucide-react';
 import { detectLanguage, highlightLines } from './syntaxHighlight';
 import { GutterAvatar } from './AgentAvatar';
+import { LineChunks, LineTable } from './LineTable';
+import type { LineInfo } from './lineChunks';
 import { useFileMention } from '../../hooks';
 import { FileMentionDropdown, FullFilePreview, isVirtualizedMarkdownPreview } from '../ui';
 import type { VirtualizedMarkdownHandle, VirtualizedMarkdownHeading } from '../ui/VirtualizedMarkdownRenderer';
@@ -1296,6 +1298,7 @@ export function DiffFileView({
 
   const commonCommentProps = {
     filePath: file.new_path,
+    revealLine: isActive ? scrollToLine?.line : undefined,
     commentsByKey,
     highlightedLines,
     commentFormAnchor,
@@ -2054,6 +2057,8 @@ function PreviewCommentPaletteCommands({
 
 interface CommentProps {
   filePath: string;
+  /** A line about to be scrolled to, so it has to be in the page. */
+  revealLine?: number;
   commentsByKey: Map<string, ReviewCommentEntry[]>;
   highlightedLines: Set<string>;
   commentFormAnchor?: CommentAnchor | null;
@@ -2097,6 +2102,32 @@ function getExpandedRanges(gap: HunkGap | undefined, expansion: GapExpansion | u
       : null,
   };
 }
+
+/** Lines the diff shows, expanded context included. */
+function shownLineCount({ hunks }: DiffFile, { gapsByHunkIndex, expansions }: Pick<ExpandProps, 'gapsByHunkIndex' | 'expansions'>): number {
+  let count = 0;
+  for (const hunk of hunks) count += hunk.lines.length;
+  for (const gap of gapsByHunkIndex.values()) {
+    const { top, bottom } = getExpandedRanges(gap, expansions.get(gap.gapIndex));
+    if (top) count += top.end - top.start + 1;
+    if (bottom) count += bottom.end - bottom.start + 1;
+  }
+  return count;
+}
+
+// What `LineChunks` needs to know of each kind of row. In the unified and full
+// views the code cell also holds the one-character +/- column.
+const describeHunkLine = (line: DiffHunk['lines'][number]): LineInfo => ({
+  oldLine: line.line_type === 'delete' ? line.old_line : null,
+  newLine: line.line_type === 'delete' ? null : line.new_line,
+  texts: [` ${line.content}`],
+});
+const describeContextRow = (row: LineInfo): LineInfo => row;
+const describeSplitPair = ({ left, right }: SplitPair): LineInfo => ({
+  oldLine: left?.old_line,
+  newLine: right?.new_line,
+  texts: [left?.content ?? '', right?.content ?? ''],
+});
 
 // ============================================================================
 // Inline expand buttons (rendered inside hunk header)
@@ -2169,6 +2200,7 @@ function ExpandedContextRows({
   language,
   viewType,
   filePath,
+  revealLine,
   onGutterClick,
   highlightedLines,
   commentsByKey,
@@ -2215,13 +2247,26 @@ function ExpandedContextRows({
     return highlightLines(lines, language);
   }, [lines, language]);
 
-  if (!lines) return null;
+  const rows = useMemo(
+    () => lines?.map((content, idx) => ({
+      newLine: startLine + idx,
+      oldLine: oldStartLine + idx,
+      texts: [viewType === 'split' ? content : ` ${content}`],
+    })),
+    [lines, startLine, oldStartLine, viewType],
+  );
+
+  if (!lines || !rows) return null;
 
   return (
-    <>
-      {lines.map((_, idx) => {
-        const newLine = startLine + idx;
-        const oldLine = oldStartLine + idx;
+      <LineChunks
+        items={rows}
+        describe={describeContextRow}
+        firstLine={startLine}
+        columns={viewType === 'split' ? 4 : 3}
+        pins={{ filePath, commentsByKey, commentFormAnchor, revealLine, codeSearchQuery, codeSearchCaseSensitive }}
+      >
+      {({ newLine, oldLine }, idx) => {
         const content = htmlLines?.[idx]
           ? <span dangerouslySetInnerHTML={{
               __html: codeSearchQuery
@@ -2527,8 +2572,8 @@ function ExpandedContextRows({
             )}
           </Fragment>
         );
-      })}
-    </>
+      }}
+      </LineChunks>
   );
 }
 
@@ -2551,8 +2596,7 @@ function UnifiedView({
   ...commentProps
 }: { file: DiffFile; highlightedHunks: string[][]; codeSearchQuery: string; codeSearchCaseSensitive: boolean } & ExpandProps & CommentProps) {
   return (
-    <table className="diff-table">
-      <tbody>
+    <LineTable className="diff-table" lineCount={shownLineCount(file, { gapsByHunkIndex, expansions })}>
         {file.hunks.map((hunk, hunkIdx) => {
           const gap = gapsByHunkIndex.get(hunkIdx);
           const expansion = gap ? expansions.get(gap.gapIndex) : undefined;
@@ -2619,6 +2663,7 @@ function UnifiedView({
                 />
               )}
               {!fullyExpanded && (
+                <tbody>
                 <tr className="diff-expand-row">
                   <td className="diff-gutter diff-hunk-gutter" />
                   <td className="diff-gutter diff-hunk-gutter" />
@@ -2648,6 +2693,7 @@ function UnifiedView({
                     </div>
                   </td>
                 </tr>
+                </tbody>
               )}
               {ranges.bottom && trailingGap && (
                 <ExpandedContextRows
@@ -2665,8 +2711,7 @@ function UnifiedView({
             </>
           );
         })()}
-      </tbody>
-    </table>
+    </LineTable>
   );
 }
 
@@ -2689,6 +2734,7 @@ function HunkRows({
   hunk,
   highlightedCode,
   filePath,
+  revealLine,
   commentsByKey,
   highlightedLines,
   commentFormAnchor,
@@ -2726,6 +2772,7 @@ function HunkRows({
     <>
       {/* Hunk header with expand buttons — hidden when gap is fully expanded */}
       {!gapExpanded && (
+        <tbody>
         <tr className={gap ? 'diff-expand-row' : ''}>
           <td className="diff-gutter diff-hunk-gutter" />
           <td className="diff-gutter diff-hunk-gutter" />
@@ -2744,6 +2791,7 @@ function HunkRows({
             </div>
           </td>
         </tr>
+        </tbody>
       )}
       {/* Bottom expanded lines (closer to this hunk) */}
       {expandRangeBottom && gap && (
@@ -2755,6 +2803,7 @@ function HunkRows({
           language={expandLanguage}
           viewType="unified"
           filePath={filePath}
+          revealLine={revealLine}
           commentsByKey={commentsByKey}
           highlightedLines={highlightedLines}
           commentFormAnchor={commentFormAnchor}
@@ -2780,7 +2829,8 @@ function HunkRows({
         />
       )}
       {/* Diff content lines */}
-      {hunk.lines.map((line, lineIdx) => {
+      <LineChunks items={hunk.lines} describe={describeHunkLine} columns={3} pins={{ filePath, commentsByKey, commentFormAnchor, revealLine, codeSearchQuery, codeSearchCaseSensitive }}>
+      {(line, lineIdx) => {
         let side: 'ADD' | 'DELETE';
         let lineNum: number | null;
         if (line.line_type === 'delete') {
@@ -2902,7 +2952,8 @@ function HunkRows({
             )}
           </Fragment>
         );
-      })}
+      }}
+      </LineChunks>
     </>
   );
 }
@@ -2926,14 +2977,13 @@ function SplitView({
   ...commentProps
 }: { file: DiffFile; highlightedHunks: string[][]; codeSearchQuery: string; codeSearchCaseSensitive: boolean } & ExpandProps & CommentProps) {
   return (
-    <table className="diff-table diff-split">
+    <LineTable className="diff-table diff-split" lineCount={shownLineCount(file, { gapsByHunkIndex, expansions })}>
       <colgroup>
         <col style={{ width: 40 }} />
         <col />
         <col style={{ width: 40 }} />
         <col />
       </colgroup>
-      <tbody>
         {file.hunks.map((hunk, hunkIdx) => {
           const gap = gapsByHunkIndex.get(hunkIdx);
           const expansion = gap ? expansions.get(gap.gapIndex) : undefined;
@@ -2997,6 +3047,7 @@ function SplitView({
                 />
               )}
               {!fullyExpanded && (
+                <tbody>
                 <tr className="diff-expand-row">
                   <td className="diff-gutter diff-hunk-gutter" />
                   <td className="diff-hunk-header" colSpan={3}>
@@ -3025,6 +3076,7 @@ function SplitView({
                     </div>
                   </td>
                 </tr>
+                </tbody>
               )}
               {ranges.bottom && trailingGap && (
                 <ExpandedContextRows
@@ -3042,8 +3094,7 @@ function SplitView({
             </>
           );
         })()}
-      </tbody>
-    </table>
+    </LineTable>
   );
 }
 
@@ -3055,6 +3106,7 @@ function SplitHunkRows({
   hunk,
   highlightedCode,
   filePath,
+  revealLine,
   commentsByKey,
   highlightedLines,
   commentFormAnchor,
@@ -3086,13 +3138,14 @@ function SplitHunkRows({
   codeSearchQuery,
   codeSearchCaseSensitive,
 }: { hunk: DiffHunk; highlightedCode?: string[]; codeSearchQuery: string; codeSearchCaseSensitive: boolean } & CommentProps & HunkExpandProps) {
-  const pairs = buildSplitPairs(hunk.lines, highlightedCode);
+  const pairs = useMemo(() => buildSplitPairs(hunk.lines, highlightedCode), [hunk.lines, highlightedCode]);
   const gapExpanded = isGapFullyExpanded(gap, expansion);
 
   return (
     <>
       {/* Hunk header with expand buttons — hidden when gap is fully expanded */}
       {!gapExpanded && (
+        <tbody>
         <tr className={gap ? 'diff-expand-row' : ''}>
           <td className="diff-gutter diff-hunk-gutter" />
           <td className="diff-hunk-header" colSpan={3}>
@@ -3110,6 +3163,7 @@ function SplitHunkRows({
             </div>
           </td>
         </tr>
+        </tbody>
       )}
       {/* Bottom expanded lines */}
       {expandRangeBottom && gap && (
@@ -3121,6 +3175,7 @@ function SplitHunkRows({
           language={expandLanguage}
           viewType="split"
           filePath={filePath}
+          revealLine={revealLine}
           commentsByKey={commentsByKey}
           highlightedLines={highlightedLines}
           commentFormAnchor={commentFormAnchor}
@@ -3145,7 +3200,8 @@ function SplitHunkRows({
           codeSearchCaseSensitive={codeSearchCaseSensitive}
         />
       )}
-      {pairs.map((pair, idx) => {
+      <LineChunks items={pairs} describe={describeSplitPair} columns={4} pins={{ filePath, commentsByKey, commentFormAnchor, revealLine, codeSearchQuery, codeSearchCaseSensitive }}>
+      {(pair, idx) => {
         const leftLineNum = pair.left?.old_line ?? null;
         const leftKey = leftLineNum != null ? `DELETE:${leftLineNum}` : null;
         const leftHighlighted = leftKey ? highlightedLines.has(leftKey) : false;
@@ -3347,7 +3403,8 @@ function SplitHunkRows({
             )}
           </Fragment>
         );
-      })}
+      }}
+      </LineChunks>
     </>
   );
 }
@@ -3427,12 +3484,13 @@ function FullFileView({ content, language, ...commentProps }: FullFileViewProps)
   const lines = useMemo(() => content.split('\n'), [content]);
   const htmlLines = useMemo(() => highlightLines(lines, language), [lines, language]);
 
+  const rows = useMemo(() => lines.map((line, idx) => ({ newLine: idx + 1, texts: [` ${line}`] })), [lines]);
+
   // Full Files mode always uses unified style with single line numbers
   return (
-    <table className="diff-table">
-      <tbody>
-        {lines.map((line, idx) => {
-          const lineNum = idx + 1;
+    <LineTable className="diff-table" lineCount={lines.length}>
+        <LineChunks items={rows} describe={describeContextRow} columns={2} pins={commentProps}>
+        {({ newLine: lineNum }, idx) => {
           const lineKey = `ADD:${lineNum}`;
           const isHighlighted = commentProps.highlightedLines?.has(lineKey) || false;
           const lineComments = commentProps.commentsByKey?.get(lineKey) || [];
@@ -3448,7 +3506,7 @@ function FullFileView({ content, language, ...commentProps }: FullFileViewProps)
 
           const contentHtml = htmlLines?.[idx]
             ? <span dangerouslySetInnerHTML={{ __html: htmlLines[idx] }} />
-            : line;
+            : lines[idx];
 
           return (
             <Fragment key={lineNum}>
@@ -3501,8 +3559,8 @@ function FullFileView({ content, language, ...commentProps }: FullFileViewProps)
               )}
             </Fragment>
           );
-        })}
-      </tbody>
-    </table>
+        }}
+        </LineChunks>
+    </LineTable>
   );
 }
