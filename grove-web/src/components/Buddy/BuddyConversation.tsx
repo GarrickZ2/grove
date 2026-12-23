@@ -88,13 +88,13 @@ export function BuddyConversation({ buddy, onChanged, arriving = false, others =
       onRespond={handlers.respond} onAnswer={handlers.answer} onSkip={handlers.skip} onOpenQuestion={handlers.open} onSendText={text => { void composer.send(text, []); }}
       onLook={async avatar => { await updateBuddy(buddy.id, { avatar }, buddy.at); onChanged(); }}
       onReact={(messageId, emoji) => { try { session.sendEvent({ type: "react", message_id: messageId, emoji }); } catch { /* the alert above already says the session is away */ } }} onReply={setQuote} callsOpenable={callPanel} />
-    {session.state.auth && <AuthRequiredPanel message={session.state.auth} index={0} agentLabel={buddy.name} projectId={buddy.project_hash} taskId={LOCAL_TASK_ID} chatId={buddy.active_session_id ?? undefined}
+    {session.state.auth && <div className="buddy-sign-in"><AuthRequiredPanel message={session.state.auth} index={0} agentLabel={buddy.name} projectId={buddy.project_hash} taskId={LOCAL_TASK_ID} chatId={buddy.active_session_id ?? undefined}
       onAuthLogin={(_, methodId) => {
         session.dispatch({ type: "buddy_auth_progress", method_id: methodId });
         if (session.state.auth?.methods.find((method) => method.id === methodId)?.type !== "terminal") session.sendEvent({ type: "authenticate", method_id: methodId });
       }}
       onAuthRetry={() => { session.dispatch({ type: "buddy_auth_progress" }); session.sendEvent({ type: "retry_authentication" }); }}
-      onTerminalEnd={(_, message) => session.dispatch({ type: "buddy_auth_cancelled", message })} />}
+      onTerminalEnd={(_, message) => session.dispatch({ type: "buddy_auth_cancelled", message })} /></div>}
     {call.error && <div className="buddy-call-notice"><CallConnect error={call.error} onRetry={() => void call.start()} onDismiss={call.clearError} /></div>}
     {call.call
       ? <div className="buddy-composer-wrap buddy-call"><div className="oc-shell"><CallBar call={call.call} busy={session.state.busy} activity={call.snapshot.activity} permissionPending={!!call.snapshot.permission} transcriptOpen={call.transcriptShown}
