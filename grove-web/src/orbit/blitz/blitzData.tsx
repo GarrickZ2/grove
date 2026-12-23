@@ -13,20 +13,21 @@ import { showBuddy, useShownBuddy } from "./blitzBuddy";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { noteBlitzOpen, useBlitzSettings } from "./blitzMode";
 import { groupItems, HOME_MACHINE, LOCAL_TASK_ID, LOCAL_TASK_NAME, sessionKey, type BlitzItem, type BlitzSession, type BlitzState } from "./blitzModel";
-import { isHere, newElsewhere, openElsewhere, PENDING_OPEN_KEY, pollLive, reloadTask, setOpening, setPinned, syncMachines, useBlitzStore, useKept, type PendingOpen } from "./blitzStore";
+import { isHere, newElsewhere, openElsewhere, PENDING_OPEN_KEY, reloadTask, reread, setOpening, setPinned, syncMachines, useBlitzStore, useKept, type PendingOpen } from "./blitzStore";
 import { noteGroups } from "./blitzOrder";
 import { useSessionActions } from "./useSessionActions";
 
 /**
  * Blitz's data, shared by the sidebar list and the board: the Sessions of
  * every Project on this machine and on every paired machine that answers, with
- * their live state. This machine's live state comes from the radio channel as
- * it happens; a paired machine's is read every few seconds. The lists
- * themselves are kept in blitzStore, which a change of machine leaves alone.
+ * their live state. What was known shows at once; every machine is asked what
+ * changed when Blitz comes up and every few seconds after, and only those rows
+ * are replaced. The live state of the machine shown comes from the radio
+ * channel as it happens. The lists themselves are kept in blitzStore, which a
+ * change of machine leaves alone.
  */
 
-const REFRESH_MS = 60_000;
-const REMOTE_LIVE_MS = 10_000;
+const REFRESH_MS = 10_000;
 
 const UNREAD_KEY = "grove:blitz-unread";
 
@@ -85,24 +86,19 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
   const hereId = here?.id ?? null;
   const hereName = here?.name ?? "This machine";
 
-  const refresh = useCallback(() => { void syncMachines(true); }, []);
-  // Projects changed here: only this machine is due, the others keep their own pace.
+  const refresh = useCallback(() => { void syncMachines("asked"); }, []);
+  // Again when Projects changed here, and when the window comes back into view: timers sleep while it is hidden.
   useEffect(() => {
     if (!active) return;
-    void syncMachines(false);
-    const timer = window.setInterval(() => { void syncMachines(false); }, REFRESH_MS);
-    return () => window.clearInterval(timer);
+    void syncMachines("enter");
+    const timer = window.setInterval(() => { void syncMachines("tick"); }, REFRESH_MS);
+    const seen = () => { if (document.visibilityState === "visible") void syncMachines("enter"); };
+    document.addEventListener("visibilitychange", seen);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", seen); };
   }, [active, projects]);
   useRadioEvents({ onChatListChanged: (projectId: string, taskId: string) => {
     if (active) void reloadTask(projectId, taskId, taskId === LOCAL_TASK_ID ? LOCAL_TASK_NAME : (selectedProject?.id === projectId && selectedProject.tasks.find((task) => task.id === taskId)?.name) || taskId).catch(() => undefined);
   } });
-  const others = machines.filter((machine) => machine.status === "online").map((machine) => machine.id).join();
-  useEffect(() => {
-    if (!active || !others) return;
-    pollLive();
-    const timer = window.setInterval(pollLive, REMOTE_LIVE_MS);
-    return () => window.clearInterval(timer);
-  }, [active, others]);
 
   // Nothing to wait for once this machine is in, or every machine has had its say.
   const loaded = !!here && (here.loaded || !!here.error);
@@ -237,7 +233,7 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
         ? setChatPinned(item.projectId, item.taskId, item.chatId, next)
         : apiAt(base).put(`/api/v1/projects/${encodeURIComponent(item.projectId)}/tasks/${encodeURIComponent(item.taskId)}/chats/${encodeURIComponent(item.chatId)}/pin`, { pinned: next });
     void Promise.resolve(request as Promise<unknown>)
-      .then(() => { if (item.buddy && base === null) window.dispatchEvent(new Event("grove-buddies-changed")); })
+      .then(() => { if (item.machineKey) reread(item.machineKey); if (item.buddy && base === null) window.dispatchEvent(new Event("grove-buddies-changed")); })
       .catch(() => setPinned(item.key, !next));
   }, [baseOf]);
 

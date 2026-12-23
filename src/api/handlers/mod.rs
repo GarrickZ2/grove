@@ -41,6 +41,7 @@ pub mod projects;
 pub mod render;
 pub mod resource_monitor;
 pub mod session_mcp;
+pub mod sessions;
 pub mod setup;
 pub mod shares;
 pub mod skills;

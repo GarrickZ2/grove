@@ -1015,6 +1015,80 @@ pub fn load_routine_chats(
     Ok(rows)
 }
 
+/// One row of `load_listed_sessions`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ListedSession {
+    pub id: String,
+    pub project: String,
+    pub task_id: String,
+    pub task_name: String,
+    pub title: String,
+    pub agent: String,
+    /// Last activity, RFC 3339.
+    pub updated_at: String,
+    pub pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readonly: Option<ChatReadOnly>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine: Option<RoutineRef>,
+}
+
+/// Every active Session of every active Task of every active Project, newest
+/// first: what `load_chat_sessions` and its companions give Task by Task.
+pub fn load_listed_sessions() -> Result<Vec<ListedSession>> {
+    let conn = crate::storage::database::connection();
+    let mut routines = conn
+        .prepare(
+            "SELECT DISTINCT a.project, r.resolved_task_id, r.resolved_chat_id, a.id, a.name
+             FROM automation_runs r JOIN automations a ON a.id = r.automation_id
+             WHERE r.resolved_task_id IS NOT NULL AND r.resolved_chat_id IS NOT NULL
+               AND a.session_mode = 'new'",
+        )?
+        .query_map([], |row| {
+            let of: (String, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            Ok((
+                of,
+                RoutineRef {
+                    id: row.get(3)?,
+                    name: row.get(4)?,
+                },
+            ))
+        })?
+        .collect::<std::result::Result<std::collections::HashMap<_, _>, _>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT s.session_id, s.project, s.task_id, t.name, s.title,
+                COALESCE((SELECT bs.agent FROM buddy_segments bs WHERE bs.session_id = s.session_id AND bs.ended_at IS NOT NULL), s.agent),
+                COALESCE(s.updated_at, s.created_at), s.pinned_at IS NOT NULL, s.readonly_reason, s.readonly_meta
+         FROM session s
+         JOIN tasks t ON t.project = s.project AND t.id = s.task_id AND t.status = 'active'
+         JOIN projects p ON p.hash = s.project AND p.archived = 0
+         WHERE s.archived_at IS NULL
+         ORDER BY COALESCE(s.updated_at, s.created_at) DESC, s.session_id",
+    )?;
+    let sessions = stmt
+        .query_map([], |row| {
+            let of: (String, String, String) = (row.get(1)?, row.get(2)?, row.get(0)?);
+            let routine = routines.remove(&of);
+            let (project, task_id, id) = of;
+            let reason: Option<String> = row.get(8)?;
+            let meta: Option<String> = row.get(9)?;
+            Ok(ListedSession {
+                id,
+                project,
+                task_id,
+                task_name: row.get(3)?,
+                title: row.get(4)?,
+                agent: row.get(5)?,
+                updated_at: row.get(6)?,
+                pinned: row.get(7)?,
+                readonly: reason.map(|reason| parse_readonly(reason, meta)),
+                routine,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(sessions)
+}
+
 /// Every Session spawned below `chat_id`, at any depth, archived or not.
 /// Archiving, restoring or deleting a Session does the same to these.
 pub fn chat_descendants(project: &str, task_id: &str, chat_id: &str) -> Result<Vec<String>> {
@@ -2054,6 +2128,57 @@ created_at = "2025-01-01T00:00:00Z"
         );
         assert!(!routine.contains_key("my-chat"));
         assert_eq!(routine.len(), 1);
+    }
+
+    #[test]
+    fn listed_sessions_are_the_active_ones_of_active_tasks_and_projects() {
+        let _lock = crate::storage::database::test_lock().blocking_lock();
+        let temp = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(temp.path().to_path_buf()));
+
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let (shown, hidden) = (format!("shown-{tag}"), format!("hidden-{tag}"));
+        let conn = crate::storage::database::connection();
+        for (project, archived) in [(&shown, 0), (&hidden, 1)] {
+            conn.execute(
+                "INSERT INTO projects (hash,name,path,added_at,archived) VALUES (?1,?1,?1,'2026-01-01T00:00:00Z',?2)",
+                params![project, archived],
+            )
+            .unwrap();
+            for (task, status) in [("live", "active"), ("done", "archived")] {
+                conn.execute(
+                    "INSERT INTO tasks (project,id,name,branch,target,worktree_path,created_at,updated_at,status)
+                     VALUES (?1,?2,'Its name','','','','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',?3)",
+                    params![project, task, status],
+                )
+                .unwrap();
+            }
+        }
+        for (project, task, chat, day, archived) in [
+            (&shown, "live", "old", 1, false),
+            (&shown, "live", "new", 2, false),
+            (&shown, "live", "put-away", 3, true),
+            (&shown, "done", "of-a-finished-task", 3, false),
+            (&hidden, "live", "of-an-archived-project", 3, false),
+        ] {
+            conn.execute(
+                "INSERT INTO session (session_id,project,task_id,title,agent,created_at,archived_at)
+                 VALUES (?1,?2,?3,?1,'claude',?4,?5)",
+                params![format!("{chat}-{tag}"), project, task, format!("2026-01-0{day}T00:00:00Z"), archived.then_some("2026-01-04T00:00:00Z")],
+            )
+            .unwrap();
+        }
+        drop(conn);
+
+        let listed: Vec<_> = load_listed_sessions()
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.project == shown || s.project == hidden)
+            .collect();
+        let ids: Vec<_> = listed.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(ids, [format!("new-{tag}"), format!("old-{tag}")]);
+        assert_eq!(listed[0].task_name, "Its name");
+        assert_eq!(listed[0].updated_at, "2026-01-02T00:00:00Z");
     }
 
     #[test]

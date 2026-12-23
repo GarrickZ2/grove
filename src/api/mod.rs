@@ -534,6 +534,7 @@ pub fn create_api_router() -> Router {
             "/projects/{id}/tasks/{taskId}/terminal",
             get(handlers::terminal::task_terminal_handler),
         )
+        .route("/sessions", get(handlers::sessions::list_all))
         // Chat CRUD
         .route(
             "/projects/{id}/tasks/{taskId}/chats",

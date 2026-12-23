@@ -9,7 +9,7 @@ import { showBuddy } from "./blitzBuddy";
 import { readNavigationState, writeNavigationState } from "../../utils/navigationState";
 import { liveChatsReducer, type LiveChats } from "../dashboard/liveChats";
 import type { BlitzOpenTarget } from "./blitzContext";
-import { readCache, readMachine, toSession, writeCache, type MachineList } from "./blitzLoad";
+import { askMachine, inTime, mergeList, readCache, readMachine, toSession, unlessSame, writeCache, type MachineList } from "./blitzLoad";
 import { HOME_MACHINE, LOCAL_TASK_ID, sessionKey, type BlitzSession } from "./blitzModel";
 
 /**
@@ -18,7 +18,9 @@ import { HOME_MACHINE, LOCAL_TASK_ID, sessionKey, type BlitzSession } from "./bl
  * read under way must come through that untouched.
  */
 
-const REMOTE_REFRESH_MS = 5 * 60_000;
+/** How often a machine is read that has to be read Task by Task, and how old its list may be when Blitz comes up. */
+const OLDER_REFRESH_MS = 60_000;
+const OLDER_ENTER_MS = 15_000;
 export const PENDING_OPEN_KEY = "grove:blitz-pending-open";
 
 export interface StoredMachine {
@@ -53,19 +55,24 @@ export const useBlitzStore = () => useSyncExternalStore(subscribe, () => state);
 /** The machine this window shows. */
 export const isHere = (machine: Pick<StoredMachine, "addr">) => machine.addr === getApiBaseUrl();
 const machineOf = (id: string) => state.machines.find((m) => m.id === id);
-const patch = (id: string, change: Partial<StoredMachine>) => set({ machines: state.machines.map((m) => (m.id === id ? { ...m, ...change } : m)) });
+function patch(id: string, change: Partial<StoredMachine>) {
+  const machine = machineOf(id);
+  if (!machine || Object.entries(change).every(([key, value]) => machine[key as keyof StoredMachine] === value)) return;
+  set({ machines: state.machines.map((m) => (m.id === id ? { ...m, ...change } : m)) });
+}
 
+const MACHINES_MS = 15_000;
 async function findMachines(): Promise<Pick<StoredMachine, "id" | "name" | "status" | "addr">[]> {
   const shown = getMachineApiBase();
   try {
-    const overview = await getMachines();
+    const overview = await getMachines(AbortSignal.timeout(MACHINES_MS));
     return [
       { id: overview.this.id, name: overview.this.name, status: "online", addr: getHomeApiBase() },
       ...await Promise.all(overview.machines.map(async (machine) => ({
         id: machine.id, name: machine.name, status: machine.id === overview.current ? "online" as const : machine.status,
         // An address is a port or path of this server's: known before the machine itself has answered.
         addr: machine.id === overview.current && shown !== null ? shown
-          : machineOf(machine.id)?.addr ?? (machine.status === "online" ? await openMachine(machine.id).catch(() => null) : null),
+          : machineOf(machine.id)?.addr ?? (machine.status === "online" ? await inTime(openMachine(machine.id), MACHINES_MS).catch(() => null) : null),
       }))),
     ];
   } catch {
@@ -74,8 +81,16 @@ async function findMachines(): Promise<Pick<StoredMachine, "id" | "name" | "stat
   }
 }
 
-const reading = new Map<string, { again: boolean }>();
+/** `again`: read once more after this one. `outdated`: the list changed here meanwhile, so what comes back is not to be shown. */
+const reading = new Map<string, { again: boolean; outdated: boolean }>();
 const readAt = new Map<string, number>();
+/** Machines whose server can't answer for all its Sessions at once yet. */
+const older = new Set<string>();
+
+function changedHere(id: string) {
+  const job = reading.get(id);
+  if (job) { job.again = true; job.outdated = true; }
+}
 
 async function read(id: string): Promise<void> {
   // Asked again while being read: once more after. What is on its way still counts.
@@ -83,16 +98,29 @@ async function read(id: string): Promise<void> {
   if (busy) { busy.again = true; return; }
   const machine = machineOf(id);
   if (!machine || machine.addr === null) return;
-  const job = { again: false };
+  const job = { again: false, outdated: false };
   reading.set(id, job);
-  const show = (list: MachineList) => set({ lists: { ...state.lists, [id]: list } });
+  const source = { id, name: machine.name, addr: machine.addr };
+  const before = state.lists[id];
+  const show = (list: MachineList) => {
+    const merged = mergeList(state.lists[id], list);
+    set({ lists: { ...state.lists, [id]: merged } });
+  };
   const first = !machine.loaded;
-  patch(id, { loading: true });
+  if (first) patch(id, { loading: true });
   try {
-    const list = await readMachine({ id, name: machine.name, addr: machine.addr }, first ? (partial) => { show(partial); patch(id, { loaded: true }); } : undefined);
-    show(list);
+    // Its name is in every row: under a new one the rows are asked for again.
+    const answer = await askMachine(source, before?.sessions.every((s) => s.machineName === machine.name) ? before.rev : undefined);
+    if (answer) {
+      older.delete(id);
+      if (!job.outdated && answer.list) show(answer.list);
+      noteLive(id, answer.live);
+    } else {
+      older.add(id);
+      show(await readMachine(source, first ? (partial) => { show(partial); patch(id, { loaded: true }); } : undefined));
+    }
     patch(id, { loaded: true, loading: false, error: null });
-    writeCache(Object.fromEntries(Object.entries(state.lists).filter(([key]) => machineOf(key))));
+    if (state.lists[id] !== before) writeCache(Object.fromEntries(Object.entries(state.lists).filter(([key]) => machineOf(key))));
   } catch (error) {
     // What was read before stays: old rows are better than none.
     patch(id, { loading: false, error: (error as Error).message || "Couldn't read its Sessions" });
@@ -102,19 +130,40 @@ async function read(id: string): Promise<void> {
   if (job.again) await read(id);
 }
 
-/** Which machines there are, then the list of each that is due. Each shows as it answers: none waits for another. */
-export async function syncMachines(every: boolean): Promise<void> {
-  const found = await findMachines();
+let finding: Promise<void> | null = null;
+const findAll = () => (finding ??= findMachines().then((found) => {
   set({
-    machines: found.map((machine) => {
-      const before = machineOf(machine.id);
-      return { ...machine, error: before?.error ?? null, loaded: before?.loaded || !!state.lists[machine.id], loading: before?.loading ?? false };
-    }),
+    machines: unlessSame(state.machines, found.map((machine) => {
+      const { id, name, status, addr } = machine;
+      const before = machineOf(id);
+      return { id, name, status, addr, error: before?.error ?? null, loaded: before?.loaded || !!state.lists[id], loading: before?.loading ?? false };
+    })),
   });
+}).finally(() => { finding = null; }));
+
+/**
+ * Which machines there are, then what changed on each. Each shows as it
+ * answers: none waits for another. A machine that can't tell what changed is
+ * read whole when that is due, and asked only for what is live in between.
+ */
+export async function syncMachines(why: "asked" | "enter" | "tick"): Promise<void> {
+  await findAll();
   for (const machine of state.machines) {
     if (machine.status !== "online") continue;
-    if (every || isHere(machine) || machine.error || Date.now() - (readAt.get(machine.id) ?? 0) >= REMOTE_REFRESH_MS) void read(machine.id);
+    const age = Date.now() - (readAt.get(machine.id) ?? 0);
+    const mayBe = why === "asked" ? 0 : why === "tick" ? OLDER_REFRESH_MS : isHere(machine) ? 0 : OLDER_ENTER_MS;
+    if (!older.has(machine.id) || machine.error || age >= mayBe) void read(machine.id);
+    if (older.has(machine.id)) pollLive(machine);
   }
+}
+
+/** Another machine's live state; that of the one shown comes as it happens. Returns what it was and is. */
+function noteLive(id: string, chats: unknown[]): { before: LiveChats | undefined; live: LiveChats } {
+  const before = state.live[id];
+  const live = unlessSame(before ?? {}, liveChatsReducer(before ?? {}, { type: "snapshot", chats, now: Date.now() }));
+  const machine = machineOf(id);
+  if (machine && !isHere(machine) && live !== before) set({ live: { ...state.live, [id]: live } });
+  return { before, live };
 }
 
 /** One Task's list changed, on the machine shown unless another is named: read just that Task again. */
@@ -128,43 +177,48 @@ export async function reloadTask(projectId: string, taskId: string, taskName: st
   const mine = (s: BlitzSession) => !s.buddy && s.projectId === projectId && s.taskId === taskId;
   const name = list.sessions.find(mine)?.taskName ?? taskName;
   const fresh = chats.map((chat) => toSession({ id: machine.id, name: machine.name, addr: machine.addr! }, project, taskId, name, chat));
-  set({ lists: { ...state.lists, [machine.id]: { ...list, sessions: [...list.sessions.filter((s) => !mine(s)), ...fresh] } } });
+  changedHere(machine.id);
+  set({ lists: { ...state.lists, [machine.id]: mergeList(list, { projects: list.projects, sessions: [...list.sessions.filter((s) => !mine(s)), ...fresh] }) } });
 }
 
 const asked = new Set<string>();
-/** The live state of every machine but the one shown, whose own comes as it happens. */
-export function pollLive(): void {
-  for (const machine of state.machines) {
-    if (machine.status !== "online" || machine.addr === null || isHere(machine)) continue;
-    void apiAt(machine.addr).get<{ chats: unknown[] }>("/api/v1/radio/activity").then(({ chats }) => {
-      const live = liveChatsReducer(state.live[machine.id] ?? {}, { type: "snapshot", chats, now: Date.now() });
-      set({ live: { ...state.live, [machine.id]: live } });
-      // Something runs in a Session its list does not have yet.
-      const listed = new Set(state.lists[machine.id]?.sessions.map((s) => s.key));
-      const fresh = Object.values(live).map((chat) => sessionKey(machine.id, chat.projectId, chat.taskId, chat.chatId)).filter((key) => !listed.has(key) && !asked.has(key));
-      if (!fresh.length || !listed.size) return;
-      for (const key of fresh) asked.add(key);
-      void read(machine.id);
-    }).catch(() => undefined);
-  }
+/** What is live on a machine read Task by Task. A Session that started, stopped or is new there has its Task read again. */
+function pollLive(machine: StoredMachine): void {
+  if (machine.addr === null || isHere(machine)) return;
+  void apiAt(machine.addr).get<{ chats: unknown[] }>("/api/v1/radio/activity", AbortSignal.timeout(MACHINES_MS)).then(({ chats }) => {
+    const { before, live } = noteLive(machine.id, chats);
+    const listed = new Set(state.lists[machine.id]?.sessions.map((s) => s.key));
+    if (!before || !listed.size) return;
+    const keyOf = (chat: LiveChats[string]) => sessionKey(machine.id, chat.projectId, chat.taskId, chat.chatId);
+    const moved = [...new Set([...Object.keys(before), ...Object.keys(live)])].filter((key) => before[key]?.status !== live[key]?.status).map((key) => live[key] ?? before[key]);
+    const tasks = new Map(moved.filter((chat) => listed.has(keyOf(chat))).map((chat) => [`${chat.projectId} ${chat.taskId}`, chat]));
+    for (const chat of tasks.values()) void reloadTask(chat.projectId, chat.taskId, chat.taskId, machine.id).catch(() => undefined);
+    const fresh = Object.values(live).map(keyOf).filter((key) => !listed.has(key) && !asked.has(key));
+    if (!fresh.length) return;
+    for (const key of fresh) asked.add(key);
+    void read(machine.id);
+  }).catch(() => undefined);
 }
+
+/** Something done here has reached the machine: its list is read again. */
+export const reread = (machineId: string) => { void read(machineId); };
 
 export function setPinned(key: string, pinned: boolean): void {
   patchSessions(key, (sessions) => sessions.map((s) => (s.key === key ? { ...s, pinned } : s)));
 }
 
-const patchSessions = (key: string, change: (sessions: BlitzSession[]) => BlitzSession[]) => set({
-  lists: Object.fromEntries(Object.entries(state.lists).map(([id, list]) => [id, list.sessions.some((s) => s.key === key) ? { ...list, sessions: change(list.sessions) } : list])),
-});
-export const setTitle = (key: string, title: string) => patchSessions(key, (sessions) => sessions.map((s) => (s.key === key ? { ...s, title } : s)));
-/** Archived or deleted. A list still being read may have it yet: that one is read once more. */
-export function dropSession(key: string): void {
-  for (const [id, list] of Object.entries(state.lists)) {
-    const job = reading.get(id);
-    if (job && list.sessions.some((s) => s.key === key)) job.again = true;
-  }
-  patchSessions(key, (sessions) => sessions.filter((s) => s.key !== key));
+/** Changes a Session here ahead of its machine: what is being read may not have it yet, so that is read once more. */
+function patchSessions(key: string, change: (sessions: BlitzSession[]) => BlitzSession[]) {
+  const lists = Object.entries(state.lists).map(([id, list]): [string, MachineList] => {
+    if (!list.sessions.some((s) => s.key === key)) return [id, list];
+    changedHere(id);
+    return [id, { projects: list.projects, sessions: change(list.sessions) }];
+  });
+  set({ lists: Object.fromEntries(lists) });
 }
+export const setTitle = (key: string, title: string) => patchSessions(key, (sessions) => sessions.map((s) => (s.key === key ? { ...s, title } : s)));
+/** Archived or deleted. */
+export const dropSession = (key: string) => patchSessions(key, (sessions) => sessions.filter((s) => s.key !== key));
 
 let openingTimer = 0;
 /** The Session just asked for is marked at once; `null` when it is on screen, or never came. */

@@ -13,15 +13,24 @@ export interface MachineList {
   sessions: BlitzSession[];
   /** Its Projects as the server lists them, for a window that goes there. */
   projects: ProjectListItem[];
+  /** What the machine calls this content; absent once it was changed here, or on an older server. */
+  rev?: string;
 }
 
+/** A machine that never answers is given up on: it would otherwise not be asked again. */
+const ANSWER_MS = 30_000;
+export const inTime = <T>(answer: Promise<T>, ms = ANSWER_MS): Promise<T> => new Promise<T>((resolve, reject) => {
+  const timer = window.setTimeout(() => reject(new Error("No answer")), ms);
+  answer.then(resolve, reject).finally(() => window.clearTimeout(timer));
+});
+
 interface MachineApi { get: <T>(path: string) => Promise<T>; buddies: () => Promise<BuddySummary[]> }
-const apiOf = (addr: string): MachineApi => ({ get: (path) => apiAt(addr).get(path), buddies: () => listBuddies(addr) });
+const apiOf = (addr: string): MachineApi => ({ get: (path) => apiAt(addr).get(path, AbortSignal.timeout(ANSWER_MS)), buddies: () => inTime(listBuddies(addr)) });
 
 const PARALLEL = 6;
 const PARTIAL_MS = 300;
 
-export function toSession(source: Source, project: Pick<ProjectListItem, "id" | "name">, taskId: string, taskName: string, chat: ChatSessionResponse): BlitzSession {
+export function toSession(source: Source, project: Pick<ProjectListItem, "id" | "name">, taskId: string, taskName: string, chat: Omit<ListedSession, "project" | "task_id" | "task_name">): BlitzSession {
   const updated = chat.updated_at ? Date.parse(chat.updated_at) : NaN;
   return {
     key: sessionKey(source.id, project.id, taskId, chat.id),
@@ -58,6 +67,54 @@ function pool(limit: number) {
     };
     if (running < limit) start(); else queue.push(start);
   });
+}
+
+interface ListedSession extends Pick<ChatSessionResponse, "id" | "title" | "agent" | "updated_at" | "pinned" | "readonly" | "routine"> { project: string; task_id: string; task_name: string }
+interface MachineAnswer { rev: string; live: unknown[]; projects?: ProjectListItem[]; buddies?: BuddySummary[]; sessions?: ListedSession[] }
+
+/**
+ * All of a machine in one question. `known` is the content already here: while
+ * that is still so, `list` is null. The answer is null on a server that does
+ * not know the question yet, which `readMachine` reads Task by Task.
+ */
+export async function askMachine(source: Source, known?: string, { get }: Pick<MachineApi, "get"> = apiOf(source.addr)): Promise<{ list: MachineList | null; live: unknown[] } | null> {
+  let answer: MachineAnswer;
+  try {
+    answer = await get<MachineAnswer>(`/api/v1/sessions${known ? `?known=${encodeURIComponent(known)}` : ""}`);
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return null;
+    throw error;
+  }
+  const { rev, live, projects, buddies = [], sessions = [] } = answer;
+  if (!projects) return { list: null, live };
+  const theirs = new Set(buddies.map((buddy) => buddy.project_hash));
+  const shown = new Map(projects.filter((project) => !project.archived && project.exists && !theirs.has(project.id)).map((project) => [project.id, project]));
+  return {
+    live,
+    list: {
+      rev, projects,
+      sessions: [
+        ...buddies.map((buddy) => buddySession(source.id, source.name, buddy)),
+        ...sessions.flatMap((chat) => {
+          const project = shown.get(chat.project);
+          return project ? [toSession(source, project, chat.task_id, chat.task_id === LOCAL_TASK_ID ? LOCAL_TASK_NAME : chat.task_name, chat)] : [];
+        }),
+      ],
+    },
+  };
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** `value`, or what was there before when it says the same: nothing is then drawn again. */
+export const unlessSame = <T>(before: T, value: T): T => (same(before, value) ? before : value);
+
+/** A list just read, with every row that did not change left the one it was. */
+export function mergeList(before: MachineList | undefined, next: MachineList): MachineList {
+  if (!before) return next;
+  const old = new Map(before.sessions.map((s) => [s.key, s]));
+  const sessions = next.sessions.map((s) => { const was = old.get(s.key); return was ? unlessSame(was, s) : s; });
+  const still = sessions.length === before.sessions.length && sessions.every((s, i) => s === before.sessions[i]);
+  return { ...next, sessions: still ? before.sessions : sessions, projects: unlessSame(before.projects, next.projects) };
 }
 
 /**
