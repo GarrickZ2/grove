@@ -40,6 +40,8 @@
 .blitz-nested { padding-left: 30px; }
 .blitz-series-mark { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; background: color-mix(in oklab, var(--color-text) 9%, transparent); color: var(--color-text-muted); }
 .blitz-row .blitz-series-mark, .blitz-row .blitz-project-mark { margin-right: -2px; }
+/* A face is drawn a little larger, in the same place. */
+.blitz-row .blitz-buddy-mark { margin: -1px -3px -1px -1px; }
 .blitz-series-mark.is-card { width: 18px; height: 18px; }
 .blitz-series-toggle svg { transition: transform .15s ease; }
 .blitz-series-toggle svg.is-collapsed { transform: rotate(-90deg); }
@@ -157,6 +159,13 @@
 .blitz-run:first-child { background: var(--color-highlight); }
 .blitz-run:hover { transform: scale(1.35); background: var(--color-text); }
 
+/* ── A Buddy in the list's workspace ──────────────────────── */
+.blitz-buddy { position: absolute; inset: 0; z-index: 34; display: flex; background: var(--color-bg); animation: blitz-buddy-in .16s ease; }
+@keyframes blitz-buddy-in { from { opacity: 0; } }
+.blitz-buddy > .buddy-app { flex: 1; min-width: 0; height: 100%; padding-top: 0; }
+.orbit-blitz-buddy #orbit-workspace-toolbar { visibility: hidden; }
+.orbit-blitz-buddy :is(.orbit-workspace-host, .orbit-page-host) { visibility: hidden; }
+
 /* ── Side by side ─────────────────────────────────────────── */
 .blitz-split { position: absolute; inset: 0; z-index: 35; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 10px; padding: 10px; background: color-mix(in oklab, var(--color-text) 3%, var(--color-bg)); }
 .blitz-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-radius: 12px; background: var(--color-bg); box-shadow: 0 0 0 1px var(--o-border), var(--o-shadow-1); overflow: hidden; }
@@ -187,7 +196,6 @@
 /* In the sidebar the menu spans the search row, so it never runs past the sidebar's edge. */
 .blitz-head .oui-pop-anchor { position: static; }
 .blitz-head-row { position: relative; }
-.blitz-head 
 .blitz-buddy-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin: -1px; }
 .blitz-groupby-then { color: var(--o-muted); }
 /* Its mark sits over the rows' Agent icons, its chevron under the group's own, both in the column of the rows' dates. */
@@ -227,7 +235,6 @@
 .blitz-sheet .buddy-round-button { height: 30px; min-width: 30px; }
 .blitz-sheet .buddy-round-button:not(.has-label) { width: 30px; }
 .blitz-sheet .buddy-conversation-header.is-centered { border-bottom: 1px solid var(--color-border); }
-.blitz-sheet .buddy-conversation > .space-y-3 { padding-inline: 24px; }
 .blitz-col-section { display: flex; flex-direction: column; gap: 8px; }
 .blitz-col-section + .blitz-col-section { margin-top: 6px; }
 /* Name and machine sit on one baseline; short of room, the machine gives way before the name. */

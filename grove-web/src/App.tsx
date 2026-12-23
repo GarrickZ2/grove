@@ -32,6 +32,7 @@ import { beginNewSession, endNewSession, newSessionShown, useNewSession } from "
 import { LOCAL_TASK_ID, resolveLocalTask } from "./utils/localTask";
 import { toggleBlitzMode, useBlitzMode, useBlitzSettings } from "./orbit/blitz/blitzMode";
 import { BlitzProvider } from "./orbit/blitz/blitzData";
+import { showBuddy, useShownBuddy } from "./orbit/blitz/blitzBuddy";
 import { BlitzStage } from "./orbit/blitz/BlitzStage";
 import { useGlobalActiveChatId } from "./components/Tasks/TaskView/useActiveChatId";
 import { TasksPage } from "./components/Tasks/TasksPage";
@@ -188,6 +189,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   const { config: globalConfig } = useConfig();
   // The AI page lives in Settings → Voice & AI.
   const openAISettings = useCallback(() => {
+    showBuddy(null);
     const tab = window.sessionStorage.getItem("grove:ai-settings-tab");
     window.sessionStorage.removeItem("grove:ai-settings-tab");
     const page = tab === "agent_voice" ? "avoice" : tab === "providers" ? "providers" : "voice";
@@ -272,6 +274,9 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // Blitz's board is the list itself, so it has no sidebar; the List / Board switch is the only way between them.
   const blitzSettings = useBlitzSettings();
   const blitzBoard = !isMobile && blitzSettings.on && blitzSettings.view === "board";
+  // Blitz's list shows a Buddy in place of the workspace, as it would any other Session.
+  const blitzList = !isMobile && blitzSettings.on && blitzSettings.view === "list";
+  const buddyInPlace = useShownBuddy() !== null && blitzList;
   const effectiveSidebarMode: "expanded" | "collapsed" = sidebarCollapsed || blitzBoard ? "collapsed" : "expanded";
   const setSidebarMode = useCallback((next: "expanded" | "collapsed") => {
     if (blitzBoard) return;
@@ -361,6 +366,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
 
   // Navigate sidebar by absolute index or relative delta (based on current active item)
   const navigateSidebar = useCallback((indexOrDelta: number, relative?: boolean) => {
+    showBuddy(null);
     if (relative) {
       const currentIndex = navItems.indexOf(activeItem);
       const baseIndex = currentIndex >= 0 ? currentIndex : 0;
@@ -846,19 +852,23 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // events arriving in the gap.
   const projectsRef = useRef(projects);
   const selectProjectRef = useRef(selectProject);
+  const launchBuddy = buddies.open;
+  const openBuddy = useCallback((id: string) => { if (blitzList) showBuddy(id); else launchBuddy(id); }, [blitzList, launchBuddy]);
+  const openBuddyRef = useRef(openBuddy);
   const buddiesRef = useRef(buddies);
   useEffect(() => {
     projectsRef.current = projects;
   }, [projects]);
   useEffect(() => {
     buddiesRef.current = buddies;
-  }, [buddies]);
+    openBuddyRef.current = openBuddy;
+  }, [buddies, openBuddy]);
   // The mini Buddy's "Open in Grove": show that Buddy here.
   useEffect(() => {
     if (!inTauriShell) return;
     let stop: (() => void) | undefined;
     let cancelled = false;
-    void listen<string>("buddy-mini:open-in-main", (event) => buddiesRef.current.open(event.payload))
+    void listen<string>("buddy-mini:open-in-main", (event) => openBuddyRef.current(event.payload))
       .then((unlisten) => { if (cancelled) unlisten(); else stop = unlisten; })
       .catch(() => {});
     return () => { cancelled = true; stop?.(); };
@@ -886,7 +896,8 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     const applyNavigate = (p: NavigatePayload) => {
       const { route, project_id, task_id, chat_id } = p;
       const buddy = buddiesRef.current.items.find((item) => item.project_hash === project_id);
-      if (buddy) { buddiesRef.current.open(buddy.id); return; }
+      if (buddy) { openBuddyRef.current(buddy.id); return; }
+      showBuddy(null);
       const project = project_id
         ? projectsRef.current.find((pr) => pr.id === project_id)
         : undefined;
@@ -1014,12 +1025,13 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   }, [orbitHandoffAt]);
   // Counts the times the user asked for a page: over Blitz's board, that page has to come to the front.
   const [pageAsks, setPageAsks] = useState(0);
-  const openPage = useCallback((page: string) => { setActiveItem(page); setPageAsks((n) => n + 1); }, []);
+  const openPage = useCallback((page: string) => { showBuddy(null); setActiveItem(page); setPageAsks((n) => n + 1); }, []);
   const handleNavigate = (page: string, data?: Record<string, unknown>) => {
     setPageAsks((n) => n + 1);
     // A Buddy's own Project never opens in the shell; show that Buddy instead.
     const buddy = buddies.items.find((item) => item.project_hash === data?.projectId);
-    if (buddy) { buddies.open(buddy.id); return; }
+    if (buddy) { openBuddy(buddy.id); return; }
+    showBuddy(null);
     let targetProject = selectedProject;
     if (data?.projectId) {
       const found = projects.find((p) => p.id === data.projectId);
@@ -1093,6 +1105,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
 
   const handleProjectSwitch = useCallback(
     (newProjectId?: string) => {
+      showBuddy(null);
       const targetId = newProjectId ?? selectedProject?.id ?? null;
       if (targetId) {
         navigateToProjectLastView(targetId);
@@ -1305,6 +1318,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // Help / Settings
   useCommand("help.toggle", () => setShowHelp((v) => !v), []);
   useCommand("help.openShortcutSettings", () => {
+    showBuddy(null);
     setActiveItem("settings");
     // SettingsPage scrolls to #shortcuts on mount if the hash is present.
     setTimeout(() => {
@@ -1390,7 +1404,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     buddies,
     navigation: {
       // ⌘K "Go to AI" goes to Settings → Voice & AI.
-      onNavigate: (page: string) => (page === "ai" ? openAISettings() : setActiveItem(page)),
+      onNavigate: (page: string) => (page === "ai" ? openAISettings() : openPage(page)),
       activeItem,
       pluginPages: pluginPageEntries(sidebarPlugins).map(({ id, label, plugin }) => ({ id, label, icon: <PluginIcon plugin={plugin} className="h-3.5 w-3.5" size={13} /> })),
     },
@@ -1587,7 +1601,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // Both workspace layouts put their Orbit toolbar (panel toggles, git actions) in this header.
   // The laptop fold's workspace has no window header: its toolbar is on the lower screen.
   const laptopWorkspace = laptopFolded && inWorkspace && (activeItem === "tasks" || workShown);
-  const orbitHeaderVisible = !laptopWorkspace && (activeItem === "tasks" || workShown || effectiveSidebarMode === "collapsed");
+  const orbitHeaderVisible = !laptopWorkspace && (((activeItem === "tasks" || workShown) && !buddyInPlace) || effectiveSidebarMode === "collapsed");
   // Orbit pages that own their whole surface (own scroll, no outer padding).
   const isOrbitEdgeToEdgePage = (activeItem === "settings" || activeItem === "dashboard" || activeItem === "skills" || activeItem === "memory" || activeItem === "automation" || activeItem === "statistics" || activeItem === "resource" || activeItem === "projects" || activeItem.startsWith("plugin:") || activeItem.startsWith("shared:"));
   const isFullWidthPage =
@@ -1786,7 +1800,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                 <div className="orbit-fold-scrim" aria-hidden="true" onClick={() => setSidebarMode("collapsed")} />
                 <button type="button" className="orbit-fold-grab" aria-label="Close sidebar" onClick={() => setSidebarMode("collapsed")} onTouchStart={(event) => { foldGrabY.current = event.touches[0].clientY; }} onTouchMove={(event) => { if (event.touches[0].clientY - foldGrabY.current > 40) setSidebarMode("collapsed"); }} />
               </>}
-              {!isMobile && <OrbitSidebar activeItem={activeItem} collapsed={effectiveSidebarMode === "collapsed"} onCollapse={() => {
+              {!isMobile && <OrbitSidebar activeItem={buddyInPlace ? "" : activeItem} collapsed={effectiveSidebarMode === "collapsed"} onCollapse={() => {
                 setSidebarMode(effectiveSidebarMode === "collapsed" ? "expanded" : "collapsed");
               }} onItemClick={handleItemClick} onNavigate={handleNavigate} onSearch={openCommandPalette} onProjectSwitch={handleProjectSwitch} onManageProjects={onManageProjects} onAddProject={onAddProject} plugins={sidebarPlugins} />}</div>
             <main
@@ -1805,7 +1819,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                 style={{ display: activeItem === "tasks" ? "block" : "none" }}
               >
                 <TasksPage
-                  pageVisible={pageVisible && activeItem === "tasks"}
+                  pageVisible={pageVisible && !buddyInPlace && activeItem === "tasks"}
                   initialTaskId={activeItem === "tasks" ? navigationData?.taskId as string | undefined : undefined}
                   initialChatId={activeItem === "tasks" ? navigationData?.chatId as string | undefined : undefined}
                   initialViewMode={activeItem === "tasks" ? navigationData?.viewMode as string | undefined : undefined}
@@ -1822,7 +1836,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
               >
                 {workEverVisited && !draftPending && (
                   <WorkPage
-                    pageVisible={pageVisible && workShown}
+                    pageVisible={pageVisible && !buddyInPlace && workShown}
                     initialChatId={activeItem === "work" ? navigationData?.chatId as string | undefined : undefined}
                     onNavigationConsumed={() => setNavigationData(null)}
                   />
@@ -1854,7 +1868,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       </div>
       {addProjectDialog}
       {connectUsed && <ConnectDialog isOpen={connectOpen} onClose={() => setConnectOpen(false)} />}
-      <ShareOpener onOpened={(id) => setActiveItem(`shared:${id}`)} />
+      <ShareOpener onOpened={(id) => openPage(`shared:${id}`)} />
       {pageVisible && <CommandPalette />}
       {pageVisible && <ActionCommandPalette />}
       <ProjectCommandPalette

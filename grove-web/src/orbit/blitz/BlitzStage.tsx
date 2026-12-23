@@ -15,6 +15,7 @@ import { ProjectMark, StateMark } from "./blitzParts";
 import { whereText } from "./blitzText";
 import { BlitzBrand, type BlitzHeaderActions } from "./BlitzHeader";
 import { BlitzBoard } from "./BlitzBoard";
+import { useShownBuddy } from "./blitzBuddy";
 import { useKept } from "./blitzStore";
 import { justSwitched } from "../../context/workspaceSnapshots";
 import { useShownNewSession } from "../../components/Orbit/newSessionDrafts";
@@ -23,6 +24,7 @@ import "./blitz.css";
 const ROOT_BOARD = "orbit-blitz-board";
 const ROOT_SHEET = "orbit-blitz-sheet";
 const ROOT_WIDE = "orbit-blitz-wide";
+const ROOT_BUDDY = "orbit-blitz-buddy";
 const ROOT_SPLIT = "orbit-blitz-split";
 /** The sheet shows a page no card stands for. */
 const PAGE_SHEET = { key: "", state: null };
@@ -118,14 +120,19 @@ export function BlitzStage({ actions, pageAsks, pageTitle }: { actions: BlitzHea
   const openCard = useCallback((item: BlitzItem) => {
     setUnreachable(null);
     setSheet({ key: item.key, state: item.state });
-    if (item.buddy && item.machineId === HOME_MACHINE) return;
     // The workspace still holds it from last time: nothing to load.
     if (item.key === openKey && !pageTitle) return;
     void open(item).then((reached) => { if (!reached) setUnreachable(item.key); });
   }, [open, openKey, pageTitle, setSheet]);
 
   // A Buddy's own page, without its list, in place of the workspace.
-  const buddyId = sheetItem?.machineId === HOME_MACHINE ? sheetItem.buddy?.id ?? null : null;
+  const shownBuddy = useShownBuddy();
+  const inPlace = settings.on && !board ? shownBuddy : null;
+  const buddyId = inPlace ?? (sheetItem?.machineId === HOME_MACHINE ? sheetItem.buddy?.id ?? null : null);
+  useEffect(() => {
+    document.documentElement.classList.toggle(ROOT_BUDDY, inPlace !== null);
+    return () => document.documentElement.classList.remove(ROOT_BUDDY);
+  }, [inPlace]);
   const buddyRequest = useMemo(() => (buddyId ? { id: buddyId, revision: 0 } : undefined), [buddyId]);
   // A Session a Buddy points to opens where the Buddy was.
   const navigation = useMemo(() => ({
@@ -149,6 +156,8 @@ export function BlitzStage({ actions, pageAsks, pageTitle }: { actions: BlitzHea
       <AnimatePresence>
         {board && <BlitzBoard key="board" hidden={showSplit} sheet={sheetItem ? sheet : page ? PAGE_SHEET : null} onOpen={openCard} onCloseSheet={close} actions={actions} />}
       </AnimatePresence>
+      {/* In the list a Buddy is where any other Session would be. */}
+      {inPlace && buddyRequest && <div className="blitz-buddy orbit-ui"><BuddyNavigationContext.Provider value={navigation}><BuddyApp embedded request={buddyRequest} /></BuddyNavigationContext.Provider></div>}
       <AnimatePresence initial={!back}>
         {shown && !showSplit && <BlitzSheet key="sheet" item={arrived && pageTitle ? null : sheetItem} title={pageTitle} arrived={arrived} unreachable={sheetKey !== null && unreachable === sheetKey} wide={wide} onWide={() => setWide(!wide)} onClose={close}>
           {buddyRequest && <BuddyNavigationContext.Provider value={navigation}><BuddyApp embedded onExit={close} request={buddyRequest} /></BuddyNavigationContext.Provider>}

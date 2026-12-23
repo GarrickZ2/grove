@@ -2,7 +2,9 @@ import { NAVIGATION_KEY } from "./navigationState";
 
 // Where someone was on each machine. These ids mean nothing on another one, so
 // they travel with the machine instead of staying in this window's storage.
-const SESSION_KEYS = [NAVIGATION_KEY];
+/** The Buddy open in Blitz, by id. */
+export const BLITZ_BUDDY_KEY = "grove:blitz-buddy";
+const SESSION_KEYS = [NAVIGATION_KEY, BLITZ_BUDDY_KEY];
 const LOCAL_KEYS = ["grove-selected-project", "grove-buddy-selected", "grove-buddy-selected-group"];
 const VIEW_PREFIX = "grove:machine-view:";
 

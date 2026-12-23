@@ -5,6 +5,7 @@ import { switchHome, switchMachine } from "../../api/machineSwitch";
 import type { ChatSessionResponse } from "../../api/tasks";
 import type { ProjectResponse } from "../../api/projects";
 import { convertProject, noteSwitch, projectFromListItem, workspaces } from "../../context/workspaceSnapshots";
+import { showBuddy } from "./blitzBuddy";
 import { readNavigationState, writeNavigationState } from "../../utils/navigationState";
 import { liveChatsReducer, type LiveChats } from "../dashboard/liveChats";
 import type { BlitzOpenTarget } from "./blitzContext";
@@ -206,6 +207,7 @@ async function goTo(machineId: string, pending: PendingOpen): Promise<boolean> {
     // open that, then leave it for the page a fresh launch starts on.
     const page = pending.page === "new" ? "new" : pending.buddy ? readNavigationState()?.page ?? "new" : pending.taskId === LOCAL_TASK_ID ? "work" : "tasks";
     writeNavigationState({ hasExitedWelcome: true, page, projectId: pending.projectId });
+    showBuddy(pending.page !== "new" && pending.buddy ? pending.buddy.id : null);
     noteSwitch();
     return true;
   } catch {

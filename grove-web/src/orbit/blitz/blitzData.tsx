@@ -9,6 +9,8 @@ import type { LiveChat } from "../dashboard/liveChats";
 import { useLiveChats } from "../dashboard/useLiveChats";
 import { BlitzContext, type BlitzData, type BlitzMachine, type BlitzOpenTarget, type BlitzSheetTarget } from "./blitzContext";
 import { buddySession } from "./blitzLoad";
+import { showBuddy, useShownBuddy } from "./blitzBuddy";
+import { useIsMobile } from "../../hooks/useIsMobile";
 import { noteBlitzOpen, useBlitzSettings } from "./blitzMode";
 import { groupItems, HOME_MACHINE, LOCAL_TASK_ID, LOCAL_TASK_NAME, sessionKey, type BlitzItem, type BlitzSession, type BlitzState } from "./blitzModel";
 import { isHere, newElsewhere, openElsewhere, PENDING_OPEN_KEY, pollLive, reloadTask, setOpening, setPinned, syncMachines, useBlitzStore, useKept, type PendingOpen } from "./blitzStore";
@@ -124,10 +126,19 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
     const rest = own.length ? listed.filter((s) => !s.buddy && !theirs.has(s.projectId)) : listed;
     return [...own.map((buddy) => buddySession(machine.id, hereName, buddy)), ...rest].map((s) => ({ ...s, machineId: HOME_MACHINE, machineName: hereName }));
   }), [machines, store.lists, buddies.items, hereId, hereName]);
+  // In the list a Buddy is open in place of the workspace; on a phone it has its own page.
+  const { isMobile, isTablet } = useIsMobile();
+  const phone = isMobile && !isTablet;
+  const shownBuddy = useShownBuddy();
+  const buddyInPlace = active && !phone && settings.view === "list" ? shownBuddy : null;
   const openKey = useMemo(() => {
+    if (buddyInPlace) return sessions.find((s) => s.machineId === HOME_MACHINE && s.buddy?.id === buddyInPlace)?.key ?? null;
     if (!openChat) return null;
     return sessions.find((s) => s.machineId === HOME_MACHINE && s.projectId === openChat.projectId && s.chatId === openChat.chatId)?.key ?? null;
-  }, [sessions, openChat]);
+  }, [sessions, openChat, buddyInPlace]);
+  // It was deleted: what was open before it is.
+  const buddyGone = buddyInPlace !== null && !!here?.loaded && openKey === null;
+  useEffect(() => { if (buddyGone) showBuddy(null); }, [buddyGone]);
   const { opening } = store;
   useEffect(() => { if (opening && opening === openKey) setOpening(null); }, [opening, openKey]);
 
@@ -171,19 +182,22 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
     for (const by of ["project", "machine", "task"] as const) noteGroups(by, groupItems(items, by).map((group) => group.key));
   }, [settledIn, items]);
 
+  const inList = settings.view === "list" && !phone;
+  const launchBuddy = buddies.open;
+  const openBuddy = useCallback((id: string) => { if (phone) launchBuddy(id); else showBuddy(id); }, [phone, launchBuddy]);
   const open = useCallback(async (target: BlitzOpenTarget): Promise<boolean> => {
     noteBlitzOpen();
     // Marked at once, wherever it is; its content follows.
-    if (!target.buddy) setOpening(target.key);
+    if (!target.buddy || inList) setOpening(target.key);
     if (target.machineId !== HOME_MACHINE) {
       const reached = await openElsewhere(target);
       if (!reached) setOpening(null);
       return reached;
     }
-    if (target.buddy) buddies.open(target.buddy.id);
+    if (target.buddy) openBuddy(target.buddy.id);
     else navigate("tasks", { projectId: target.projectId, taskId: target.taskId, chatId: target.chatId, taskKnown: true, viewMode: "terminal" });
     return true;
-  }, [navigate, buddies]);
+  }, [navigate, openBuddy, inList]);
 
   const newSession = useCallback(async (machineId?: string): Promise<boolean> => {
     noteBlitzOpen();
@@ -197,7 +211,6 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
   // After a switch to another machine, open what was asked for once its Projects are known.
   const hasProjects = projects.length > 0;
   const shownProjectId = selectedProject?.id;
-  const openBuddy = buddies.open;
   const inSheet = settings.view === "board";
   useEffect(() => {
     if (!hasProjects) return;

@@ -68,7 +68,6 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
 
   // Entering Blitz with nothing open, it opens the Session at the top so there is work in front of the user.
   // Never after the user opened one themselves: the list would take over what they asked for.
-  // A Buddy is never opened for the user: it would leave Blitz for the Buddy page.
   const openedFirst = useRef(back);
   // Never an unread one: opening it for the user would mark it read.
   const first = groups.flatMap((group) => group.entries).find((entry): entry is Extract<BlitzEntry, { kind: "session" }> => entry.kind === "session" && !entry.item.buddy && entry.item.state !== "unread")?.item;
