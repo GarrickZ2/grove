@@ -31,6 +31,14 @@ async function reachShownMachine() {
 /** Orbit: how long "Connected" shows on the green button before loading takes over. */
 const ORBIT_SUCCESS_MS = 650;
 
+/** Grove itself turned this browser's sign-in down: only the key helps, retrying never does.
+ *  A 401 without Grove's code comes from something in between. On another machine it may be
+ *  this server's answer, so its key is not asked for there. */
+function signInRefused(error: unknown): boolean {
+  return error instanceof AuthRequestError && error.status === 401
+    && (error.code === 'AUTH_REVOKED' || (error.code === 'AUTH_REQUIRED' && !getMachineApiBase()));
+}
+
 type AuthState = 'loading' | 'authenticated' | 'needs_auth' | 'connection_error';
 
 /** The server this window last signed in to. Switching machines rebuilds this
@@ -116,7 +124,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         catch (err) {
           if (!(err instanceof AuthRequestError && err.status === 401)) throw err;
           if (err.code === 'AUTH_REVOKED') clearDeviceSession();
-          else if (getDeviceId()) throw err;
+          else if (getDeviceId() && !signInRefused(err)) throw err;
           if (!master) throw err;
         }
         if (session?.device) {
@@ -135,7 +143,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setAuthState('authenticated');
     } catch (err) {
       if (err instanceof AuthRequestError && err.status === 401
-        && (err.code === 'AUTH_REVOKED' || !getDeviceId())) {
+        && (signInRefused(err) || !getDeviceId())) {
         offeredSecret.current = null;
         if (err.code === 'AUTH_REVOKED') clearDeviceSession();
         else clearSecretKey();

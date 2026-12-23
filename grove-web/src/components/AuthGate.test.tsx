@@ -150,12 +150,12 @@ describe('AuthGate sign-in screen', () => {
     expect(sessionStorage.getItem('grove_auth_sk')).toBeNull();
   });
 
-  it.each([undefined, 'AUTH_REQUIRED'])('keeps remembered authorization after a startup 401 with code %s and can retry', async code => {
+  it('keeps remembered authorization after a startup 401 that is not from Grove and can retry', async () => {
     const storageKey = `grove_auth_remembered:${window.location.origin}`;
     const remembered = JSON.stringify({ id: device.id, signingKey: 'b'.repeat(64) });
     localStorage.setItem(storageKey, remembered);
     window.history.replaceState(null, '', '/#sk=qr-secret');
-    vi.mocked(getAuthSession).mockRejectedValue(new AuthRequestError(401, 'Invalid signature', code));
+    vi.mocked(getAuthSession).mockRejectedValue(new AuthRequestError(401, 'Unauthorized'));
     await act(async () => root.render(<AuthGate><div>Signed in</div></AuthGate>));
     expect(localStorage.getItem(storageKey)).toBe(remembered);
     expect(getDeviceId()).toBe(device.id);
@@ -169,6 +169,24 @@ describe('AuthGate sign-in screen', () => {
     expect(container.textContent).toBe('Signed in');
     expect(localStorage.getItem(storageKey)).toBe(remembered);
     expect(loginDevice).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'b'.repeat(64)])('asks for the key when Grove no longer accepts the remembered device (key %s)', async signingKey => {
+    localStorage.setItem(`grove_auth_remembered:${window.location.origin}`, JSON.stringify({ id: device.id, signingKey }));
+    vi.mocked(getAuthSession).mockRejectedValue(new AuthRequestError(401, 'Unauthorized', 'AUTH_REQUIRED'));
+    await act(async () => root.render(<AuthGate><div>Signed in</div></AuthGate>));
+    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('Retry connection');
+  });
+
+  it('signs in with a QR secret when Grove no longer accepts the remembered device', async () => {
+    localStorage.setItem(`grove_auth_remembered:${window.location.origin}`, JSON.stringify({ id: device.id }));
+    vi.mocked(getAuthSession).mockRejectedValue(new AuthRequestError(401, 'Unauthorized', 'AUTH_REQUIRED'));
+    vi.mocked(loginDevice).mockImplementation(async () => { setDeviceSession(device.id, 'd'.repeat(64)); return device; });
+    window.history.replaceState(null, '', '/#sk=qr-secret');
+    await act(async () => root.render(<AuthGate><div>Signed in</div></AuthGate>));
+    expect(loginDevice).toHaveBeenCalledWith('qr-secret', false);
+    expect(container.textContent).toBe('Signed in');
   });
 
   it('clears remembered authorization at startup only for AUTH_REVOKED', async () => {
