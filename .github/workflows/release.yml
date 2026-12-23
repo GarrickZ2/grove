@@ -66,10 +66,24 @@ jobs:
           path: grove-web/dist
           retention-days: 1
 
-  # Build for macOS (Apple Silicon)
-  build-macos-arm:
+  # Build for macOS, one job per chip. Grove is compiled once; the tarball and
+  # the DMG hold the same binary. macOS runners are few and slow, so don't
+  # compile it a second time with `cargo tauri build`.
+  build-macos:
     needs: [create-release, build-frontend, build-extension]
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            cache-key: macos-arm-gui
+          - target: x86_64-apple-darwin
+            cache-key: macos-intel-gui
+    env:
+      TAG: ${{ needs.create-release.outputs.tag }}
+      TARGET: ${{ matrix.target }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - name: Download frontend dist
@@ -85,64 +99,35 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin
+          targets: ${{ matrix.target }}
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: macos-arm-gui
+          key: ${{ matrix.cache-key }}
           add-job-id-key: false
           save-if: false
+      - name: Cache Tauri CLI binary
+        uses: actions/cache@v4
+        id: cache-tauri
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: cargo-tauri-2.10.0-${{ runner.os }}
+      - name: Install Tauri CLI
+        if: steps.cache-tauri.outputs.cache-hit != 'true'
+        run: cargo install tauri-cli --version "=2.10.0" --locked
       - name: Build (with GUI support)
-        run: cargo build --release --target aarch64-apple-darwin --features gui
-      - name: Package
+        run: cargo build --release --target "$TARGET" --features gui
+      - name: Package and upload the tarball
         run: |
-          cd target/aarch64-apple-darwin/release
-          tar -czf grove-${{ needs.create-release.outputs.tag }}-aarch64-apple-darwin.tar.gz grove
-      - name: Upload
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FILE="grove-${TAG}-${TARGET}.tar.gz"
+          tar -czf "$FILE" -C "target/$TARGET/release" grove
+          gh release upload "$TAG" "$FILE" --clobber
+      - name: Package and upload the DMG
         run: |
-          gh release upload ${{ needs.create-release.outputs.tag }} --clobber \
-            target/aarch64-apple-darwin/release/grove-${{ needs.create-release.outputs.tag }}-aarch64-apple-darwin.tar.gz
-
-  # Build for macOS (Intel)
-  build-macos-intel:
-    needs: [create-release, build-frontend, build-extension]
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Download frontend dist
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: grove-web/dist
-      - name: Download extension dist
-        uses: actions/download-artifact@v4
-        with:
-          name: grove-extension-dist
-          path: grove-extension/dist
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-apple-darwin
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: macos-intel-gui
-          add-job-id-key: false
-          save-if: false
-      - name: Build (with GUI support)
-        run: cargo build --release --target x86_64-apple-darwin --features gui
-      - name: Package
-        run: |
-          cd target/x86_64-apple-darwin/release
-          tar -czf grove-${{ needs.create-release.outputs.tag }}-x86_64-apple-darwin.tar.gz grove
-      - name: Upload
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload ${{ needs.create-release.outputs.tag }} --clobber \
-            target/x86_64-apple-darwin/release/grove-${{ needs.create-release.outputs.tag }}-x86_64-apple-darwin.tar.gz
+          cargo tauri bundle --target "$TARGET" --features gui --bundles dmg
+          DMG=$(find "target/$TARGET/release/bundle/dmg" -name "*.dmg" | head -1)
+          cp "$DMG" "grove-${TAG}-${TARGET}.dmg"
+          gh release upload "$TAG" "grove-${TAG}-${TARGET}.dmg" --clobber
 
   # Build for Linux (x86_64) - using musl for maximum compatibility
   build-linux-x64:
@@ -349,64 +334,6 @@ jobs:
         shell: pwsh
         run: gh release upload ${{ needs.create-release.outputs.tag }} grove-${{ needs.create-release.outputs.tag }}-aarch64-pc-windows-msvc.zip --clobber
 
-  # Build the macOS .app + DMG, one for Apple silicon and one for Intel
-  build-macos-dmg:
-    needs: [create-release, build-frontend, build-extension]
-    runs-on: macos-latest
-    # One DMG per chip, built side by side: a universal one compiles Grove
-    # twice in a row and is twice the download.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            cache-key: macos-arm-gui
-          - target: x86_64-apple-darwin
-            cache-key: macos-intel-gui
-    steps:
-      - uses: actions/checkout@v4
-      - name: Download frontend dist
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: grove-web/dist
-      - name: Download extension dist
-        uses: actions/download-artifact@v4
-        with:
-          name: grove-extension-dist
-          path: grove-extension/dist
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.cache-key }}
-          add-job-id-key: false
-          save-if: false
-      - name: Cache Tauri CLI binary
-        uses: actions/cache@v4
-        id: cache-tauri
-        with:
-          path: ~/.cargo/bin/cargo-tauri
-          key: cargo-tauri-2.10.0-${{ runner.os }}
-      - name: Install Tauri CLI
-        if: steps.cache-tauri.outputs.cache-hit != 'true'
-        run: cargo install tauri-cli --version "=2.10.0" --locked
-      - name: Build DMG
-        run: |
-          cargo tauri build --target ${{ matrix.target }} --features gui \
-            --config '{"build":{"beforeBuildCommand":""}}'
-      - name: Rename and upload DMG
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${{ needs.create-release.outputs.tag }}"
-          DMG=$(find target/${{ matrix.target }}/release/bundle/dmg -name "*.dmg" | head -1)
-          cp "$DMG" "grove-${TAG}-${{ matrix.target }}.dmg"
-          gh release upload "${TAG}" "grove-${TAG}-${{ matrix.target }}.dmg" --clobber
-
   # Build Chrome extension. Two roles:
   #   1. Upload the unpacked `dist/` as an actions artifact so every grove
   #      binary build job below can rust-embed it (extension.rs uses
@@ -455,9 +382,7 @@ jobs:
 
   # Publish the release
   publish-release:
-    # The DMGs are not waited for: they take the longest, and are added to the
-    # release when they are done.
-    needs: [create-release, build-macos-arm, build-macos-intel, build-linux-x64, build-linux-arm, build-linux-gui-x64, build-windows-x64, build-windows-arm64, build-extension]
+    needs: [create-release, build-macos, build-linux-x64, build-linux-arm, build-linux-gui-x64, build-windows-x64, build-windows-arm64, build-extension]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
