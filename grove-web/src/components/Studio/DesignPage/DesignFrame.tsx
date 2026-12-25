@@ -1,5 +1,6 @@
-import { useEffect, useId, useImperativeHandle, useMemo, useRef, type Ref } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import type { DesignAnchor, DesignReport } from "../../../api/designs";
+import type { BoardShortcut } from "./boardKeys";
 import type { DesignEdit } from "./designEdit";
 import { buildDesignDocument, screenshotLibrary } from "./designFrameDoc";
 
@@ -59,8 +60,8 @@ export interface DesignFrameHandle {
 }
 
 /** A scroll over the page; `x` and `y` are page pixels. */
-/** The fingers on a page, in page pixels; empty once the last one lifts. */
-export type FrameTouch = { id: number; x: number; y: number }[];
+/** The fingers on a page, or the mouse held by its right button, in page pixels; empty once the last one lifts. */
+export type FrameTouch = { id: number | "right"; x: number; y: number }[];
 
 export interface FrameWheel {
   deltaX: number;
@@ -85,6 +86,7 @@ interface DesignFrameProps {
   filesBase: string;
   title: string;
   width: number;
+  /** The height the page is designed for: its viewport. The frame is made taller when the page is. */
   height: number;
   /** False on the board, where the artboard takes the pointer. */
   interactive: boolean;
@@ -101,6 +103,7 @@ interface DesignFrameProps {
   /** Elements whose current boxes the frame should report (comment pins). */
   anchors?: Array<{ id: string; selector?: string; xpath?: string; text?: string }>;
   onReady?: (report: DesignReport) => void;
+  /** The page became this tall, measured in a viewport of `height`. */
   onHeight?: (height: number) => void;
   onSelected?: (element: PickedElement) => void;
   onNavigate?: (design: string, file: string) => void;
@@ -117,9 +120,17 @@ interface DesignFrameProps {
   onChanged?: (props: Record<string, string>) => void;
   /** The user dragged the chosen element to another place among the elements. */
   onMoved?: (move: { path: string; target: string; place: "before" | "after" | "inside" }) => void;
-  /** ⌘Z pressed inside the page. */
-  onUndo?: (redo: boolean) => void;
+  /** One of the board's keys was pressed inside the page. */
+  onShortcut?: (name: BoardShortcut) => void;
 }
+
+/** A page that changes is measured again once it has been still this long. */
+const MEASURE_DELAY_MS = 200;
+/** A frame off screen may not answer; it gets its height back after this. */
+const MEASURE_TIMEOUT_MS = 3000;
+/** Measuring that changes nothing, this often in a row, is the page reacting to being measured. */
+const MAX_IDLE_MEASURES = 3;
+const IDLE_MEASURES_WITHIN_MS = 2000;
 
 const CAPTURE_TIMEOUT_MS = 25_000;
 /** Taller pages are drawn up to here; the check still covers the whole page. */
@@ -139,18 +150,18 @@ function accentColor(): string {
  */
 export function DesignFrame({
   ref, html, version, filesBase, title, width, height, interactive, picking = false, forwardWheel = false, tree = false, editable = false, scale = 1, anchors,
-  onReady, onHeight, onSelected, onNavigate, onScrollTo, onEscape, onLocated, onWheel, onTouch, onTree, onEdited, onVariables, onChanged, onMoved, onUndo,
+  onReady, onHeight, onSelected, onNavigate, onScrollTo, onEscape, onLocated, onWheel, onTouch, onTree, onEdited, onVariables, onChanged, onMoved, onShortcut,
 }: DesignFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const frameId = useId();
   const ready = useRef(false);
   const pending = useRef(new Map<string, (capture: FrameCapture) => void>());
-  const handlers = useRef({ onReady, onHeight, onSelected, onNavigate, onScrollTo, onEscape, onLocated, onWheel, onTouch, onTree, onEdited, onVariables, onChanged, onMoved, onUndo });
+  const handlers = useRef({ onReady, onHeight, onSelected, onNavigate, onScrollTo, onEscape, onLocated, onWheel, onTouch, onTree, onEdited, onVariables, onChanged, onMoved, onShortcut });
   const state = useRef({ picking, forwardWheel, tree, editable, scale, anchors });
 
   const srcDoc = useMemo(
-    () => buildDesignDocument(html, { frameId, filesBase, accent: accentColor(), version }),
-    [html, frameId, filesBase, version],
+    () => buildDesignDocument(html, { frameId, filesBase, accent: accentColor(), version, viewport: height }),
+    [html, frameId, filesBase, version, height],
   );
 
   const send = (type: string, data: Record<string, unknown> = {}) => {
@@ -159,18 +170,65 @@ export function DesignFrame({
   const sendRef = useRef(send);
 
   useEffect(() => {
-    handlers.current = { onReady, onHeight, onSelected, onNavigate, onScrollTo, onEscape, onLocated, onWheel, onTouch, onTree, onEdited, onVariables, onChanged, onMoved, onUndo };
+    handlers.current = { onReady, onHeight, onSelected, onNavigate, onScrollTo, onEscape, onLocated, onWheel, onTouch, onTree, onEdited, onVariables, onChanged, onMoved, onShortcut };
     state.current = { picking, forwardWheel, tree, editable, scale, anchors };
     sendRef.current = send;
   });
 
+  // The frame is as tall as the page, but the page is always measured in the
+  // viewport it is designed for: anything sized by the viewport would follow
+  // the frame, the frame would follow it, and a page that got shorter could
+  // not be told from one that fills its frame. So after a change the frame
+  // goes back to that viewport for the moment it takes to measure.
+  const [content, setContent] = useState<{ srcDoc: string; height: number } | null>(null);
+  const [measuring, setMeasuring] = useState(false);
+  const tall = Math.max(height, content?.srcDoc === srcDoc ? content.height : 0);
+  const measured = useRef({ timer: 0, idle: 0, at: 0 });
+  const sizes = useRef({ srcDoc, viewport: height, tall });
+  useEffect(() => { sizes.current = { srcDoc, viewport: height, tall }; });
+
+  const settle = useCallback((pageHeight: number) => {
+    window.clearTimeout(measured.current.timer);
+    setMeasuring(false);
+    setContent({ srcDoc: sizes.current.srcDoc, height: pageHeight });
+  }, []);
+
+  const heightReported = useCallback((pageHeight: number, view: number, edited: boolean) => {
+    const state = measured.current;
+    const { viewport, tall: shown } = sizes.current;
+    if (Math.abs(view - viewport) <= 1) {
+      const same = Math.abs(Math.max(viewport, pageHeight) - shown) <= 1;
+      state.idle = same ? state.idle + 1 : 0;
+      state.at = Date.now();
+      settle(pageHeight);
+      if (!same) handlers.current.onHeight?.(pageHeight);
+      return;
+    }
+    if (edited) state.idle = 0;
+    if (state.idle >= MAX_IDLE_MEASURES && Date.now() - state.at < IDLE_MEASURES_WITHIN_MS) return;
+    if (Date.now() - state.at >= IDLE_MEASURES_WITHIN_MS) state.idle = 0;
+    window.clearTimeout(state.timer);
+    state.timer = window.setTimeout(() => setMeasuring(true), MEASURE_DELAY_MS);
+  }, [settle]);
+
+  useEffect(() => {
+    if (!measuring) return;
+    sendRef.current("measure");
+    const timeout = window.setTimeout(() => setMeasuring(false), MEASURE_TIMEOUT_MS);
+    return () => window.clearTimeout(timeout);
+  }, [measuring]);
+
   // A new document starts over: not ready, nothing in flight.
   useEffect(() => {
     ready.current = false;
+    const state = measured.current;
+    state.idle = 0;
     const waiting = pending.current;
     return () => {
       waiting.forEach((resolve) => resolve({ report: { height: 0, issues: [] }, error: "The page was reloaded" }));
       waiting.clear();
+      window.clearTimeout(state.timer);
+      setMeasuring(false);
     };
   }, [srcDoc]);
 
@@ -189,10 +247,12 @@ export function DesignFrame({
           sendRef.current("tree", { on: state.current.tree });
           sendRef.current("editable", { on: state.current.editable });
           if (state.current.anchors?.length) sendRef.current("locate", { anchors: state.current.anchors });
+          settle((data.report as DesignReport).height);
           on.onReady?.(data.report as DesignReport);
           break;
         case "grove-design:height":
-          if (typeof data.height === "number") on.onHeight?.(data.height);
+          // Until the page is ready its height is not settled; the ready report brings it.
+          if (ready.current && typeof data.height === "number") heightReported(data.height, Number(data.view), data.edited === true);
           if (state.current.anchors?.length) sendRef.current("locate", { anchors: state.current.anchors });
           break;
         case "grove-design:selected":
@@ -225,8 +285,8 @@ export function DesignFrame({
         case "grove-design:moved":
           on.onMoved?.(data as unknown as { path: string; target: string; place: "before" | "after" | "inside" });
           break;
-        case "grove-design:undo":
-          on.onUndo?.(Boolean(data.redo));
+        case "grove-design:shortcut":
+          on.onShortcut?.(data.name as BoardShortcut);
           break;
         case "grove-design:edited":
           on.onEdited?.((data.anchor as PickedElement | null) ?? null);
@@ -239,7 +299,8 @@ export function DesignFrame({
           if (!resolve) break;
           pending.current.delete(String(data.requestId));
           const image = typeof data.image === "string" ? data.image.replace(/^data:image\/png;base64,/, "") : undefined;
-          resolve({ image, report: data.report as DesignReport, error: data.error as string | undefined });
+          // The page was checked at its full height; how tall it is was measured before that.
+          resolve({ image, report: { ...(data.report as DesignReport), height: sizes.current.tall }, error: data.error as string | undefined });
           break;
         }
         default:
@@ -248,7 +309,7 @@ export function DesignFrame({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [frameId]);
+  }, [frameId, heightReported, settle]);
 
   useEffect(() => {
     if (ready.current) sendRef.current("pick", { on: picking });
@@ -289,7 +350,7 @@ export function DesignFrame({
           window.clearTimeout(timer);
           resolve(capture);
         });
-        sendRef.current("capture", { requestId, library, maxHeight: CAPTURE_MAX_HEIGHT });
+        sendRef.current("capture", { requestId, library, height: sizes.current.tall, maxHeight: CAPTURE_MAX_HEIGHT });
       });
     },
     clearSelection: () => sendRef.current("clear"),
@@ -305,7 +366,7 @@ export function DesignFrame({
       sandbox={SANDBOX}
       title={title}
       className="design-frame"
-      style={{ width, height, pointerEvents: interactive ? "auto" : "none" }}
+      style={{ width, height: measuring ? height : tall, pointerEvents: interactive ? "auto" : "none" }}
     />
   );
 }

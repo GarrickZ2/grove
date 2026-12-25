@@ -74,7 +74,7 @@ export interface DesignReply {
   author: string;
   content: string;
   timestamp: string;
-  /** On a share link: written by the person reading it. */
+  /** Written by the person reading it. */
   mine?: boolean;
 }
 
@@ -88,7 +88,7 @@ export interface DesignComment {
   timestamp: string;
   status: 'open' | 'resolved';
   via_share: boolean;
-  /** On a share link: written by the person reading it. */
+  /** Written by the person reading it. */
   mine?: boolean;
   replies: DesignReply[];
 }
@@ -229,11 +229,31 @@ export function updateDesignMarks(projectId: string, taskId: string, design: str
   return apiClient.put(`${base(projectId, taskId)}/${encodeURIComponent(design)}/marks`, { marks });
 }
 
-/** An empty page where the user drew a frame. */
-export function createDesignPage(
-  projectId: string, taskId: string, design: string, frame: { x: number; y: number; width: number; height: number },
-): Promise<{ file: string }> {
-  return apiClient.post(`${base(projectId, taskId)}/${encodeURIComponent(design)}/pages`, frame);
+/** A page to add to a board. */
+export interface NewDesignPage {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** The file to make; `untitled-N.html` when absent. Refused when it exists. */
+  file?: string;
+  title?: string;
+  /** Its HTML; an empty page when absent. */
+  html?: string;
+  /** What `design.json` said about a page that is brought back. */
+  entry?: Record<string, unknown>;
+}
+
+/** Add a page: where the user drew a frame, pasted, or brought back by undo. */
+export function createDesignPage(projectId: string, taskId: string, design: string, page: NewDesignPage): Promise<{ file: string }> {
+  return apiClient.post(`${base(projectId, taskId)}/${encodeURIComponent(design)}/pages`, page);
+}
+
+/** Take a page out of a design while its file still holds `expect`. Answers with its `design.json` entry. */
+export function removeDesignPage(
+  projectId: string, taskId: string, design: string, file: string, expect: string,
+): Promise<{ entry: Record<string, unknown> | null }> {
+  return apiClient.post(`${base(projectId, taskId)}/${encodeURIComponent(design)}/pages/${encodeURIComponent(file)}/remove`, { expect });
 }
 
 /** Replace a stylesheet under `design/` after one of its variables changed. */
@@ -376,11 +396,11 @@ export function canReplyToDesignComments(projectId: string): boolean {
 }
 
 /**
- * Whether the reader may edit and delete this entry of a thread: the owner
- * any of them; a share link's reader what they wrote, where the link lets
- * them comment.
+ * Whether the reader may delete this entry of a thread: the owner any of
+ * them; a share link's reader what they wrote, where the link lets them
+ * comment. Either rewrites only what they wrote (`mine`).
  */
-export function canChangeDesignComment(projectId: string, comment: DesignComment, replyId?: number): boolean {
+export function canRemoveDesignComment(projectId: string, comment: DesignComment, replyId?: number): boolean {
   const shared = sourceOf(projectId);
   if (!shared) return true;
   if (!shared.source.edit || !shared.source.remove) return false;

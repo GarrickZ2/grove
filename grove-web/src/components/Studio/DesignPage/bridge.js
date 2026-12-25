@@ -14,6 +14,7 @@
   var designsBase = filesBase.replace(/[^/]+\/$/, '');
   var OVERLAY = 'data-grove-design-overlay';
   var MAX_ISSUES = 8;
+  var keys = window.__groveKeys;
 
   function post(type, data) {
     var message = data || {};
@@ -297,6 +298,16 @@
         element.after(copy);
         return copy;
       }
+      case 'insert': {
+        var template = document.createElement('template');
+        template.innerHTML = op.html;
+        var pasted = template.content.firstElementChild;
+        if (!pasted) return null;
+        if (pasted.id && document.getElementById(pasted.id)) pasted.removeAttribute('id');
+        if (op.place === 'inside') element.appendChild(pasted);
+        else element.after(pasted);
+        return pasted;
+      }
       case 'move': {
         var target = byPath(op.target);
         if (!target || element.contains(target)) return element;
@@ -430,10 +441,24 @@
     window.addEventListener('resize', sized);
   }
 
+  // The page is measured in the viewport it is designed for. The frame is put
+  // at that height from outside, so it may still be on its way there; a frame
+  // that never gets there is taken as it is.
+  var MEASURE_TRIES = 180;
+  function atViewport(then, tries) {
+    if (!config.viewport || Math.abs(window.innerHeight - config.viewport) <= 1 || tries <= 0) then();
+    else setTimeout(function () { atViewport(then, tries - 1); }, 16);
+  }
+
   function reportReady() {
     settled(function () {
       whenSized(function () {
-        setTimeout(function () { post('ready', { report: check() }); }, 150);
+        setTimeout(function () {
+          atViewport(function () {
+            noteHeights();
+            post('ready', { report: check() });
+          }, MEASURE_TRIES);
+        }, 150);
       });
     });
   }
@@ -441,21 +466,125 @@
   else window.addEventListener('load', reportReady);
 
   // Content that arrives later (a script rendering the page, images) changes
-  // the height; the panel decides how far to follow.
+  // the height. The panel makes the frame as tall as the page, and a page
+  // sized by its viewport (100vh) follows the frame, so a height only counts
+  // together with the frame height it was read at (`view`). A change that came
+  // from the frame itself being resized is not the page's, and is not told.
+  var noted = { page: 0, body: 0, end: 0 };
+  function noteHeights() {
+    noted = { page: pageHeight(), body: document.body ? document.body.offsetHeight : 0, end: contentEnd() };
+  }
+
+  // Where the lowest element ends. Something positioned can get shorter
+  // without the body, or a page that fills its frame, showing it.
+  function contentEnd() {
+    var end = 0;
+    var elements = document.body ? document.body.querySelectorAll('*') : [];
+    for (var index = 0; index < elements.length && index < 6000; index += 1) {
+      end = Math.max(end, elements[index].getBoundingClientRect().bottom + window.scrollY);
+    }
+    return end;
+  }
+
+  function postHeight(edited) {
+    noteHeights();
+    post('height', { height: noted.page, view: window.innerHeight, edited: edited === true });
+  }
+
+  // After the user changed something on the page.
+  function heightAfterEdit() {
+    if (Math.abs(contentEnd() - noted.end) > 1) postHeight(true);
+  }
+
+  // ── A page that follows its frame ─────────────────────────────────────────
+  // A header above a `100vh` body, or a `120vh` drawer, is always taller than
+  // the frame, however tall that is, so its end would lie outside for good.
+  // Such a page keeps the viewport it is designed for: its viewport units
+  // become the pixels they stand for there. Every other page is left alone.
+  var pinned = false;
+  var pinnedSheets = new WeakMap();
+  var VIEWPORT_UNIT = /(-?\d*\.?\d+)(?:[sld]?vh|[sld]?vmin|[sld]?vmax)\b/gi;
+
+  function inPixels(css) {
+    return css.replace(VIEWPORT_UNIT, function (all, amount) {
+      var side = /vmin$/i.test(all) ? Math.min(window.innerWidth, config.viewport)
+        : /vmax$/i.test(all) ? Math.max(window.innerWidth, config.viewport) : config.viewport;
+      return Math.round(Number(amount) * side) / 100 + 'px';
+    });
+  }
+
+  function pinStyle(style) {
+    var before = style.cssText;
+    var after = inPixels(before);
+    if (after !== before) style.cssText = after;
+  }
+
+  function pinRules(rules) {
+    Array.prototype.forEach.call(rules, function (rule) {
+      if (rule.style) {
+        pinStyle(rule.style);
+        // The root's percentages are of the frame too.
+        if (/(^|,)\s*(html|:root)\s*(,|$)/i.test(rule.selectorText || '')) {
+          ['height', 'min-height'].forEach(function (prop) {
+            var share = /^([\d.]+)%$/.exec(rule.style.getPropertyValue(prop));
+            if (share) rule.style.setProperty(prop, Number(share[1]) * config.viewport / 100 + 'px', rule.style.getPropertyPriority(prop));
+          });
+        }
+      }
+      if (rule.styleSheet) pinSheet(rule.styleSheet);
+      if (rule.cssRules && rule.cssRules.length) pinRules(rule.cssRules);
+    });
+  }
+
+  function pinSheet(sheet) {
+    var rules;
+    try { rules = sheet.cssRules; } catch (ignored) { return readable(sheet.ownerNode); }
+    if (!rules || pinnedSheets.get(sheet) === rules.length) return;
+    pinRules(rules);
+    pinnedSheets.set(sheet, rules.length);
+  }
+
+  // A stylesheet file is closed to this origin unless it was asked for as a
+  // shared one. It is loaded again that way, and stays as it was if that fails.
+  function readable(link) {
+    if (!link || link.tagName !== 'LINK' || link.hasAttribute('data-grove-pinned')) return;
+    link.setAttribute('data-grove-pinned', '');
+    var copy = link.cloneNode();
+    copy.crossOrigin = 'anonymous';
+    copy.addEventListener('load', function () { link.remove(); pin(); });
+    copy.addEventListener('error', function () { copy.remove(); });
+    link.after(copy);
+  }
+
+  function pin() {
+    Array.prototype.forEach.call(document.styleSheets, pinSheet);
+    Array.prototype.forEach.call(document.querySelectorAll('[style]'), function (element) {
+      if (!element.closest('[' + OVERLAY + ']')) pinStyle(element.style);
+    });
+  }
+
+  function pinWhenFollowing() {
+    if (pinned || !config.viewport || window.innerHeight <= config.viewport + 1 || pageHeight() <= window.innerHeight + 1) return;
+    pinned = true;
+    pin();
+    // What the page's scripts add later is pinned as it comes.
+    new MutationObserver(pin).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+  }
+
   function watchHeight() {
     if (!window.ResizeObserver || !document.body) return;
-    var last = 0;
+    window.addEventListener('resize', function () {
+      pinWhenFollowing();
+      noteHeights();
+    });
     var observer = new ResizeObserver(function () {
       if (!window.innerWidth) return;
-      var height = pageHeight();
       if (chosenElement && chosen) place(chosen, chosenElement);
-      if (Math.abs(height - last) > 1) {
-        last = height;
-        post('height', { height: height });
-      }
+      if (Math.abs(pageHeight() - noted.page) > 1 || Math.abs(document.body.offsetHeight - noted.body) > 1) postHeight();
     });
     observer.observe(document.body);
   }
+
   if (document.body) watchHeight();
   else document.addEventListener('DOMContentLoaded', watchHeight);
 
@@ -632,6 +761,22 @@
     }
   }
 
+  // A size set on an element is not what it gets while a minimum, a maximum or
+  // a flex row's own sharing of the space says otherwise; those give way.
+  function sizeProps(element, side, size) {
+    var props = {};
+    var style = getComputedStyle(element);
+    var least = parseFloat(style.getPropertyValue('min-' + side));
+    var most = parseFloat(style.getPropertyValue('max-' + side));
+    if (/%$/.test(style.getPropertyValue('min-' + side)) || least > size) props['min-' + side] = '0px';
+    if (/%$/.test(style.getPropertyValue('max-' + side)) || most < size) props['max-' + side] = 'none';
+    var parent = element.parentElement ? getComputedStyle(element.parentElement) : null;
+    if (parent && /flex$/.test(parent.display) && (parent.flexDirection.indexOf('column') === 0) === (side === 'height')
+      && (style.flexGrow !== '0' || style.flexShrink !== '0' || style.flexBasis !== 'auto')) props.flex = 'none';
+    props[side] = size + 'px';
+    return props;
+  }
+
   document.addEventListener('pointerdown', function (event) {
     if (!picking) return;
     stop(event);
@@ -659,9 +804,10 @@
     gesture.moved = true;
     if (hover) hover.style.display = 'none';
     if (gesture.kind === 'resize') {
-      gesture.props = {};
-      if (Math.abs(dx) > 1) gesture.props.width = Math.max(4, Math.round(gesture.width + (gesture.corner === 'e' ? dx : -dx))) + 'px';
-      if (Math.abs(dy) > 1) gesture.props.height = Math.max(4, Math.round(gesture.height + (gesture.top ? -dy : dy))) + 'px';
+      // What gave way earlier in the drag stays so: it no longer shows in the computed style.
+      gesture.props = gesture.props || {};
+      if (Math.abs(dx) > 1) Object.assign(gesture.props, sizeProps(chosenElement, 'width', Math.max(4, Math.round(gesture.width + (gesture.corner === 'e' ? dx : -dx)))));
+      if (Math.abs(dy) > 1) Object.assign(gesture.props, sizeProps(chosenElement, 'height', Math.max(4, Math.round(gesture.height + (gesture.top ? -dy : dy)))));
       Object.keys(gesture.props).forEach(function (prop) { chosenElement.style.setProperty(prop, gesture.props[prop]); });
       place(chosen, chosenElement);
     } else if (gesture.kind === 'place') {
@@ -689,6 +835,7 @@
       if (done.drop) post('moved', { path: xpathOf(chosenElement), target: xpathOf(done.drop.element), place: done.drop.place });
     } else if (done.props) {
       post('changed', { props: done.props });
+      heightAfterEdit();
     }
   }
   document.addEventListener('pointerup', endGesture, true);
@@ -709,12 +856,14 @@
   }, true);
 
   document.addEventListener('keydown', function (event) {
-    // Undo belongs to the board while elements are being chosen, not to the page.
-    if (picking && (event.metaKey || event.ctrlKey) && String(event.key).toLowerCase() === 'z'
-      && !/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName || '')) {
-      event.preventDefault();
-      post('undo', { redo: event.shiftKey });
-      return;
+    // While elements are being chosen the keys belong to the board, not to the page.
+    if (picking) {
+      var shortcut = keys.shortcutOf(event);
+      if (shortcut) {
+        event.preventDefault();
+        post('shortcut', { name: shortcut });
+        return;
+      }
     }
     if (event.key === 'Escape') post('escape');
   }, true);
@@ -799,6 +948,65 @@
     window.addEventListener(type, forwardTouches, { passive: false, capture: true });
   });
 
+  // The right button pans the board from anywhere on the page, handed over as
+  // one finger. Text fields keep their own menu, and so does a page being used
+  // that opens a menu itself.
+  var rightPan = null;
+  var lastPointer = '';
+
+  function isTextField(target) {
+    return !picking && Boolean(target && target.closest && target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])'));
+  }
+
+  function endRightPan() {
+    if (!rightPan || rightPan.ended) return;
+    rightPan.ended = true;
+    if (!rightPan.moved) return;
+    document.documentElement.style.cursor = rightPan.cursor;
+    post('touch', { points: [] });
+  }
+
+  function postRightPan(x, y) {
+    post('touch', { points: [{ id: 'right', x: x + window.scrollX, y: y + window.scrollY }] });
+  }
+
+  window.addEventListener('pointerdown', function (event) {
+    lastPointer = event.pointerType;
+    endRightPan();
+    rightPan = null;
+    if (!forwardWheel || event.pointerType === 'touch' || event.button !== 2 || isTextField(event.target)) return;
+    rightPan = { x: event.clientX, y: event.clientY, moved: false, ended: false, cursor: document.documentElement.style.cursor };
+    if (picking) stop(event);
+  }, true);
+
+  window.addEventListener('pointermove', function (event) {
+    if (!rightPan || rightPan.ended) return;
+    if (!(event.buttons & 2)) { endRightPan(); return; }
+    if (!rightPan.moved) {
+      if (Math.abs(event.clientX - rightPan.x) + Math.abs(event.clientY - rightPan.y) < 4) return;
+      rightPan.moved = true;
+      postRightPan(rightPan.x, rightPan.y);
+      if (hover) hover.style.display = 'none';
+      document.documentElement.style.cursor = 'grabbing';
+      try { document.documentElement.setPointerCapture(event.pointerId); } catch (ignored) { /* it still pans inside the page */ }
+    }
+    stop(event);
+    postRightPan(event.clientX, event.clientY);
+  }, true);
+
+  window.addEventListener('pointerup', endRightPan, true);
+  window.addEventListener('pointercancel', endRightPan, true);
+
+  // The menu is asked for on press (macOS, Linux) or on release (Windows).
+  window.addEventListener('contextmenu', function (event) {
+    if (forwardWheel && (picking || (rightPan && rightPan.moved))) stop(event);
+  }, true);
+  window.addEventListener('contextmenu', function (event) {
+    if (!forwardWheel || lastPointer === 'touch' || isTextField(event.target)) return;
+    if (event.defaultPrevented) endRightPan();
+    else event.preventDefault();
+  });
+
   // ── Requests from the panel ───────────────────────────────────────────────
   var screenshotLoaded = false;
 
@@ -824,7 +1032,7 @@
         Array.prototype.forEach.call(hidden, function (element) { element.style.visibility = ''; });
       };
       var width = document.documentElement.clientWidth;
-      var height = Math.min(pageHeight(), message.maxHeight || 6000);
+      var height = Math.min(message.height || pageHeight(), message.maxHeight || 6000);
       window.modernScreenshot.domToPng(document.documentElement, {
         width: width,
         height: height,
@@ -888,6 +1096,7 @@
         select(after && document.contains(after) ? after : null);
         postTree();
         post('edited', { anchor: chosenElement ? describe(chosenElement) : null });
+        heightAfterEdit();
         break;
       }
       case 'grove-design:locate': {
@@ -901,6 +1110,9 @@
         post('located', { boxes: boxes });
         break;
       }
+      case 'grove-design:measure':
+        atViewport(postHeight, MEASURE_TRIES);
+        break;
       case 'grove-design:capture':
         draw(message);
         break;

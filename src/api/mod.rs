@@ -953,7 +953,13 @@ pub fn create_api_router() -> Router {
         )
         .route(
             "/projects/{id}/tasks/{taskId}/designs/{design}/pages",
-            post(handlers::tasks::create_design_page),
+            post(handlers::tasks::create_design_page)
+                .layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(
+            "/projects/{id}/tasks/{taskId}/designs/{design}/pages/{file}/remove",
+            post(handlers::tasks::remove_design_page)
+                .layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
         .route(
             "/projects/{id}/tasks/{taskId}/designs/{design}/pages/{file}",
@@ -1791,12 +1797,6 @@ pub fn create_router(
     }
 }
 
-/// Keep other sites from framing Grove (clickjacking). Grove frames only its
-/// own content: review previews and plugin panels. Responses that already
-/// carry a CSP, such as sandboxed plugin assets, keep theirs.
-async fn frame_guard_middleware(request: Request, next: Next) -> impl IntoResponse {
-    let mut response = next.run(request).await;
-    let headers = response.headers_mut();
 /// The page of an App may not lead its frame to another site: that would carry
 /// what it holds there. Only the page around the frame can forbid it.
 async fn app_window_policy(request: Request, next: Next) -> impl IntoResponse {
@@ -1811,6 +1811,12 @@ async fn app_window_policy(request: Request, next: Next) -> impl IntoResponse {
     response
 }
 
+/// Keep other sites from framing Grove (clickjacking). Grove frames only its
+/// own content: review previews and plugin panels. Responses that already
+/// carry a CSP, such as sandboxed plugin assets, keep theirs.
+async fn frame_guard_middleware(request: Request, next: Next) -> impl IntoResponse {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
     headers.insert(
         header::X_FRAME_OPTIONS,
         header::HeaderValue::from_static("SAMEORIGIN"),
@@ -2472,13 +2478,13 @@ pub async fn initialize_local_server_runtime(port: u16) -> std::io::Result<()> {
     crate::plugins::approval::sync_all_skills();
     // Apps: reload while an Agent edits them, and the Skill for building them.
     crate::apps::start();
+    crate::apps::visitors::start();
     crate::apps::skill::sync();
 
     // Render OS notifications for the human at this machine (TUI/web/local
     // GUI). No-op under `grove mobile`, where the render flag is off before
     // this runs — attached frontends render instead (capability bit on
     // GET /api/v1/version).
-    crate::apps::visitors::start();
     crate::notification_renderer::spawn();
 
     // Reconnect to paired machines.

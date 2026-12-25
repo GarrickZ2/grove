@@ -165,32 +165,35 @@ pub async fn update_design_marks(
     Ok(Json(json!({})))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct FrameBody {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
 /// POST /projects/{id}/tasks/{taskId}/designs/{design}/pages — an empty page
-/// where the user drew a frame.
+/// where the user drew a frame, or a page pasted or brought back by undo.
 pub async fn create_design_page(
     Path((id, task_id, slug)): Path<(String, String, String)>,
-    Json(body): Json<FrameBody>,
+    Json(body): Json<designs::NewPage>,
 ) -> Result<Json<Value>, Failure> {
     let project = studio_project(&id)?;
-    let file = designs::create_page(
-        &project,
-        &task_id,
-        &slug,
-        body.x,
-        body.y,
-        body.width,
-        body.height,
-    )
-    .map_err(failure)?;
+    let file = designs::create_page(&project, &task_id, &slug, body).map_err(failure)?;
     Ok(Json(json!({ "file": file })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RemovePageBody {
+    /// The HTML the panel read; a page that changed since stays.
+    pub expect: String,
+}
+
+/// POST /projects/{id}/tasks/{taskId}/designs/{design}/pages/{file}/remove
+///
+/// Answers with what `design.json` said about the page, so undo can bring it
+/// back as it was.
+pub async fn remove_design_page(
+    Path((id, task_id, slug, file)): Path<(String, String, String, String)>,
+    Json(body): Json<RemovePageBody>,
+) -> Result<Json<Value>, Failure> {
+    let project = studio_project(&id)?;
+    let entry =
+        designs::delete_page(&project, &task_id, &slug, &file, &body.expect).map_err(failure)?;
+    Ok(Json(json!({ "entry": entry })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -613,7 +616,7 @@ pub struct DesignComment {
     timestamp: String,
     status: &'static str,
     via_share: bool,
-    /// Written by the share link visitor reading it.
+    /// Written by whoever is reading: the owner, or the share link's visitor.
     mine: bool,
     replies: Vec<DesignReply>,
 }
@@ -667,7 +670,7 @@ pub fn design_comments(project: &str, task_id: &str) -> Result<Vec<DesignComment
     design_comments_seen_by(project, task_id, None)
 }
 
-/// [`design_comments`], with what a share link's visitor wrote marked `mine`.
+/// [`design_comments`], with what `visitor` wrote marked `mine`, or, without one, the owner.
 fn design_comments_seen_by(
     project: &str,
     task_id: &str,
@@ -675,7 +678,14 @@ fn design_comments_seen_by(
 ) -> Result<Vec<DesignComment>, GroveError> {
     let shared = comments::share_comment_visitors(project, task_id).unwrap_or_default();
     let replied = comments::share_reply_visitors(project, task_id).unwrap_or_default();
-    let by_visitor = |id: Option<&String>| visitor.is_some() && id.map(String::as_str) == visitor;
+    let owner = match visitor {
+        None => get_git_user_name(project, task_id),
+        Some(_) => None,
+    };
+    let is_mine = |author: Option<&String>, agent: &str, role: &str, model: &str| match visitor {
+        Some(id) => author.is_some_and(|author| author == id),
+        None => comments::written_by_owner(owner.as_deref(), agent, role, model, author.is_some()),
+    };
     Ok(comments::load_comments(project, task_id)?
         .comments
         .into_iter()
@@ -698,12 +708,22 @@ fn design_comments_seen_by(
                     _ => "open",
                 },
                 via_share: shared.contains_key(&comment.id),
-                mine: by_visitor(shared.get(&comment.id)),
+                mine: is_mine(
+                    shared.get(&comment.id),
+                    &comment.agent,
+                    &comment.role,
+                    &comment.model,
+                ),
                 replies: comment
                     .replies
                     .into_iter()
                     .map(|reply| DesignReply {
-                        mine: by_visitor(replied.get(&(comment.id, reply.id))),
+                        mine: is_mine(
+                            replied.get(&(comment.id, reply.id)),
+                            &reply.agent,
+                            &reply.role,
+                            &reply.model,
+                        ),
                         id: reply.id,
                         author: comments::build_author(&reply.agent, &reply.role),
                         content: reply.content,

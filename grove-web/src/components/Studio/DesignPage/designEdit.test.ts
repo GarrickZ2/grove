@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEdits, length, px, setCssVariable, setPageVariable, toHex } from "./designEdit";
+import { applyEdits, elementHtml, length, px, setCssVariable, setPageVariable, toHex } from "./designEdit";
 
 const PAGE = `<!doctype html>
 <html><head><title>T</title></head><body>
@@ -27,6 +27,14 @@ describe("applyEdits", () => {
     expect(out).toContain('<button id="go" class="btn primary">Start</button><button class="btn primary">Start</button></div>');
     expect(out).toContain("<ul><li>a</li><span>Two</span></ul>");
     expect(out).not.toContain("One");
+  });
+
+  it("pastes an element after another or into the page, with an id only once", () => {
+    const html = elementHtml(PAGE, "/html[1]/body[1]/div[1]/button[1]", { tag: "button", id: "go", cls: "btn" })!;
+    expect(html).toBe('<button id="go" class="btn primary">Start</button>');
+    expect(applyEdits(PAGE, [{ type: "insert", path: "/html[1]/body[1]/ul[1]", html, place: "after" }])).toContain('</ul><button class="btn primary">Start</button>');
+    expect(applyEdits("<body><p>x</p></body>", [{ type: "insert", path: "/html[1]/body[1]", html, place: "inside" }])).toContain('<p>x</p><button id="go"');
+    expect(elementHtml(PAGE, "/html[1]/body[1]/div[1]/button[1]", { tag: "a" })).toBeNull();
   });
 
   it("refuses an element the file does not hold as the page shows it", () => {

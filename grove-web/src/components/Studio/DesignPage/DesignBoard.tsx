@@ -1,19 +1,22 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from "react";
 import { ArrowUpRight, ChevronDown, Circle, Download, Frame, Hand, Maximize, MessageSquare, Minus, MousePointer2, Pencil, Play, Plus, Redo2, SlidersHorizontal, Square, StickyNote, Type, Undo2, X } from "lucide-react";
-import { designFilesBase, getDesignPage, isChangedSince, updateDesignPage, updateDesignStyle, type Design, type DesignMark, type DesignComment, type DesignPage, type LabelChange, type PageChange } from "../../../api/designs";
+import { createDesignPage, designFilesBase, getDesignPage, isChangedSince, removeDesignPage, updateDesignPage, updateDesignStyle, type Design, type DesignMark, type DesignComment, type DesignPage, type LabelChange, type NewDesignPage, type PageChange } from "../../../api/designs";
 import { usePopover } from "../../../orbit/ui";
 import { MarkdownRenderer } from "../../ui/MarkdownRenderer";
 import { isTouchClient } from "../../../hooks/useIsMobile";
 import { DesignFrame, type AnchorBoxes, type DesignFrameHandle, type DesignVariable, type FrameTouch, type FrameWheel, type PickedElement, type TreeNode } from "./DesignFrame";
 import { DesignMarks } from "./DesignMarks";
 import { CommentList } from "./CommentList";
+import { useRightDragPan } from "../../../hooks/useRightDragPan";
 import type { ThreadChanges } from "./threadChanges";
 import { DesignInspector } from "./DesignInspector";
-import { applyEdits, checkOf, setCssVariable, setPageVariable, type DesignEdit } from "./designEdit";
+import { shortcutOf, type BoardShortcut } from "./boardKeys";
+import { applyEdits, checkOf, elementHtml, setCssVariable, setPageVariable, type DesignEdit } from "./designEdit";
 import { DesignSelectBar } from "./DesignSelectBar";
 import { AgentAvatar } from "../../Review/AgentAvatar";
 import { commentAuthor } from "../../Review/commentAuthor";
 import { BoardRefresh } from "./BoardRefresh";
+import { lastPlace, placeOf, rememberPlace, viewAt } from "./boardMemory";
 import {
   GUIDE_WIDTH, LABEL_SIZE, boardBounds, fitView, guidePosition, pageComments, pageHeight, pinPosition, zoomAt,
   type BoardView,
@@ -43,8 +46,8 @@ interface Props {
   onNotice: (message: string) => void;
   /** The user wrote, drew, moved or removed something on the board. */
   onMarks: (marks: DesignMark[]) => void;
-  /** The user drew a frame: an empty page goes there. */
-  onFrame: (frame: { x: number; y: number; width: number; height: number }) => void;
+  /** A page came out at another height than the one kept for it. */
+  onMeasured?: (file: string, height: number) => void;
   /** Someone else's board, opened from a share link: it can be looked at and, where allowed, commented on. */
   viewer?: { canComment: boolean };
   /** Save a page as a file; absent where that is not offered. */
@@ -117,7 +120,44 @@ const NO_MARKS: DesignMark[] = [];
 type Step =
   | { kind: "page"; file: string; before: string; after: string }
   | { kind: "style"; path: string; before: string; after: string }
-  | { kind: "marks"; before: DesignMark[]; after: DesignMark[] };
+  | { kind: "marks"; before: DesignMark[]; after: DesignMark[] }
+  | { kind: "layout"; before: LayoutChange; after: LayoutChange }
+  /** A page added or taken away; null where there is none. */
+  | { kind: "file"; file: string; before: WholePage | null; after: WholePage | null };
+
+interface LayoutChange {
+  pages?: PageChange[];
+  labels?: LabelChange[];
+}
+
+type WholePage = NewDesignPage & { file: string; html: string };
+
+/** What was copied or cut, for every board of this window. */
+type Clip =
+  | { kind: "element"; html: string; file: string }
+  | { kind: "mark"; mark: DesignMark }
+  | { kind: "page"; page: WholePage };
+
+const clipboard: { held: Clip | null } = { held: null };
+function hold(clip: Clip) {
+  clipboard.held = clip;
+}
+
+/** Between a page and its copy, and between a mark and its copy. */
+const PAGE_GAP = 120;
+const MARK_SHIFT = 24;
+/** Paths of the page itself, which cannot be cut out of it. */
+const WHOLE_PAGE = /^\/html\[1\](\/body\[1\])?$/;
+const BODY = "/html[1]/body[1]";
+
+/** A name for a page's copy that no page of the design has. */
+function copyName(file: string, taken: string[]): string {
+  const stem = file.replace(/\.html$/i, "").replace(/-copy(-\d+)?$/, "");
+  for (let number = 1; ; number += 1) {
+    const name = `${stem}-copy${number > 1 ? `-${number}` : ""}.html`;
+    if (!taken.includes(name)) return name;
+  }
+}
 
 const HISTORY_LIMIT = 60;
 
@@ -169,8 +209,17 @@ const HEAD_HEIGHT = 30;
 const LABEL_CLEARANCE = 44;
 /** A press that travels less than this is a click, not a drag. */
 const DRAG_THRESHOLD = 4;
-/** How many times a frame may grow to its content before it is left alone. */
-const MAX_GROWS = 6;
+
+/** Where a right press belongs to the text (paste, spelling), not to the board. */
+function isTextField(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest("input, textarea, [contenteditable='true']"));
+}
+
+/** Whether keys pressed here are typing. Color wells and checkboxes are inputs too, but take no text. */
+function isTyping(target: EventTarget | null): boolean {
+  if (!isTextField(target)) return false;
+  return !(target instanceof HTMLInputElement && /^(color|checkbox|radio|range|button)$/.test(target.type));
+}
 
 /** Board pixels kept above an artboard the board moves to. */
 const FOCUS_TOP = 72;
@@ -182,8 +231,9 @@ function wheelView(view: BoardView, deltaX: number, deltaY: number, zoom: boolea
 
 /**
  * The board: every page of a design as an artboard, where `design.json` puts
- * it. Scroll or drag the background to pan, pinch or ⌘-scroll to zoom, drag an
- * artboard by its title, or a label, to move it.
+ * it. Scroll or drag the background to pan, or drag anywhere with the right
+ * button whatever the tool; pinch or ⌘-scroll to zoom, drag an artboard by its
+ * title, or a label, to move it.
  *
  * The tool decides what the pointer does. Select chooses an element: the
  * inspector beside the board shows its layers and properties, and a bar by the
@@ -194,12 +244,16 @@ function wheelView(view: BoardView, deltaX: number, deltaY: number, zoom: boolea
  */
 export function DesignBoard({
   projectId, taskId, token, design, guide, comments, focusPage, onMove, onOpenThread, onOpenDesign, onComment,
-  readOnly, onSaved, onNotice, onMarks, onFrame, viewer, onExportPage, agent, canSend, onSendComments, onCommentStatus, onReplyComment, commentChanges, onRefresh, refreshes = 0,
+  readOnly, onSaved, onNotice, onMarks, onMeasured, viewer, onExportPage, agent, canSend, onSendComments, onCommentStatus, onReplyComment, commentChanges, onRefresh, refreshes = 0,
 }: Props) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  // Null until the user pans or zooms: the board then fits itself to the panel.
+  // Null until the user pans or zooms: the board is then where it was left,
+  // or fits itself to the panel. A link to a page goes to that page.
   const [userView, setUserView] = useState<BoardView | null>(null);
+  const boardKey = `${projectId}/${taskId}/${design.slug}`;
+  const [left, setLeft] = useState(() => (focusPage ? null : lastPlace(boardKey, boardBounds(design))));
   const [selected, setSelected] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>(viewer && !viewer.canComment ? "play" : "select");
   // The one page being used where it sits, whatever the tool: its PLAY button turns this on and off.
@@ -213,7 +267,10 @@ export function DesignBoard({
   const [markEditing, setMarkEditing] = useState<string | null>(null);
   const [markAt, setMarkAt] = useState<{ id: string; x: number; y: number } | null>(null);
   const artboards = useRef(new Map<string, ArtboardHandle>());
-  const tweaks = useRef(new Map<string, number>());
+  const tweaks = useRef(new Map<string, { timer: number; write: () => Promise<void> }>());
+  // Writes of variables, one after another, and what the keys ask for, in the order they were pressed.
+  const tweaking = useRef(Promise.resolve());
+  const asked = useRef(Promise.resolve());
   const history = useRef<{ done: Step[]; undone: Step[] }>({ done: [], undone: [] });
   const [depth, setDepth] = useState({ undo: 0, redo: 0 });
   const stored = design.marks ?? NO_MARKS;
@@ -237,9 +294,32 @@ export function DesignBoard({
     const extra = guideAt ? [{ left: guideAt.x, top: guideAt.y, right: guideAt.x + GUIDE_WIDTH, bottom: guideAt.y + 900 }] : [];
     return fitView(boardBounds(design, extra), size, FIT_MARGIN);
   }, [design, guideAt, size, focusPage]);
-  const view = userView ?? fitted;
+  const view = userView ?? (left && size.width > 0 ? viewAt(left, size) : fitted);
   const viewRef = useRef(view);
   useEffect(() => { viewRef.current = view; });
+
+  // The place is kept once the board rests, and at once when the panel goes away.
+  const resting = useRef<{ timer: number; save: () => void } | null>(null);
+  useEffect(() => {
+    if (!userView || size.width <= 0) return;
+    const save = () => {
+      resting.current = null;
+      rememberPlace(boardKey, placeOf(userView, size));
+    };
+    window.clearTimeout(resting.current?.timer);
+    resting.current = { timer: window.setTimeout(save, SAVE_DELAY_MS), save };
+  }, [userView, size, boardKey]);
+  useEffect(() => () => {
+    window.clearTimeout(resting.current?.timer);
+    resting.current?.save();
+  }, []);
+  const fit = () => {
+    window.clearTimeout(resting.current?.timer);
+    resting.current = null;
+    rememberPlace(boardKey, null);
+    setLeft(null);
+    setUserView(null);
+  };
 
   useEffect(() => {
     const root = rootRef.current;
@@ -274,6 +354,13 @@ export function DesignBoard({
     ));
   };
 
+  // The right button pans from anywhere, over artboards and marks and in every tool.
+  const rightPan = useRef(view);
+  useRightDragPan(rootRef, {
+    onStart: () => { rightPan.current = viewRef.current; },
+    onPan: ({ dx, dy }) => setUserView({ ...rightPan.current, x: rightPan.current.x + dx, y: rightPan.current.y + dy }),
+  });
+
   // Fingers on the board ("b:") and on its pages ("f:"), in panel pixels. Two
   // fingers zoom around their middle; one finger on a page pans (one on the
   // board itself pans through the ordinary drag).
@@ -305,6 +392,39 @@ export function DesignBoard({
       setUserView({ ...started.view, x: started.view.x + points[0].x - started.points[0].x, y: started.view.y + points[0].y - started.points[0].y });
     }
   };
+  // A right press that began on a page. Its frame reports the moves it gets,
+  // but Chromium hands them to whatever is under the pointer, so once the pan
+  // is on, the pages let the pointer through and the board follows it too.
+  const endRight = useRef<(() => void) | null>(null);
+  const followRight = (finger: string) => {
+    const root = rootRef.current;
+    if (endRight.current || !root) return;
+    const end = () => {
+      endRight.current = null;
+      delete root.dataset.rightPanning;
+      fingers.current.delete(finger);
+      touchGesture.current = null;
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", end, true);
+      window.removeEventListener("pointercancel", end, true);
+      // Windows asks for the menu once the button is up.
+      window.setTimeout(() => window.removeEventListener("contextmenu", noMenu, true), 0);
+    };
+    const move = (event: PointerEvent) => {
+      if (!(event.buttons & 2)) return end();
+      const rect = root.getBoundingClientRect();
+      fingers.current.set(finger, { x: event.clientX - rect.left, y: event.clientY - rect.top });
+      runTouchGesture();
+    };
+    const noMenu = (event: Event) => { event.preventDefault(); event.stopPropagation(); };
+    root.dataset.rightPanning = "";
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", end, true);
+    window.addEventListener("pointercancel", end, true);
+    window.addEventListener("contextmenu", noMenu, true);
+    endRight.current = end;
+  };
+  useEffect(() => () => endRight.current?.(), []);
   /** The fingers on one page, which its frame hands over in page pixels. */
   const touchOver = (page: DesignPage, touches: FrameTouch) => {
     const current = viewRef.current;
@@ -313,6 +433,8 @@ export function DesignBoard({
       fingers.current.set(`f:${page.file}:${touch.id}`, { x: current.x + (page.x + touch.x) * current.k, y: current.y + (page.y + touch.y) * current.k });
     }
     if (touches.length > 1) drag.current = null;
+    if (touches.some((touch) => touch.id === "right")) followRight(`f:${page.file}:right`);
+    else endRight.current?.();
     runTouchGesture();
   };
   const boardFinger = (event: ReactPointerEvent, phase: "down" | "move" | "up") => {
@@ -368,6 +490,14 @@ export function DesignBoard({
     setTool(next);
   };
 
+  // The board's own button stops whatever is being used: every page, or the one played on its own.
+  const inUse = tool === "play" || placed.pages.some((page) => page.file === playing);
+  const togglePlay = () => {
+    if (!inUse) return switchTool("play");
+    setPlaying(null);
+    if (tool === "play") switchTool(viewer && !viewer.canComment ? "hand" : "select");
+  };
+
   // Someone looking at a shared board has the comments beside it, and nothing else.
   const [viewerComments, setViewerComments] = useState(false);
   const showInspector = (open: boolean) => {
@@ -406,53 +536,263 @@ export function DesignBoard({
     onNotice(isChangedSince(error) ? "The file was changed after that, so it can't be undone" : "Couldn't undo that");
   };
 
+  // The marks as last set, ahead of the render that shows them.
+  const latestMarks = useRef(stored);
+  useEffect(() => { latestMarks.current = stored; }, [stored]);
+  const putMarks = (next: DesignMark[]) => {
+    latestMarks.current = next;
+    onMarks(next);
+  };
+
+  /** Move artboards and labels from where they are to where `to` has them. */
+  const moveTo = (to: LayoutChange, from: LayoutChange) => {
+    // Shown there until design.json moves on, whatever a poll on its way still says.
+    setMoved((previous) => {
+      const pages = { ...previous.pages };
+      const labels = { ...previous.labels };
+      to.pages?.forEach((page, index) => {
+        const old = from.pages?.[index];
+        if (old) pages[page.file] = { x: page.x ?? 0, y: page.y ?? 0, fromX: old.x ?? 0, fromY: old.y ?? 0 };
+      });
+      to.labels?.forEach((label, index) => {
+        const old = from.labels?.[index];
+        if (old) labels[`${label.index}:${label.text}`] = { x: label.x, y: label.y, fromX: old.x, fromY: old.y };
+      });
+      return { pages, labels };
+    });
+    onMove(to);
+  };
+
   /** Put one step's earlier or later state back, wherever it lives, when the file is still as the step left it. */
-  const restore = (step: Step, to: "before" | "after") => {
+  const restore = async (step: Step, to: "before" | "after") => {
     const from = to === "before" ? "after" : "before";
-    if (step.kind === "marks") {
-      onMarks(step[to]);
-    } else if (step.kind === "page") {
-      artboards.current.get(step.file)?.restore(step[to], step[from], (error) => failed(step, error));
-    } else {
-      updateDesignStyle(projectId, taskId, step.path, step[to], step[from]).then(onSaved, (error) => failed(step, error));
+    try {
+      if (step.kind === "marks") {
+        putMarks(step[to]);
+      } else if (step.kind === "layout") {
+        moveTo(step[to], step[from]);
+      } else if (step.kind === "file") {
+        const page = step[to];
+        const there = step[from];
+        if (page) await createDesignPage(projectId, taskId, design.slug, page);
+        else if (there) await removeDesignPage(projectId, taskId, design.slug, step.file, there.html);
+        onSaved();
+      } else if (step.kind === "page") {
+        const artboard = artboards.current.get(step.file);
+        if (artboard) await artboard.restore(step[to], step[from]);
+        else {
+          await updateDesignPage(projectId, taskId, design.slug, step.file, step[to], step[from]);
+          onSaved();
+        }
+      } else {
+        await updateDesignStyle(projectId, taskId, step.path, step[to], step[from]);
+        onSaved();
+      }
+    } catch (error) {
+      failed(step, error);
     }
+  };
+
+  /** Everything still waiting to be written, written: it is in the history from then on. */
+  const written = async () => {
+    for (const { timer, write } of tweaks.current.values()) {
+      window.clearTimeout(timer);
+      tweaking.current = tweaking.current.then(write);
+    }
+    tweaks.current.clear();
+    await Promise.all([tweaking.current, ...[...artboards.current.values()].map((artboard) => artboard.flush())]);
+  };
+
+  /** Do this once everything asked before it is done and written. */
+  const inTurn = (action: () => Promise<void> | void) => {
+    asked.current = asked.current.then(written).then(action).catch(() => onNotice("Couldn't do that"));
   };
 
   const undo = (redo = false) => {
     if (readOnly) return;
-    const log = history.current;
-    const step = redo ? log.undone[log.undone.length - 1] : log.done[log.done.length - 1];
-    if (!step) return;
-    if (redo) {
-      log.undone = log.undone.slice(0, -1);
-      log.done = [...log.done, step];
-    } else {
-      log.done = log.done.slice(0, -1);
-      log.undone = [...log.undone, step];
-    }
-    setDepth({ undo: log.done.length, redo: log.undone.length });
-    clearPicked();
-    setMarkChosen(null);
-    restore(step, redo ? "after" : "before");
+    inTurn(() => {
+      const log = history.current;
+      const step = redo ? log.undone[log.undone.length - 1] : log.done[log.done.length - 1];
+      if (!step) return;
+      if (redo) {
+        log.undone = log.undone.slice(0, -1);
+        log.done = [...log.done, step];
+      } else {
+        log.done = log.done.slice(0, -1);
+        log.undone = [...log.undone, step];
+      }
+      setDepth({ undo: log.done.length, redo: log.undone.length });
+      clearPicked();
+      setMarkChosen(null);
+      return restore(step, redo ? "after" : "before");
+    });
   };
 
   const commitMarks = (next: DesignMark[]) => {
-    record({ kind: "marks", before: stored, after: next });
-    onMarks(next);
+    record({ kind: "marks", before: latestMarks.current, after: next });
+    putMarks(next);
   };
 
   const removeMark = (id: string) => {
     setMarkChosen(null);
     setMarkEditing(null);
-    commitMarks(stored.filter((mark) => mark.id !== id));
+    commitMarks(latestMarks.current.filter((mark) => mark.id !== id));
   };
+
+  /** Add a page and keep it in the history. */
+  const addPage = async (page: NewDesignPage) => {
+    try {
+      const { file } = await createDesignPage(projectId, taskId, design.slug, page);
+      const html = page.html ?? await getDesignPage(projectId, taskId, design.slug, file);
+      record({ kind: "file", file, before: null, after: { ...page, file, html, title: page.title ?? file.replace(/^untitled-(\d+)\.html$/, "Untitled $1") } });
+      setSelected(file);
+    } catch {
+      onNotice("Couldn't add the page");
+    }
+    onSaved();
+  };
+
+  /** What is chosen: a mark, an element, or a whole page by its title. */
+  const copyChosen = async (cut: boolean) => {
+    const mark = latestMarks.current.find((entry) => entry.id === markChosen);
+    if (mark) {
+      hold({ kind: "mark", mark });
+      if (cut) removeMark(mark.id);
+      return;
+    }
+    const file = picked?.file ?? selected;
+    const page = placed.pages.find((entry) => entry.file === file);
+    if (!file || !page) return;
+    const html = await getDesignPage(projectId, taskId, design.slug, file);
+    const element = picked?.element;
+    if (element?.xpath && !WHOLE_PAGE.test(element.xpath)) {
+      const check = checkOf(element);
+      const own = elementHtml(html, element.xpath, check);
+      if (own === null) return onNotice("That element is drawn by the page's own script, so it can't be copied");
+      hold({ kind: "element", html: own, file });
+      if (cut) artboards.current.get(file)?.edit({ type: "remove", path: element.xpath, check });
+      return;
+    }
+    const whole: WholePage = { file, title: page.title, html, x: page.x, y: page.y, width: page.width, height: page.height };
+    if (!cut) {
+      hold({ kind: "page", page: whole });
+      return;
+    }
+    if (placed.pages.length < 2) return onNotice("A design keeps at least one page");
+    try {
+      const { entry } = await removeDesignPage(projectId, taskId, design.slug, file, html);
+      hold({ kind: "page", page: whole });
+      record({ kind: "file", file, before: { ...whole, entry: entry ?? undefined }, after: null });
+      clearPicked();
+      setSelected(null);
+    } catch (error) {
+      onNotice(isChangedSince(error) ? "The page was changed just now, so it wasn't cut" : "Couldn't cut the page");
+    }
+    onSaved();
+  };
+
+  const paste = async () => {
+    const clip = clipboard.held;
+    if (!clip) return;
+    if (clip.kind === "mark") {
+      const mark = { ...clip.mark, id: newMarkId(), x: clip.mark.x + MARK_SHIFT, y: clip.mark.y + MARK_SHIFT };
+      // The next one lands beside this one, not on it.
+      hold({ kind: "mark", mark });
+      clearPicked();
+      commitMarks([...latestMarks.current, mark]);
+      setMarkChosen(mark.id);
+      return;
+    }
+    if (clip.kind === "element") {
+      // After the chosen element; else at the end of the chosen page, or of the one it came from.
+      const file = picked?.file ?? [selected, clip.file].find((name) => name && artboards.current.has(name));
+      if (!file) return onNotice("Choose a page to paste into");
+      const after = picked?.element.xpath;
+      artboards.current.get(file)?.edit(after && !WHOLE_PAGE.test(after) && picked
+        ? { type: "insert", path: after, html: clip.html, place: "after", check: checkOf(picked.element) }
+        : { type: "insert", path: BODY, html: clip.html, place: "inside" });
+      return;
+    }
+    const { page } = clip;
+    // To the right of the page, past whatever is there already.
+    const tall = pageHeight(placed.pages.find((entry) => entry.file === page.file) ?? { ...page, title: "", placed: true, version: "" });
+    let x = page.x + page.width + PAGE_GAP;
+    for (let blocked = true; blocked;) {
+      const other = placed.pages.find((entry) => x < entry.x + entry.width && entry.x < x + page.width && page.y < entry.y + pageHeight(entry) && entry.y < page.y + tall);
+      blocked = Boolean(other);
+      if (other) x = other.x + other.width + PAGE_GAP;
+    }
+        clearPicked();
+    await addPage({ ...page, x, file: copyName(page.file, design.pages.map((entry) => entry.file)), title: `${(page.title ?? page.file).replace(/ copy$/, "")} copy` });
+  };
+
+  const removeChosen = () => {
+    if (markChosen) return removeMark(markChosen);
+    if (picked?.element.xpath && !WHOLE_PAGE.test(picked.element.xpath)) edit({ type: "remove", path: picked.element.xpath });
+  };
+
+  /** Do what a key asks for. */
+  const runShortcut = (name: BoardShortcut) => {
+    if (viewer) return;
+    if (name === "copy") return inTurn(() => latestActions.current.copyChosen(false));
+    if (readOnly) return;
+    if (name === "undo" || name === "redo") undo(name === "redo");
+    else if (name === "cut") inTurn(() => latestActions.current.copyChosen(true));
+    else if (name === "paste") inTurn(() => latestActions.current.paste());
+    else removeChosen();
+  };
+  // A key pressed while an earlier one is still at work acts on what that one leaves.
+  const latestActions = useRef({ copyChosen, paste });
+
+  // The board has the keys while it was the last thing used, wherever the
+  // focus went since: a page that loads again and a closed field drop it.
+  const inHand = useRef(false);
+  // Choosing an element on a page does not move the focus there, so the chat
+  // or a field being typed in would go on getting the keys.
+  const takeKeys = () => {
+    inHand.current = true;
+    const active = document.activeElement;
+    if (!wrapRef.current?.contains(active) || isTyping(active)) rootRef.current?.focus({ preventScroll: true });
+  };
+  const onKey = useRef<(event: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    latestActions.current = { copyChosen, paste };
+    onKey.current = (event) => {
+      if (event.defaultPrevented || !inHand.current || markEditing || isTyping(event.target)) return;
+      const name = shortcutOf(event);
+      if (!name || viewer) return;
+      // Text selected in the panel is copied as text.
+      if (name === "copy" && String(window.getSelection() ?? "")) return;
+      event.preventDefault();
+      runShortcut(name);
+    };
+  });
+  useEffect(() => {
+    const within = (target: EventTarget | null) => target instanceof Node && Boolean(wrapRef.current?.contains(target));
+    const onPress = (event: Event) => { inHand.current = within(event.target); };
+    const onFocus = (event: FocusEvent) => { if (event.target instanceof Element) inHand.current = within(event.target); };
+    // A press inside a page is not seen here; the page's frame gets the focus.
+    const onBlur = () => window.setTimeout(() => {
+      if (document.activeElement instanceof HTMLIFrameElement) inHand.current = within(document.activeElement);
+    }, 0);
+    const onKeyDown = (event: KeyboardEvent) => onKey.current(event);
+    window.addEventListener("pointerdown", onPress, true);
+    window.addEventListener("focusin", onFocus);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPress, true);
+      window.removeEventListener("focusin", onFocus);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   /** Show a CSS variable at a new value everywhere, then write it where it is defined. */
   const tweak = (page: string, variable: DesignVariable, value: string) => {
     if (readOnly) return;
     artboards.current.forEach((artboard) => artboard.setVariable(variable.name, value));
-    window.clearTimeout(tweaks.current.get(variable.name));
-    tweaks.current.set(variable.name, window.setTimeout(async () => {
+    const write = async () => {
       try {
         if (variable.file) {
           const root = designFilesBase(token, projectId, taskId, design.slug).replace(/[^/]+\/$/, "");
@@ -472,7 +812,13 @@ export function DesignBoard({
       } catch {
         onNotice(`Couldn't save ${variable.name}`);
       }
-    }, SAVE_DELAY_MS));
+    };
+    window.clearTimeout(tweaks.current.get(variable.name)?.timer);
+    const timer = window.setTimeout(() => {
+      tweaks.current.delete(variable.name);
+      tweaking.current = tweaking.current.then(write);
+    }, SAVE_DELAY_MS);
+    tweaks.current.set(variable.name, { timer, write });
   };
 
   const zoomBy = (factor: number) => setUserView(zoomAt(view, factor, size.width / 2, size.height / 2));
@@ -516,6 +862,11 @@ export function DesignBoard({
       : { ...previous, labels: { ...previous.labels, [`${current.index}:${design.labels[current.index]?.text}`]: override } });
   };
 
+  const dropped = (before: LayoutChange, after: LayoutChange) => {
+    record({ kind: "layout", before, after });
+    onMove(after);
+  };
+
   const onPointerUp = () => {
     const current = drag.current;
     drag.current = null;
@@ -531,7 +882,7 @@ export function DesignBoard({
         setMarkEditing(id);
         setTool("select");
       } else if (current.tool === "frame") {
-        onFrame(shape && shape.width > 40 && shape.height > 40 ? { x: shape.x, y: shape.y, width: shape.width, height: shape.height } : { ...at, width: 1280, height: 800 });
+        void addPage(shape && shape.width > 40 && shape.height > 40 ? { x: shape.x, y: shape.y, width: shape.width, height: shape.height } : { ...at, width: 1280, height: 800 });
         setTool("select");
       } else if (shape && (shape.width > 6 || shape.height > 6)) {
         commitMarks([...stored, { ...shape, id }]);
@@ -546,28 +897,24 @@ export function DesignBoard({
       return;
     }
     if (current.kind === "page") {
-      if (current.at) onMove({ pages: [{ file: current.file, ...current.at }] });
+      if (current.at) dropped({ pages: [{ file: current.file, x: current.x, y: current.y }] }, { pages: [{ file: current.file, ...current.at }] });
       else setSelected(current.file);
     } else if (current.at) {
       const label = design.labels[current.index];
-      if (label) onMove({ labels: [{ index: current.index, text: label.text, ...current.at }] });
+      const which = { index: current.index, text: label?.text };
+      if (label) dropped({ labels: [{ ...which, x: current.x, y: current.y }] }, { labels: [{ ...which, ...current.at }] });
     }
   };
 
   return (
-    <div className="design-board-wrap">
+    <div className="design-board-wrap" ref={wrapRef}>
     <div
       ref={rootRef}
       className={`design-board is-${isDrawTool(tool) ? "draw" : tool}`}
+      onContextMenu={(event) => { if (!isTextField(event.target)) event.preventDefault(); }}
       tabIndex={-1}
       onKeyDown={(event) => {
         if (markEditing) return;
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
-          event.preventDefault();
-          undo(event.shiftKey);
-          return;
-        }
-        if ((event.key === "Delete" || event.key === "Backspace") && markChosen) removeMark(markChosen);
         if (event.key === "Escape") {
           setMarkChosen(null);
           if (isDrawTool(tool)) setTool("select");
@@ -586,6 +933,7 @@ export function DesignBoard({
         drag.current = { kind: "draw", tool, startX: event.clientX, startY: event.clientY, x: at.x, y: at.y, points: [at.x, at.y], moved: false };
       }}
       onPointerDown={(event) => {
+        if (event.button !== 0) return;
         setSelected(null);
         setMarkChosen(null);
         begin(event, { kind: "pan", startX: event.clientX, startY: event.clientY, view });
@@ -628,7 +976,10 @@ export function DesignBoard({
             tool={tool}
             readOnly={readOnly}
             selection={picked?.file === page.file ? picked.element : null}
-            onSelected={(element) => pick(page.file, element)}
+            onSelected={(element) => {
+              takeKeys();
+              pick(page.file, element);
+            }}
             onClearSelection={clearPicked}
             onEscape={clearPicked}
             onTree={(tree) => setTrees((previous) => ({ ...previous, [page.file]: tree }))}
@@ -640,7 +991,8 @@ export function DesignBoard({
             onSaved={onSaved}
             onNotice={onNotice}
             onWrote={(before, after) => record({ kind: "page", file: page.file, before, after })}
-            onUndo={undo}
+            onShortcut={runShortcut}
+            onMeasured={onMeasured ? (height) => onMeasured(page.file, height) : undefined}
             onWheel={(wheel) => wheelOver(page, wheel)}
             onTouch={(touches) => touchOver(page, touches)}
             onNavigate={follow}
@@ -694,13 +1046,13 @@ export function DesignBoard({
       <div className="design-zoom" onPointerDown={(event) => event.stopPropagation()}>
         <button
           type="button"
-          className={`design-icon-btn${tool === "play" ? " is-on" : ""}`}
-          aria-pressed={tool === "play"}
-          onClick={() => switchTool(tool === "play" ? (viewer && !viewer.canComment ? "hand" : "select") : "play")}
-          title="Play: use the pages where they are"
-          aria-label="Play"
+          className={`design-icon-btn${inUse ? " is-on" : ""}`}
+          aria-pressed={inUse}
+          onClick={togglePlay}
+          title={inUse ? "Stop using the pages" : "Play: use the pages where they are"}
+          aria-label={inUse ? "Stop" : "Play"}
         >
-          <Play size={14} />
+          {inUse ? <Square size={12} fill="currentColor" /> : <Play size={14} />}
         </button>
         {viewer ? (
           <button
@@ -726,7 +1078,7 @@ export function DesignBoard({
           </button>
         )}
         {onRefresh ? <BoardRefresh onRefresh={onRefresh} /> : null}
-        <ZoomMenu percent={Math.round(view.k * 100)} onZoom={zoomBy} onFit={() => setUserView(null)} />
+        <ZoomMenu percent={Math.round(view.k * 100)} onZoom={zoomBy} onFit={fit} />
       </div>
       <div className="design-tools" role="toolbar" aria-label="Tools" onPointerDown={(event) => event.stopPropagation()}>
         {(viewer ? TOOLS.slice(viewer.canComment ? 0 : 1, 2) : TOOLS).map((entry, index) => {
@@ -845,7 +1197,9 @@ interface ArtboardProps {
   onMoved: (move: { path: string; target: string; place: "before" | "after" | "inside" }) => void;
   /** An edit reached the file: what the file held before, and holds now. */
   onWrote: (before: string, after: string) => void;
-  onUndo: (redo: boolean) => void;
+  onShortcut: (name: BoardShortcut) => void;
+  /** The page came out at another height than the one kept for it. */
+  onMeasured?: (height: number) => void;
   onStyle: (props: Record<string, string>) => void;
   onDuplicate: () => void;
   onRemove: () => void;
@@ -861,7 +1215,9 @@ interface ArtboardHandle {
   edit: (op: DesignEdit) => void;
   setVariable: (name: string, value: string) => void;
   /** Make the page's file this HTML again, and show it, when the file still holds `expect`. */
-  restore: (html: string, expect: string, onFailed: (error: unknown) => void) => void;
+  restore: (html: string, expect: string) => Promise<void>;
+  /** Write the edits still waiting; done once they are in the file. */
+  flush: () => Promise<void>;
 }
 
 /** How close the board is looked at, with the ways to change it. */
@@ -915,7 +1271,7 @@ function queueEdit(waiting: DesignEdit[], op: DesignEdit): DesignEdit[] {
 function Artboard({
   ref, projectId, taskId, filesBase, design, page, refreshes, zoom, selected, tool, readOnly, selection, comments, onPointerDown, playing, onPlay, onExport, onOpenThread,
   onSelected, onClearSelection, onEscape, onWheel, onTouch, onNavigate, onScrollTo, onComment,
-  onTree, onVariables, onMoved, onWrote, onUndo, onStyle, onDuplicate, onRemove, onSaved, onNotice,
+  onTree, onVariables, onMoved, onWrote, onShortcut, onMeasured, onStyle, onDuplicate, onRemove, onSaved, onNotice,
 }: ArtboardProps) {
   const frame = useRef<DesignFrameHandle>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -929,20 +1285,10 @@ function Artboard({
   const frameVersion = loaded ? `${loaded.version}#${reloads}#${refreshes}` : "";
   const shownRef = useRef(loaded);
   useEffect(() => { shownRef.current = loaded; });
-  // The frame grows to its content; counted per document so a page that keeps
-  // growing with its own viewport cannot run away.
-  const [grown, setGrown] = useState<{ version: string; height: number; times: number } | null>(null);
+  // As tall as the page was measured to be, and until then as it was the last time.
+  const [measured, setMeasured] = useState<{ version: string; height: number } | null>(null);
   const [boxes, setBoxes] = useState<AnchorBoxes>({});
-  const base = pageHeight(page);
-  const height = grown?.version === frameVersion ? Math.max(base, grown.height) : base;
-
-  const grow = (reported: number) => {
-    setGrown((previous) => {
-      const same = previous?.version === frameVersion ? previous : null;
-      if (same && (same.times >= MAX_GROWS || reported <= same.height + 1)) return previous;
-      return { version: frameVersion, height: Math.max(reported, same?.height ?? 0), times: (same?.times ?? 0) + 1 };
-    });
-  };
+  const height = measured?.version === frameVersion ? Math.max(page.height, measured.height) : pageHeight(page);
 
   const save = async () => {
     const edits = saving.current.waiting;
@@ -977,17 +1323,21 @@ function Artboard({
     select: (path) => frame.current?.select(path),
     clearSelection: () => frame.current?.clearSelection(),
     setVariable: (name, value) => frame.current?.setVariable(name, value),
-    restore: (html, expect, onFailed) => {
-      saving.current.chain = saving.current.chain.then(async () => {
-        try {
-          await updateDesignPage(projectId, taskId, design, page.file, html, expect);
-          setHeld(null);
-          setReloads((count) => count + 1);
-          onSaved();
-        } catch (error) {
-          onFailed(error);
-        }
+    restore: (html, expect) => {
+      const restored = saving.current.chain.then(async () => {
+        await updateDesignPage(projectId, taskId, design, page.file, html, expect);
+        setHeld(null);
+        setReloads((count) => count + 1);
+        onSaved();
       });
+      saving.current.chain = restored.catch(() => {});
+      return restored;
+    },
+    flush: () => {
+      const state = saving.current;
+      window.clearTimeout(state.timer);
+      if (state.waiting.length) state.chain = state.chain.then(save);
+      return state.chain;
     },
     edit: (op) => {
       frame.current?.edit(op);
@@ -1031,22 +1381,29 @@ function Artboard({
             filesBase={filesBase}
             title={page.title}
             width={page.width}
-            height={height}
+            height={page.height}
             interactive={playing || tool === "select" || tool === "play"}
             picking={!playing && tool === "select"}
             editable={!playing && tool === "select" && !readOnly}
             onVariables={onVariables}
             onChanged={onStyle}
             onMoved={onMoved}
-            onUndo={onUndo}
+            onShortcut={onShortcut}
             tree
             scale={zoom}
             onTree={onTree}
             onEdited={(element) => (element ? onSelected(element) : onClearSelection())}
             forwardWheel
             anchors={anchors}
-            onReady={(report) => grow(report.height)}
-            onHeight={grow}
+            onReady={(report) => {
+              // A page loaded again mid-gesture never says that its pointer lifted.
+              onTouch([]);
+              setMeasured({ version: frameVersion, height: report.height });
+              // Only for the render that is kept: a page not drawn yet gets its height when it is.
+              if (page.capture_version === page.version && loaded.version === page.version
+                && Math.abs(Math.max(page.height, report.height) - pageHeight(page)) > 1) onMeasured?.(report.height);
+            }}
+            onHeight={(tall) => setMeasured({ version: frameVersion, height: tall })}
             onLocated={setBoxes}
             onSelected={onSelected}
             onNavigate={onNavigate}

@@ -22,6 +22,8 @@ interface Props {
 /** After the page reports ready, late content gets this long to land. */
 const SETTLE_MS = 400;
 const LOAD_TIMEOUT_MS = 20_000;
+/** A page that keeps changing its height is drawn as it is after this many changes. */
+const MAX_SETTLES = 4;
 
 /**
  * Renders pages out of sight so the agent can look at them. Whenever a page's
@@ -33,7 +35,6 @@ const LOAD_TIMEOUT_MS = 20_000;
  */
 export function DesignCaptureHost({ projectId, taskId, token, designs, onCaptured }: Props) {
   const [job, setJob] = useState<Job | null>(null);
-  const [height, setHeight] = useState(0);
   const frame = useRef<DesignFrameHandle>(null);
   // Versions already tried in this window: a page that cannot be drawn is not retried forever.
   const tried = useRef(new Set<string>());
@@ -50,7 +51,6 @@ export function DesignCaptureHost({ projectId, taskId, token, designs, onCapture
       .then((html) => {
         if (cancelled) return;
         tried.current.add(`${next.design}/${next.page.file}@${next.page.version}`);
-        setHeight(next.page.height);
         setJob({ design: next.design, page: next.page, html });
       })
       .catch(() => {
@@ -95,9 +95,11 @@ export function DesignCaptureHost({ projectId, taskId, token, designs, onCapture
       setJob(null);
     };
     let settle: number | undefined;
+    let settles = 0;
     finished.current = (reported) => {
-      // Grow to the content once, as the board does, then let it settle.
-      setHeight((current) => Math.max(current, reported));
+      settles += 1;
+      if (settles > MAX_SETTLES) return;
+      // The frame grows to the content; let it settle, and what comes late land.
       window.clearTimeout(settle);
       settle = window.setTimeout(() => void finish({ height: reported, issues: [] }), SETTLE_MS);
     };
@@ -121,9 +123,10 @@ export function DesignCaptureHost({ projectId, taskId, token, designs, onCapture
         filesBase={designFilesBase(token, projectId, taskId, job.design)}
         title=""
         width={job.page.width}
-        height={height}
+        height={job.page.height}
         interactive={false}
         onReady={(report) => finished.current(report.height)}
+        onHeight={(height) => finished.current(height)}
       />
     </div>
   );

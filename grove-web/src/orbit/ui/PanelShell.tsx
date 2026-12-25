@@ -166,7 +166,7 @@ export function PanelShell({ glyph: Glyph, hue, title, context, onClose, body = 
  *  hosts that clip overflow (FlexLayout's tab strip). */
 export function PanelMenuButton({ items, label, portal = false }: { items: PanelMenuItem[]; label: string; portal?: boolean }) {
   const { open, close, toggle, rootRef } = usePopover();
-  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
   useEffect(() => {
     if (!open) return;
     window.addEventListener("resize", close);
@@ -178,7 +178,10 @@ export function PanelMenuButton({ items, label, portal = false }: { items: Panel
   }, [open, close]);
   const onToggle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     const r = event.currentTarget.getBoundingClientRect();
-    setPos({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
+    const right = Math.max(8, window.innerWidth - r.right);
+    // Above the button when there is no room below it.
+    const fits = r.bottom + 6 + items.length * 32 + 24 <= window.innerHeight;
+    setPos(fits ? { top: r.bottom + 6, right } : { bottom: window.innerHeight - r.top + 6, right });
     toggle();
   };
   const menu = (fixed: boolean) => (
@@ -186,7 +189,7 @@ export function PanelMenuButton({ items, label, portal = false }: { items: Panel
       className={`oui-pop oui-panel-menu${fixed ? " orbit-ui" : ""}`}
       role="menu"
       aria-label={label}
-      style={fixed && pos ? { position: "fixed", top: pos.top, right: pos.right } : undefined}
+      style={fixed && pos ? { position: "fixed", top: pos.top ?? "auto", bottom: pos.bottom, right: pos.right } : undefined}
       // Keeps usePopover's outside-pointer close from firing on the portaled menu.
       onPointerDown={(e) => e.stopPropagation()}
     >

@@ -5,6 +5,7 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import "@excalidraw/excalidraw/index.css";
 import { apiClient, getMachineApiBase } from "../../../api/client";
+import { lastSketchView } from "./sketchPlace";
 import { getLibraryBroadcastTabNonce } from "../../../hooks/useAddLibraryHashHandler";
 
 /** Server response from `GET /api/v1/library`. Mirrors the on-disk
@@ -161,6 +162,8 @@ const LazyExcalidraw = React.lazy(async () => {
 });
 
 interface Props {
+  /** The view this sketch was left at is what it opens with. */
+  sketchId: string;
   scene: unknown | null;
   onChange: (next: unknown) => void;
   onExcalidrawAPI?: (api: ExcalidrawImperativeAPI) => void;
@@ -266,6 +269,7 @@ function fetchInitialLibrary(): Promise<unknown[]> {
 }
 
 export function SketchCanvas({
+  sketchId,
   scene,
   onChange,
   onExcalidrawAPI,
@@ -477,6 +481,8 @@ export function SketchCanvas({
   }, []);
 
   const initial = scene as ExcalidrawScene | null;
+  // Read once: Excalidraw takes its first view at mount.
+  const [view] = useState(() => lastSketchView(sketchId, initial?.elements ?? []));
   return (
     // `sketch-canvas`: Excalidraw's own menu button is hidden, the panel's
     // sketch picker sits in that corner instead.
@@ -497,7 +503,7 @@ export function SketchCanvas({
               initial
                 ? {
                     elements: initial.elements ?? [],
-                    appState: sanitizeAppState(initial.appState),
+                    appState: { ...sanitizeAppState(initial.appState), ...view },
                     files: initial.files ?? {},
                   }
                 : undefined

@@ -8,11 +8,11 @@ import { SendOpenCommentsDialog } from "../../Review/SendOpenCommentsDialog";
 import type { ThreadComment } from "./DesignThread";
 import type { ThreadChanges } from "./threadChanges";
 
-type Listed = ThreadComment & { id: number; via_share?: boolean };
+type Listed = ThreadComment & { id: number; via_share?: boolean; mine?: boolean };
 
 /** A design's or a sketch's comment as Code Review's cards show one. */
 // eslint-disable-next-line react-refresh/only-export-components -- the list's own mapping, shared with the thread
-export function reviewEntry(comment: Listed, canChange?: (replyId?: number) => boolean): ReviewCommentEntry {
+export function reviewEntry(comment: Listed, canRemove?: (replyId?: number) => boolean): ReviewCommentEntry {
   return {
     id: comment.id,
     comment_type: "file",
@@ -22,14 +22,16 @@ export function reviewEntry(comment: Listed, canChange?: (replyId?: number) => b
     timestamp: comment.timestamp,
     status: comment.status,
     via_share: comment.via_share,
-    mine: canChange?.(),
+    mine: canRemove?.(),
+    editable: comment.mine,
     replies: comment.replies.map((reply) => ({
       id: reply.id,
       content: reply.content,
       ...commentAuthor(reply.author),
       model: "",
       timestamp: reply.timestamp,
-      mine: canChange?.(reply.id),
+      mine: canRemove?.(reply.id),
+      editable: reply.mine,
     })),
   };
 }
@@ -56,7 +58,7 @@ export function CommentList<C extends Listed>({ comments, placeOf, entryOf, agen
   const { showBanner } = useBanner();
   const [sendingAll, setSendingAll] = useState(false);
   const byId = new Map(comments.map((comment) => [comment.id, comment]));
-  const entries = comments.map((comment) => entryOf?.(comment) ?? reviewEntry(comment, changes ? (replyId) => changes.canChange(comment, replyId) : undefined));
+  const entries = comments.map((comment) => entryOf?.(comment) ?? reviewEntry(comment, changes ? (replyId) => changes.canRemove(comment, replyId) : undefined));
   const open = comments.filter((comment) => comment.status !== "resolved");
   const on = (id: number, act: (comment: C) => void) => {
     const comment = byId.get(id);

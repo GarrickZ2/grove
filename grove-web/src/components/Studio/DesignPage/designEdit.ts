@@ -13,6 +13,8 @@ export type DesignEdit = { check?: EditCheck } & (
   | { type: "style"; path: string; props: Record<string, string> }
   | { type: "remove"; path: string }
   | { type: "duplicate"; path: string }
+  /** Paste an element after the one at `path`, or at the end of it. */
+  | { type: "insert"; path: string; html: string; place: "after" | "inside" }
   | { type: "move"; path: string; target: string; place: "before" | "after" | "inside" }
 );
 
@@ -61,6 +63,16 @@ function applyOne(doc: Document, op: DesignEdit): boolean {
       element.after(copy);
       return true;
     }
+    case "insert": {
+      const template = doc.createElement("template");
+      template.innerHTML = op.html;
+      const pasted = template.content.firstElementChild;
+      if (!pasted) return false;
+      if (pasted.id && doc.getElementById(pasted.id)) pasted.removeAttribute("id");
+      if (op.place === "inside") element.appendChild(pasted);
+      else element.after(pasted);
+      return true;
+    }
     case "move": {
       const target = byPath(doc, op.target);
       if (!target || element.contains(target)) return false;
@@ -84,6 +96,12 @@ export function applyEdits(html: string, edits: DesignEdit[]): string | null {
   }
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0].trim() ?? "<!DOCTYPE html>";
   return `${doctype}\n${doc.documentElement.outerHTML}\n`;
+}
+
+/** An element's own HTML as the file has it; null when the file does not hold it as the page shows it. */
+export function elementHtml(html: string, path: string, check?: EditCheck): string | null {
+  const element = byPath(new DOMParser().parseFromString(html, "text/html"), path);
+  return element && matches(element, check) ? element.outerHTML : null;
 }
 
 /** A stylesheet with one variable's first definition set to `value`. Null when it defines no such variable. */

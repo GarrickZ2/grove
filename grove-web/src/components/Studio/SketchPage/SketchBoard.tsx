@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { SketchAnchor, SketchBox, SketchComment, SketchMeta } from "../../../api";
+import { useRightDragPan } from "../../../hooks/useRightDragPan";
 import { usePopover } from "../../../orbit/ui";
 import { ConfirmDialog } from "../../Dialogs/ConfirmDialog";
 import { CommentList, reviewEntry } from "../DesignPage/CommentList";
@@ -25,6 +26,7 @@ import { DesignThread } from "../DesignPage/DesignThread";
 import { BoardRefresh } from "../DesignPage/BoardRefresh";
 import type { ThreadChanges } from "../DesignPage/threadChanges";
 import { SketchCanvas } from "./SketchCanvas";
+import { rememberSketchView } from "./sketchPlace";
 import { exportSketchPng } from "./sketchExport";
 import { anchorOn, anchorOnArea, idsAt, placeLabel, placeOf, type SceneElement } from "./sketchAnchor";
 import "../DesignPage/design.css";
@@ -89,6 +91,39 @@ export function SketchBoard({
   const [confirmDelete, setConfirmDelete] = useState<SketchMeta | null>(null);
 
   const active = sketches.find((sketch) => sketch.id === activeId) ?? null;
+  // Panning and zooming are not saved with the sketch: this browser keeps the view.
+  useEffect(() => {
+    if (!api || !activeId) return;
+    let timer = 0;
+    let save: (() => void) | null = null;
+    const off = api.onScrollChange((scrollX, scrollY, zoom) => {
+      save = () => {
+        save = null;
+        rememberSketchView(activeId, { scrollX, scrollY, zoom: zoom.value });
+      };
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => save?.(), 350);
+    });
+    return () => {
+      off();
+      window.clearTimeout(timer);
+      save?.();
+    };
+  }, [api, activeId]);
+  // The right button pans the canvas in every tool; menus and panels over it keep theirs.
+  const stage = useRef<HTMLDivElement>(null);
+  const panFrom = useRef({ x: 0, y: 0, zoom: 1 });
+  useRightDragPan(stage, {
+    accept: (target) => Boolean(api && target.closest("canvas, .sketch-pins")),
+    onStart: () => {
+      const state = api?.getAppState();
+      if (state) panFrom.current = { x: state.scrollX, y: state.scrollY, zoom: state.zoom.value };
+    },
+    onPan: ({ dx, dy }) => {
+      const from = panFrom.current;
+      api?.updateScene({ appState: { scrollX: from.x + dx / from.zoom, scrollY: from.y + dy / from.zoom } });
+    },
+  });
   const open = comments.filter((comment) => comment.sketch === activeId && comment.status === "open");
   const locked = owner ? Boolean(owner.aiBusy) : true;
 
@@ -176,6 +211,7 @@ export function SketchBoard({
         // Remote-driven updates remount Excalidraw with fresh initialData:
         // its own reconciliation does not reliably apply out-of-process writes.
         key={sceneKey}
+        sketchId={activeId}
         scene={scene}
         onChange={owner?.onChange ?? (() => {})}
         onExcalidrawAPI={takeApi}
@@ -201,7 +237,7 @@ export function SketchBoard({
   return (
     <div className="design-panel sketch-panel">
       <div className="sketch-body">
-        <div className="sketch-stage">
+        <div ref={stage} className="sketch-stage">
           {sketches.length > 0 && active ? (
             <SketchPicker
               sketches={sketches}
@@ -262,7 +298,7 @@ export function SketchBoard({
       {thread?.kind === "existing" && existing ? (
         <DesignThread
           at={thread.at}
-          comment={reviewEntry(existing, (replyId) => changes?.canChange(existing, replyId) ?? false)}
+          comment={reviewEntry(existing, (replyId) => changes?.canRemove(existing, replyId) ?? false)}
           target={`${name} · ${placeLabel(existing.anchor)}`}
           canSend={canSend}
           compose={Boolean(onReply)}

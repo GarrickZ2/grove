@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { CheckCircle, RotateCcw, Send, X } from "lucide-react";
 import type { DesignComment } from "../../../api/designs";
 import type { ReviewCommentEntry } from "../../../api/tasks";
-import { CommentCard, ReplyForm } from "../../Review/InlineComment";
+import { useBanner } from "../../../context";
+import { CommentCard } from "../../Review/InlineComment";
 import { ReviewComments } from "../../Review/ReviewComments";
 
 /** What a thread shows of a comment: Design's and Sketch's comments both have it. */
@@ -38,12 +39,35 @@ export function DesignThread({ at, comment, target, canSend, onSubmit, onSend, o
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const [replying, setReplying] = useState(false);
+  const { showBanner } = useBanner();
+  const resolved = comment?.status === "resolved";
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const isNew = !comment;
 
   useEffect(() => {
-    inputRef.current?.focus();
+    if (isNew) inputRef.current?.focus();
+  }, [isNew]);
+
+  // The reply box grows with what is written, up to a few lines.
+  useEffect(() => {
+    const input = inputRef.current;
+    if (isNew || !input) return;
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight + 2}px`;
+  }, [isNew, text]);
+
+  // A reply that was added comes into view.
+  const replies = comment?.replies.length ?? 0;
+  const shownReplies = useRef(replies);
+  useEffect(() => {
+    const list = listRef.current;
+    if (list && replies > shownReplies.current) list.scrollTop = list.scrollHeight;
+    shownReplies.current = replies;
+  }, [replies]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
@@ -88,72 +112,89 @@ export function DesignThread({ at, comment, target, canSend, onSubmit, onSend, o
     }
   };
   const left = Math.max(8, Math.min(at.x + 14, window.innerWidth - WIDTH - 8));
-  const top = Math.max(8, Math.min(at.y - 12, window.innerHeight - 380));
+  const top = Math.max(8, Math.min(at.y - 12, window.innerHeight - (comment ? 428 : 380)));
 
   return createPortal(
     <div ref={rootRef} className="design-thread" style={{ left, top, width: WIDTH }} role="dialog" aria-label="Comment thread"
       onKeyDown={(event) => {
         // Escape leaves what is being written, not the thread.
-        if (comment && event.key === "Escape" && event.target instanceof HTMLTextAreaElement) event.nativeEvent.stopPropagation();
+        if (!comment || event.key !== "Escape" || !(event.target instanceof HTMLTextAreaElement)) return;
+        if (event.target === inputRef.current && !text) return;
+        event.nativeEvent.stopPropagation();
+        event.target.blur();
       }}
     >
       <div className="design-thread-head">
         <span className="design-thread-target" title={target}>{target}</span>
+        {resolved ? <span className="design-thread-status">Resolved</span> : null}
+        {comment && onSend && canSend ? (
+          <button
+            type="button"
+            className="design-icon-btn"
+            onClick={() => {
+              onSend();
+              showBanner("Comment sent to active Agent Chat Session", "success");
+            }}
+            title="Send to active Agent Chat Session"
+            aria-label="Send to the agent"
+          >
+            <Send size={14} />
+          </button>
+        ) : null}
+        {comment && onResolve ? (
+          <button type="button" className="design-icon-btn" onClick={onResolve} title={resolved ? "Reopen" : "Resolve"} aria-label={resolved ? "Reopen" : "Resolve"}>
+            {resolved ? <RotateCcw size={14} /> : <CheckCircle size={14} />}
+          </button>
+        ) : null}
+        {comment && (onResolve || (onSend && canSend)) ? <span className="design-thread-rule" /> : null}
         <button type="button" className="design-icon-btn" onClick={onClose} title="Close" aria-label="Close">
           <X size={15} />
         </button>
       </div>
       {comment ? (
-        <div className="design-thread-list">
+        <div ref={listRef} className="design-thread-list">
           <ReviewComments>
             <CommentCard
               compact
               comment={comment}
-              onResolve={onResolve}
-              onReopen={onResolve}
-              onSend={onSend && canSend ? onSend : null}
-              onReply={compose ? () => setReplying(true) : undefined}
               onEdit={onEdit ? (_id, value) => void change(() => onEdit(value), "Couldn't save the change") : undefined}
               onEditReply={onEdit ? (_id, reply, value) => void change(() => onEdit(value, reply), "Couldn't save the change") : undefined}
               // The thread is gone with its comment.
               onDelete={onDelete ? () => void change(async () => { await onDelete(); onClose(); }, "Couldn't delete it") : undefined}
               onDeleteReply={onDelete ? (_id, reply) => void change(() => onDelete(reply), "Couldn't delete it") : undefined}
             />
-            {replying ? (
-              <ReplyForm
-                commentId={comment.id}
-                onCancel={() => setReplying(false)}
-                onSubmit={(_id, _status, value) => void change(async () => { await onSubmit(value); setReplying(false); }, "Couldn't save the reply")}
-              />
-            ) : null}
           </ReviewComments>
         </div>
       ) : null}
-      {comment && failed ? <div className="design-thread-error design-thread-pad">{failed}</div> : null}
-      {!comment ? (
-      <div className="design-thread-compose">
-        <textarea
-          ref={inputRef}
-          value={text}
-          rows={3}
-          placeholder="Add a comment"
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              void submit();
-            }
-          }}
-        />
-        {failed ? <div className="design-thread-error">{failed}</div> : null}
-        <div className="design-thread-foot">
-          <span />
-          <button type="button" className="design-btn is-primary" disabled={!text.trim() || busy} onClick={() => void submit()}>
-            Comment
-          </button>
+      {comment && !compose ? (
+        failed ? <div className="design-thread-error design-thread-pad">{failed}</div> : null
+      ) : (
+        <div className={`design-thread-compose${comment ? " is-reply" : ""}`}>
+          <textarea
+            ref={inputRef}
+            value={text}
+            rows={comment ? 1 : 3}
+            placeholder={comment ? "Reply" : "Add a comment"}
+            aria-label={comment ? "Reply" : "Comment"}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                void submit();
+              }
+            }}
+          />
+          {failed ? <div className="design-thread-error">{failed}</div> : null}
+          {!comment || text.trim() ? (
+            <div className="design-thread-foot">
+              <span />
+              <button type="button" className="design-btn is-primary" disabled={!text.trim() || busy} onClick={() => void submit()}>
+                {comment ? "Reply" : "Comment"}
+              </button>
+            </div>
+          ) : null}
         </div>
-      </div>
-      ) : null}
+      )}
     </div>,
     document.body,
   );

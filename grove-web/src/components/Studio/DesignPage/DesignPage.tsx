@@ -2,11 +2,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Check, ChevronDown, Download, Palette, Shapes, Upload } from "lucide-react";
 import {
   createDesignComment,
-  canChangeDesignComment,
+  canRemoveDesignComment,
   canReplyToDesignComments,
   deleteDesignComment,
   editDesignComment,
-  createDesignPage,
   designExportUrl,
   designPageExportUrl,
   importDesigns,
@@ -33,6 +32,7 @@ import { reviewEntry } from "./CommentList";
 import { DesignThread } from "./DesignThread";
 import type { ThreadChanges } from "./threadChanges";
 import { OPEN_DESIGN_EVENT, takePendingOpen, type OpenDesignDetail } from "./designModel";
+import { readLastActiveTab, writeLastActiveTab } from "../../../utils/lastActiveTab";
 import { useInView } from "../../../hooks/useInView";
 import { forgetDesignPages, useDesignData } from "./useDesignData";
 import "./design.css";
@@ -151,7 +151,8 @@ export function DesignPage({ projectId, taskId, isChatBusy, lastChatIdleAt, shar
   // A task with no designs of its own shows its empty state, not the
   // Project's design system; the system is one tap away from there. A board
   // that is only the system (the Studio page's card) shows it as before.
-  const design = designs?.find((entry) => entry.slug === here.design)
+  const last = readLastActiveTab("design", projectId, taskId);
+  const design = designs?.find((entry) => entry.slug === (here.design ?? last))
     ?? designs?.find((entry) => !entry.is_system)
     ?? (bare ? designs?.[0] : undefined)
     ?? null;
@@ -164,6 +165,7 @@ export function DesignPage({ projectId, taskId, isChatBusy, lastChatIdleAt, shar
 
   const show = useCallback((slug: string, file: string | null = null) => {
     setThread(null);
+    writeLastActiveTab("design", projectId, taskId, slug);
     setShowing({ scope: `${projectId}/${taskId}`, design: slug, page: file });
   }, [projectId, taskId]);
 
@@ -221,6 +223,17 @@ export function DesignPage({ projectId, taskId, isChatBusy, lastChatIdleAt, shar
     }));
     // The agent lays the board out from real heights, so they go into design.json.
     if (height > 0) void updateDesignLayout(projectId, taskId, slug, { pages: [{ file, rendered_height: height }] }).catch(() => {});
+  }, [patch, projectId, taskId]);
+
+  // A height kept from before that the page does not have; the picture of it stands.
+  const measured = useCallback((slug: string, file: string, height: number) => {
+    patch(({ designs: list }) => ({
+      designs: list.map((entry) => entry.slug !== slug ? entry : {
+        ...entry,
+        pages: entry.pages.map((item) => (item.file === file ? { ...item, rendered_height: height } : item)),
+      }),
+    }));
+    void updateDesignLayout(projectId, taskId, slug, { pages: [{ file, rendered_height: height }] }).catch(() => {});
   }, [patch, projectId, taskId]);
 
   // A zip chosen to import. `asking` holds one whose design system the
@@ -335,7 +348,7 @@ export function DesignPage({ projectId, taskId, isChatBusy, lastChatIdleAt, shar
     await reload();
   };
   const changes: ThreadChanges<DesignComment> = {
-    canChange: (comment, replyId) => canChangeDesignComment(projectId, comment, replyId),
+    canRemove: (comment, replyId) => canRemoveDesignComment(projectId, comment, replyId),
     edit: async (comment, text, replyId) => {
       await editDesignComment(projectId, taskId, comment.id, text, replyId);
       await reload();
@@ -367,7 +380,7 @@ export function DesignPage({ projectId, taskId, isChatBusy, lastChatIdleAt, shar
         )}
         {(
           <DesignBoard
-            key={`${design.slug}:${here.page ?? ""}`}
+            key={`${scope}/${design.slug}:${here.page ?? ""}`}
             focusPage={here.page}
             onRefresh={refresh}
             refreshes={refreshes}
@@ -401,11 +414,7 @@ export function DesignPage({ projectId, taskId, isChatBusy, lastChatIdleAt, shar
                 .catch(() => showBanner("Couldn't save the board", "error"))
                 .finally(() => void reload());
             }}
-            onFrame={(frame) => {
-              createDesignPage(projectId, taskId, design.slug, frame)
-                .catch(() => showBanner("Couldn't add the frame", "error"))
-                .finally(() => void reload());
-            }}
+            onMeasured={shared ? undefined : (file, height) => measured(design.slug, file, height)}
           />
         )}
       </div>
@@ -432,7 +441,7 @@ export function DesignPage({ projectId, taskId, isChatBusy, lastChatIdleAt, shar
       {thread?.kind === "existing" && existing ? (
         <DesignThread
           at={thread.at}
-          comment={reviewEntry(existing, (replyId) => changes.canChange(existing, replyId))}
+          comment={reviewEntry(existing, (replyId) => changes.canRemove(existing, replyId))}
           target={`${titleOf(existing.design, existing.page)} · ${elementLabel(existing.anchor)}`}
           canSend={Boolean(chat.chatId)}
           compose={canReply}

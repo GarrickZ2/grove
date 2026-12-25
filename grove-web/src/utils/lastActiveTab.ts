@@ -1,4 +1,4 @@
-type Panel = "chat" | "sketch";
+type Panel = "chat" | "sketch" | "design";
 
 function key(panel: Panel, projectId: string, taskId: string): string {
   return `grove:last-tab:${panel}:${projectId}:${taskId}`;

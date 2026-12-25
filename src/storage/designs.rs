@@ -766,51 +766,140 @@ pub fn set_marks(project: &str, task_id: &str, slug: &str, marks: Vec<Value>) ->
     write_layout(&path, &layout)
 }
 
-/// A new, empty page where the user drew a frame. Returns its file name.
-pub fn create_page(
-    project: &str,
-    task_id: &str,
-    slug: &str,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-) -> Result<String> {
+/// A page to add: an empty one where the user drew a frame, or one pasted or
+/// brought back, with its HTML.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct NewPage {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// The file to make. Refused when it exists; `untitled-N.html` when absent.
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub html: Option<String>,
+    /// What `design.json` said about a page that is brought back.
+    #[serde(default)]
+    pub entry: Option<Map<String, Value>>,
+}
+
+/// Add a page to a design. Returns its file name.
+pub fn create_page(project: &str, task_id: &str, slug: &str, page: NewPage) -> Result<String> {
+    check_names(slug, page.file.as_deref())?;
     let dir = design_dir(project, task_id, slug)?;
-    if ![x, y, width, height].iter().all(|value| value.is_finite()) {
+    let _writing = layout_lock();
+    add_page(&dir, page)
+}
+
+fn add_page(dir: &Path, page: NewPage) -> Result<String> {
+    if ![page.x, page.y, page.width, page.height]
+        .iter()
+        .all(|value| value.is_finite())
+    {
         return Err(GroveError::storage("invalid frame"));
     }
-    let _writing = layout_lock();
     let path = dir.join(LAYOUT_FILE);
     // Read first: a `design.json` that cannot be changed leaves no stray page.
     let mut layout = read_layout(&path)?;
-    let (number, file) = (1..1000)
-        .map(|number| (number, format!("untitled-{number}.html")))
-        .find(|(_, file)| !dir.join(file).exists())
-        .ok_or_else(|| GroveError::storage("too many untitled pages"))?;
-    let title = format!("Untitled {number}");
-    std::fs::write(
-        dir.join(&file),
+    let (file, title) = match page.file {
+        Some(file) => {
+            let title = page.title.unwrap_or_else(|| stem(&file));
+            (file, title)
+        }
+        None => {
+            let (number, file) = (1..1000)
+                .map(|number| (number, format!("untitled-{number}.html")))
+                .find(|(_, file)| !dir.join(file).exists())
+                .ok_or_else(|| GroveError::storage("too many untitled pages"))?;
+            (
+                file,
+                page.title.unwrap_or_else(|| format!("Untitled {number}")),
+            )
+        }
+    };
+    let html = page.html.unwrap_or_else(|| {
         format!(
             "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n</head>\n<body>\n</body>\n</html>\n"
-        ),
-    )?;
+        )
+    });
+    // Never over a page that is there, whoever made it.
+    let mut target = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(&file))
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => GroveError::storage(CHANGED_SINCE),
+            _ => error.into(),
+        })?;
+    std::io::Write::write_all(&mut target, html.as_bytes())?;
+    let mut entry = page.entry.unwrap_or_default();
+    entry.insert("file".into(), json!(file));
+    entry.insert("title".into(), json!(title));
+    entry.insert("x".into(), round(page.x));
+    entry.insert("y".into(), round(page.y));
+    entry.insert(
+        "width".into(),
+        round(page.width.round().clamp(MIN_WIDTH, 4000.0)),
+    );
+    entry.insert(
+        "height".into(),
+        round(page.height.round().clamp(MIN_HEIGHT, 8000.0)),
+    );
     if !layout.get("pages").is_some_and(Value::is_array) {
         layout["pages"] = json!([]);
     }
-    layout["pages"]
-        .as_array_mut()
-        .expect("pages is an array")
-        .push(json!({
-            "file": file,
-            "title": title,
-            "x": x.round() as i64,
-            "y": y.round() as i64,
-            "width": width.round().clamp(MIN_WIDTH, 4000.0) as i64,
-            "height": height.round().clamp(MIN_HEIGHT, 8000.0) as i64,
-        }));
+    let pages = layout["pages"].as_array_mut().expect("pages is an array");
+    pages.retain(|other| other.get("file").and_then(Value::as_str) != Some(&file));
+    pages.push(Value::Object(entry));
     write_layout(&path, &layout)?;
     Ok(file)
+}
+
+/// Take a page out of a design: the user cut it, or took back adding it. Only
+/// while the file still holds `expect`, and never the design's last page.
+/// Returns what `design.json` said about it, to bring it back with.
+pub fn delete_page(
+    project: &str,
+    task_id: &str,
+    slug: &str,
+    file: &str,
+    expect: &str,
+) -> Result<Option<Value>> {
+    // Refuses a page that is a link to somewhere else.
+    page_path(project, task_id, slug, file)?;
+    let dir = design_dir(project, task_id, slug)?;
+    let _writing = layout_lock();
+    remove_page(&dir, file, expect)
+}
+
+fn remove_page(dir: &Path, file: &str, expect: &str) -> Result<Option<Value>> {
+    let page = dir.join(file);
+    check_unchanged(&page, Some(expect))?;
+    if page_files(dir).len() <= 1 {
+        return Err(GroveError::storage("a design keeps at least one page"));
+    }
+    let path = dir.join(LAYOUT_FILE);
+    let mut layout = read_layout(&path)?;
+    let mut entry = None;
+    if let Some(pages) = layout.get_mut("pages").and_then(Value::as_array_mut) {
+        if let Some(index) = pages
+            .iter()
+            .position(|page| page.get("file").and_then(Value::as_str) == Some(file))
+        {
+            entry = Some(pages.remove(index));
+        }
+    }
+    std::fs::remove_file(&page)?;
+    if entry.is_some() {
+        write_layout(&path, &layout)?;
+    }
+    let (png, report) = preview_paths(dir, file);
+    let _ = std::fs::remove_file(png);
+    let _ = std::fs::remove_file(report);
+    Ok(entry)
 }
 
 /// Replace a stylesheet under `design/`: the user changed a CSS variable in
@@ -1054,6 +1143,53 @@ mod tests {
         // The smallest frame the user can draw reads back as drawn.
         write(temp.path(), LAYOUT_FILE, &layout(MIN_WIDTH as u32));
         assert_eq!(read_design(temp.path(), "d", &[]).pages[0].width, MIN_WIDTH);
+    }
+
+    #[test]
+    fn a_page_goes_and_comes_back_as_it_was() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        write(dir, "a.html", "<p>a</p>");
+        write(dir, "b.html", "<p>b</p>");
+        write(
+            dir,
+            LAYOUT_FILE,
+            r#"{"name":"Kept","pages":[{"file":"a.html","x":0,"y":0},{"file":"b.html","title":"B","x":9,"y":8,"width":390,"height":844,"mine":true}]}"#,
+        );
+        assert!(remove_page(dir, "b.html", "<p>older</p>").is_err());
+        let entry = remove_page(dir, "b.html", "<p>b</p>").unwrap().unwrap();
+        assert!(!dir.join("b.html").exists());
+        assert_eq!(read_design(dir, "d", &[]).pages.len(), 1);
+        // The last page stays: a design without pages is not shown at all.
+        assert!(remove_page(dir, "a.html", "<p>a</p>").is_err());
+
+        let back = |html: &str| NewPage {
+            x: 9.0,
+            y: 8.0,
+            width: 390.0,
+            height: 844.0,
+            file: Some("b.html".into()),
+            title: Some("B".into()),
+            html: Some(html.into()),
+            entry: entry.as_object().cloned(),
+        };
+        assert_eq!(add_page(dir, back("<p>b</p>")).unwrap(), "b.html");
+        assert_eq!(
+            read_layout(&dir.join(LAYOUT_FILE)).unwrap()["pages"][1],
+            entry
+        );
+        assert!(add_page(dir, back("<p>other</p>")).is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("b.html")).unwrap(),
+            "<p>b</p>"
+        );
+
+        let frame = NewPage {
+            width: 800.0,
+            height: 600.0,
+            ..NewPage::default()
+        };
+        assert_eq!(add_page(dir, frame).unwrap(), "untitled-1.html");
     }
 
     #[test]

@@ -487,6 +487,19 @@
   color: var(--color-text-muted);
 }
 
+.design-thread-status {
+  flex: none;
+  margin-right: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--color-success) 15%, transparent);
+  color: var(--color-success);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.design-thread-rule { flex: none; width: 1px; height: 14px; margin: 0 4px; background: color-mix(in oklab, var(--color-border) 70%, transparent); }
+
 .design-thread-list { flex: 1; min-height: 0; overflow-y: auto; }
 .design-thread-pad { padding: 0 12px 10px; }
 
@@ -504,6 +517,9 @@
   font: inherit;
   line-height: 1.4;
 }
+
+.design-thread-compose.is-reply { border-top: 1px solid color-mix(in oklab, var(--color-border) 70%, transparent); }
+.design-thread-compose.is-reply textarea { max-height: 120px; overflow-y: auto; }
 
 .design-thread-compose textarea:focus { outline: 0; border-color: var(--color-highlight); box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-highlight) 16%, transparent); }
 .design-thread-error { margin-top: 6px; color: var(--color-error); }
