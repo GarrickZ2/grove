@@ -21,7 +21,7 @@ vi.mock("../../context", () => ({
 }));
 vi.mock("../../hooks", () => ({ useRadioEvents: (callbacks: typeof radio.callbacks) => { radio.callbacks = callbacks; } }));
 vi.mock("../../hooks/useRadioEvents", () => ({ refreshRadioActivity: vi.fn() }));
-vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => ({ isMobile: false, isTouchDevice: false }) }));
+vi.mock("../../hooks/useIsMobile", () => ({ isTouchClient: () => false, useIsMobile: () => ({ isMobile: false, isTouchDevice: false }) }));
 vi.mock("./OrbitProjectSelector", () => ({ OrbitProjectSelector: () => <div>Project selector</div> }));
 vi.mock("./OrbitMachineMenu", () => ({ OrbitMachineEntry: () => null }));
 vi.mock("./OrbitNotificationPopover", () => ({ OrbitNotificationPopover: () => null }));

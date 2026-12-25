@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { isTouchClient } from "../../hooks/useIsMobile";
 
 /**
  * Blitz settings, kept per browser: whether Blitz is on, which view the main
@@ -48,7 +49,8 @@ function load(): BlitzSettings {
   const groupBy = GROUPS.includes(saved.groupBy as BlitzGroupBy) ? saved.groupBy as BlitzGroupBy : "status";
   return {
     on,
-    view: VIEWS.includes(saved.view as BlitzView) ? saved.view as BlitzView : "list",
+    // The board is for a computer's screen: a phone or iPad has the list alone.
+    view: !isTouchClient() && VIEWS.includes(saved.view as BlitzView) ? saved.view as BlitzView : "list",
     groupBy,
     thenBy: THEN_BY[groupBy].includes(saved.thenBy as BlitzSplitBy) ? saved.thenBy as BlitzSplitBy : "none",
   };

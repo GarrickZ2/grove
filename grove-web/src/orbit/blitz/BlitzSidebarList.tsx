@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, useLayoutEffect } from "react";
 import { ChevronDown, ChevronRight, CloudOff, History, Pin, PinOff, Repeat } from "lucide-react";
+import { useIsMobile } from "../../hooks/useIsMobile";
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { Segmented, SearchField, shortAgo, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzOpenedByUser } from "./blitzMode";
@@ -34,6 +35,7 @@ interface BlitzSidebarListProps {
  */
 export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   const settings = useBlitzSettings();
+  const { isMobile } = useIsMobile();
   const { items, machines, loaded, openKey: onScreen, opening, open, togglePin, picked, togglePick, query, setQuery } = useBlitzData();
   const now = useNow(30_000);
   // The row asked for is marked at once, before its content is there.
@@ -267,7 +269,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   return (
     <>
       <div className={`orbit-project blitz-head orbit-ui${motion}`}>
-        <Segmented size="sm" block ariaLabel="Blitz view" value={settings.view} onChange={setBlitzView} options={[{ value: "list", label: "List" }, { value: "board", label: "Board" }]} />
+        {!isMobile && <Segmented size="sm" block ariaLabel="Blitz view" value={settings.view} onChange={setBlitzView} options={[{ value: "list", label: "List" }, { value: "board", label: "Board" }]} />}
         <div className="blitz-head-row">
           <SearchField className="blitz-search" label="Search every session" value={query} onChange={setQuery} onKeyDown={(event) => { if (event.key === "Escape") setQuery(""); }} />
           <GroupByMenu value={settings.groupBy} onChange={setBlitzGroupBy} thenBy={settings.thenBy} onThenBy={setBlitzThenBy} multiMachine={multiMachine} compact />
