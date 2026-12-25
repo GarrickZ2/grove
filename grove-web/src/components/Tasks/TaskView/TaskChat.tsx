@@ -11775,6 +11775,21 @@ export function TaskChat({
                           </div>
                         )}
                       </div>
+                      {orbitHeader && canManageSessions && !finished && (
+                        <div className="border-t border-[color-mix(in_srgb,var(--color-border)_64%,transparent)] py-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowChatMenu(false);
+                              window.dispatchEvent(new CustomEvent("grove:orbit-open-new", { detail: { taskId } }));
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-secondary)] hover:text-[var(--color-text)]"
+                          >
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center"><Plus className="h-3.5 w-3.5" /></span>
+                            <span>New session</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

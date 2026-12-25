@@ -272,6 +272,29 @@ describe("TaskChat draft isolation during session completion", () => {
     availability.baseAgents = [];
   });
 
+  it("opens the New page of this Task from the session menu, unless the Task is archived", async () => {
+    const opened: unknown[] = [];
+    const onOpen = (event: Event) => opened.push((event as CustomEvent).detail);
+    window.addEventListener("grove:orbit-open-new", onOpen);
+    const button = (text: string) => [...container.querySelectorAll("button")].find((element) => element.textContent === text);
+    const openMenu = async (finished: boolean) => {
+      await act(async () => root.render(<TaskChat projectId="project" taskId="task" orbitHeader finished={finished} />));
+      await openChat("A");
+      await act(async () => container.querySelector<HTMLButtonElement>('button[title="Double-click to rename"]')!.click());
+    };
+    try {
+      await openMenu(false);
+      await act(async () => button("New session")!.click());
+      expect(opened).toEqual([{ taskId: "task" }]);
+      expect(button("New session")).toBeUndefined();
+      await openMenu(true);
+      expect(button("New session")).toBeUndefined();
+      expect(opened).toHaveLength(1);
+    } finally {
+      window.removeEventListener("grove:orbit-open-new", onOpen);
+    }
+  });
+
   async function render() {
     await act(async () => root.render(<TaskChat projectId="project" taskId="task" />));
   }
