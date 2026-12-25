@@ -11,11 +11,13 @@ import { identityHue } from "./identityHue";
 
 /** Identity tile: the plugin's or manifest's own icon when it has one,
  *  otherwise a tinted tile with the initial. */
-export function ExtIcon({ kind, name, manifest, plugin, large = false }: {
+export function ExtIcon({ kind, name, manifest, plugin, image, large = false }: {
   kind: ExtensionArtifact["kind"] | "app";
   name: string;
   manifest?: Record<string, unknown> | null;
   plugin?: Plugin;
+  /** An App's own icon. */
+  image?: string | null;
   large?: boolean;
 }) {
   const hue = identityHue(`${kind}:${name}`);
@@ -30,7 +32,7 @@ export function ExtIcon({ kind, name, manifest, plugin, large = false }: {
     }
     return <span className={`${className} is-own`} style={style} aria-hidden="true"><PluginIcon plugin={plugin} className={large ? "h-6 w-6" : "h-4 w-4"} size={large ? 24 : 16} /></span>;
   }
-  const icon = manifestIcon(manifest);
+  const icon = image ?? manifestIcon(manifest);
   if (icon && /^(https?:|data:)/i.test(icon)) {
     return <span className={`${className} is-own is-img`} style={style} aria-hidden="true"><img src={icon} alt="" /></span>;
   }

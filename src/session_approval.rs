@@ -1,6 +1,6 @@
 //! Approvals a person grants one chat Session: using their own browser, or
-//! their computer, or the data of an App another Session made. Each Session asks the first time it needs one; the user
-//! answers in that Session's chat.
+//! their computer. Each Session asks the first time it needs one; the user
+//! answers in that Session's chat. Creating an App is asked there too, each time.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -14,10 +14,10 @@ use tokio::sync::watch;
 pub enum Capability {
     PersonalBrowser,
     Computer,
-    /// The data in one App, named by the subject.
-    AppData,
-    /// What an App itself asks to use. Kept with the App (`apps::store`), not here.
-    AppAccess,
+    /// Creating one App, named by the subject.
+    AppCreate,
+    /// Letting other people use an App. Kept with the App (`apps::share`).
+    AppRelease,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,7 @@ pub enum Approval {
     None,
     Pending,
     Allowed,
+    Denied,
 }
 
 /// The Session asking, and the Task it belongs to.
@@ -72,11 +73,32 @@ pub enum Decision {
 
 /// Wait for the user to allow this Session, unless they already did.
 pub async fn wait(requester: &Requester, capability: Capability, timeout: Duration) -> Decision {
-    wait_for(requester, capability, "", timeout).await
+    let entry = entry(requester, capability, "");
+    let mut state = entry.state.subscribe();
+    if *state.borrow() == Approval::Allowed {
+        return Decision::Allowed;
+    }
+    entry.state.send_replace(Approval::Pending);
+    let decision = answer(&mut state, timeout).await;
+    // Another call of this Session may still be waiting on the same card.
+    if decision == Decision::Unanswered && entry.state.receiver_count() == 1 {
+        entry.state.send_replace(Approval::None);
+    }
+    decision
 }
 
-/// The same for one subject, such as an App.
-pub async fn wait_for(
+async fn answer(state: &mut watch::Receiver<Approval>, timeout: Duration) -> Decision {
+    let answered = state.wait_for(|state| *state != Approval::Pending);
+    match tokio::time::timeout(timeout, answered).await {
+        Ok(Ok(state)) if *state == Approval::Allowed => Decision::Allowed,
+        Ok(Ok(state)) if *state == Approval::Denied => Decision::Denied,
+        _ => Decision::Unanswered,
+    }
+}
+
+/// Ask about one thing, for this time only. Without an answer in time the card
+/// stays, and the next call for the same thing gets what the user said.
+pub async fn ask_once(
     requester: &Requester,
     capability: Capability,
     subject: &str,
@@ -84,20 +106,18 @@ pub async fn wait_for(
 ) -> Decision {
     let entry = entry(requester, capability, subject);
     let mut state = entry.state.subscribe();
-    if *state.borrow() == Approval::Allowed {
-        return Decision::Allowed;
-    }
-    entry.state.send_replace(Approval::Pending);
-    let decided =
-        tokio::time::timeout(timeout, state.wait_for(|state| *state != Approval::Pending)).await;
-    match decided {
-        Ok(Ok(state)) if *state == Approval::Allowed => Decision::Allowed,
-        Ok(_) => Decision::Denied,
-        Err(_) => {
-            entry.state.send_replace(Approval::None);
-            Decision::Unanswered
+    entry.state.send_if_modified(|state| {
+        let ask = *state == Approval::None;
+        if ask {
+            *state = Approval::Pending;
         }
+        ask
+    });
+    let decision = answer(&mut state, timeout).await;
+    if decision != Decision::Unanswered {
+        entry.state.send_replace(Approval::None);
     }
+    decision
 }
 
 /// The user's answer to a Session's pending request.
@@ -117,7 +137,7 @@ pub fn decide(
     entry.state.send_replace(if allow {
         Approval::Allowed
     } else {
-        Approval::None
+        Approval::Denied
     });
     Ok(())
 }
@@ -127,7 +147,7 @@ pub fn decide(
 pub struct Pending {
     pub chat_id: String,
     pub capability: Capability,
-    /// The App it is about.
+    /// The App it is about, or the name of the one to create.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub subject: String,
 }
@@ -224,6 +244,52 @@ mod tests {
         )
         .unwrap();
         assert_eq!(waiting.await.unwrap(), Decision::Denied);
+    }
+
+    #[tokio::test]
+    async fn no_answer_is_never_a_refusal() {
+        let asking = requester("t4", "approval-chat-e");
+        let first = tokio::spawn({
+            let asking = asking.clone();
+            async move { wait(&asking, Capability::Computer, Duration::from_millis(80)).await }
+        });
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let second = wait(&asking, Capability::Computer, Duration::from_millis(80)).await;
+        assert_eq!(first.await.unwrap(), Decision::Unanswered);
+        assert_eq!(second, Decision::Unanswered);
+        assert!(pending("approval-test", "t4").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_late_answer_counts_once() {
+        let asking = requester("t5", "approval-chat-f");
+        let ask = || {
+            ask_once(
+                &asking,
+                Capability::AppCreate,
+                "Receipts",
+                Duration::from_millis(20),
+            )
+        };
+        let say = |allow| {
+            decide(
+                "approval-test",
+                "t5",
+                &asking.chat,
+                Capability::AppCreate,
+                "Receipts",
+                allow,
+            )
+            .unwrap()
+        };
+        assert_eq!(ask().await, Decision::Unanswered);
+        assert_eq!(pending("approval-test", "t5")[0].subject, "Receipts");
+        say(true);
+        assert_eq!(ask().await, Decision::Allowed);
+        assert_eq!(ask().await, Decision::Unanswered);
+        say(false);
+        assert_eq!(ask().await, Decision::Denied);
+        assert!(pending("approval-test", "t5").is_empty());
     }
 
     #[test]

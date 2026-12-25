@@ -148,20 +148,20 @@ pub struct Visitor {
     pub removed_at: Option<String>,
 }
 
-fn parse_time(value: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_time(value: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value)
         .ok()
         .map(|time| time.with_timezone(&Utc))
 }
 
-fn random_hex(bytes: usize) -> String {
+pub(crate) fn random_hex(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     getrandom::getrandom(&mut buf).expect("system randomness");
     hex::encode(buf)
 }
 
 /// Link tokens are short enough to read aloud and long enough not to guess.
-fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     const ALPHABET: &[u8] = b"23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
     let mut buf = [0u8; 16];
     getrandom::getrandom(&mut buf).expect("system randomness");
@@ -170,7 +170,7 @@ fn random_token() -> String {
         .collect()
 }
 
-fn hash_key(key: &str) -> String {
+pub(crate) fn hash_key(key: &str) -> String {
     hex::encode(Sha256::digest(key.as_bytes()))
 }
 

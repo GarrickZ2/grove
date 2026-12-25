@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { callApp, decideAppAccess, getApp, openAppFiles, subscribeAppEvents, type GroveApp } from "../../api/apps";
+import { callApp, getApp, openAppFiles, subscribeAppEvents, type GroveApp } from "../../api/apps";
 import { useTheme } from "../../context";
 import { openExternalUrl } from "../../utils/openExternal";
-import { Button, EmptyState } from "../ui";
-import { accessText, pendingAccess } from "./accessText";
+import { EmptyState } from "../ui";
 import "../tokens.css";
 import "./app-window.css";
 
@@ -14,7 +13,7 @@ type Request = { grove?: string; id?: number; type?: string; name?: unknown; arg
 
 /**
  * `/apps/{id}`: an App in a window of its own, with nothing of Grove around it
- * unless it has something to ask or report. Its page runs in a sandboxed
+ * unless there is something to report. Its page runs in a sandboxed
  * frame with an opaque origin, so it can reach neither Grove nor this page;
  * the messages answered here are all it can do.
  */
@@ -22,9 +21,11 @@ export function AppWindowPage({ id }: { id: string }) {
   const [app, setApp] = useState<GroveApp | null>(null);
   const [gone, setGone] = useState<string | null>(null);
   /** The version on screen and where its files are. A new one replaces the frame; nothing else does. */
-  const [shown, setShown] = useState<{ version: string; files: string } | null>(null);
-  const [deciding, setDeciding] = useState(false);
+  const [shown, setShown] = useState<{ version: string; files: string; frame: number } | null>(null);
   const versionRef = useRef<string | null>(null);
+  const framesRef = useRef(0);
+  /** The frame that has loaded once: loading again, the page reloaded itself. */
+  const loadedRef = useRef<number | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const { theme } = useTheme();
   const scheme = theme.isLight ? "light" : "dark";
@@ -42,7 +43,7 @@ export function AppWindowPage({ id }: { id: string }) {
       if (version && version !== versionRef.current) {
         const files = await openAppFiles(id);
         versionRef.current = version;
-        setShown({ version, files });
+        setShown({ version, files, frame: ++framesRef.current });
       }
       setApp(next);
       setGone(null);
@@ -52,6 +53,21 @@ export function AppWindowPage({ id }: { id: string }) {
       else setGone((current) => current ?? messageOf(error));
     }
   }, [id]);
+
+  const onFrameLoad = async (frame: number) => {
+    frameRef.current?.focus();
+    if (loadedRef.current !== frame) { loadedRef.current = frame; return; }
+    // The address of its files ends with the Grove that gave it out, so after
+    // a restart a page that reloads itself finds nothing there.
+    try {
+      const files = await openAppFiles(id);
+      setShown((current) => current?.frame === frame && current.files !== files
+        ? { ...current, files, frame: ++framesRef.current } : current);
+    } catch {
+      // Grove is away: the refresh once it is back starts the page again.
+      versionRef.current = null;
+    }
+  };
 
   useEffect(() => {
     void refresh();
@@ -64,6 +80,19 @@ export function AppWindowPage({ id }: { id: string }) {
   }, [id, refresh, tell]);
 
   useEffect(() => { if (app) document.title = app.name; }, [app]);
+  const icon = app?.icon;
+  useEffect(() => {
+    if (!icon) return;
+    const mark = document.createElement("link");
+    mark.rel = "icon";
+    mark.href = icon;
+    mark.dataset.appIcon = "";
+    // Grove's own would be used beside it.
+    const others = [...document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')];
+    others.forEach((other) => other.remove());
+    document.head.append(mark);
+    return () => { mark.remove(); document.head.append(...others); };
+  }, [icon]);
   useEffect(() => { tell("theme", scheme); }, [scheme, tell]);
 
   useEffect(() => {
@@ -90,31 +119,8 @@ export function AppWindowPage({ id }: { id: string }) {
     return () => window.removeEventListener("message", onMessage);
   }, [id, post, scheme]);
 
-  const pending = app ? pendingAccess(app.access) : [];
-  const decide = async (allow: boolean) => {
-    setDeciding(true);
-    try {
-      setApp(await decideAppAccess(id, pending, allow));
-      tell("change");
-    } catch {
-      await refresh();
-    } finally {
-      setDeciding(false);
-    }
-  };
-
   return (
     <div className="orbit-ui oaw">
-      {pending.length ? (
-        <div className="oaw-note" role="region" aria-label="Permission request">
-          <div>
-            <b>Allow {app?.name} to:</b>
-            <ul>{pending.map((item) => <li key={`${item.kind}:${item.name}`}>{accessText(item)}</li>)}</ul>
-          </div>
-          <Button size="sm" variant="ghost" disabled={deciding} onClick={() => void decide(false)}>Decline</Button>
-          <Button size="sm" variant="primary" disabled={deciding} onClick={() => void decide(true)}>Allow</Button>
-        </div>
-      ) : null}
       {app?.error && app.version ? (
         <div className="oaw-note is-warn" role="status">
           <AlertTriangle aria-hidden="true" />
@@ -127,13 +133,13 @@ export function AppWindowPage({ id }: { id: string }) {
         <EmptyState title="This app doesn’t run yet">{app.error}</EmptyState>
       ) : app && shown ? (
         <iframe
-          key={shown.files}
+          key={shown.frame}
           ref={frameRef}
           className="oaw-frame"
           title={app.name}
           sandbox="allow-scripts allow-forms allow-downloads"
           src={`${shown.files}index.html?v=${shown.version}`}
-          onLoad={() => frameRef.current?.focus()}
+          onLoad={() => void onFrameLoad(shown.frame)}
         />
       ) : null}
     </div>

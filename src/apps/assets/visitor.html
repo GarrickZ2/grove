@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Shared app</title>
+<style>
+:root{color-scheme:light dark;--bg:#fafafa;--card:#fff;--text:#18181b;--muted:#71717a;--line:#e4e4e7;--ink:#18181b;--on-ink:#fff;--error:#b91c1c}
+@media (prefers-color-scheme:dark){:root{--bg:#141416;--card:#1c1c1f;--text:#f4f4f5;--muted:#a1a1aa;--line:#2f2f34;--ink:#f4f4f5;--on-ink:#18181b;--error:#f87171}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex}
+iframe{flex:1;width:100%;height:100%;border:0;display:block}
+main{margin:auto;width:min(360px,calc(100% - 32px));padding:24px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:0 12px 32px -16px rgb(0 0 0/25%)}
+#icon{display:block;width:52px;height:52px;margin-bottom:14px;border-radius:13px;object-fit:cover}
+h1{margin:0;font-size:17px;font-weight:650;overflow-wrap:anywhere}
+p{margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
+form{margin-top:18px;display:grid;gap:12px}
+label{display:grid;gap:6px;font-size:13px;font-weight:550}
+input{height:38px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:inherit;font:inherit;font-size:16px;font-weight:400}
+button{height:38px;border:0;border-radius:9px;background:var(--ink);color:var(--on-ink);font:inherit;font-weight:550;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+input:focus-visible,button:focus-visible{outline:2px solid #10b981;outline-offset:2px}
+.error{color:var(--error);font-size:13px;margin:0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="card" hidden>
+  <img id="icon" alt="" hidden>
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <form id="form" hidden>
+    <label>Your name<input id="name" maxlength="40" autocomplete="name" required></label>
+    <p class="error" id="error" role="alert" hidden></p>
+    <button id="go">Open</button>
+  </form>
+</main>
+<script>
+"use strict";
+(() => {
+  const root = "/a/" + location.pathname.split("/")[2];
+  const slot = "grove-app:" + root;
+  const at = (id) => document.getElementById(id);
+  const store = {
+    get: (key) => { try { return localStorage.getItem(key) || ""; } catch { return ""; } },
+    set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* private window */ } },
+  };
+  let key = store.get(slot);
+  let frame = null;
+  let version = null;
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const theme = () => (dark.matches ? "dark" : "light");
+
+  async function ask(path, body, signal) {
+    const response = await fetch(root + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { ...(key && { authorization: "Bearer " + key }), ...(body !== undefined && { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal, referrerPolicy: "no-referrer", credentials: "omit",
+    });
+    return response;
+  }
+  async function read(path, body) {
+    const response = await ask(path, body).catch(() => { throw new Error("This app can’t be reached right now. Try again later."); });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(data.error || "Something went wrong"), data);
+    return data;
+  }
+
+  const ENDED = {
+    expired: ["This link has expired", "Ask {owner} to share it again."],
+    exhausted: ["This link was for someone else", "Ask {owner} for your own link."],
+    revoked: ["{Owner} stopped sharing", ""],
+    removed: ["You no longer have access", "Ask {owner} if you still need it."],
+    not_found: ["This link doesn’t exist", "Check that you copied the whole link."],
+    busy: ["Too many people at once", "Try again in a minute."],
+  };
+  function card(title, text) {
+    frame?.remove();
+    frame = null;
+    version = null;
+    at("card").hidden = false;
+    at("form").hidden = true;
+    at("icon").hidden = true;
+    at("title").textContent = title;
+    at("text").textContent = text;
+  }
+  function ended(error) {
+    const [title, text] = ENDED[error.code] || ["This app can’t be opened right now", "Try again later."];
+    const say = (line) => line.replace("{owner}", error.owner || "the owner").replace("{Owner}", error.owner || "The owner");
+    card(say(title), say(text));
+  }
+  const isEnd = (error) => error.code in ENDED && error.code !== "busy";
+
+  async function begin() {
+    let info;
+    try { info = await read("/info"); } catch (error) { ended(error); return; }
+    document.title = info.app;
+    if (info.icon) {
+      const mark = document.createElement("link");
+      mark.rel = "icon";
+      mark.href = at("icon").src = info.icon;
+      document.head.append(mark);
+    }
+    if (info.you) { await show(); listen(); return; }
+    card(info.app, "Shared by " + info.owner);
+    at("form").hidden = false;
+    at("icon").hidden = !info.icon;
+    at("name").value = store.get("grove-app-name");
+    at("name").focus();
+  }
+
+  at("form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = at("name").value.trim();
+    at("go").disabled = true;
+    at("error").hidden = true;
+    try {
+      key = (await read("/join", { name })).credential;
+      store.set(slot, key);
+      store.set("grove-app-name", name);
+      await show();
+      listen();
+    } catch (error) {
+      if (isEnd(error)) ended(error);
+      else { at("error").textContent = error.message; at("error").hidden = false; }
+    } finally {
+      at("go").disabled = false;
+    }
+  });
+
+  async function show() {
+    let next;
+    try { next = await read("/open", { base: location.origin }); } catch (error) { ended(error); return; }
+    if (next.version === version) return;
+    version = next.version;
+    const fresh = document.createElement("iframe");
+    fresh.title = document.title;
+    fresh.setAttribute("sandbox", "allow-scripts allow-forms allow-downloads");
+    fresh.src = next.files + "index.html?v=" + next.version;
+    fresh.addEventListener("load", () => fresh.focus());
+    frame?.remove();
+    frame = fresh;
+    at("card").hidden = true;
+    document.body.append(fresh);
+  }
+
+  // An opaque origin can't be named; the frame is the only receiver.
+  const post = (message) => frame?.contentWindow?.postMessage({ grove: "app", ...message }, "*");
+  const tell = (name, value) => post({ type: "event", name, value });
+  dark.addEventListener("change", () => tell("theme", theme()));
+
+  addEventListener("message", (event) => {
+    if (!frame || event.source !== frame.contentWindow) return;
+    const request = event.data;
+    if (request?.grove !== "app" || typeof request.id !== "number") return;
+    const reply = (body) => post({ type: "reply", id: request.id, ...body });
+    if (request.type === "ready") reply({ ok: { theme: theme() } });
+    else if (request.type === "call") {
+      read("/call", { name: String(request.name), args: request.args ?? {} }).then(
+        ({ result }) => reply({ ok: result }),
+        (error) => { if (isEnd(error)) ended(error); else reply({ error: error.message }); },
+      );
+    } else if (request.type === "open") {
+      const url = String(request.url);
+      if (!/^(https?:\/\/|mailto:)/i.test(url)) reply({ error: "Only web and mail links can be opened" });
+      else if (navigator.userActivation && !navigator.userActivation.isActive) reply({ error: "A link opens only from a click" });
+      else { open(url, "_blank", "noopener,noreferrer"); reply({ ok: true }); }
+    }
+  });
+
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  let listening = false;
+  async function listen() {
+    if (listening) return;
+    listening = true;
+    for (let missed = false; ; missed = true) {
+      try {
+        if (missed) {
+          await read("/info");
+          await show();
+          tell("change");
+        }
+        const response = await ask("/events");
+        if (response.ok) {
+          const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+          for (let text = ""; ; ) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            text += value;
+            const lines = text.split("\n");
+            text = lines.pop();
+            if (lines.includes("code")) await show();
+            if (lines.includes("data")) tell("change");
+          }
+        }
+      } catch (error) {
+        if (isEnd(error)) { ended(error); listening = false; return; }
+      }
+      await wait(1500);
+    }
+  }
+
+  begin();
+})();
+</script>
+</body>
+</html>

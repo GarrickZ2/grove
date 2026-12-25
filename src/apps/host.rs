@@ -1,10 +1,11 @@
 //! The trusted side of a call: starts the sandboxed runner, answers what it
 //! asks for after checking it, and stops it when it goes over its limits.
 
-use super::manifest::Manifest;
+use super::manifest::{Grant, Manifest, Reach, Role};
 use super::{access, data, runner};
 use rusqlite::Connection;
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -24,6 +25,85 @@ const LINE_MAX: u64 = 16 << 20;
 const OPS_MAX: usize = 5000;
 const LOG_MAX: usize = 4000;
 
+/// What the owner had when they shared the App and did not want seen.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Hidden {
+    /// The last of the owner's rows that are hidden, for each table.
+    pub tables: BTreeMap<String, i64>,
+    /// Paths in the App's files.
+    pub files: BTreeSet<PathBuf>,
+}
+
+/// Who a call is for.
+#[derive(Debug, Clone)]
+pub struct Caller {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    /// What the role may touch. The owner has none and may touch everything.
+    pub limits: Option<Role>,
+    pub hidden: Hidden,
+}
+
+impl Caller {
+    pub fn owner() -> Self {
+        Self {
+            id: "owner".into(),
+            name: "Owner".into(),
+            role: "owner".into(),
+            limits: None,
+            hidden: Hidden::default(),
+        }
+    }
+
+    fn table(&self, name: &str) -> Grant {
+        self.limits
+            .as_ref()
+            .map_or(Grant::ALL, |role| role.table(name))
+    }
+
+    /// The files this person sees as `ctx.files`. Someone limited to their own
+    /// has a folder of their own.
+    fn files(&self, all: &Path, write: bool) -> Result<PathBuf, String> {
+        let grant = self.limits.as_ref().map_or(Grant::ALL, Role::files);
+        match if write { grant.write } else { grant.read } {
+            Reach::All => Ok(all.to_path_buf()),
+            Reach::Own => Ok(all.join("visitors").join(&self.id)),
+            Reach::None => Err("your role can't use files".into()),
+        }
+    }
+
+    /// Whether `path` in the folder this person sees is one kept from them.
+    fn kept_from(&self, all: &Path, root: &Path, path: &str) -> bool {
+        let path = root.join(path);
+        path.exists()
+            && (self.hidden.files.iter()).any(|hidden| access::same_file(&all.join(hidden), &path))
+    }
+
+    /// Take what is kept from them out of a list, and folders with nothing else.
+    fn visible(&self, all: &Path, folder: &Path, mut entries: Value) -> Value {
+        if self.hidden.files.is_empty() {
+            return entries;
+        }
+        let hidden = |path: &Path| {
+            path.strip_prefix(all)
+                .is_ok_and(|path| self.hidden.files.contains(path))
+        };
+        if let Some(list) = entries.as_array_mut() {
+            list.retain(|entry| {
+                let path = folder.join(entry["name"].as_str().unwrap_or(""));
+                if entry["isFolder"] == true {
+                    let inside = access::walkdir_files(&path);
+                    inside.is_empty() || inside.iter().any(|(file, _)| !hidden(file))
+                } else {
+                    !hidden(&path)
+                }
+            });
+        }
+        entries
+    }
+}
+
 /// What a call may touch.
 pub struct Scope<'a> {
     pub manifest: &'a Manifest,
@@ -34,12 +114,17 @@ pub struct Scope<'a> {
     pub folders: &'a [(String, PathBuf)],
     /// Hosts the user allowed.
     pub hosts: &'a [String],
+    pub caller: &'a Caller,
+    /// `app.json` lets this function past the caller's role.
+    pub elevated: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Outcome {
     pub result: Option<Value>,
     pub error: Option<String>,
+    /// The error is the App's own words for its user.
+    pub user_error: bool,
     pub logs: Vec<String>,
     /// The call changed the App's data or files.
     pub changed: bool,
@@ -143,7 +228,8 @@ fn run(scope: &Scope, function: Option<&str>, args: &Value) -> Outcome {
         "function": function,
         "args": args,
         "ms": JS_MS,
-        "user": { "id": "owner", "role": "owner" },
+        "user": { "id": scope.caller.id, "name": scope.caller.name, "role": scope.caller.role },
+        "elevated": scope.elevated,
         "folders": scope.manifest.access.folders.keys().collect::<Vec<_>>(),
     });
     match drive(scope, stdin, stdout, &request, &guard, &mut outcome) {
@@ -226,6 +312,7 @@ fn drive(
             return Ok(result.clone());
         }
         if let Some(error) = message.get("fail") {
+            outcome.user_error = message["user"] == true;
             return Err(error.as_str().unwrap_or("The app failed").to_string());
         }
         operations += 1;
@@ -309,7 +396,20 @@ fn answer<'a>(
                 *transaction = Some(Transaction::begin(scope.db, guard)?);
             }
             let transaction = transaction.as_mut().ok_or("no database")?;
-            let result = data::run(&transaction.conn, scope.manifest, "owner", message)?;
+            let table = message["table"].as_str().unwrap_or("");
+            // The sandbox only asks; whether this function may is decided here.
+            let grant = match message["elevated"] == true {
+                true if scope.elevated => Grant::ALL,
+                true => return Err("this function is not elevated in app.json".into()),
+                false => scope.caller.table(table),
+            };
+            let kept = scope.caller.hidden.tables.get(table).copied();
+            let who = data::Who {
+                id: &scope.caller.id,
+                grant,
+                hidden: kept.filter(|_| message["elevated"] != true).unwrap_or(0),
+            };
+            let result = data::run(&transaction.conn, scope.manifest, &who, message)?;
             if data::is_write(op) {
                 transaction.wrote = true;
                 outcome.changed = true;
@@ -328,14 +428,30 @@ fn answer<'a>(
                 }
                 open.commit(guard)?;
             }
+            let files = |write| {
+                let root = scope.caller.files(scope.files, write)?;
+                if op != "files.list" && scope.caller.kept_from(scope.files, &root, path) {
+                    return Err(format!("{path} is not available"));
+                }
+                Ok(root)
+            };
             match op {
-                "files.list" if !scope.files.exists() => Ok(json!([])),
-                "files.list" => access::list(scope.files, path),
-                "files.read" => access::read(scope.files, path, base64),
+                "files.list" => match files(false)? {
+                    root if root.exists() => {
+                        let entries = access::list(&root, path)?;
+                        // Built from what is on disk, as the hidden paths are.
+                        let folder = root.join(path).components().collect::<PathBuf>();
+                        Ok(scope.caller.visible(scope.files, &folder, entries))
+                    }
+                    _ => Ok(json!([])),
+                },
+                "files.read" => access::read(&files(false)?, path, base64),
                 "files.write" => {
+                    let root = files(true)?;
                     outcome.changed = true;
                     access::write(
                         scope.files,
+                        &root,
                         path,
                         message["content"]
                             .as_str()
@@ -344,8 +460,9 @@ fn answer<'a>(
                     )
                 }
                 "files.remove" => {
+                    let root = files(true)?;
                     outcome.changed = true;
-                    access::remove(scope.files, path)
+                    access::remove(&root, path)
                 }
                 "folder.list" | "folder.read" => {
                     let name = message["folder"].as_str().unwrap_or("");

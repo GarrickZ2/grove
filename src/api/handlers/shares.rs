@@ -210,7 +210,7 @@ fn normalize_address(value: &str) -> Option<String> {
 /// The address links carry: the one this window was told to use (kept by
 /// the window itself), else the window's own address. Whether others can
 /// reach it is up to whoever holds the link.
-fn resolve_address(headers: &HeaderMap, chosen: Option<&str>) -> (String, &'static str) {
+pub(crate) fn resolve_address(headers: &HeaderMap, chosen: Option<&str>) -> (String, &'static str) {
     if let Some(address) = chosen.and_then(normalize_address) {
         return (address, "custom");
     }

@@ -1,0 +1,36 @@
+/* Reviewing a release: a dialog on the App's page, a card in the composer. */
+.oarel{display:flex;flex-direction:column;gap:12px;font-size:12.5px;line-height:1.5;color:var(--o-text)}
+.oarel-note{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--o-muted)}
+.oarel-list{list-style:none;margin:0;padding:0;border:1px solid var(--o-border);border-radius:var(--o-radius-md);background:var(--o-bg)}
+.oarel-role{display:flex;align-items:flex-start;gap:12px;padding:10px 12px}
+.oarel-role+.oarel-role{border-top:1px solid var(--o-border)}
+.oarel-role>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;transition:opacity 160ms}
+.oarel-role.is-off>div{opacity:.5}
+.oarel b{font-size:13px;font-weight:600}
+.oarel-line{display:flex;gap:10px;color:var(--o-muted);overflow-wrap:anywhere}
+.oarel-line i{flex:none;width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-style:normal;color:var(--o-text)}
+.oarel-part,.oarel-warn{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:var(--o-radius-md);border:1px solid var(--o-border)}
+.oarel-warn{border-color:color-mix(in oklab,var(--o-warn) 26%,transparent);background:color-mix(in oklab,var(--o-warn) 9%,transparent)}
+.oarel-kept{display:flex;align-items:center;gap:12px;min-height:26px}
+.oarel-kept .oarel-line{flex:1;min-width:0}
+.oarel-link{align-self:flex-start;padding:0;border:0;background:none;font:inherit;color:var(--o-accent);cursor:pointer}
+.oarel-link:hover{text-decoration:underline}
+.oarel-link:focus-visible{outline:2px solid var(--o-accent);outline-offset:2px}
+.oarel-code{margin:0;max-height:220px;overflow:auto;padding:10px 12px;border:1px solid var(--o-border);border-radius:var(--o-radius-md);background:var(--o-bg);font-family:var(--o-font-mono);font-size:11.5px;line-height:1.55}
+.oarel-error{margin:0;font-size:12.5px;color:var(--o-error)}
+.oarel-card{display:flex;flex-direction:column;gap:10px;margin-left:38px;overflow-y:auto}
+.oarel-card{scrollbar-width:thin}
+/* Taller than other requests: what goes past a role must not be under the fold. */
+.oc-shell .oc-ask:has(.oarel-card){max-height:min(580px,66dvh)}
+.oc-ask .oarel-card{min-height:80px;max-height:max(80px,calc(min(580px,66dvh) - 130px))}
+
+/* Sharing one App: the popover over its page's footer. */
+.share-row select.oui-field{height:28px;max-width:200px}
+.share-visitor .oui-pop-anchor{flex-shrink:0}
+@media (max-width:767px){
+  .oarel-card{margin-left:0}
+  .oarel-card+.ocv-decision-actions{padding-left:0}
+  .oex-dfoot{position:relative}
+  .oex-dfoot .oui-pop-anchor:has(>.share-pop){position:static}
+  .oex-dfoot .oui-pop.share-pop{left:12px;right:12px;width:auto;max-height:70vh}
+}

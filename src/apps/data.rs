@@ -1,7 +1,7 @@
 //! An App's own database. Code never writes SQL: it names a table, an id and
 //! fields, and every name is checked against `app.json`.
 
-use super::manifest::{field_type, FieldType, Manifest, Table};
+use super::manifest::{field_type, FieldType, Grant, Manifest, Reach, Table};
 use rusqlite::{params_from_iter, types::Value as Sql, Connection};
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -149,11 +149,64 @@ pub fn is_write(op: &str) -> bool {
     matches!(op, "insert" | "update" | "remove")
 }
 
-/// Run one table operation: `{op, table, query?, id?, row?}`.
+/// Who a table operation is for, and how far they reach in that table.
+pub struct Who<'a> {
+    pub id: &'a str,
+    pub grant: Grant,
+    /// The owner's rows up to this id are not shown to them.
+    pub hidden: i64,
+}
+
+impl Who<'_> {
+    pub const OWNER: Who<'static> = Who {
+        id: "owner",
+        grant: Grant::ALL,
+        hidden: 0,
+    };
+
+    /// Narrow a statement to the rows this person may touch.
+    fn reachable(&self, reach: Reach, params: &mut Vec<Sql>) -> Result<String, String> {
+        match reach {
+            Reach::All if self.hidden > 0 => {
+                params.push(Sql::Integer(self.hidden));
+                let hidden = params.len();
+                Ok(format!(" AND (_owner != 'owner' OR id > ?{hidden})"))
+            }
+            Reach::All => Ok(String::new()),
+            Reach::Own => {
+                params.push(Sql::Text(self.id.to_string()));
+                Ok(format!(" AND _owner = ?{}", params.len()))
+            }
+            Reach::None => Err("your role can't do this".into()),
+        }
+    }
+}
+
+/// How many rows the owner added, up to an id, and the last of them.
+pub fn owner_rows(conn: &Connection, table: &str, up_to: i64) -> Result<(i64, i64), String> {
+    conn.query_row(
+        &format!("SELECT count(*), coalesce(max(id), 0) FROM \"{table}\" WHERE _owner = 'owner' AND id <= ?1"),
+        [up_to],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .map_err(text)
+}
+
+/// Who added each of these rows. For Agents, so they know whose words they read.
+pub fn owners(conn: &Connection, table: &str, ids: &[i64]) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(&format!("SELECT _owner FROM \"{table}\" WHERE id = ?1"))
+        .map_err(text)?;
+    ids.iter()
+        .map(|id| stmt.query_row([id], |row| row.get(0)).map_err(text))
+        .collect()
+}
+
+/// Run one table operation: `{op, table, query?, id?, row?}`, as `who`.
 pub fn run(
     conn: &Connection,
     manifest: &Manifest,
-    owner: &str,
+    who: &Who,
     message: &Value,
 ) -> Result<Value, String> {
     let name = message["table"]
@@ -171,7 +224,8 @@ pub fn run(
     match message["op"].as_str().unwrap_or("") {
         "count" => {
             let mut params = Vec::new();
-            let filter = filter(table, &message["query"], &mut params)?;
+            let filter = filter(table, &message["query"], &mut params)?
+                + &who.reachable(who.grant.read, &mut params)?;
             conn.query_row(
                 &format!("SELECT count(*) FROM \"{name}\" WHERE 1 = 1{filter}"),
                 params_from_iter(params),
@@ -183,7 +237,8 @@ pub fn run(
         "all" => {
             let query = &message["query"];
             let mut params = Vec::new();
-            let filter = filter(table, query, &mut params)?;
+            let filter =
+                filter(table, query, &mut params)? + &who.reachable(who.grant.read, &mut params)?;
             let order = match query["orderBy"].as_str() {
                 Some(field) => column(table, field)?.0,
                 None => "id",
@@ -216,9 +271,12 @@ pub fn run(
             Ok(Value::Array(rows))
         }
         "insert" => {
+            if who.grant.write == Reach::None {
+                return Err("your role can't do this".into());
+            }
             let values = row_values(table, message, true)?;
             let mut params = vec![
-                Sql::Text(owner.to_string()),
+                Sql::Text(who.id.to_string()),
                 Sql::Integer(chrono::Utc::now().timestamp_millis()),
             ];
             let (mut columns, mut marks) = (String::new(), String::new());
@@ -246,17 +304,27 @@ pub fn run(
             if sets.is_empty() {
                 return Err("nothing to change".into());
             }
+            let mine = who.reachable(who.grant.write, &mut params)?;
             conn.execute(
-                &format!("UPDATE \"{name}\" SET {} WHERE id = ?1", sets.join(", ")),
+                &format!(
+                    "UPDATE \"{name}\" SET {} WHERE id = ?1{mine}",
+                    sets.join(", ")
+                ),
                 params_from_iter(params),
             )
             .map(|n| json!(n))
             .map_err(text)
         }
-        "remove" => conn
-            .execute(&format!("DELETE FROM \"{name}\" WHERE id = ?1"), [id()?])
+        "remove" => {
+            let mut params = vec![Sql::Integer(id()?)];
+            let mine = who.reachable(who.grant.write, &mut params)?;
+            conn.execute(
+                &format!("DELETE FROM \"{name}\" WHERE id = ?1{mine}"),
+                params_from_iter(params),
+            )
             .map(|n| json!(n))
-            .map_err(text),
+            .map_err(text)
+        }
         other => Err(format!("unknown operation `{other}`")),
     }
 }
@@ -276,7 +344,7 @@ mod tests {
     }
 
     fn call(conn: &Connection, m: &Manifest, message: Value) -> Result<Value, String> {
-        run(conn, m, "owner", &message)
+        run(conn, m, &Who::OWNER, &message)
     }
 
     #[test]
@@ -299,6 +367,64 @@ mod tests {
         assert_eq!(rows[0]["tags"], json!(["a"]));
         assert_eq!(rows[0]["n"], 3);
         assert!(rows[0].get("_owner").is_none());
+    }
+
+    #[test]
+    fn a_role_reaches_only_its_rows() {
+        let (conn, m) = setup();
+        let run = |who: &str, grant: &str, message: Value| {
+            let grant = Grant::parse(grant).unwrap_or_default();
+            let who = Who {
+                id: who,
+                grant,
+                hidden: 0,
+            };
+            run(&conn, &m, &who, &message)
+        };
+        let add =
+            |title: &str| json!({"op":"insert","table":"items","row":{"title":title,"done":false}});
+        assert_eq!(run("ann", "write:own", add("a")), Ok(json!(1)));
+        assert_eq!(run("bob", "write:own", add("b")), Ok(json!(2)));
+        assert!(run("bob", "read:all", add("c")).is_err());
+        let all = json!({"op":"all","table":"items","query":{"where":{"done":false}}});
+        let count = json!({"op":"count","table":"items"});
+        assert_eq!(
+            run("ann", "read:own", all.clone())
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(run("ann", "read:own", count.clone()), Ok(json!(1)));
+        assert_eq!(
+            run("ann", "read:all, write:own", count.clone()),
+            Ok(json!(2))
+        );
+        assert!(run("ann", "", count).is_err() && run("ann", "", all).is_err());
+        let change = |id: i64| json!({"op":"update","table":"items","id":id,"row":{"title":"x"}});
+        let remove = |id: i64| json!({"op":"remove","table":"items","id":id});
+        assert_eq!(run("ann", "read:all, write:own", change(2)), Ok(json!(0)));
+        assert_eq!(run("ann", "read:all, write:own", remove(2)), Ok(json!(0)));
+        assert_eq!(run("ann", "write:own", change(1)), Ok(json!(1)));
+        assert!(run("ann", "read:all", remove(1)).is_err());
+        assert_eq!(run("cat", "write:all", remove(2)), Ok(json!(1)));
+        // What the owner had before sharing stays theirs, whatever the role.
+        for title in ["mine", "later"] {
+            super::run(&conn, &m, &Who::OWNER, &add(title)).unwrap();
+        }
+        assert_eq!(owner_rows(&conn, "items", 3), Ok((1, 3)));
+        let guest = Who {
+            id: "ann",
+            grant: Grant::ALL,
+            hidden: 3,
+        };
+        let seen = |message: Value| super::run(&conn, &m, &guest, &message);
+        assert_eq!(seen(json!({"op":"count","table":"items"})), Ok(json!(2)));
+        assert_eq!(seen(remove(3)), Ok(json!(0)));
+        assert_eq!(seen(change(3)), Ok(json!(0)));
+        assert_eq!(seen(change(4)), Ok(json!(1)));
+        assert_eq!(owners(&conn, "items", &[1]), Ok(vec!["ann".to_string()]));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The `app_*` tools. One implementation behind every MCP server Grove
 //! offers: Task Agents, Buddies and apps connected through Grove MCP.
 
-use super::store::{self, App, By, State};
+use super::store::{self, App, By};
 use crate::session_approval::{self, Capability, Decision, Requester};
 use rmcp::handler::server::tool::schema_for_type;
 use rmcp::model::{Tool, ToolAnnotations};
@@ -10,7 +10,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
+/// Under the minute after which some Agents give up on a tool.
+const CREATE_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Deserialize, JsonSchema)]
 struct NoInput {}
@@ -39,6 +40,18 @@ struct RunInput {
     /// What the function receives as its second argument.
     #[serde(default)]
     args: serde_json::Map<String, Value>,
+    /// A role in app.json, to see what someone with it gets. The user when left out.
+    #[serde(default)]
+    role: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ReleaseInput {
+    /// The app's id from app_list or app_create.
+    app: String,
+    /// One or two sentences for the user: what is new, and what people can do.
+    #[serde(default)]
+    note: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -90,6 +103,7 @@ pub fn is_tool(name: &str) -> bool {
             | "app_run"
             | "app_logs"
             | "app_data"
+            | "app_release"
     )
 }
 
@@ -114,34 +128,40 @@ pub fn list() -> Vec<Tool> {
         .with_annotations(read()),
         Tool::new(
             "app_create",
-            "Create a Grove App for the user: a small tool, form, tracker or dashboard with a page, backend functions and its own database. Returns the source folder; write the code there with your own file tools. It opens right away and reloads as you edit.",
+            "Create a Grove App for the user: a small tool, form, tracker or dashboard with a page, backend functions and its own database. Returns the source folder; write the code there with your own file tools. The user is asked first. It opens right away and reloads as you edit.",
             schema_for_type::<CreateInput>(),
         )
         .with_annotations(add()),
         Tool::new(
             "app_status",
-            "An app's source folder, address, whether its latest source loads (and the error if not), its functions and tables, and what the user allowed it to use. Call it after editing.",
+            "An app's source folder, address, whether its latest source loads (and the error if not), its functions and tables, and what it uses that the user may have turned off. Call it after editing.",
             schema_for_type::<AppInput>(),
         )
         .with_annotations(read()),
         Tool::new(
             "app_run",
-            "Call one of an app's backend functions to test it. It really runs: what it writes stays in the app's data. The user may have to approve every call, so do bulk work, like importing data, in as few as you can. The user is asked first if this Session did not create the app.",
+            "Call one of an app's backend functions to test it. It really runs: what it writes stays in the app's data. The user may have to approve every call, so do bulk work, like importing data, in as few as you can.",
             schema_for_type::<RunInput>(),
         )
         .with_annotations(change()),
         Tool::new(
             "app_logs",
-            "An app's recent function calls, from its page and from Agents, with errors and what the code logged. The user is asked first if this Session did not create the app.",
+            "An app's recent function calls, from its page, its schedules and Agents, with errors and what the code logged.",
             schema_for_type::<LogsInput>(),
         )
         .with_annotations(read()),
         Tool::new(
             "app_data",
-            "Read or change an app's rows and files directly. Rows are data the user entered: change or remove only what the user asked for. The user is asked first if this Session did not create the app.",
+            "Read or change an app's rows and files directly. Rows are data the user entered: change or remove only what the user asked for.",
             schema_for_type::<DataInput>(),
         )
         .with_annotations(change()),
+        Tool::new(
+            "app_release",
+            "Ask the user to let other people use an app, or to give them its latest version. Only when the user wants it shared. app.json needs `roles` first; try each one with app_run. The user reviews it and then sends out links; nothing changes for anyone until then.",
+            schema_for_type::<ReleaseInput>(),
+        )
+        .with_annotations(add()),
     ]
 }
 
@@ -183,24 +203,21 @@ fn describe(app: &App, by: &By) -> Value {
     })
 }
 
-/// Reading or changing the data of an App someone else made needs the user's
-/// word, once per Session.
-async fn may_use_data(app: &App, by: &By) -> Result<(), String> {
-    if app.created_by == by.id {
-        return Ok(());
-    }
+/// Creating an App takes the user's word. A connection from outside asks in
+/// its own app: Grove has no chat to show the card in.
+async fn may_create(name: &str, by: &By) -> Result<(), String> {
     let Some((project, task)) = by.session.clone() else {
-        return Err("This connection may only use the data of apps it created. Use send to have an Agent in Grove do it; the user can allow it there.".into());
+        return Ok(());
     };
     let requester = Requester {
         project,
         task,
         chat: by.id.clone(),
     };
-    match session_approval::wait_for(&requester, Capability::AppData, &app.id, APPROVAL_TIMEOUT).await {
+    match session_approval::ask_once(&requester, Capability::AppCreate, name, CREATE_TIMEOUT).await {
         Decision::Allowed => Ok(()),
-        Decision::Denied => Err(format!("The user refused to let you use the data in {}. Ask them directly if you need it.", app.name)),
-        Decision::Unanswered => Err(format!("The user did not answer the request to use the data in {} within 2 minutes; they may be away. Try again later.", app.name)),
+        Decision::Denied => Err("The user does not want this app created. Don't ask again unless they bring it up.".into()),
+        Decision::Unanswered => Err("Nothing is created yet: the user has not answered. The request stays in this chat. Tell them it is waiting, and call app_create again with the same name once they have answered.".into()),
     }
 }
 
@@ -215,7 +232,10 @@ pub async fn call(name: &str, by: By, args: Value) -> Result<Value, String> {
         }
         "app_read_me" => Ok(json!(super::README)),
         "app_create" => {
-            let input: CreateInput = parse(args)?;
+            let mut input: CreateInput = parse(args)?;
+            input.name = input.name.trim().to_string();
+            super::check_name(&input.name)?;
+            may_create(&input.name, &by).await?;
             blocking(move || {
                 let app = super::create(&input.name, input.description.trim(), &by)?;
                 let mut value = describe(&app, &by);
@@ -242,9 +262,15 @@ pub async fn call(name: &str, by: By, args: Value) -> Result<Value, String> {
                 value["functions"] = json!(status.functions);
                 value["tables"] = json!(status.tables);
                 value["access"] = json!(status.access);
-                if status.access.iter().any(|item| item.state == State::Pending) {
-                    value["note"] = json!("The user is being asked to allow what is pending. Until then, using it throws.");
-                }
+                let sharing = &status.sharing;
+                value["roles"] = json!(sharing.roles);
+                value["shared"] = json!({
+                    "released_at": sharing.released_at,
+                    "roles": sharing.allowed,
+                    "people": super::share::visitors(&app.id)?.len(),
+                    "newer_version_not_released": sharing.unreleased,
+                    "waiting_for_the_user": sharing.requested.is_some(),
+                });
                 Ok(value)
             })
             .await
@@ -256,11 +282,14 @@ pub async fn call(name: &str, by: By, args: Value) -> Result<Value, String> {
                 move || find(&id)
             })
             .await?;
-            may_use_data(&app, &by).await?;
             blocking(move || {
                 super::attribute(&app.id, &by);
                 super::sync(&app.id).map_err(|error| format!("The latest source does not load: {error}"))?;
-                let result = super::call(&app.id, &input.function, &Value::Object(input.args), "agent");
+                let args = Value::Object(input.args);
+                let result = match &input.role {
+                    Some(role) => super::call_as(&app.id, role, &input.function, &args),
+                    None => super::call(&app.id, &input.function, &args, "agent"),
+                };
                 let entry = super::logs(&app.id, 1).pop();
                 let mut value = match result {
                     Ok(result) => json!({ "result": result }),
@@ -279,7 +308,6 @@ pub async fn call(name: &str, by: By, args: Value) -> Result<Value, String> {
         "app_logs" => {
             let input: LogsInput = parse(args)?;
             let app = blocking(move || find(&input.app)).await?;
-            may_use_data(&app, &by).await?;
             Ok(json!({ "calls": super::logs(&app.id, input.limit.unwrap_or(20).min(200)) }))
         }
         "app_data" => {
@@ -289,13 +317,31 @@ pub async fn call(name: &str, by: By, args: Value) -> Result<Value, String> {
                 move || find(&id)
             })
             .await?;
-            may_use_data(&app, &by).await?;
             blocking(move || {
                 let message = json!({
                     "op": input.op, "table": input.table, "query": input.query, "id": input.id,
                     "row": input.row, "path": input.path, "content": input.content, "base64": input.base64,
                 });
                 super::operate(&app.id, &message).map(|result| json!({ "result": result }))
+            })
+            .await
+        }
+        "app_release" => {
+            let input: ReleaseInput = parse(args)?;
+            blocking(move || {
+                super::share::supported()?;
+                let app = find(&input.app)?;
+                super::attribute(&app.id, &by);
+                super::sync(&app.id).map_err(|error| format!("The latest source does not load: {error}"))?;
+                let sharing = super::status(&app.id).sharing;
+                if sharing.roles.is_empty() {
+                    return Err("app.json has no `roles`. Add who the app is for and what they may do; app_read_me has the reference.".into());
+                }
+                if sharing.released_at.is_some() && !sharing.unreleased {
+                    return Ok(json!({ "status": "People already have this version." }));
+                }
+                super::share::ask(&app.id, &input.note, &by)?;
+                Ok(json!({ "status": "Waiting for the user, who reviews it in this chat or on the app's page in Extensions. Tell them it is ready to review; don't wait or ask again." }))
             })
             .await
         }

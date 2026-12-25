@@ -1,4 +1,4 @@
-//! `app.json`: what an App is called, the tables it keeps and what it asks to use.
+//! `app.json`: what an App is called, the tables it keeps and what it uses.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -10,10 +10,104 @@ pub struct Manifest {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// A picture in the source, by its path from `app.json`.
+    #[serde(default)]
+    pub icon: Option<String>,
     #[serde(default)]
     pub tables: BTreeMap<String, Table>,
     #[serde(default)]
     pub access: Access,
+    /// What needs saying about a function. One not named here is an ordinary one.
+    #[serde(default)]
+    pub functions: BTreeMap<String, FunctionDef>,
+    /// Function → how often Grove calls it, such as `5m`, `2h` or `1d`.
+    #[serde(default)]
+    pub schedules: BTreeMap<String, String>,
+    /// Who the App can be shared with, by role name. Only sharing needs it.
+    #[serde(default)]
+    pub roles: BTreeMap<String, Role>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FunctionDef {
+    /// Why it gets `ctx.elevated`, which reads and writes past the caller's role.
+    #[serde(default)]
+    pub elevated: Option<String>,
+}
+
+/// What people with one role may do. Anything not listed is refused.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Role {
+    #[serde(default)]
+    pub label: String,
+    /// Functions they may call.
+    #[serde(default)]
+    pub call: Vec<String>,
+    /// Table → `read:own`, `read:all`, `write:own`, `write:all`, or two of
+    /// them such as `read:all, write:own`.
+    #[serde(default)]
+    pub tables: BTreeMap<String, String>,
+    /// The same for the App's files, one of the four.
+    #[serde(default)]
+    pub files: Option<String>,
+}
+
+/// How much of a table or of the files someone may touch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    #[default]
+    None,
+    /// What they made themselves.
+    Own,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Grant {
+    pub read: Reach,
+    pub write: Reach,
+}
+
+impl Grant {
+    pub const ALL: Self = Self {
+        read: Reach::All,
+        write: Reach::All,
+    };
+
+    /// Writing includes reading what one may write.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut grant = Self::default();
+        for part in text.split(',') {
+            let (what, reach) = part.trim().split_once(':')?;
+            let reach = match reach {
+                "own" => Reach::Own,
+                "all" => Reach::All,
+                _ => return None,
+            };
+            match what {
+                "read" => grant.read = grant.read.max(reach),
+                "write" => {
+                    grant.write = grant.write.max(reach);
+                    grant.read = grant.read.max(reach);
+                }
+                _ => return None,
+            }
+        }
+        Some(grant)
+    }
+}
+
+impl Role {
+    pub fn table(&self, name: &str) -> Grant {
+        let text = self.tables.get(name).map(String::as_str);
+        text.and_then(Grant::parse).unwrap_or_default()
+    }
+
+    pub fn files(&self) -> Grant {
+        let text = self.files.as_deref();
+        text.and_then(Grant::parse).unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -21,10 +115,12 @@ pub struct Table {
     /// Field name → `string`, `integer`, `number`, `boolean` or `json`; a
     /// trailing `?` makes it optional.
     pub fields: BTreeMap<String, String>,
+    /// Each row belongs to whoever added it, so a role can be limited to its own.
+    #[serde(default)]
+    pub owned: bool,
 }
 
-/// What the App asks to use beyond its own data. Nothing here works until the
-/// user allows it.
+/// What the App uses beyond its own data. The user can turn each off.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Access {
     /// Name used in code → folder on this computer, read only.
@@ -131,6 +227,19 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
             ));
         }
     }
+    if manifest.schedules.len() > SCHEDULES_MAX {
+        return Err(format!(
+            "app.json: `schedules` has more than {SCHEDULES_MAX} functions"
+        ));
+    }
+    for (function, every) in &manifest.schedules {
+        if interval(every).is_none() {
+            return Err(format!(
+                "app.json: `{function}` in `schedules` has `{every}`; use a whole number of minutes, hours or days up to 30d, such as 5m, 2h or 1d"
+            ));
+        }
+    }
+    check_roles(&mut manifest)?;
     for host in &mut manifest.access.network {
         *host = host.trim().to_ascii_lowercase();
         if !is_host(host) {
@@ -144,9 +253,243 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
     Ok(manifest)
 }
 
+const SCHEDULES_MAX: usize = 10;
+const INTERVAL_MAX_MINUTES: u64 = 30 * 24 * 60;
+
+/// `5m`, `2h` or `1d`.
+pub fn interval(text: &str) -> Option<std::time::Duration> {
+    let (count, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
+    let unit = match unit {
+        "m" => 1,
+        "h" => 60,
+        "d" => 24 * 60,
+        _ => return None,
+    };
+    if !count.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let minutes = count.parse::<u64>().ok()?.checked_mul(unit)?;
+    (1..=INTERVAL_MAX_MINUTES)
+        .contains(&minutes)
+        .then(|| std::time::Duration::from_secs(minutes * 60))
+}
+
+const ICON_BYTES_MAX: u64 = 512 << 10;
+
+/// The App's icon as a `data:` address. It is only ever shown as an image,
+/// where an SVG can neither run scripts nor load anything.
+pub fn icon(manifest: &Manifest, version: &std::path::Path) -> Result<Option<String>, String> {
+    use base64::Engine;
+    use std::path::Component;
+    let Some(name) = &manifest.icon else {
+        return Ok(None);
+    };
+    let inside = std::path::Path::new(name)
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+    let file = version.join(name);
+    // The version holds no symlinks, so a path inside it stays inside.
+    let size = std::fs::metadata(&file)
+        .ok()
+        .filter(|meta| inside && meta.is_file())
+        .map(|meta| meta.len())
+        .ok_or_else(|| format!("app.json: the icon `{name}` is not in the app's source"))?;
+    if size > ICON_BYTES_MAX {
+        return Err(format!("app.json: the icon `{name}` is larger than 512 KB"));
+    }
+    let bytes = std::fs::read(&file).map_err(|error| format!("{name}: {error}"))?;
+    let mime = if bytes.starts_with(b"\x89PNG") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "image/webp"
+    } else if name.to_ascii_lowercase().ends_with(".svg")
+        && String::from_utf8_lossy(&bytes).contains("<svg")
+    {
+        "image/svg+xml"
+    } else {
+        return Err(format!(
+            "app.json: the icon `{name}` must be a PNG, JPEG, WebP or SVG picture"
+        ));
+    };
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(Some(format!("data:{mime};base64,{data}")))
+}
+
+fn check_roles(manifest: &mut Manifest) -> Result<(), String> {
+    for (name, role) in &mut manifest.roles {
+        if !is_name(name) || name == "owner" {
+            return Err(format!("app.json: `{name}` can't be the name of a role"));
+        }
+        role.label = role.label.trim().to_string();
+        if role.label.is_empty() {
+            role.label = name.clone();
+        }
+        if role.label.chars().count() > 40 {
+            return Err(format!(
+                "app.json: the label of role `{name}` is longer than 40 characters"
+            ));
+        }
+        for (table, grant) in &role.tables {
+            let Some(def) = manifest.tables.get(table) else {
+                return Err(format!(
+                    "app.json: role `{name}` names a table `{table}` that does not exist"
+                ));
+            };
+            let Some(parsed) = Grant::parse(grant) else {
+                return Err(format!(
+                    "app.json: role `{name}` has `{grant}` for `{table}`; use read:own, read:all, write:own or write:all"
+                ));
+            };
+            if !def.owned && (parsed.read == Reach::Own || parsed.write == Reach::Own) {
+                return Err(format!(
+                    "app.json: role `{name}` is limited to its own rows in `{table}`; set `\"owned\": true` on that table"
+                ));
+            }
+        }
+        if let Some(files) = &role.files {
+            if files.contains(',') || Grant::parse(files).is_none() {
+                return Err(format!(
+                    "app.json: role `{name}` has `{files}` for files; use one of read:own, read:all, write:own or write:all"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Every function `app.json` names must be in the code.
+pub fn check_functions(manifest: &Manifest, functions: &[String]) -> Result<(), String> {
+    let called = manifest
+        .roles
+        .iter()
+        .flat_map(|(role, def)| def.call.iter().map(move |f| (format!("role `{role}`"), f)));
+    let named = manifest
+        .functions
+        .keys()
+        .map(|f| ("`functions`".to_string(), f));
+    let scheduled = manifest
+        .schedules
+        .keys()
+        .map(|f| ("`schedules`".to_string(), f));
+    for (place, function) in called.chain(named).chain(scheduled) {
+        if !functions.contains(function) {
+            return Err(format!(
+                "app.json: {place} names `{function}`, which server/index.js does not have"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grant_reads_what_it_writes() {
+        let grant = |text| Grant::parse(text).map(|g| (g.read, g.write));
+        assert_eq!(grant("write:own"), Some((Reach::Own, Reach::Own)));
+        assert_eq!(grant("read:all, write:own"), Some((Reach::All, Reach::Own)));
+        assert_eq!(grant("read:all"), Some((Reach::All, Reach::None)));
+        for bad in ["", "all", "read:some", "read:all;write:all", "drop:all"] {
+            assert_eq!(grant(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn roles_that_do_not_add_up_are_refused() {
+        let app = |role: &str| {
+            format!(
+                r#"{{"name":"a","tables":{{"t":{{"fields":{{}}}},"o":{{"fields":{{}},"owned":true}}}},"roles":{role}}}"#
+            )
+        };
+        let good = parse(&app(
+            r#"{"guest":{"call":["f"],"tables":{"o":"write:own"}}}"#,
+        ))
+        .unwrap();
+        assert_eq!(good.roles["guest"].label, "guest");
+        assert_eq!(good.roles["guest"].table("t"), Grant::default());
+        assert!(check_functions(&good, &["f".into()]).is_ok());
+        assert!(check_functions(&good, &[]).is_err());
+        for bad in [
+            r#"{"owner":{}}"#,
+            r#"{"guest":{"tables":{"x":"read:all"}}}"#,
+            r#"{"guest":{"tables":{"t":"read:own"}}}"#,
+            r#"{"guest":{"tables":{"o":"everything"}}}"#,
+            r#"{"guest":{"files":"read:all, write:own"}}"#,
+        ] {
+            assert!(parse(&app(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_icon_is_a_picture_in_the_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let version = temp.path().join("version");
+        std::fs::create_dir_all(version.join("web")).unwrap();
+        let write = |file: &str, bytes: &[u8]| std::fs::write(version.join(file), bytes).unwrap();
+        write("web/icon.png", b"\x89PNG\r\n");
+        write("icon.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>");
+        write("page.svg", b"<html></html>");
+        write("notes.txt", b"hello");
+        write(
+            "big.png",
+            &[b"\x89PNG".as_slice(), &[0; 600 << 10]].concat(),
+        );
+        std::fs::write(temp.path().join("outside.png"), b"\x89PNG").unwrap();
+        let icon = |name: &str| {
+            let manifest = Manifest {
+                icon: Some(name.into()),
+                ..Manifest::default()
+            };
+            icon(&manifest, &version)
+        };
+        let starts = |name: &str, with: &str| icon(name).unwrap().unwrap().starts_with(with);
+        assert!(starts("web/icon.png", "data:image/png;base64,"));
+        assert!(starts("./icon.svg", "data:image/svg+xml;base64,"));
+        let outside = temp.path().join("outside.png").display().to_string();
+        for bad in [
+            "",
+            "web",
+            "none.png",
+            "page.svg",
+            "notes.txt",
+            "big.png",
+            "../outside.png",
+            &outside,
+        ] {
+            assert!(icon(bad).is_err(), "{bad}");
+        }
+        assert_eq!(super::icon(&Manifest::default(), &version), Ok(None));
+    }
+
+    #[test]
+    fn schedules_are_whole_minutes_hours_or_days() {
+        let minutes = |text| interval(text).map(|every| every.as_secs() / 60);
+        assert_eq!(minutes("5m"), Some(5));
+        assert_eq!(minutes("2h"), Some(120));
+        assert_eq!(minutes("30d"), Some(30 * 24 * 60));
+        for bad in [
+            "",
+            "m",
+            "0m",
+            "5",
+            "5s",
+            "+5m",
+            "1.5h",
+            "31d",
+            "5分",
+            "99999999999999999999m",
+        ] {
+            assert_eq!(minutes(bad), None, "{bad}");
+        }
+        let app = parse(r#"{"name":"a","schedules":{"sync":"5m"}}"#).unwrap();
+        assert!(check_functions(&app, &["sync".into()]).is_ok());
+        assert!(check_functions(&app, &[]).is_err());
+        assert!(parse(r#"{"name":"a","schedules":{"sync":"often"}}"#).is_err());
+    }
 
     #[test]
     fn a_small_manifest_is_enough() {

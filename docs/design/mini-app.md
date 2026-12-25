@@ -2,14 +2,14 @@
 
 在 Grove 里跟 Agent 说一句，做出一个小应用，做好就能自己用；想给别人用时，再按角色分享链接。
 
-「自己用」已实现（macOS，第一期第 2 步），本机安装和分享还没做；和它们有关的内容是提议。界面见画布「Grove Mini App」。数字都是默认值，可以改。
+数字都是默认值，可以改。分享只在 macOS 上开放，见第 8 节。
 
 ## 1. 已经定下的
 
 1. **只有一种 App**，不分 Mac 版和网页版，创建时也不用选。区别只在有没有分享。
 2. **默认只给自己用**：没有角色、链接、访客和发布，改完直接生效。
 3. **App 窗口就是预览**：Agent 改，窗口自动刷新，用户边用边反馈。Grove 里不另做预览界面。
-4. **分享才需要确认**：角色、权限和风险由用户批准，之后每次发布也要批准。
+4. **只有创建和 Release 需要确认**：创建时确认一次；分享时角色、权限和风险由用户批准，之后每次发布也要批准。读写数据、读文件夹、联网和后台运行都不询问。
 5. **访客不需要 Grove 账号或密码**，走单独的入口，碰不到 Grove。
 6. **App 放在 Extensions 里**，不新增侧栏入口，Composer 上也不放 app 列表。
 7. **App 是全局的**：不属于某个 Project 或 Task，有固定目录和固定地址，任何 Session 里的 Agent 都能用同一套工具创建、修改和提交 Release。
@@ -22,8 +22,8 @@
 | 谁能用 | 自己 | 自己，和拿到链接的人 |
 | 怎么进 | 本机 Grove，或用密码登录 Grove Remote | 访客用链接，自己同左 |
 | 改动 | 直接生效 | 自己立刻看到；访客等 Release 后才看到 |
-| 要确认什么 | 读文件夹或联网，各问一次 | 每次 Release |
-| 本机文件、网络 | 可申请 | 不可用 |
+| 要确认什么 | 创建 | 每次 Release |
+| 本机文件、网络 | 写明即可用，可关闭 | 访客不可用 |
 | 角色 | 没有 | 有 |
 
 无论从哪登录 Grove，用户自己都是 `owner`，不算访客。从 Grove Remote 打开时，app 读的仍是运行 Grove 那台电脑上的文件夹。
@@ -37,8 +37,8 @@
 | 在哪 | 有什么 |
 |---|---|
 | 对话 | app 做好后出现一张小卡，点 Open 打开 |
-| App 窗口 | GUI 里是独立窗口，网页端是新标签页。只有 app 自己的页面，没有 Grove 的按钮和标题栏；有权限要批或新改动出错时，才在上方出现一条提示 |
-| Composer | 权限请求和发布确认停靠在这里，和现有的权限卡一致 |
+| App 窗口 | GUI 里是独立窗口，网页端是新标签页。只有 app 自己的页面，没有 Grove 的按钮和标题栏；新改动出错时，才在上方出现一条提示 |
+| Composer | 创建确认和发布确认停靠在这里，和现有的权限卡一致 |
 | Extensions › Apps | 分「只有你」和「已分享」两组，右边是详情 |
 | 分享弹层 | 复用 Task 分享，View/Comment 换成角色；可以改某个访客的角色或移除 |
 | 访客页面 | 只有 app，没有返回 Grove 的入口 |
@@ -49,15 +49,16 @@
 |---|---|---|
 | Open、Share | 底部 | 一直有 |
 | Install locally | 底部 | GUI 里一直有，网页端不显示 |
-| Release | 状态下面的提示条 | 已分享且有未发布的改动 |
-| Stop | 「更多」菜单 | 已分享 |
+| Release | 状态下面的提示条 | 已分享且有未发布的改动，或 Agent 提交了 Release |
+| Stop sharing | 「更多」菜单 | 已分享 |
+| Remove from this Mac | 「更多」菜单 | 已装到本机 |
 | Delete | 「更多」菜单 | 一直有 |
 
 **版本记录**：源码目录里有 `CHANGELOG.md` 就在详情页显示，没有就不显示这一块。Grove 不另做历史页面，写不写由 Agent 决定。
 
-**Change**（只在 Extensions 详情页）打开最近改过这个 app 的 Session。那个 Session 已经不在时，新开一个并带上这个 app，在哪个 Project 里开由用户选。
+**图标**：`app.json` 的 `icon` 指向源码目录里的一张图片（SVG、PNG、JPEG 或 WebP，不超过 512 KB），由 Agent 画或使用用户给的图。Extensions、对话卡片、浏览器标签、访客页面和本机图标都用它；没有时显示名字的首字。访客看到的是已发布版本的图标。
 
-**Install locally** 装的是入口：有自己的图标和窗口，代码和数据仍在 Grove，打开时会先启动 Grove。
+**Install locally** 装的是入口：有自己的图标和窗口，代码和数据仍在 Grove，没有开着的 Grove 时会先启动它。
 
 **确认卡**列出每个角色能做什么、哪些函数能看到调用者本来看不到的数据（可看代码）、能访问什么。用户可以去掉不想开放的角色。确认卡停靠在提交它的 Session 里；从 Grove 外面的 Agent 提交时，没有这样的 Session，就显示在这个 app 的详情页上。
 
@@ -84,14 +85,14 @@
 
 源码和当前版本分开，是为了 Agent 改到一半、代码跑不起来时，开着的窗口不会坏。
 
-app 不在任何 Task 工作区里，所以 Task 归档、合并或删除都不影响它，它的改动也不会混进项目的 diff 和 PR。app 要读某个项目的文件，和读其他文件夹一样要申请。
+app 不在任何 Task 工作区里，所以 Task 归档、合并或删除都不影响它，它的改动也不会混进项目的 diff 和 PR。app 要读某个项目的文件，和读其他文件夹一样要写明。
 
 **地址**（`app_id` 创建时定下，改名不变）：
 
 | 地址 | 给谁 |
 |---|---|
 | `{Grove 地址}/apps/{app_id}` | 自己。走 Grove 现有的登录 |
-| `grove://apps/{app_id}` | 自己。在 GUI 里打开独立窗口，Install locally 的图标也用它 |
+| `grove://apps/{app_id}` | 自己。在 GUI 里打开独立窗口 |
 | `{访客地址}/a/{token}` | 访客。单独的端口，见第 6 节 |
 
 前两个地址只是入口，发给别人没有用。
@@ -102,7 +103,7 @@ app、Release、链接、访客和调用日志的元数据放在 Grove 主库的
 
 - 退回上一版靠 git：用户跟 Agent 说一声，由 Agent 恢复旧代码。Grove 不做回滚按钮。
 - 退回只换代码，不动数据。已分享的 app 退回后，也要再确认一次 Release，访客才会看到。
-- 已分享的 app，第一期只能直接加表、加可空字段；删除或改类型要单独确认，并先备份数据。
+- 加表和加字段直接生效。从 `app.json` 去掉表或字段只是不再显示，数据不删。
 
 ## 5. 代码长什么样
 
@@ -110,12 +111,14 @@ app、Release、链接、访客和调用日志的元数据放在 Grove 主库的
 ~/.grove/apps/signup/source/
 ├── app.json
 ├── web/index.html        # 页面和静态资源
-└── server/index.js       # 后端函数，单个 ES module（可由打包工具生成）
+├── server/index.js       # 后端函数，单个 ES module（可由打包工具生成）
+└── icon.svg              # 图标，可以没有
 ```
 
 ```jsonc
 {
   "name": "活动报名",
+  "icon": "icon.svg",
   "tables": {
     "signups": { "fields": { "name": "string", "note": "string?" }, "owned": true },
     "event":   { "fields": { "title": "string", "capacity": "integer" } }
@@ -173,10 +176,10 @@ app.on("change", refresh);                  // 数据变化时由 Grove 推送
 | `ctx.elevated.db` | 不过滤。只有 manifest 里标了 `elevated` 的函数有 |
 | `ctx.files` | 本 app 的文件目录，同样按角色过滤 |
 | `ctx.log` | 写到调用日志，日志只在内存里，重启 Grove 就没了 |
-| `ctx.folders.<name>` | 用户允许的文件夹，只读 |
-| `ctx.fetch` | 用户允许的域名，只走 HTTPS，不跟随重定向 |
+| `ctx.folders.<name>` | `access` 里的文件夹，只读 |
+| `ctx.fetch` | `access` 里的域名，只走 HTTPS，不跟随重定向 |
 
-`ctx.user`、`ctx.elevated` 和 `roles` 随分享一起做，现在没有。
+访客的调用没有 `ctx.folders` 和 `ctx.fetch`，用到时会抛错。
 
 要读文件夹或联网，在 `app.json` 里写明：
 
@@ -184,7 +187,9 @@ app.on("change", refresh);                  // 数据变化时由 Grove 推送
 "access": { "folders": { "inbox": "~/Documents/Receipts" }, "network": ["api.example.com"] }
 ```
 
-批准按「这个 app、这一项、这个值」保存。Agent 改了路径或域名，就要重新问。用户在 Extensions 里可以逐项开关。
+写明的项默认可用，不询问。用户在 Extensions 里可以逐项关闭；关闭按名字记，Agent 改了同名文件夹的路径也不会重新打开。
+
+**后台运行**：`"schedules": { "refresh": "5m" }` 让 Grove 按间隔调用函数，单位是 `m`、`h`、`d`，最短 1 分钟。Grove 开着就会执行，不需要打开窗口，也不经过 Agent。上一次没结束时不会重复开始；电脑休眠后只补一次。同一份数据上有多个 Grove 时，由数据库决定只有一个执行。每一项都显示在详情页，可以关闭，最近一次失败的原因也显示在那里。
 
 要点：
 
@@ -211,7 +216,7 @@ app.on("change", refresh);                  // 数据变化时由 Grove 推送
 ```
 
 - 链接不是免密码进 Grove，而是另一个入口，那边没有 Grove 的接口。
-- 自己的 app 也在同样的沙箱里跑。读文件夹和联网由主进程代办，没批准过的一律拒绝。
+- 自己的 app 也在同样的沙箱里跑。读文件夹和联网由主进程代办，没写明或被用户关闭的一律拒绝。
 - 权限检查放在主进程。即使 JS 引擎被攻破，它也只能向主进程发请求，身份和角色由主进程决定。
 
 ### 两道检查
@@ -221,7 +226,7 @@ app.on("change", refresh);                  // 数据变化时由 Grove 推送
 1. 这个角色能不能调这个函数。
 2. 函数读写数据时，按角色的表权限过滤（`none` / `own` / `all`，读写分开）。
 
-函数忘了写过滤条件，也不会泄露别人的行。只有 `elevated` 函数能绕过第二道，所以确认卡单独列出它们。访客的唯一入口是 `call`，文件下载走带权限检查的专用路由。
+函数忘了写过滤条件，也不会泄露别人的行。只有 `elevated` 函数能绕过第二道，所以确认卡单独列出它们。访客的唯一入口是 `call`，读写文件也经过它。
 
 ### 威胁
 
@@ -236,7 +241,7 @@ app.on("change", refresh);                  // 数据变化时由 Grove 推送
 
 **访客内容骗过 Agent**：访客可以在表单里写指令，Agent 之后读到，而 Agent 有本机权限。所以访客写的内容带来源标记，访客操作不会自动给 Session 发消息，新版本仍要用户确认。处理公开收集的数据时，建议用权限收紧的 Session。
 
-app 是全局的，任何 Project 的 Agent 都找得到它，所以上面这个风险不再限于一个 Project。应对：一个 Session 第一次读写不是它创建的 app 的数据时，要用户允许一次，做法和浏览器、电脑控制的授权一样。
+app 是全局的，任何 Project 的 Agent 都找得到它，所以上面这个风险不再限于一个 Project。这个风险由用户接受：Agent 都由用户接入和掌管，都能直接读写任何 app 的数据。
 
 **防不了恶意的本机 Agent**：能跑 shell 的进程本来就可能访问本机 Grove 或直接改数据文件。
 
@@ -252,10 +257,10 @@ app 是全局的，任何 Project 的 Agent 都找得到它，所以上面这个
 
 | 工具 | 作用 |
 |---|---|
-| `app_create` | 新建 app：分配 id、写好脚手架、`git init` 并做第一次提交，返回源码目录的绝对路径和打开地址 |
+| `app_create` | 用户确认后新建 app：分配 id、写好脚手架、`git init` 并做第一次提交，返回源码目录的绝对路径和打开地址 |
 | `app_list` / `app_status` | 有哪些 app；某个 app 的路径、地址、状态、最近错误、最近是哪个 Session 改的 |
 | `app_read_me` | 完整开发参考：`app.json`、`ctx`、角色、限额、示例 |
-| `app_run` | 调函数自测（分享做好后可指定角色） |
+| `app_run` | 调函数自测，可指定角色 |
 | `app_logs` | 调用日志 |
 | `app_data` | 读写数据和文件，写操作记日志 |
 | `app_release` | 提交分享或新版本，返回「等用户确认」，不会直接生效 |
@@ -264,14 +269,14 @@ app 是全局的，任何 Project 的 Agent 都找得到它，所以上面这个
 
 停止、删除、创建链接、改访客角色和批准 Release，只能由用户做。
 
-**在哪能用**：同一套实现，挂到现有的两个 MCP 入口上。没有放进 Task 里的 `grove mcp`：那是另一个进程，弹不出授权卡，也通知不到开着的窗口。
+**在哪能用**：同一套实现，挂到现有的两个 MCP 入口上。没有放进 Task 里的 `grove mcp`：那是另一个进程，弹不出确认卡，也通知不到开着的窗口。
 
 | 入口 | 谁在用 |
 |---|---|
 | 服务进程内的 `grove_agent` MCP | Coding 和 Studio Task 的 Agent、Buddy |
 | Grove MCP | Grove 外面的 Agent，例如终端里的 Claude Code |
 
-- 从 Grove 外面连进来的 Agent 没有对话可以停靠授权卡，所以只能读写它自己创建的 app 的数据。
+- 从 Grove 外面连进来的 Agent 没有对话可以停靠确认卡，创建时由它自己的客户端询问；其他操作和 Grove 里的 Agent 一样，可以读写任何 app 的数据。
 - 源码目录在 Task 工作区之外，有的 Agent 默认写不了。Agent 支持 `additionalDirectories` 时，由 Grove 把 `~/.grove/apps` 传进去；不支持的会走它自己的权限询问。
 - 从 HTTP 连进来、碰不到这台电脑文件的 Agent（例如 claude.ai），不能直接写源码。它可以用已有的 `create_task` 和 `send`，让 Grove 里的 Agent 去做。
 
@@ -305,7 +310,11 @@ Skill 用插件 Skill 的现有机制挂成一个自带来源，出现在 Extens
 
 ## 8. 实现
 
-**复用**：Task 分享的 token、访客 key 和过期（`storage/shares.rs`），Session 内的授权卡，两个 MCP 入口，插件 Skill 的挂载方式，插件的沙箱 iframe，axum 和 SQLite。
+**复用**：Task 分享的 token、访客 key 和过期（`storage/shares.rs`），Session 内的确认卡，两个 MCP 入口，插件 Skill 的挂载方式，插件的沙箱 iframe，axum 和 SQLite。
+
+**访客端口**：默认 3110，环境变量 `GROVE_APPS_PORT` 可改。有能用的链接时才监听，没有就关掉。同一台电脑上的另一个 Grove 已经占着这个端口时，由它服务，因为用的是同一份数据。
+
+**装到本机**：在 `~/Applications` 生成一个很小的 `.app`。它在 `~/.grove/apps/.open/` 留一个文件，开着的 Grove 看到后打开窗口；没有开着的，就启动 `grove gui`。
 
 **新增**：运行时子进程和 `ctx`，表权限层，独立端口，角色，`app_*` 工具，App 窗口和本机安装。
 
@@ -330,32 +339,14 @@ Skill 用插件 Skill 的现有机制挂成一个自带来源，出现在 Extens
 
 页面隔离也验证过（Chromium、WebKit 和 macOS 桌面窗口）：app 页面读不到外层页面、cookie 和本地存储，调不到 Grove 接口和桌面命令，也不能从外网加载东西。WebKit 不认沙箱页面的 `'self'`，所以隔离策略写的是文件的完整地址，由窗口告诉服务端，并包在 token 的签名里。
 
-页面仍能让自己的框架跳转到别的网址，借此带出数据。自己用时影响不大，分享前要处理。
+页面不能让自己的框架跳转到别的网站：外层页面的 `frame-src` 只允许 Grove 自己的地址，访客页面和自己的窗口都是如此。
 
-还没验证：Linux（计划用 Landlock 加 seccomp）、Windows。macOS 用的 `sandbox_init` 是苹果标为弃用、但仍可用的接口。
+Linux 和 Windows 还没有系统沙箱，所以不能分享，Share 按钮不可用，自己用不受影响。macOS 用的 `sandbox_init` 是苹果标为弃用、但仍可用的接口。
 
-**第一期**
+**不做**：运行现成的 Express、Next.js、Python 项目或常驻进程；npm 原生模块和 Node API；公网中转；已分享的 app 给访客联网。
 
-| 步骤 | 内容 |
-|---|---|
-| 1. 验证沙箱 | macOS 和页面隔离已通过；Linux、Windows 待验证 |
-| 2. 自己用（已完成） | 存储、App 窗口和自动刷新、文件夹和网络授权、固定地址、Extensions 列表、MCP 工具和 Skill |
-| 3. 装到本机 | Install locally |
-| 4. 分享 | 角色和数据权限、确认卡、Release、独立端口、链接和访客 |
+## 9. 其他约定
 
-前三步没有任何东西对外开放。
-
-**第二期**：已分享的 app 联网和密钥、定时任务、webhook、调用 Grove 能力。
-
-**不做**：运行现成的 Express、Next.js、Python 项目或常驻进程；npm 原生模块和 Node API；公网中转。
-
-## 9. 待定
-
-两个 Session 同时改一个 app 不加锁，`app_status` 会说明最近是谁改的。
-
-**分享前要定的**
-
-- 确认接口用什么凭证，才能让本机 Agent 调不了。
-- Windows 上怎么收紧子进程。收不紧的话，Windows 先不开放分享，或改用 WASM。
-- 是否提供内置页面组件，让 app 风格一致。
-- 名称：Mini App 还是 Apps。界面上目前写的是 Apps。
+- 两个 Session 同时改一个 app 不加锁，`app_status` 会说明最近是谁改的。
+- 批准 Release、建链接这些接口和 Grove 其他接口用同一套登录。Agent 的工具里没有它们，但防不了能跑 shell 的恶意本机 Agent，见第 6 节。
+- 界面上叫 Apps。

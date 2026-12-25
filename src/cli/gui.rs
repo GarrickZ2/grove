@@ -802,12 +802,21 @@ pub async fn execute(port: u16, remote_url: Option<String>) {
             crate::tray::buddy_mini::buddy_mini_close,
             crate::tray::buddy_mini::buddy_mini_open_in_main,
             crate::tray::app_window::app_open,
+            crate::tray::app_install::app_installed,
+            crate::tray::app_install::app_install,
+            crate::tray::app_install::app_uninstall,
             super::gui_launch::launch_reveal,
             super::gui_launch::launch_quit,
             super::gui_setup::setup_window_end,
         ])
         .setup(move |app| {
             let _ = TAURI_APP.set(app.handle().clone());
+            if !is_remote_mode() {
+                let handle = app.handle().clone();
+                crate::apps::on_open(move |id, asked| {
+                    crate::tray::app_install::open_installed(&handle, id, &asked);
+                });
+            }
 
             let handle = app.handle().clone();
             use tauri::Listener;

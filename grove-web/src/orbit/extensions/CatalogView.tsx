@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import type { AgentDef } from "../../api";
 import { catalogRecordKey, type CatalogRecord } from "../../components/Skills/useExtensionCatalog";
@@ -13,7 +13,6 @@ import { AppDetail } from "./AppDetail";
 import { AppsIntro } from "./AppsIntro";
 import { ExtensionDetail, type DetailContext } from "./ExtensionDetail";
 import { AgentMark, ExtIcon, type MarkTarget } from "./parts";
-import { pendingAccess } from "../apps/accessText";
 import { usePhoneSplit } from "./usePhoneSplit";
 
 interface CatalogViewProps {
@@ -41,6 +40,8 @@ const STACK_MAX = 3;
 type Entry = { app: GroveApp } | { app?: undefined; record: CatalogRecord };
 const entryKey = (entry: Entry) => (entry.app ? `app:${entry.app.id}` : catalogRecordKey(entry.record));
 
+const isShared = (app: GroveApp) => app.sharing.releasedAt !== null;
+
 /** Master / detail: grouped list on the left, the selection on the right. */
 export function CatalogView({ records, apps, appsLoading, appsError, onAppsChanged, loading: recordsLoading, error: recordsError, onRetry, agents, buddies, context, initialSearch, initialSelectedKey = null, onAddSource }: CatalogViewProps) {
   const [kind, setKind] = useState<KindFilter>("all");
@@ -50,7 +51,11 @@ export function CatalogView({ records, apps, appsLoading, appsError, onAppsChang
 
   const visible = useMemo(() => filterRecords(records, kind, search), [records, kind, search]);
   const groups = useMemo(() => groupRecords(visible), [visible]);
-  const visibleApps = useMemo(() => filterApps(apps, kind, search), [apps, kind, search]);
+  const visibleApps = useMemo(() => {
+    const found = filterApps(apps, kind, search);
+    // The Apps tab groups them by who can use them.
+    return kind === "app" ? [...found.filter((app) => !isShared(app)), ...found.filter(isShared)] : found;
+  }, [apps, kind, search]);
   const ordered = useMemo<Entry[]>(() => [
     ...groups.attention.map((record) => ({ record })),
     ...visibleApps.map((app) => ({ app })),
@@ -123,7 +128,7 @@ export function CatalogView({ records, apps, appsLoading, appsError, onAppsChang
   const renderApp = (app: GroveApp) => {
     const key = entryKey({ app });
     const isSelected = selected ? entryKey(selected) === key : false;
-    const asking = pendingAccess(app.access).length > 0;
+    const asking = app.sharing.requested !== null;
     return (
       <button
         key={key}
@@ -133,7 +138,7 @@ export function CatalogView({ records, apps, appsLoading, appsError, onAppsChang
         style={{ animationDelay: `${Math.min(rowIndex++, 12) * 30 + 60}ms` }}
         onClick={() => { setSelectedKey(key); phoneSplit.open(); }}
       >
-        <ExtIcon kind="app" name={app.name} />
+        <ExtIcon kind="app" name={app.name} image={app.icon} />
         <span className="oex-ecopy">
           <b><span className="oui-truncate">{app.name}</span>{kind === "all" ? <span className="oex-type">App</span> : null}</b>
           <small>{app.error ? "Latest change has an error" : asking ? "Waiting for your approval" : `Changed ${agoText(Date.parse(app.updatedAt), context.now)}`}</small>
@@ -170,7 +175,10 @@ export function CatalogView({ records, apps, appsLoading, appsError, onAppsChang
           ) : (
             <>
               {groups.attention.length ? <><div className="oex-glabel"><span className="oex-gdot" />Needs attention</div>{groups.attention.map((record) => renderRow(record, true))}</> : null}
-              {visibleApps.length ? <><div className="oex-glabel">{kind === "app" ? "Only you" : "Apps"}</div>{visibleApps.map(renderApp)}</> : null}
+              {(kind === "app"
+                ? [{ label: "Only you", items: visibleApps.filter((app) => !isShared(app)) }, { label: "Shared", items: visibleApps.filter(isShared) }]
+                : [{ label: "Apps", items: visibleApps }]
+              ).map(({ label, items }) => (items.length ? <Fragment key={label}><div className="oex-glabel">{label}</div>{items.map(renderApp)}</Fragment> : null))}
               {groups.installed.length ? <><div className="oex-glabel">Installed</div>{groups.installed.map((record) => renderRow(record, false))}</> : null}
               {groups.available.length ? <><div className="oex-glabel">Available</div>{groups.available.map((record) => renderRow(record, false))}</> : null}
               {listEmpty ? (

@@ -1,10 +1,11 @@
-//! Which Apps there are, who last changed them and what the user let them use.
+//! Which Apps there are, who last changed them and what the user turned off.
 
 use super::manifest::Manifest;
 use super::{access, announce, Change};
 use crate::storage::database::try_connection;
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// Who is acting: a chat Session, or an app connected through Grove MCP.
@@ -99,24 +100,11 @@ pub fn list() -> Result<Vec<App>, String> {
     apps
 }
 
-/// Apps whose last change came from a Session of this Task.
-pub fn changed_in(project: &str, task: &str) -> Result<Vec<App>, String> {
-    let conn = try_connection().map_err(text)?;
-    let mut stmt = conn
-        .prepare(&format!(
-            "SELECT {COLUMNS} FROM apps WHERE last_project = ?1 AND last_task = ?2"
-        ))
-        .map_err(text)?;
-    let apps = stmt
-        .query_map([project, task], read)
-        .and_then(Iterator::collect)
-        .map_err(text);
-    apps
-}
-
 pub fn delete(id: &str) -> Result<(), String> {
     let conn = try_connection().map_err(text)?;
     conn.execute("DELETE FROM app_access WHERE app_id = ?1", [id])
+        .map_err(text)?;
+    conn.execute("DELETE FROM app_schedules WHERE app_id = ?1", [id])
         .map_err(text)?;
     conn.execute("DELETE FROM apps WHERE id = ?1", [id])
         .map_err(text)?;
@@ -163,6 +151,8 @@ pub fn seen(id: &str, by: &By, digest: &str) {
 pub enum Kind {
     Folder,
     Network,
+    /// A function Grove calls by itself.
+    Schedule,
 }
 
 impl Kind {
@@ -170,6 +160,7 @@ impl Kind {
         match self {
             Kind::Folder => "folder",
             Kind::Network => "network",
+            Kind::Schedule => "schedule",
         }
     }
 }
@@ -177,11 +168,10 @@ impl Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
+    /// Unless the user turned it off.
     Allowed,
     Declined,
-    /// The user has not been asked, or what it names has changed since.
-    Pending,
-    /// It can't be allowed; `problem` says why.
+    /// It can't be used; `problem` says why.
     Unavailable,
 }
 
@@ -189,18 +179,20 @@ pub enum State {
 #[serde(rename_all = "camelCase")]
 pub struct AccessItem {
     pub kind: Kind,
-    /// The name code uses, or the host.
+    /// The name code uses, the host, or the function.
     pub name: String,
-    /// The folder's real path, or the host. An approval holds for this value only.
+    /// The folder's real path, the host, or how often the function runs.
     pub value: String,
     pub state: State,
+    /// Why it can't be used, or what went wrong the last time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
 }
 
-/// Everything the App asks to use, and what the user said.
+/// Everything the App uses, and what the user turned off.
 pub fn access(id: &str, manifest: &Manifest) -> Vec<AccessItem> {
-    let answers = answers(id).unwrap_or_default();
+    let off = turned_off(id).unwrap_or_default();
+    let errors = schedule_errors(id).unwrap_or_default();
     let folders = manifest.access.folders.iter().map(|(name, path)| {
         let resolved = access::resolve_folder(path);
         (
@@ -216,8 +208,13 @@ pub fn access(id: &str, manifest: &Manifest) -> Vec<AccessItem> {
         .network
         .iter()
         .map(|host| (Kind::Network, host.clone(), Ok(host.clone())));
+    let schedules = manifest
+        .schedules
+        .iter()
+        .map(|(function, every)| (Kind::Schedule, function.clone(), Ok(every.clone())));
     folders
         .chain(hosts)
+        .chain(schedules)
         .map(|(kind, name, value)| match value {
             Err((value, problem)) => AccessItem {
                 kind,
@@ -227,39 +224,89 @@ pub fn access(id: &str, manifest: &Manifest) -> Vec<AccessItem> {
                 problem: Some(problem),
             },
             Ok(value) => {
-                let answer = answers
-                    .iter()
-                    .find(|(k, n, v, _)| k == kind.as_str() && *n == name && *v == value)
-                    .map(|(.., allowed)| *allowed);
-                let state = match answer {
-                    Some(true) => State::Allowed,
-                    Some(false) => State::Declined,
-                    None => State::Pending,
+                // By name: a new value doesn't turn it on again.
+                let off = off.iter().any(|(k, n)| k == kind.as_str() && *n == name);
+                let problem = match kind {
+                    Kind::Schedule => errors.get(&name).cloned(),
+                    _ => None,
                 };
+                let state = if off { State::Declined } else { State::Allowed };
                 AccessItem {
                     kind,
                     name,
                     value,
                     state,
-                    problem: None,
+                    problem,
                 }
             }
         })
         .collect()
 }
 
-fn answers(id: &str) -> Result<Vec<(String, String, String, bool)>, String> {
+fn turned_off(id: &str) -> Result<Vec<(String, String)>, String> {
     let conn = try_connection().map_err(text)?;
     let mut stmt = conn
-        .prepare("SELECT kind, name, value, allowed FROM app_access WHERE app_id = ?1")
+        .prepare("SELECT kind, name FROM app_access WHERE app_id = ?1 AND allowed = 0")
         .map_err(text)?;
     let rows = stmt
-        .query_map([id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })
+        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))
         .and_then(Iterator::collect)
         .map_err(text);
     rows
+}
+
+fn schedule_errors(id: &str) -> Result<HashMap<String, String>, String> {
+    let conn = try_connection().map_err(text)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT function, error FROM app_schedules WHERE app_id = ?1 AND error IS NOT NULL",
+        )
+        .map_err(text)?;
+    let rows = stmt
+        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .and_then(Iterator::collect)
+        .map_err(text);
+    rows
+}
+
+/// Whether to call this function now. Only one Grove on this folder gets it.
+/// Times are in milliseconds.
+pub fn claim(id: &str, function: &str, every: i64, now: i64) -> Result<bool, String> {
+    let conn = try_connection().map_err(text)?;
+    let last: Option<i64> = conn
+        .query_row(
+            "SELECT started_at FROM app_schedules WHERE app_id = ?1 AND function = ?2",
+            [id, function],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(text)?;
+    // A time ahead of now is from before the clock was set back.
+    if last.is_some_and(|last| last > now - every && last <= now) {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT INTO app_schedules (app_id, function, started_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (app_id, function) DO UPDATE SET started_at = ?3 WHERE started_at IS ?4",
+        params![id, function, now, last],
+    )
+    .map(|rows| rows == 1)
+    .map_err(text)
+}
+
+/// How a call Grove made by itself ended.
+pub fn finished(id: &str, function: &str, error: Option<&str>) -> Result<(), String> {
+    let changed = try_connection()
+        .map_err(text)?
+        .execute(
+            "UPDATE app_schedules SET error = ?3 WHERE app_id = ?1 AND function = ?2 AND error IS NOT ?3",
+            params![id, function, error],
+        )
+        .map_err(text)?;
+    if changed > 0 {
+        announce(id, Change::Status);
+    }
+    Ok(())
 }
 
 /// The folders and hosts code may use now.
@@ -283,11 +330,11 @@ pub fn allowed(id: &str, manifest: &Manifest) -> (Vec<(String, PathBuf)>, Vec<St
 pub struct Answer {
     pub kind: Kind,
     pub name: String,
-    /// What the user saw. An App that asks for something else by now asks again.
+    /// What the user saw.
     pub value: String,
 }
 
-/// The user's answer.
+/// The user turns these on or off.
 pub fn decide(id: &str, answers: &[Answer], allow: bool) -> Result<(), String> {
     let conn = try_connection().map_err(text)?;
     for answer in answers {

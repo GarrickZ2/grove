@@ -111,16 +111,19 @@ pub fn main() -> ! {
     let outcome = context.with(|ctx| run(&ctx, &request, deadline));
     match outcome {
         Ok(result) => send(&format!("{{\"done\":{result}}}")),
-        Err(error) => send(&json!({ "fail": error }).to_string()),
+        Err((error, user)) => send(&json!({ "fail": error, "user": user }).to_string()),
     }
     std::process::exit(0)
 }
+
+/// What went wrong, and whether the App means the user to read it.
+type Failure = (String, bool);
 
 fn run(
     ctx: &rquickjs::Ctx<'_>,
     request: &Value,
     deadline: Rc<Cell<Instant>>,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     let caught = |error: rquickjs::CaughtError| describe(&error);
     let host = Function::new(ctx.clone(), move |message: String| -> String {
         let asked = Instant::now();
@@ -141,9 +144,10 @@ fn run(
         .catch(ctx)
         .map_err(caught)?;
     loaded.finish::<()>().catch(ctx).map_err(caught)?;
-    let functions: Object = module
-        .get("default")
-        .map_err(|_| "server/index.js must `export default { ...functions }`".to_string())?;
+    let functions: Object = module.get("default").map_err(|_| {
+        let shape = "server/index.js must `export default { ...functions }`";
+        (shape.to_string(), false)
+    })?;
 
     let Some(name) = request["function"].as_str() else {
         // Only checking that the code loads: report what it offers.
@@ -162,10 +166,15 @@ fn run(
     let function: Function = known
         .then(|| functions.get(name).ok())
         .flatten()
-        .ok_or_else(|| format!("server/index.js has no function `{name}`"))?;
+        .ok_or_else(|| (format!("server/index.js has no function `{name}`"), false))?;
     let parse = |value: &Value| ctx.json_parse(value.to_string()).catch(ctx).map_err(caught);
     let context: Js = make_context
-        .call((host, parse(&request["user"])?, parse(&request["folders"])?))
+        .call((
+            host,
+            parse(&request["user"])?,
+            parse(&request["folders"])?,
+            request["elevated"] == true,
+        ))
         .catch(ctx)
         .map_err(caught)?;
     let result: MaybePromise = function
@@ -175,20 +184,26 @@ fn run(
     let result: Js = result.finish().catch(ctx).map_err(caught)?;
     let json = ctx.json_stringify(result).catch(ctx).map_err(caught)?;
     match json {
-        Some(text) => text.to_string().map_err(|error| error.to_string()),
+        Some(text) => text.to_string().map_err(|error| (error.to_string(), false)),
         None => Ok("null".into()),
     }
 }
 
 /// The message the page and the Agent see. A `UserError` is only its message;
 /// anything else carries where it happened.
-fn describe(error: &rquickjs::CaughtError) -> String {
+fn describe(error: &rquickjs::CaughtError) -> Failure {
     if let rquickjs::CaughtError::Exception(exception) = error {
-        let message = exception.message().unwrap_or_default();
         let name: String = exception.get("name").unwrap_or_default();
         if name == "UserError" {
-            return message;
+            return (exception.message().unwrap_or_default(), true);
         }
+    }
+    (explain(error), false)
+}
+
+fn explain(error: &rquickjs::CaughtError) -> String {
+    if let rquickjs::CaughtError::Exception(exception) = error {
+        let message = exception.message().unwrap_or_default();
         if message == "interrupted" {
             return "Stopped: it ran for more than 2 seconds".into();
         }

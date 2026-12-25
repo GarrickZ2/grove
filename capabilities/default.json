@@ -40,6 +40,9 @@
     "allow-setup-window-end",
     "allow-tray-take-pending-navigate",
     "allow-buddy-mini-open",
-    "allow-app-open"
+    "allow-app-open",
+    "allow-app-installed",
+    "allow-app-install",
+    "allow-app-uninstall"
   ]
 }

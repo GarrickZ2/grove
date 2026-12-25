@@ -365,6 +365,29 @@ pub fn create_api_router() -> Router {
             "/apps/{id}",
             get(handlers::apps::get).delete(handlers::apps::delete),
         )
+        .route("/apps/{id}/release", post(handlers::apps::release))
+        .route(
+            "/apps/{id}/release/request",
+            delete(handlers::apps::decline_release),
+        )
+        .route("/apps/{id}/stop", post(handlers::apps::stop_sharing))
+        .route("/apps/{id}/code", get(handlers::apps::code))
+        .route(
+            "/apps/{id}/links",
+            get(handlers::apps::links).post(handlers::apps::create_link),
+        )
+        .route(
+            "/apps/{id}/links/{token}",
+            delete(handlers::apps::delete_link),
+        )
+        .route(
+            "/apps/{id}/links/{token}/stop",
+            post(handlers::apps::stop_link),
+        )
+        .route(
+            "/apps/{id}/visitors/{visitor}",
+            put(handlers::apps::set_visitor_role).delete(handlers::apps::remove_visitor),
+        )
         .route("/apps/{id}/access", post(handlers::apps::decide_access))
         .route(
             "/apps/{id}/call",
@@ -1759,7 +1782,8 @@ pub fn create_router(
             .merge(handlers::grove_mcp_auth::public_router())
     };
 
-    let router = with_frontend(api_router, static_dir);
+    let router =
+        with_frontend(api_router, static_dir).layer(middleware::from_fn(app_window_policy));
     if mobile {
         router.layer(middleware::from_fn(frame_guard_middleware))
     } else {
@@ -1773,6 +1797,20 @@ pub fn create_router(
 async fn frame_guard_middleware(request: Request, next: Next) -> impl IntoResponse {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
+/// The page of an App may not lead its frame to another site: that would carry
+/// what it holds there. Only the page around the frame can forbid it.
+async fn app_window_policy(request: Request, next: Next) -> impl IntoResponse {
+    let window = request.uri().path().starts_with("/apps/");
+    let mut response = next.run(request).await;
+    if window {
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            header::HeaderValue::from_static("frame-src 'self'; frame-ancestors 'self'"),
+        );
+    }
+    response
+}
+
     headers.insert(
         header::X_FRAME_OPTIONS,
         header::HeaderValue::from_static("SAMEORIGIN"),
@@ -2440,6 +2478,7 @@ pub async fn initialize_local_server_runtime(port: u16) -> std::io::Result<()> {
     // GUI). No-op under `grove mobile`, where the render flag is off before
     // this runs — attached frontends render instead (capability bit on
     // GET /api/v1/version).
+    crate::apps::visitors::start();
     crate::notification_renderer::spawn();
 
     // Reconnect to paired machines.

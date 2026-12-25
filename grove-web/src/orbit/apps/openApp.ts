@@ -29,22 +29,13 @@ function draftNew(message: string) {
   } catch { /* the page opens without the draft */ }
 }
 
-/** A new Session about an App that doesn't exist yet. */
+/** A new Session about an App, its message written and unsent. */
 export function startApp(message: string): void {
   draftNew(message);
   window.dispatchEvent(new CustomEvent("grove:navigate", { detail: { route: "new" } }));
 }
 
-const draftChange = (app: GroveApp) => draftNew(`Change my Grove App “${app.name}” (grove://apps/${app.id}): `);
-
-function target(app: GroveApp) {
-  if (!app.lastSession) return { route: "new" };
-  const { projectId, taskId, chatId } = app.lastSession;
-  return { route: "tasks", project_id: projectId, task_id: taskId, chat_id: chatId };
-}
-
-/** From Grove's own window: the Session that last changed the App, else a new one. */
-export function changeApp(app: GroveApp): void {
-  if (!app.lastSession) draftChange(app);
-  window.dispatchEvent(new CustomEvent("grove:navigate", { detail: target(app) }));
+/** Roles are the Agent's to write: a message that asks for them, for the user to finish. */
+export function askToShare(app: GroveApp): void {
+  startApp(`Get my Grove App “${app.name}” (grove://apps/${app.id}) ready to share: add roles for the people I send it to, try each one, then ask me to release it. They should be able to `);
 }

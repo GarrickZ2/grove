@@ -19,10 +19,10 @@ export function AppCard({ id }: { id: string }) {
   // Spans throughout: the link it stands for sits inside a paragraph.
   return (
     <span className="orbit-ui oac">
-      <span className="oac-icon" aria-hidden="true" style={{ "--oac-a": hue.from, "--oac-b": hue.to } as CSSProperties}>{name.trim().charAt(0).toUpperCase()}</span>
+      {app?.icon ? <img className="oac-icon is-own" src={app.icon} alt="" /> : <span className="oac-icon" aria-hidden="true" style={{ "--oac-a": hue.from, "--oac-b": hue.to } as CSSProperties}>{name.trim().charAt(0).toUpperCase()}</span>}
       <span className="oac-copy">
         <b>{app?.name ?? (missing ? "App not found" : "App")}</b>
-        <small>{missing ? "It may have been deleted" : "Only you"}</small>
+        <small>{missing ? "It may have been deleted" : app?.sharing.releasedAt ? "Shared" : "Only you"}</small>
       </span>
       {app ? <button type="button" className="oui-btn oui-btn-primary oui-btn-sm" onClick={() => openApp(app)}>Open</button> : null}
     </span>

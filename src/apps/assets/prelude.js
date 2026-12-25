@@ -1,13 +1,16 @@
-(host, user, folders) => {
+(host, user, folders, elevated) => {
   class UserError extends Error {
     constructor(message) { super(message); this.name = "UserError"; }
   }
-  const ask = (message) => {
+  const send = (message) => {
     const reply = JSON.parse(host(JSON.stringify(message)));
     if ("error" in reply) throw new Error(reply.error);
     return reply.ok;
   };
-  const table = (name) => ({
+  const ask = send;
+  const database = (extra) => ({ table: (name) => {
+    const ask = (message) => send({ ...message, ...extra });
+    return {
     all: (query) => ask({ op: "all", table: name, query }),
     first: (query) => ask({ op: "all", table: name, query: { ...query, limit: 1 } })[0] ?? null,
     get: (id) => ask({ op: "all", table: name, query: { where: { id }, limit: 1 } })[0] ?? null,
@@ -15,7 +18,8 @@
     insert: (row) => ask({ op: "insert", table: name, row }),
     update: (id, row) => ask({ op: "update", table: name, id, row }),
     remove: (id) => ask({ op: "remove", table: name, id }),
-  });
+    };
+  } });
   const log = (...values) => {
     ask({ op: "log", text: values.map((v) => typeof v === "string" ? v : JSON.stringify(v) ?? String(v)).join(" ") });
   };
@@ -25,7 +29,8 @@
     user,
     UserError,
     log,
-    db: { table },
+    db: database(),
+    ...(elevated && { elevated: { db: database({ elevated: true }) } }),
     files: {
       list: (path = "") => ask({ op: "files.list", path }),
       read: (path, options) => ask({ op: "files.read", path, base64: base64(options) }),

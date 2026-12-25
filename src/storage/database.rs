@@ -1036,8 +1036,8 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
             last_task     TEXT,
             source_digest TEXT
         );
-        -- Folders and hosts the user let an App use, or refused. An answer
-        -- holds for the exact value it was given for.
+        -- What an App uses that the user turned off, or on again: folders,
+        -- hosts and scheduled functions.
         CREATE TABLE IF NOT EXISTS app_access (
             app_id     TEXT NOT NULL,
             kind       TEXT NOT NULL,
@@ -1047,6 +1047,56 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
             decided_at TEXT NOT NULL,
             PRIMARY KEY (app_id, kind, name)
         );
+        -- When Grove last called each function an App has scheduled.
+        CREATE TABLE IF NOT EXISTS app_schedules (
+            app_id     TEXT NOT NULL,
+            function   TEXT NOT NULL,
+            started_at INTEGER NOT NULL,
+            error      TEXT,
+            PRIMARY KEY (app_id, function)
+        );
+        -- The version of an App the user let other people use, for which roles.
+        CREATE TABLE IF NOT EXISTS app_releases (
+            app_id      TEXT PRIMARY KEY,
+            digest      TEXT NOT NULL,
+            roles       TEXT NOT NULL,
+            hidden      TEXT NOT NULL DEFAULT '{}',
+            released_at TEXT NOT NULL
+        );
+        -- An Agent asking the user to release what an App is now.
+        CREATE TABLE IF NOT EXISTS app_release_requests (
+            app_id       TEXT PRIMARY KEY,
+            note         TEXT NOT NULL DEFAULT '',
+            chat         TEXT NOT NULL,
+            project      TEXT,
+            task         TEXT,
+            requested_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS app_links (
+            token      TEXT PRIMARY KEY,
+            app_id     TEXT NOT NULL,
+            role       TEXT NOT NULL,
+            expires_at TEXT,
+            max_people INTEGER,
+            people     INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            revoked_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_app_links_app ON app_links(app_id);
+        -- People who opened an App's link. Kept when they are removed: their
+        -- rows in the App's data still name them.
+        CREATE TABLE IF NOT EXISTS app_visitors (
+            id           TEXT PRIMARY KEY,
+            app_id       TEXT NOT NULL,
+            token        TEXT NOT NULL,
+            name         TEXT NOT NULL,
+            role         TEXT NOT NULL,
+            key_hash     TEXT NOT NULL,
+            created_at   TEXT NOT NULL,
+            last_seen_at TEXT,
+            removed_at   TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_app_visitors_token ON app_visitors(token);
     ",
     )?;
 

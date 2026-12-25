@@ -1,38 +1,68 @@
-import { useState } from "react";
-import { MoreHorizontal, Trash2 } from "lucide-react";
-import { decideAppAccess, deleteApp, type AppAccessItem, type GroveApp } from "../../api/apps";
+import { useEffect, useState } from "react";
+import { CircleStop, Download, ExternalLink, MonitorX, MoreHorizontal, Share2, Trash2 } from "lucide-react";
+import { decideAppAccess, deleteApp, stopSharingApp, type AppAccessItem, type GroveApp } from "../../api/apps";
 import { ConfirmDialog } from "../../components/Dialogs/ConfirmDialog";
 import { MarkdownRenderer } from "../../components/ui";
 import { shortenPath } from "../../utils/path";
 import { accessText } from "../apps/accessText";
-import { changeApp, openApp } from "../apps/openApp";
-import { Button, PopoverMenu, Toggle } from "../ui";
+import { appInstalled, installApp, uninstallApp, updateInstalled } from "../apps/appInstall";
+import { AppReleaseDialog } from "../apps/AppRelease";
+import { AppSharePanel } from "../apps/AppShare";
+import { askToShare, openApp } from "../apps/openApp";
+import { Button, PopoverMenu, Toggle, usePopover } from "../ui";
 import { Alert, Foot, OkLine, Section } from "./detailParts";
 import { ExtIcon } from "./parts";
 
-/** An App in Extensions: what it may use, what changed, and opening it. */
+/** An App in Extensions: what it may use, who can use it, and everything the user does with it. */
 export function AppDetail({ app, onChanged }: { app: GroveApp; onChanged: () => Promise<void> }) {
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<"delete" | "stop" | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const { open: linksOpen, setOpen: setSharing, toggle: toggleSharing, rootRef: shareRef } = usePopover();
+  /** Null where Apps can't be installed: outside Grove's own window on a Mac. */
+  const [installed, setInstalled] = useState<boolean | null>(null);
+  const [justInstalled, setJustInstalled] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void appInstalled(app.id).then((next) => { if (alive) setInstalled(next); });
+    return () => { alive = false; };
+  }, [app.id]);
+  const { id, name, icon } = app;
+  useEffect(() => { if (installed) void updateInstalled({ id, name, icon }); }, [installed, id, name, icon]);
   const [problem, setProblem] = useState<string | null>(null);
   const attempt = async (work: () => Promise<unknown>) => {
     try {
       await work();
       setProblem(null);
     } catch (error) {
-      setProblem((error as { message?: string }).message || "Something went wrong. Try again.");
+      // The desktop shell rejects with plain text.
+      setProblem(typeof error === "string" ? error : (error as { message?: string }).message || "Something went wrong. Try again.");
     }
     await onChanged();
   };
   const allow = (item: AppAccessItem, on: boolean) => void attempt(() => decideAppAccess(app.id, [item], on));
 
+  const { sharing } = app;
+  const shared = sharing.releasedAt !== null;
+  const toRelease = !sharing.unsupported && app.version !== null && sharing.roles.length > 0 && (sharing.requested !== null || (shared && sharing.unreleased));
+  const onShare = () => {
+    if (shared) toggleSharing();
+    else if (sharing.roles.length) setReviewing(true);
+    else askToShare(app);
+  };
+  const install = (on: boolean) => void attempt(async () => {
+    await (on ? installApp(app) : uninstallApp(app.id));
+    setInstalled(on);
+    setJustInstalled(on);
+  });
+
   return (
     <>
       <div className="oex-dbody oui-scroll">
         <div className="oex-dsec oex-ident">
-          <ExtIcon kind="app" name={app.name} large />
+          <ExtIcon kind="app" name={app.name} image={app.icon} large />
           <div className="oex-ident-copy">
             <h2><span className="oui-truncate" title={app.name}>{app.name}</span></h2>
-            <p>App · only you</p>
+            <p>App · {shared ? "Shared" : "Only you"}</p>
           </div>
         </div>
         {app.description ? <div className="oex-dsec"><p className="oex-desc" style={{ margin: 0 }}>{app.description}</p></div> : null}
@@ -40,6 +70,18 @@ export function AppDetail({ app, onChanged }: { app: GroveApp; onChanged: () => 
         {app.error ? (
           <div className="oex-dsec">
             <Alert title={app.version ? "The latest change has an error. The version before it still runs." : "This app doesn’t run yet."} detail={app.error} />
+          </div>
+        ) : null}
+        {toRelease ? (
+          <div className="oex-dsec">
+            <div className="oex-alert" role="status">
+              <Share2 aria-hidden="true" />
+              <div>
+                <b>{shared ? "New version not released" : "Ready to share"}</b>
+                <span>{sharing.requested || (shared ? "People you shared with still use the version before it." : "Nobody else can use it until you release it.")}</span>
+              </div>
+              <Button variant="primary" size="sm" onClick={() => setReviewing(true)}>Release</Button>
+            </div>
           </div>
         ) : null}
         <Section title="Can use">
@@ -59,26 +101,64 @@ export function AppDetail({ app, onChanged }: { app: GroveApp; onChanged: () => 
             </div>
           ) : <OkLine>Only its own data</OkLine>}
         </Section>
-        {app.changelog ? <Section title="Changelog"><div className="oex-md"><MarkdownRenderer content={app.changelog} /></div></Section> : null}
+        {app.changelog ? <Section title="Changelog"><div className="oex-md oex-changelog oui-scroll" tabIndex={0} role="region" aria-label="Changelog"><MarkdownRenderer content={app.changelog} /></div></Section> : null}
       </div>
-      <Foot note={<span className="oui-truncate" title={app.path}>{shortenPath(app.path)}</span>}>
+      <Foot note={justInstalled ? <span role="status">Installed in Applications</span> : <span className="oui-truncate" title={app.path}>{shortenPath(app.path)}</span>}>
         <PopoverMenu
           label="More"
-          items={[{ id: "delete", icon: Trash2, title: "Delete", description: "Remove the app, its code and its data", onSelect: () => setConfirming(true) }]}
+          items={[
+            ...(shared ? [{ id: "stop", icon: CircleStop, title: "Stop sharing", description: "End every link; the data stays", onSelect: () => setConfirming("stop") }] : []),
+            ...(installed ? [{ id: "uninstall", icon: MonitorX, title: "Remove from this Mac", description: "Remove its icon from Applications", onSelect: () => install(false) }] : []),
+            { id: "delete", icon: Trash2, title: "Delete", description: "Remove the app, its code and its data", onSelect: () => setConfirming("delete") },
+          ]}
           trigger={({ open, toggle }) => (
-            <Button variant="ghost" iconOnly aria-label="More" aria-haspopup="menu" aria-expanded={open} onClick={toggle}><MoreHorizontal /></Button>
+            <Button variant="ghost" size="sm" iconOnly aria-label="More" aria-haspopup="menu" aria-expanded={open} onClick={toggle}><MoreHorizontal /></Button>
           )}
         />
-        <Button variant="secondary" onClick={() => changeApp(app)}>Change</Button>
-        <Button variant="primary" onClick={() => openApp(app)}>Open</Button>
+        {installed === false ? <Button variant="secondary" size="sm" onClick={() => install(true)}><Download />Install locally</Button> : null}
+        <span ref={shareRef} className="oui-pop-anchor">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={sharing.unsupported !== null || (!shared && app.version === null)}
+            title={sharing.unsupported ?? undefined}
+            aria-expanded={shared ? linksOpen : undefined}
+            onClick={onShare}
+          >
+            <Share2 />Share
+          </Button>
+          {shared && linksOpen ? <AppSharePanel app={app} /> : null}
+        </span>
+        <Button variant="primary" size="sm" onClick={() => openApp(app)}><ExternalLink />Open</Button>
       </Foot>
       <ConfirmDialog
-        isOpen={confirming}
+        isOpen={confirming === "stop"}
+        title={`Stop sharing ${app.name}?`}
+        message="Every link ends and people lose access. What they added stays in the app."
+        confirmLabel="Stop sharing"
+        onConfirm={() => { setConfirming(null); void attempt(() => stopSharingApp(app.id)); }}
+        onCancel={() => setConfirming(null)}
+      />
+      {reviewing ? (
+        <AppReleaseDialog
+          app={app}
+          onClose={() => { setReviewing(false); void onChanged(); }}
+          onReleased={() => { setReviewing(false); void onChanged().then(() => setSharing(true)); }}
+        />
+      ) : null}
+      <ConfirmDialog
+        isOpen={confirming === "delete"}
         title={`Delete ${app.name}?`}
         message="This removes the app, its code and everything stored in it. It can’t be undone."
         confirmLabel="Delete"
-        onConfirm={() => { setConfirming(false); void attempt(() => deleteApp(app.id)); }}
-        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(null);
+          void attempt(async () => {
+            await deleteApp(app.id);
+            if (installed) await uninstallApp(app.id);
+          });
+        }}
+        onCancel={() => setConfirming(null)}
       />
     </>
   );

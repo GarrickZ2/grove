@@ -65,6 +65,11 @@ fn existing(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
+/// Whether two paths are one file, however each is spelled.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonical(), b.canonical()), (Ok(a), Ok(b)) if a == b)
+}
+
 pub fn list(root: &Path, relative: &str) -> Result<Value, String> {
     let dir = existing(root, relative)?;
     let mut entries: Vec<Value> = std::fs::read_dir(&dir)
@@ -136,7 +141,14 @@ pub fn walkdir_files(dir: &Path) -> Vec<(PathBuf, u64)> {
     files
 }
 
-pub fn write(root: &Path, relative: &str, content: &str, base64: bool) -> Result<Value, String> {
+/// Write inside `root`, a folder of the App's files `all`, which share one limit.
+pub fn write(
+    all: &Path,
+    root: &Path,
+    relative: &str,
+    content: &str,
+    base64: bool,
+) -> Result<Value, String> {
     if relative.trim().is_empty() {
         return Err("a file name is required".into());
     }
@@ -148,7 +160,7 @@ pub fn write(root: &Path, relative: &str, content: &str, base64: bool) -> Result
         content.as_bytes().to_vec()
     };
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
-    if size_of(root) + bytes.len() as u64 > FILES_MAX {
+    if size_of(all) + bytes.len() as u64 > FILES_MAX {
         return Err("this app's files are full (500 MB)".into());
     }
     let path = inside(root, relative)?;
@@ -252,12 +264,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("files");
         std::fs::write(temp.path().join("secret"), "x").unwrap();
-        write(&root, "a/b.txt", "hello", false).unwrap();
+        write(&root, &root, "a/b.txt", "hello", false).unwrap();
         assert_eq!(read(&root, "a/b.txt", false), Ok(json!("hello")));
         assert_eq!(list(&root, "").unwrap()[0]["name"], "a");
         for path in ["../secret", "/etc/passwd", "a/../../secret"] {
             assert!(read(&root, path, false).is_err(), "{path}");
-            assert!(write(&root, path, "x", false).is_err(), "{path}");
+            assert!(write(&root, &root, path, "x", false).is_err(), "{path}");
         }
         #[cfg(unix)]
         {
@@ -265,9 +277,9 @@ mod tests {
             std::os::unix::fs::symlink(temp.path().join("secret"), root.join("link")).unwrap();
             for path in ["out/secret", "link"] {
                 assert!(read(&root, path, false).is_err(), "{path}");
-                assert!(write(&root, path, "y", false).is_err(), "{path}");
+                assert!(write(&root, &root, path, "y", false).is_err(), "{path}");
             }
-            assert!(write(&root, "out/new", "y", false).is_err());
+            assert!(write(&root, &root, "out/new", "y", false).is_err());
             assert_eq!(
                 std::fs::read_to_string(temp.path().join("secret")).unwrap(),
                 "x"

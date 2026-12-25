@@ -171,7 +171,7 @@ function SharePanel({ projectId, taskId, data, onChanged }: {
         </div>
       )}
 
-      <AddressFooter data={data} editing={editingAddress} onEdit={setEditingAddress} onSaved={onChanged} />
+      <AddressFooter data={data} editing={editingAddress} onEdit={setEditingAddress} onSave={(address) => { setShareAddress(address); onChanged(); }} />
     </div>
   );
 }
@@ -283,11 +283,12 @@ function LinkRow({ link, items, onChanged }: {
   );
 }
 
-function AddressFooter({ data, editing, onEdit, onSaved }: {
-  data: ShareLinks | null;
+export function AddressFooter({ data, editing, onEdit, onSave }: {
+  data: { address: string; addressSource: string } | null;
   editing: boolean;
   onEdit: (editing: boolean) => void;
-  onSaved: () => void;
+  /** Empty: back to the address found by itself. */
+  onSave: (address: string) => void;
 }) {
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -306,11 +307,9 @@ function AddressFooter({ data, editing, onEdit, onSaved }: {
       }
     }
     setError(null);
-    setShareAddress(address);
     onEdit(false);
-    onSaved();
+    onSave(address);
   };
-
 
   if (!editing) {
     return (

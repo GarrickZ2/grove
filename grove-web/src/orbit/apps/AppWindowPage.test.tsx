@@ -1,17 +1,18 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { callApp, decideAppAccess, getApp, openAppFiles, subscribeAppEvents, type AppEvent, type GroveApp } from "../../api/apps";
+import { callApp, getApp, openAppFiles, subscribeAppEvents, type AppEvent, type GroveApp } from "../../api/apps";
 import { AppWindowPage } from "./AppWindowPage";
 
 vi.mock("../../api/apps", () => ({
-  getApp: vi.fn(), openAppFiles: vi.fn(), callApp: vi.fn(), decideAppAccess: vi.fn(), subscribeAppEvents: vi.fn(),
+  getApp: vi.fn(), openAppFiles: vi.fn(), callApp: vi.fn(), subscribeAppEvents: vi.fn(),
 }));
 vi.mock("../../context", () => ({ useTheme: () => ({ theme: { isLight: true } }) }));
 
 const app: GroveApp = {
   id: "0123456789ab", name: "Receipts", description: "", createdAt: "", updatedAt: "", version: "v1", error: null,
-  access: [], path: "/apps/0123456789ab", lastSession: null, changelog: null,
+  access: [], path: "/apps/0123456789ab", lastSession: null, changelog: null, icon: null,
+  sharing: { unsupported: null, releasedAt: null, unreleased: false, allowed: [], roles: [], elevated: [], kept: { tables: [], files: 0 }, requested: null },
 };
 let host: HTMLDivElement;
 let root: Root;
@@ -50,6 +51,15 @@ it("runs the page without the origin of Grove", async () => {
   expect(document.title).toBe("Receipts");
 });
 
+it("gives the browser tab the app's icon", async () => {
+  const mark = () => document.querySelector("link[data-app-icon]")?.getAttribute("href");
+  await show();
+  expect(mark()).toBeUndefined();
+  await show({ icon: "data:image/png;base64,AA" });
+  await act(async () => announce({ app: app.id, change: "code" }));
+  expect(mark()).toBe("data:image/png;base64,AA");
+});
+
 it("calls a function only for its own frame", async () => {
   await show();
   vi.mocked(callApp).mockResolvedValue(3);
@@ -85,14 +95,31 @@ it("keeps the running page when only its status changed", async () => {
   expect(frame()).toBe(before);
 });
 
-it("asks for what is pending and answers for exactly that", async () => {
-  const wanted = { kind: "network", name: "api.example.com", value: "api.example.com", state: "pending" } as const;
-  await show({ access: [wanted, { ...wanted, name: "b.example.com", value: "b.example.com", state: "allowed" }] });
-  expect(host.textContent).toContain("Connect to api.example.com");
-  expect(host.textContent).not.toContain("b.example.com");
-  vi.mocked(decideAppAccess).mockResolvedValue(app);
-  const allow = [...host.querySelectorAll("button")].find((button) => button.textContent === "Allow");
-  await act(async () => allow!.click());
-  expect(decideAppAccess).toHaveBeenCalledWith(app.id, [wanted], true);
-  expect(host.textContent).not.toContain("api.example.com");
+const load = () => act(async () => { frame()!.dispatchEvent(new Event("load")); });
+
+it("gives a page that reloads itself after Grove restarted the new address of its files", async () => {
+  vi.mocked(openAppFiles).mockResolvedValue("/files/a/");
+  await show();
+  await load();
+  const before = frame();
+  await load();
+  expect(frame()).toBe(before);
+  vi.mocked(openAppFiles).mockResolvedValue("/files/b/");
+  await act(async () => announce(null));
+  expect(frame()).toBe(before);
+  await load();
+  expect(frame()).not.toBe(before);
+  expect(frame()!.getAttribute("src")).toBe("/files/b/index.html?v=v1");
+});
+
+it("starts a page that reloaded while Grove was away once Grove is back", async () => {
+  vi.mocked(openAppFiles).mockResolvedValue("/files/a/");
+  await show();
+  await load();
+  const before = frame();
+  vi.mocked(openAppFiles).mockRejectedValueOnce(new Error("offline"));
+  await load();
+  expect(frame()).toBe(before);
+  await act(async () => announce(null));
+  expect(frame()).not.toBe(before);
 });

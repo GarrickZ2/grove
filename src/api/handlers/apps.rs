@@ -1,11 +1,12 @@
 //! Grove Apps for the user: the list, one App's details, and what its window
 //! needs to run it.
 
+use super::shares::resolve_address;
 use crate::api::auth::ServerAuth;
 use crate::api::error::ApiError;
-use crate::apps::{self, store};
-use axum::extract::{Path, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use crate::apps::{self, share, store};
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,8 @@ pub struct AppView {
     /// The Session that last changed it, while it is there.
     last_session: Option<LastSession>,
     changelog: Option<String>,
+    /// Its own icon, as a `data:` address.
+    icon: Option<String>,
 }
 
 fn view(app: store::App) -> AppView {
@@ -71,6 +74,7 @@ fn view(app: store::App) -> AppView {
         .map(|text| text.chars().take(CHANGELOG_MAX).collect());
     AppView {
         status: apps::status(&app.id),
+        icon: apps::icon(&app.id),
         path: apps::dir(&app.id).display().to_string(),
         last_session,
         changelog,
@@ -116,6 +120,186 @@ pub async fn decide_access(
     })
     .await
     .map(Json)
+}
+
+#[derive(Deserialize)]
+pub struct ReleaseRequest {
+    /// The version the user looked at.
+    version: String,
+    roles: Vec<String>,
+    /// What the user had in it before and shows them.
+    #[serde(default)]
+    reveal: apps::Reveal,
+}
+
+/// POST /api/v1/apps/{id}/release: the user lets people with these roles use
+/// what the App is now.
+pub async fn release(
+    Path(id): Path<String>,
+    Json(request): Json<ReleaseRequest>,
+) -> ApiResult<Json<AppView>> {
+    let app = find(&id).await?;
+    blocking(move || {
+        apps::release(&id, &request.version, &request.roles, &request.reveal)?;
+        Ok(view(app))
+    })
+    .await
+    .map(Json)
+}
+
+/// DELETE /api/v1/apps/{id}/release/request: not now.
+pub async fn decline_release(Path(id): Path<String>) -> ApiResult<StatusCode> {
+    find(&id).await?;
+    blocking(move || share::decline(&id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// POST /api/v1/apps/{id}/stop: only the user can use it again.
+pub async fn stop_sharing(Path(id): Path<String>) -> ApiResult<Json<AppView>> {
+    let app = find(&id).await?;
+    blocking(move || {
+        share::stop(&id)?;
+        Ok(view(app))
+    })
+    .await
+    .map(Json)
+}
+
+/// GET /api/v1/apps/{id}/code: the backend functions, to look at before a release.
+pub async fn code(Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    find(&id).await?;
+    blocking(move || {
+        let file = apps::current_dir(&id).join("server/index.js");
+        Ok(Json(
+            json!({ "server": std::fs::read_to_string(file).unwrap_or_default() }),
+        ))
+    })
+    .await
+}
+
+/// Where links lead: the address this window was told to use, else this
+/// computer as the window reaches it, on the port visitors have.
+fn link_address(headers: &HeaderMap, chosen: Option<&str>) -> (String, &'static str) {
+    let (address, source) = resolve_address(headers, chosen);
+    if source == "custom" {
+        return (address, source);
+    }
+    let host = url::Url::parse(&address).ok();
+    let host = host.as_ref().and_then(|url| url.host_str());
+    let host = match host {
+        // Nobody else gets anywhere with "localhost".
+        None | Some("localhost" | "127.0.0.1" | "[::1]") => {
+            crate::api::get_lan_ip().unwrap_or_else(|| "localhost".into())
+        }
+        Some(host) => host.to_string(),
+    };
+    (
+        format!("http://{host}:{}", apps::visitors::port()),
+        "computer",
+    )
+}
+
+fn links_view(id: &str, headers: &HeaderMap, address: Option<&str>) -> Result<Value, String> {
+    let (address, source) = link_address(headers, address);
+    let everyone = share::visitors(id)?;
+    let links: Vec<Value> = share::links(id)?
+        .into_iter()
+        .map(|link| {
+            let mut value = json!(link);
+            value["url"] = json!(format!("{address}/a/{}", link.token));
+            value["state"] = json!(link.state());
+            let visitors = everyone.iter().filter(|v| v.token == link.token);
+            value["visitors"] = json!(visitors.collect::<Vec<_>>());
+            value
+        })
+        .collect();
+    Ok(json!({
+        "address": address,
+        "addressSource": source,
+        "problem": apps::visitors::problem(),
+        "links": links,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct AddressQuery {
+    /// The address this window was told links should use.
+    address: Option<String>,
+}
+
+/// GET /api/v1/apps/{id}/links
+pub async fn links(
+    Path(id): Path<String>,
+    Query(query): Query<AddressQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    find(&id).await?;
+    blocking(move || links_view(&id, &headers, query.address.as_deref()))
+        .await
+        .map(Json)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkRequest {
+    role: String,
+    expires_in_days: Option<u32>,
+    max_people: Option<u32>,
+    address: Option<String>,
+}
+
+/// POST /api/v1/apps/{id}/links
+pub async fn create_link(
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(request): Json<LinkRequest>,
+) -> ApiResult<Json<Value>> {
+    find(&id).await?;
+    blocking(move || {
+        let link = share::create_link(
+            &id,
+            &request.role,
+            request.expires_in_days,
+            request.max_people,
+        )?;
+        let (address, _) = link_address(&headers, request.address.as_deref());
+        Ok(Json(
+            json!({ "url": format!("{address}/a/{}", link.token) }),
+        ))
+    })
+    .await
+}
+
+/// POST /api/v1/apps/{id}/links/{token}/stop
+pub async fn stop_link(Path((id, token)): Path<(String, String)>) -> ApiResult<StatusCode> {
+    blocking(move || share::stop_link(&id, &token)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// DELETE /api/v1/apps/{id}/links/{token}
+pub async fn delete_link(Path((id, token)): Path<(String, String)>) -> ApiResult<StatusCode> {
+    blocking(move || share::delete_link(&id, &token)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct RoleRequest {
+    role: String,
+}
+
+/// PUT /api/v1/apps/{id}/visitors/{visitor}
+pub async fn set_visitor_role(
+    Path((id, visitor)): Path<(String, String)>,
+    Json(request): Json<RoleRequest>,
+) -> ApiResult<StatusCode> {
+    blocking(move || share::set_role(&id, &visitor, &request.role)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// DELETE /api/v1/apps/{id}/visitors/{visitor}
+pub async fn remove_visitor(Path((id, visitor)): Path<(String, String)>) -> ApiResult<StatusCode> {
+    blocking(move || share::remove_visitor(&id, &visitor)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -192,7 +376,7 @@ pub struct SessionRequest {
 }
 
 /// `base` as it may stand in a policy: an http(s) address and nothing else.
-fn page_base(base: &str) -> Option<String> {
+pub(crate) fn page_base(base: &str) -> Option<String> {
     let url = url::Url::parse(base).ok()?;
     let plain = url.query().is_none()
         && url.fragment().is_none()
@@ -212,7 +396,7 @@ fn files_path(token: &str, id: &str, base: &str) -> String {
 ///
 /// Its files are named by their full address: the sandbox gives the page an
 /// opaque origin, which WebKit never matches with `'self'`.
-fn page_policy(files: &str) -> String {
+pub(crate) fn page_policy(files: &str) -> String {
     format!(
         "sandbox allow-scripts allow-forms allow-downloads; \
          default-src {files} 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src data: blob:; \
@@ -240,7 +424,7 @@ pub async fn serve_asset(
         respond("text/javascript; charset=utf-8", apps::CLIENT_JS.into())
     } else {
         let app = id.clone();
-        blocking(move || Ok(read_asset(&app, &asset)))
+        blocking(move || Ok(read_asset(&apps::current_dir(&app), &asset)))
             .await?
             .ok_or_else(|| ApiError::not_found("No such file in this app"))?
     };
@@ -253,9 +437,10 @@ pub async fn serve_asset(
     Ok(response)
 }
 
-fn read_asset(id: &str, asset: &str) -> Option<Response> {
+/// A file of the page of the version in `version`.
+pub(crate) fn read_asset(version: &std::path::Path, asset: &str) -> Option<Response> {
     use crate::platform::CanonicalPath;
-    let base = apps::current_dir(id).join("web").canonical().ok()?;
+    let base = version.join("web").canonical().ok()?;
     let file = base.join(asset).canonical().ok()?;
     if !file.starts_with(&base) || !file.is_file() {
         return None;
@@ -277,7 +462,7 @@ fn read_asset(id: &str, asset: &str) -> Option<Response> {
     Some(respond(&kind, bytes))
 }
 
-fn respond(kind: &str, bytes: Vec<u8>) -> Response {
+pub(crate) fn respond(kind: &str, bytes: Vec<u8>) -> Response {
     let mut response = bytes.into_response();
     let headers = response.headers_mut();
     if let Ok(kind) = HeaderValue::from_str(kind) {

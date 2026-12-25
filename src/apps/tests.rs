@@ -25,6 +25,12 @@ pub fn native(probe: &str) -> ! {
             chat();
         },
         "hang" => std::thread::sleep(Duration::from_secs(30)),
+        "elevated" => {
+            println!("{}", json!({"op":"count","table":"items","elevated":true}));
+            let mut reply = String::new();
+            let _ = std::io::stdin().read_line(&mut reply);
+            println!("{}", json!({ "done": reply.contains("\"ok\"") }));
+        }
         "garbage" => println!("{{not json"),
         "endless" => {
             let mut out = std::io::stdout().lock();
@@ -103,6 +109,8 @@ impl Fixture {
             files: &self.temp.path().join("files"),
             folders,
             hosts: &[],
+            caller: &host::Caller::owner(),
+            elevated: false,
         };
         host::call(&scope, function, &args)
     }
@@ -312,7 +320,7 @@ fn a_runner_that_ignores_the_rules_is_stopped() {
 }
 
 #[test]
-fn an_app_lives_through_edits_approval_and_deletion() {
+fn an_app_lives_through_edits_and_deletion() {
     let _lock = crate::storage::database::test_lock().blocking_lock();
     let temp = tempfile::tempdir().unwrap();
     crate::storage::set_grove_dir_override(Some(temp.path().join("grove")));
@@ -371,26 +379,530 @@ fn an_app_lives_through_edits_approval_and_deletion() {
     sync(id).unwrap();
     assert_eq!(status(id).error, None);
 
-    // An answer holds for the folder it was given for, and only that one.
-    let pending = loaded_access(id);
-    assert_eq!(pending[0].state, store::State::Pending);
+    // It may use what it names until the user turns that off, by name.
+    let access = || status(id).access;
+    assert_eq!(access()[0].state, store::State::Allowed);
     let answer = store::Answer {
-        kind: pending[0].kind,
-        name: pending[0].name.clone(),
-        value: pending[0].value.clone(),
+        kind: access()[0].kind,
+        name: access()[0].name.clone(),
+        value: access()[0].value.clone(),
     };
-    store::decide(id, &[answer], true).unwrap();
-    assert_eq!(loaded_access(id)[0].state, store::State::Allowed);
+    store::decide(id, &[answer], false).unwrap();
+    assert_eq!(access()[0].state, store::State::Declined);
     let other = temp.path().join("other");
     std::fs::create_dir(&other).unwrap();
     write_manifest("Bills", &other);
     sync(id).unwrap();
-    assert_eq!(loaded_access(id)[0].state, store::State::Pending);
+    assert_eq!(access()[0].state, store::State::Declined);
 
-    assert_eq!(store::changed_in("p", "t").unwrap().len(), 1);
     delete(id).unwrap();
     assert!(!dir(id).exists());
     assert!(store::list().unwrap().is_empty());
     assert!(delete("../x").is_err());
+    crate::storage::set_grove_dir_override(None);
+}
+
+fn as_role(role: &str, id: &str) -> host::Caller {
+    let limits = manifest::Role {
+        tables: [("items".to_string(), "read:all, write:own".to_string())].into(),
+        files: Some("write:own".into()),
+        ..Default::default()
+    };
+    host::Caller {
+        id: id.into(),
+        name: id.into(),
+        role: role.into(),
+        limits: Some(limits),
+        hidden: Default::default(),
+    }
+}
+
+#[test]
+fn a_role_is_held_to_its_limits_unless_the_function_is_elevated() {
+    let app = Fixture::new();
+    let run = |caller: &host::Caller, elevated: bool, body: &str| {
+        let source = format!("export default {{ t(ctx, a) {{ {body} }} }}");
+        let scope = host::Scope {
+            manifest: &app.manifest,
+            source: &source,
+            db: &app.db,
+            files: &app.temp.path().join("files"),
+            folders: &[],
+            hosts: &[],
+            caller,
+            elevated,
+        };
+        host::call(&scope, "t", &json!({}))
+    };
+    let (ann, bob) = (as_role("guest", "ann"), as_role("guest", "bob"));
+    let made = run(&ann, false, "ctx.files.write('a.txt', 'ann'); return ctx.db.table('items').insert({ name: ctx.user.name })");
+    assert_eq!(made.result, Some(json!(1)), "{made:?}");
+    let other = run(&bob, false, "const files = ctx.files.list().length; return [ctx.db.table('items').update(1, { name: 'x' }), ctx.db.table('items').remove(1), files, ctx.db.table('items').count(), typeof ctx.elevated]");
+    assert_eq!(other.result, Some(json!([0, 0, 0, 1, "undefined"])));
+    let up = "ctx.files.read('../ann/a.txt')";
+    assert!(run(&bob, false, up).error.is_some());
+    let mut stranger = bob.clone();
+    stranger.limits = Some(Default::default());
+    let body = "return ctx.db.table('items').count()";
+    assert!(run(&stranger, false, body).error.is_some());
+    // The sandbox only claiming to be elevated gains nothing.
+    let claim = |elevated| {
+        let scope = host::Scope {
+            manifest: &app.manifest,
+            source: "//native elevated",
+            db: &app.db,
+            files: app.temp.path(),
+            folders: &[],
+            hosts: &[],
+            caller: &stranger,
+            elevated,
+        };
+        host::call(&scope, "t", &json!({})).result
+    };
+    assert_eq!(
+        (claim(false), claim(true)),
+        (Some(json!(false)), Some(json!(true)))
+    );
+    let past = run(
+        &stranger,
+        true,
+        "return ctx.elevated.db.table('items').remove(1)",
+    );
+    assert_eq!(past.result, Some(json!(1)), "{past:?}");
+    let said = run(&bob, false, "throw new ctx.UserError('Full')");
+    assert!(said.user_error && !run(&bob, false, "null.x").user_error);
+}
+
+#[test]
+fn files_from_before_sharing_stay_with_the_owner() {
+    let app = Fixture::new();
+    let files = app.temp.path().join("files");
+    for file in ["old/Plan.txt", "mixed/old.txt", "mixed/new.txt"] {
+        std::fs::create_dir_all(files.join(file).parent().unwrap()).unwrap();
+        std::fs::write(files.join(file), "x").unwrap();
+    }
+    let mut guest = as_role("guest", "ann");
+    guest.limits.as_mut().unwrap().files = Some("write:all".into());
+    guest.hidden.files = ["old/Plan.txt", "mixed/old.txt"].map(Into::into).into();
+    let run = |body: &str| {
+        let source = format!("export default {{ t(ctx) {{ {body} }} }}");
+        let scope = host::Scope {
+            manifest: &app.manifest,
+            source: &source,
+            db: &app.db,
+            files: &files,
+            folders: &[],
+            hosts: &[],
+            caller: &guest,
+            elevated: false,
+        };
+        host::call(&scope, "t", &json!({}))
+    };
+    let names = "const n = (p) => ctx.files.list(p).map((f) => f.name);";
+    let seen = run(&format!(
+        "{names} return [n(''), n('mixed'), n('./mixed/')]"
+    ));
+    assert_eq!(
+        seen.result,
+        Some(json!([["mixed"], ["new.txt"], ["new.txt"]])),
+        "{seen:?}"
+    );
+    for path in [
+        "old/Plan.txt",
+        "old/./Plan.txt",
+        "OLD/plan.TXT",
+        "mixed//old.txt",
+    ] {
+        for op in ["read('P')", "write('P', 'y')", "remove('P')"] {
+            let body = format!("return ctx.files.{}", op.replace('P', path));
+            assert!(run(&body).error.is_some(), "{body}");
+        }
+    }
+    assert_eq!(
+        run("return ctx.files.read('mixed/new.txt')").result,
+        Some(json!("x"))
+    );
+    assert!(files.join("old/Plan.txt").exists());
+}
+
+/// Everything a link does, over HTTP, as a visitor's browser would.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_shared_app_from_release_to_stop() {
+    let _lock = crate::storage::database::test_lock().blocking_lock();
+    let temp = tempfile::tempdir().unwrap();
+    crate::storage::set_grove_dir_override(Some(temp.path().join("grove")));
+    let by = store::By {
+        id: "chat".into(),
+        session: Some(("p".into(), "t".into())),
+    };
+    let app = create("Signup", "", &by).unwrap();
+    let id = app.id.as_str();
+    let write = |file: &str, text: &str| std::fs::write(source_dir(id).join(file), text).unwrap();
+    write("app.json", &json!({
+        "name": "Signup",
+        "icon": "icon.svg",
+        "tables": { "signups": { "fields": { "name": "string" }, "owned": true } },
+        "functions": { "total": { "elevated": "Counts everyone" } },
+        "roles": {
+            "guest": { "label": "Guest", "call": ["join", "mine", "total", "broken"], "tables": { "signups": "write:own" } },
+            "helper": { "label": "Helper", "call": ["mine", "secret"], "tables": { "signups": "read:all" }, "files": "read:all" },
+        },
+    }).to_string());
+    let server = |version: &str| {
+        write(
+            "server/index.js",
+            &format!(
+                "export default {{
+            join: (ctx) => ctx.db.table('signups').insert({{ name: ctx.user.name }}),
+            mine: (ctx) => ctx.db.table('signups').all().map((row) => row.name),
+            total: (ctx) => ctx.elevated.db.table('signups').count(),
+            broken: () => {{ throw new Error('/Users/secret/path') }},
+            secret: () => '{version}',
+        }}"
+            ),
+        );
+        sync(id).unwrap();
+    };
+    write("icon.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    server("one");
+    assert!(icon(id).is_some_and(|icon| icon.starts_with("data:image/svg+xml;base64,")));
+    assert_eq!(released_icon(id), None);
+    let version = || status(id).version.unwrap();
+    assert_eq!(status(id).sharing.elevated[0].roles, ["guest"]);
+    assert_eq!(call_as(id, "guest", "total", &json!({})), Ok(json!(0)));
+    assert!(call_as(id, "guest", "secret", &json!({})).is_err());
+
+    // Nothing is shared until the user says so, for what they looked at.
+    assert!(share::create_link(id, "guest", None, None).is_err());
+    let roles = ["guest".to_string(), "helper".to_string()];
+    assert!(release(id, "0000000000000000", &roles, &Reveal::default()).is_err());
+    assert!(release(id, &version(), &["owner".to_string()], &Reveal::default()).is_err());
+    // What the user had stays theirs unless they show it.
+    let own = json!({ "op": "insert", "table": "signups", "row": { "name": "Me" } });
+    operate(id, &own).unwrap();
+    operate(
+        id,
+        &json!({ "op": "files.write", "path": "a/Plan.txt", "content": "x" }),
+    )
+    .unwrap();
+    assert_eq!(
+        json!(status(id).sharing.kept),
+        json!({ "tables": [["signups", 1]], "files": 1 })
+    );
+    share::ask(id, "First version", &by).unwrap();
+    assert_eq!(share::requests_in("p", "t").unwrap().len(), 1);
+    release(id, &version(), &roles, &Reveal::default()).unwrap();
+    assert!(share::requests_in("p", "t").unwrap().is_empty());
+    let link = share::create_link(id, "guest", Some(7), Some(2)).unwrap();
+    assert!(share::any_open());
+    assert_eq!(released_icon(id), icon(id));
+    // Grove starts again: nothing is in memory.
+    LIVE.lock().unwrap().clear();
+    let (told, asked) = std::sync::mpsc::channel();
+    let (app, folder) = (id.to_string(), temp.path().join("grove"));
+    std::thread::spawn(move || {
+        crate::storage::set_grove_dir_override(Some(folder));
+        told.send(status(&app).sharing.released_at.is_some())
+    });
+    assert_eq!(asked.recv_timeout(Duration::from_secs(20)), Ok(true));
+
+    let folder = temp.path().join("grove");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .on_thread_start(move || crate::storage::set_grove_dir_override(Some(folder.clone())))
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server_task = tokio::spawn(async move {
+            axum::serve(listener, visitors::router()).await.unwrap();
+        });
+        let http = reqwest::Client::new();
+        let at = |path: &str| format!("{base}/a/{}{path}", link.token);
+        let post = |path: &str, key: &str, body: Value| {
+            let request = http.post(at(path)).bearer_auth(key).json(&body);
+            async move {
+                let response = request.send().await.unwrap();
+                let status = response.status().as_u16();
+                (status, response.json::<Value>().await.unwrap_or_default())
+            }
+        };
+        let call = |key: &str, name: &str| {
+            let sent = post("/call", key, json!({ "name": name, "args": {} }));
+            async move {
+                let (status, body) = sent.await;
+                (
+                    status,
+                    body.get("result")
+                        .or(body.get("error"))
+                        .cloned()
+                        .unwrap_or(body),
+                )
+            }
+        };
+        // No Grove behind this port.
+        for path in ["/", "/api/v1/apps", "/api/v1/version", "/apps/x"] {
+            let status = http
+                .get(format!("{base}{path}"))
+                .send()
+                .await
+                .unwrap()
+                .status();
+            assert_eq!(status.as_u16(), 404, "{path}");
+        }
+        let shell = http.get(at("")).send().await.unwrap();
+        let policy = shell.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(policy.contains("frame-src 'self'") && policy.contains("frame-ancestors 'none'"));
+        let info: Value = http
+            .get(at("/info"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            (&info["app"], &info["you"]),
+            (&json!("Signup"), &Value::Null)
+        );
+
+        assert_eq!(call("", "join").await.0, 401);
+        assert_eq!(post("/join", "", json!({ "name": "  " })).await.0, 400);
+        let join = |name: &str| {
+            let sent = post("/join", "", json!({ "name": name }));
+            async move { sent.await.1["credential"].as_str().map(str::to_string) }
+        };
+        let ann = join("Ann").await.unwrap();
+        let bob = join("Bob").await.unwrap();
+        assert_eq!(join("Cat").await, None, "the link was for two");
+
+        assert_eq!(call(&ann, "join").await, (200, json!(2)));
+        assert_eq!(call(&bob, "join").await, (200, json!(3)));
+        assert_eq!(call(&ann, "mine").await, (200, json!(["Ann"])));
+        assert_eq!(call(&ann, "total").await, (200, json!(3)));
+        assert_eq!(call(&ann, "secret").await.0, 422);
+        assert_eq!(
+            call(&ann, "broken").await,
+            (422, json!("Something went wrong in this app"))
+        );
+        let bob_id = bob.split('.').next().unwrap().to_string();
+        let forged = format!("{bob_id}.{}", ann.split('.').nth(1).unwrap());
+        assert_eq!(call(&forged, "mine").await.0, 401);
+
+        // The page's files, for this visitor and this address only.
+        let (_, opened) = post("/open", &ann, json!({ "base": base })).await;
+        let files = opened["files"].as_str().unwrap().to_string();
+        let page = http.get(format!("{files}index.html")).send().await.unwrap();
+        assert_eq!(page.status().as_u16(), 200);
+        let policy = page.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(policy.starts_with("sandbox allow-scripts") && policy.contains(&files));
+        let ann_id = ann.split('.').next().unwrap();
+        let other = files.replace(ann_id, &bob_id);
+        assert_eq!(
+            http.get(format!("{other}index.html"))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16(),
+            401
+        );
+        for path in ["%2e%2e/app.json", "..%2fserver%2findex.js"] {
+            let status = http
+                .get(format!("{files}{path}"))
+                .send()
+                .await
+                .unwrap()
+                .status();
+            assert_ne!(status.as_u16(), 200, "{path}");
+        }
+
+        // Someone else's rows are marked as theirs for the Agent.
+        let rows = tokio::task::spawn_blocking({
+            let id = id.to_string();
+            move || operate(&id, &json!({ "op": "all", "table": "signups" })).unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(rows[0]["_added_by"], json!("owner"));
+        assert_eq!(rows[1]["_added_by"], json!({ "visitor": "Ann" }));
+
+        // The user's edits stay theirs until the next release.
+        server("two");
+        share::set_role(id, &bob_id, "helper").unwrap();
+        assert!(status(id).sharing.unreleased);
+        assert_eq!(call(&bob, "secret").await, (200, json!("one")));
+        assert_eq!(call(&bob, "mine").await, (200, json!(["Ann", "Bob"])));
+        assert_eq!(call(&bob, "join").await.0, 422);
+        release(id, &version(), &roles, &Reveal::default()).unwrap();
+        assert_eq!(call(&bob, "secret").await, (200, json!("two")));
+
+        // Shown at a later release.
+        let shown = Reveal {
+            tables: vec!["signups".into()],
+            files: true,
+        };
+        release(id, &version(), &roles, &shown).unwrap();
+        let all = (200, json!(["Me", "Ann", "Bob"]));
+        assert_eq!(call(&bob, "mine").await, all);
+        assert_eq!(
+            json!(status(id).sharing.kept),
+            json!({ "tables": [], "files": 0 })
+        );
+
+        // A role taken out of the release stops working.
+        release(id, &version(), &["guest".to_string()], &Reveal::default()).unwrap();
+        assert_eq!(call(&bob, "secret").await.0, 422);
+        share::remove_visitor(id, &bob_id).unwrap();
+        assert_eq!(call(&bob, "mine").await.0, 403);
+
+        // Too much of it, then the end of it.
+        let mut last = 200;
+        for _ in 0..70 {
+            last = call(&ann, "mine").await.0;
+            if last == 429 {
+                break;
+            }
+        }
+        assert_eq!(last, 429);
+        share::stop(id).unwrap();
+        assert_eq!(call(&ann, "mine").await.0, 410);
+        assert_eq!(
+            http.get(format!("{files}index.html"))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16(),
+            410
+        );
+        server_task.abort();
+    });
+    assert!(!share::any_open());
+    assert_eq!(
+        call(id, "total", &json!({}), "page"),
+        Ok(json!(3)),
+        "the data stays"
+    );
+    delete(id).unwrap();
+    assert!(share::links(id).unwrap().is_empty());
+    crate::storage::set_grove_dir_override(None);
+}
+
+#[test]
+fn grove_calls_what_an_app_schedules() {
+    let _lock = crate::storage::database::test_lock().blocking_lock();
+    let temp = tempfile::tempdir().unwrap();
+    crate::storage::set_grove_dir_override(Some(temp.path().join("grove")));
+    let app = create("Quotes", "", &store::By::default()).unwrap();
+    let id = app.id.as_str();
+    let write = |code: &str| {
+        let manifest = json!({
+            "name": "Quotes",
+            "tables": { "items": { "fields": {} } },
+            "schedules": { "pull": "5m" },
+        });
+        let source = source_dir(id);
+        std::fs::write(source.join("app.json"), manifest.to_string()).unwrap();
+        std::fs::write(source.join("server/index.js"), code).unwrap();
+        sync(id).unwrap();
+    };
+    write("export default { pull: (ctx, { any }) => ctx.db.table('items').insert({}) }");
+    let rows = || {
+        let count = json!({ "op": "count", "table": "items" });
+        operate(id, &count).unwrap().as_i64().unwrap()
+    };
+    const MINUTE: i64 = 60_000;
+    let start = 1_800_000_000_000;
+
+    assert_eq!(schedule::tick(start), 1);
+    assert_eq!((rows(), logs(id, 1)[0].by), (1, "schedule"));
+    assert_eq!(schedule::tick(start + 4 * MINUTE), 0);
+    assert_eq!(schedule::tick(start + 5 * MINUTE), 1);
+    // Asleep for hours: once, not once for each it missed.
+    assert_eq!(schedule::tick(start + 500 * MINUTE), 1);
+    assert_eq!(schedule::tick(start + 501 * MINUTE), 0);
+    // Another Grove that looked at the same moment does not get it too.
+    assert_eq!(
+        store::claim(id, "pull", 5 * MINUTE, start + 505 * MINUTE),
+        Ok(true)
+    );
+    assert_eq!(
+        store::claim(id, "pull", 5 * MINUTE, start + 505 * MINUTE),
+        Ok(false)
+    );
+    assert_eq!(rows(), 3);
+
+    // What went wrong is said until it works again.
+    write("export default { pull() { throw new Error('no quotes') } }");
+    assert_eq!(schedule::tick(start + 510 * MINUTE), 1);
+    let item = || status(id).access.remove(0);
+    assert!(item().problem.unwrap().contains("no quotes"));
+    write("export default { pull() {} }");
+    schedule::tick(start + 515 * MINUTE);
+    assert_eq!(item().problem, None);
+
+    let off = store::Answer {
+        kind: store::Kind::Schedule,
+        name: "pull".into(),
+        value: "5m".into(),
+    };
+    store::decide(id, &[off], false).unwrap();
+    assert_eq!(schedule::tick(start + 900 * MINUTE), 0);
+    delete(id).unwrap();
+    crate::storage::set_grove_dir_override(None);
+}
+
+#[test]
+fn only_creating_an_app_asks_the_user() {
+    use crate::session_approval::{decide, pending, Capability};
+    let _lock = crate::storage::database::test_lock().blocking_lock();
+    let temp = tempfile::tempdir().unwrap();
+    crate::storage::set_grove_dir_override(Some(temp.path().join("grove")));
+    let by = |chat: &str| store::By {
+        id: chat.into(),
+        session: Some(("apps-ask".into(), "t".into())),
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let made = runtime.block_on(async {
+        let create = |allow: bool| async move {
+            let name = json!({ "name": " Receipts " });
+            let asked = tokio::spawn(tools::call("app_create", by("chat-a"), name));
+            while pending("apps-ask", "t").is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(store::list().unwrap().is_empty());
+            let request = pending("apps-ask", "t").remove(0);
+            assert_eq!(request.subject, "Receipts");
+            let what = Capability::AppCreate;
+            decide("apps-ask", "t", "chat-a", what, "Receipts", allow).unwrap();
+            asked.await.unwrap()
+        };
+        assert!(create(false).await.unwrap_err().contains("does not want"));
+        assert!(store::list().unwrap().is_empty());
+        create(true).await.unwrap()
+    });
+    let id = made["id"].as_str().unwrap();
+    let read = |by| {
+        let args = json!({ "app": id, "op": "files.list" });
+        runtime.block_on(tools::call("app_data", by, args))
+    };
+    // Any Agent may use its data, from outside Grove too.
+    assert!(read(by("chat-b")).is_ok());
+    assert!(read(store::By {
+        id: "mcp:x".into(),
+        session: None
+    })
+    .is_ok());
+    assert!(pending("apps-ask", "t").is_empty());
+    delete(id).unwrap();
     crate::storage::set_grove_dir_override(None);
 }

@@ -1,4 +1,4 @@
-import type { AppAccessItem } from "./apps";
+import type { AppAccessItem, AppSharing } from "./apps";
 import { apiClient, appendHmacToUrl, getApiHost } from "./client";
 
 export type BrowserTarget = "managed" | "personal";
@@ -35,17 +35,17 @@ export function browserStreamUrl(projectId: string, taskId: string, target: Brow
 
 // ─── Session approvals ───────────────────────────────────────────────────────
 
-/** `app_data`: a Session wants the data of an App it did not create. `app_access`: an App it built asks to use something. */
-export type Capability = "personal_browser" | "computer" | "app_data" | "app_access";
+/** `app_create`: a Session wants to make an App. `app_release`: it asks to let other people use an App. */
+export type Capability = "personal_browser" | "computer" | "app_create" | "app_release";
 
 export interface PendingApproval {
   chatId: string;
   capability: Capability;
-  /** The App it is about. */
+  /** The App it is about, or the name of the one to create. */
   subject?: string;
   appName?: string;
-  /** For `app_access`: what the App asks to use. */
-  access?: AppAccessItem[];
+  /** For `app_release`: what people could do. */
+  release?: { version: string | null; sharing: AppSharing; access: AppAccessItem[] };
 }
 
 const approvalsPath = (projectId: string, taskId: string) =>

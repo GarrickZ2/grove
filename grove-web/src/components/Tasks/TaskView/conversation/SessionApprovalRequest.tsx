@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { decideApproval, getPendingApprovals, type Capability, type PendingApproval } from "../../../../api/browser";
-import { accessText } from "../../../../orbit/apps/accessText";
+import { AppReleaseCard } from "../../../../orbit/apps/AppRelease";
 import { OrbitPermissionRequest, type OrbitPermission } from "./OrbitPermissionCard";
 
 const POLL_MS = 1500;
@@ -10,7 +10,7 @@ const OPTIONS: OrbitPermission["options"] = [
   { option_id: "decline", name: "Decline", kind: "reject_once" },
 ];
 
-const REQUESTS: Record<Exclude<Capability, "app_data" | "app_access">, OrbitPermission> = {
+const REQUESTS: Record<Exclude<Capability, "app_create" | "app_release">, OrbitPermission> = {
   personal_browser: {
     id: "personal-browser-approval",
     description: "Use your browser?",
@@ -25,23 +25,18 @@ const REQUESTS: Record<Exclude<Capability, "app_data" | "app_access">, OrbitPerm
   },
 };
 
-function requestCard(request: PendingApproval): OrbitPermission {
-  const app = request.appName ?? "this app";
+/** Null for a release, which has a card of its own. */
+function requestCard(request: PendingApproval): OrbitPermission | null {
   switch (request.capability) {
-    case "app_data":
+    case "app_create":
       return {
-        id: `app-data:${request.subject}`,
-        description: `Use the data in ${app}?`,
-        detail: "For this session, the agent could read, add, change and remove what is stored in this app.",
+        id: `app-create:${request.subject}`,
+        description: `Create the app ${request.appName ?? "it asks for"}?`,
+        detail: "The agent builds it, and it keeps its own data. Only you can use it until you release it.",
         options: OPTIONS,
       };
-    case "app_access":
-      return {
-        id: `app-access:${request.subject}`,
-        description: `Allow ${app} to use this?`,
-        detail: request.access?.map(accessText).join("\n"),
-        options: OPTIONS,
-      };
+    case "app_release":
+      return null;
     default:
       return REQUESTS[request.capability];
   }
@@ -49,9 +44,9 @@ function requestCard(request: PendingApproval): OrbitPermission {
 
 /** What a pending request is, so an answered card never stands in for the next one. */
 const requestKey = (request: PendingApproval) =>
-  JSON.stringify([request.capability, request.subject, request.access?.map(({ name, value }) => [name, value])]);
+  JSON.stringify([request.capability, request.subject, request.release?.version]);
 
-/** This chat Session waiting to use the user's browser or computer, asked in its own chat. */
+/** What this chat Session waits for the user to allow, asked in its own chat. */
 export function SessionApprovalRequest({ projectId, taskId, chatId }: { projectId: string; taskId: string; chatId: string | null }) {
   const [pending, setPending] = useState<PendingApproval[]>([]);
 
@@ -75,6 +70,14 @@ export function SessionApprovalRequest({ projectId, taskId, chatId }: { projectI
   // Polling returns new objects; the card must keep its identity to stay answered.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const message = useMemo(() => (request ? requestCard(request) : null), [key]);
+  if (request?.release) {
+    const answered = () => setPending((current) => current.filter((item) => item !== request && requestKey(item) !== key));
+    return (
+      <div className="oc-ask">
+        <AppReleaseCard key={key} id={request.subject ?? ""} name={request.appName ?? "this app"} release={request.release} onAnswered={answered} />
+      </div>
+    );
+  }
   if (!request || !message) return null;
   return (
     <div className="oc-ask">
