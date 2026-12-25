@@ -9,7 +9,6 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
@@ -18,6 +17,7 @@ import remarkMath from "remark-math";
 import { convertLatexDelimiters } from "./markdownMath";
 import type { Root, RootContent } from "mdast";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { SteadyBlockList, type SteadyBlockListHandle, type SteadyRange } from "./SteadyBlockList";
 import { createSlugger } from "./headingSlug";
 import type { TocEntry } from "./MarkdownToc";
 
@@ -25,17 +25,21 @@ import type { TocEntry } from "./MarkdownToc";
  * Block-level virtualized markdown renderer for huge documents (≥30k chars).
  *
  * Splits the source into top-level mdast blocks and renders only the on-screen
- * blocks via Virtuoso. Each block goes through the existing MarkdownRenderer,
+ * blocks (SteadyBlockList). Each block goes through the existing MarkdownRenderer,
  * so code blocks, mermaid, file chips etc. all continue to work without any
  * special handling here.
  *
  * Cmd+F search runs against a pre-computed plaintext index — not the DOM —
- * so it never has to walk a 15k-line tree. Navigating to a match scrolls
- * Virtuoso to the owning block, waits for it to mount, then highlights the
- * matched range using the standard CSS Custom Highlight API.
+ * so it never has to walk a 15k-line tree. Navigating to a match scrolls to
+ * the owning block, waits for it to mount, then highlights the matched range
+ * using the standard CSS Custom Highlight API.
  */
 
 interface MdastBlock {
+  /** The source, numbered where the same text occurs again. */
+  key: string;
+  /** Rough height until the block has been drawn once. */
+  estimate: number;
   /** Raw source slice for this block; fed back into MarkdownRenderer. */
   source: string;
   /** Concatenated text content (skipping ambient decorations) — search index. */
@@ -59,7 +63,7 @@ export interface VirtualizedMarkdownHandle {
 
 export interface VirtualizedMarkdownRendererProps {
   content: string;
-  /** Forwarded as `style` on the outer Virtuoso container. */
+  /** Forwarded as `style` on the scrolling container. */
   style?: CSSProperties;
   className?: string;
   /** Reported back so the parent's search bar can show counts / drive nav. */
@@ -67,7 +71,7 @@ export interface VirtualizedMarkdownRendererProps {
   /** Reported back so the parent can render its TocPanel. */
   onHeadingsChange?: (headings: VirtualizedMarkdownHeading[]) => void;
   /** Reported back so TocPanel's "active heading" logic can hook into a
-   *  scroll surface that exists (Virtuoso's internal scroller, not the
+   *  scroll surface that exists (the list's own scroller, not the
    *  drawer body). */
   onScrollerRef?: (el: HTMLElement | null) => void;
   // Pass-through props to MarkdownRenderer:
@@ -161,6 +165,19 @@ interface Match {
   length: number;
 }
 
+/** Rough drawn height of a block, in pixels, at a common panel width. */
+function estimateHeight(type: string, source: string): number {
+  const lines = source.split("\n").length;
+  if (type === "code") return lines * 20 + 60;
+  if (type === "table") return lines * 40 + 20;
+  if (type === "heading") return 48;
+  if (type === "thematicBreak") return 40;
+  // CJK characters are about twice as wide as Latin ones.
+  let width = 0;
+  for (const char of source) width += char > "\u2e7f" ? 2 : 1;
+  return Math.max(lines, Math.ceil(width / 90)) * 26 + 14;
+}
+
 interface ParseResult {
   blocks: MdastBlock[];
   headings: VirtualizedMarkdownHeading[];
@@ -176,6 +193,8 @@ function parseContent(content: string): ParseResult {
     return {
       blocks: [
         {
+          key: content,
+          estimate: estimateHeight("paragraph", content),
           source: content,
           plaintext: content,
           plaintextLower: content.toLowerCase(),
@@ -187,13 +206,18 @@ function parseContent(content: string): ParseResult {
   const blocks: MdastBlock[] = [];
   const headings: VirtualizedMarkdownHeading[] = [];
   const slug = createSlugger();
+  const seen = new Map<string, number>();
   for (const node of tree.children) {
     const start = node.position?.start.offset ?? 0;
     const end = node.position?.end.offset ?? content.length;
     const source = content.slice(start, end);
     const plaintext = mdastNodeToPlaintext(node);
     const blockIndex = blocks.length;
+    const occurrence = seen.get(source) ?? 0;
+    seen.set(source, occurrence + 1);
     blocks.push({
+      key: occurrence ? `${source}\u0000${occurrence}` : source,
+      estimate: estimateHeight(node.type, source),
       source,
       plaintext,
       plaintextLower: plaintext.toLowerCase(),
@@ -307,7 +331,8 @@ export const VirtualizedMarkdownRenderer = forwardRef<
     renderMode,
   } = props;
 
-  const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const listRef = useRef<SteadyBlockListHandle>(null);
+  const scrollerElRef = useRef<HTMLElement | null>(null);
   // Split with math known, so a multi-line `$$` formula stays one block.
   const { blocks, headings } = useMemo(() => parseContent(convertLatexDelimiters(content)), [content]);
   const scrollToHeadingId = useCallback((id: string): boolean => {
@@ -316,21 +341,14 @@ export const VirtualizedMarkdownRenderer = forwardRef<
       (item) => item.id.normalize("NFKC").toLowerCase().replace(/[\s_-]+/g, "") === normalized,
     );
     if (!heading) return false;
-    virtuosoRef.current?.scrollToIndex({
-      index: heading.blockIndex,
-      align: "start",
-      behavior: "smooth",
-    });
+    listRef.current?.scrollToIndex(heading.blockIndex, "start");
     return true;
   }, [headings]);
-  // The set of block indexes currently mounted by Virtuoso. We need it to
+  // The set of block indexes currently mounted. We need it to
   // know when a scrolled-to block is actually in the DOM so we can highlight
   // the match inside it — chasing it via setTimeout would race with item
   // rendering.
-  const mountedRangeRef = useRef<{ startIndex: number; endIndex: number }>({
-    startIndex: 0,
-    endIndex: 0,
-  });
+  const mountedRangeRef = useRef<SteadyRange>({ start: 0, end: 0 });
 
   // Per-instance highlight names + matching <style>. Both lifetimes are bound
   // to this component instance so two previews never clobber each other.
@@ -451,12 +469,12 @@ export const VirtualizedMarkdownRenderer = forwardRef<
     if (typeof CSS === "undefined" || !("highlights" in CSS)) return;
     try { CSS.highlights.delete(highlightNames.base); } catch { /* noop */ }
     if (matches.length === 0) return;
-    const { startIndex, endIndex } = mountedRangeRef.current;
+    const { start, end } = mountedRangeRef.current;
     const hl = new Highlight();
-    for (let bi = startIndex; bi <= endIndex; bi++) {
+    for (let bi = start; bi < end; bi++) {
       const bucket = matchesByBlock.get(bi);
       if (!bucket) continue;
-      const blockEl = document.querySelector<HTMLElement>(
+      const blockEl = scrollerElRef.current?.querySelector<HTMLElement>(
         `[data-virt-block="${bi}"]`,
       );
       if (!blockEl) continue;
@@ -478,9 +496,9 @@ export const VirtualizedMarkdownRenderer = forwardRef<
     if (matches.length === 0) return;
     const match = matches[currentMatch];
     if (!match) return;
-    const { startIndex, endIndex } = mountedRangeRef.current;
-    if (match.blockIndex < startIndex || match.blockIndex > endIndex) return;
-    const blockEl = document.querySelector<HTMLElement>(
+    const { start, end } = mountedRangeRef.current;
+    if (match.blockIndex < start || match.blockIndex >= end) return;
+    const blockEl = scrollerElRef.current?.querySelector<HTMLElement>(
       `[data-virt-block="${match.blockIndex}"]`,
     );
     if (!blockEl) return;
@@ -530,11 +548,7 @@ export const VirtualizedMarkdownRenderer = forwardRef<
       return;
     }
     lastScrolledMatchRef.current = { index: currentMatch, blockIndex: match.blockIndex };
-    virtuosoRef.current?.scrollToIndex({
-      index: match.blockIndex,
-      align: "center",
-      behavior: "smooth",
-    });
+    listRef.current?.scrollToIndex(match.blockIndex, "center");
   }, [matches, currentMatch, applyVisibleHighlights, applyCurrentHighlightAndScroll]);
 
   // ── Imperative handle ─────────────────────────────────────────────────
@@ -542,11 +556,7 @@ export const VirtualizedMarkdownRenderer = forwardRef<
     ref,
     () => ({
       scrollToBlockIndex: (index: number) => {
-        virtuosoRef.current?.scrollToIndex({
-          index,
-          align: "start",
-          behavior: "smooth",
-        });
+        listRef.current?.scrollToIndex(index, "start");
       },
       scrollToHeadingId,
       setSearchQuery: (q: string) => {
@@ -585,31 +595,21 @@ export const VirtualizedMarkdownRenderer = forwardRef<
   }, [headings]);
 
   // ── Rendering ─────────────────────────────────────────────────────────
-  const itemContent = useCallback(
-    (index: number) => {
-      const block = blocks[index];
-      if (!block) return null;
-      const headingId = headingIdByBlock.get(index);
-      // For heading blocks: emit a separate anchor span carrying the id
-      // and scroll-margin so hash-nav lands flush with the heading text
-      // (not with the wrapper chrome above it). Note: `:target` styling
-      // matches THIS span, not the inner h2/h3 — virtualized rendering
-      // can't easily put the id on the heading element itself without
-      // making per-block sluggers collide. Active-heading tracking
-      // (TocPanel + IntersectionObserver) and hash navigation both work
-      // off this anchor, which is the primary use case.
+  // For heading blocks: a separate anchor span carries the id and
+  // scroll-margin so hash-nav lands flush with the heading text. `:target`
+  // styling matches THIS span, not the inner h2/h3 — the id can't go on the
+  // heading element itself without per-block sluggers colliding. It stays in
+  // the document while the heading does not, so the outline always knows
+  // where every heading is.
+  const renderAnchor = useCallback((index: number) => {
+    const headingId = headingIdByBlock.get(index);
+    return headingId && <span id={headingId} className="block" style={{ scrollMarginTop: "1rem" }} />;
+  }, [headingIdByBlock]);
+
+  const renderBlock = useCallback(
+    (block: MdastBlock) => {
       return (
-        // flow-root keeps the block's own margins inside it: Virtuoso sizes
-        // each item by its box, and margins that collapse out of it are
-        // never counted, so every correction of the drift jumps the view.
-        <div data-virt-block={index} className={`flow-root ${renderMode === "document" ? "px-8 lg:px-12" : "px-5"}`}>
-          {headingId && (
-            <span
-              id={headingId}
-              className="block"
-              style={{ scrollMarginTop: "1rem" }}
-            />
-          )}
+        <div className={renderMode === "document" ? "px-8 lg:px-12" : "px-5"}>
           <MarkdownRenderer
             content={block.source}
             onFileClick={onFileClick}
@@ -635,8 +635,6 @@ export const VirtualizedMarkdownRenderer = forwardRef<
       );
     },
     [
-      blocks,
-      headingIdByBlock,
       onFileClick,
       resolveImageUrl,
       onMermaidClick,
@@ -652,7 +650,7 @@ export const VirtualizedMarkdownRenderer = forwardRef<
   );
 
   const handleRangeChanged = useCallback(
-    (range: { startIndex: number; endIndex: number }) => {
+    (range: SteadyRange) => {
       mountedRangeRef.current = range;
       // Re-run highlights in case our target block just mounted or new
       // blocks scrolled into view. DO NOT scrollIntoView here — rangeChanged
@@ -664,16 +662,21 @@ export const VirtualizedMarkdownRenderer = forwardRef<
     [applyVisibleHighlights, applyCurrentHighlightOnly],
   );
 
+  const setScroller = useCallback((element: HTMLElement | null) => {
+    scrollerElRef.current = element;
+    onScrollerRef?.(element);
+  }, [onScrollerRef]);
+
   return (
-    <Virtuoso
-      ref={virtuosoRef}
+    <SteadyBlockList
+      ref={listRef}
       style={style}
       className={className}
-      totalCount={blocks.length}
-      itemContent={itemContent}
-      increaseViewportBy={{ top: 800, bottom: 1200 }}
-      rangeChanged={handleRangeChanged}
-      scrollerRef={(el) => onScrollerRef?.(el as HTMLElement | null)}
+      blocks={blocks}
+      renderBlock={renderBlock}
+      renderAnchor={renderAnchor}
+      onRangeChange={handleRangeChanged}
+      scrollerRef={setScroller}
     />
   );
 });
