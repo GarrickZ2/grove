@@ -687,3 +687,7 @@ body.grove-resizing {
 @media (pointer: coarse) and (max-width: 859px) {
   .file-preview-drawer { width: 100%; }
 }
+
+/* A canvas being dragged with the right button (useRightDragPan). */
+[data-right-panning], [data-right-panning] * { cursor: grabbing !important; }
+[data-right-panning] iframe { pointer-events: none !important; }

@@ -5,6 +5,7 @@ import type { GraphEdge, GraphNode } from "../../../components/Tasks/TaskView/gr
 import type { EdgeLiveState, EdgeValidity } from "../../../components/Tasks/TaskView/useTaskGraphModel";
 import { agentColor } from "../../../components/Stats/agentColors";
 import { usePinchZoom } from "../../../hooks/usePinchZoom";
+import { useRightDragPan } from "../../../hooks/useRightDragPan";
 import { resolveAgentIcon } from "../../../utils/agentIcon";
 import {
   DENSE_COUNT,
@@ -201,6 +202,13 @@ export function GraphCanvas(props: GraphCanvasProps) {
       const zoomed = zoomAround(current, factor, { x, y });
       setManual({ key, view: { ...zoomed, x: zoomed.x + dx, y: zoomed.y + dy } });
     },
+  });
+
+  // The right button pans from anywhere, agents included.
+  const rightPan = useRef(view);
+  useRightDragPan(viewportRef, {
+    onStart: () => { rightPan.current = latest.current.view; },
+    onPan: ({ dx, dy }) => setManual({ key: latest.current.fitKey, view: { ...rightPan.current, x: rightPan.current.x + dx, y: rightPan.current.y + dy } }),
   });
 
   // ── Pointer gestures: pan, drag a card, drag a connection ────────────────

@@ -53,6 +53,18 @@ async function flush() {
   });
 }
 
+/** A right-button drag across `el`; jsdom has no PointerEvent. */
+function rightDrag(el: Element, dx: number, dy: number) {
+  const send = (type: string, buttons: number, x: number, y: number) => act(() => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 2, buttons, clientX: x, clientY: y });
+    el.dispatchEvent(Object.assign(event, { pointerId: 1, pointerType: "mouse" }));
+  });
+  send("pointerdown", 2, 0, 0);
+  send("contextmenu", 2, 0, 0);
+  send("pointermove", 2, dx, dy);
+  send("pointerup", 0, dx, dy);
+}
+
 describe("OrbitTaskGraph", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -76,6 +88,16 @@ describe("OrbitTaskGraph", () => {
   function render() {
     act(() => root.render(<TaskGraph projectId="p1" taskId="t1" />));
   }
+
+  it("pans with the right button, from an agent too", async () => {
+    getTaskGraph.mockResolvedValue(GRAPH);
+    render();
+    await flush();
+    const at = () => container.querySelector<HTMLElement>(".ogr-node")!.parentElement!.style.transform.match(/-?[\d.]+/g)!.map(Number);
+    const [x, y] = at();
+    rightDrag(container.querySelector(".ogr-node")!, 30, 20);
+    expect(at().slice(0, 2)).toEqual([x + 30, y + 20]);
+  });
 
   it("renders round agents with a live status ring", async () => {
     getTaskGraph.mockResolvedValue(GRAPH);

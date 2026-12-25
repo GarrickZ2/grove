@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { Maximize2, Minus, Pause, Play, Plus } from "lucide-react";
 import type { MemoryEntity, MemoryRelation } from "../../api/memory";
 import { usePinchZoom } from "../../hooks/usePinchZoom";
+import { useRightDragPan } from "../../hooks/useRightDragPan";
 import { selectVisibleRelations } from "./memoryGraphRelations";
 import { selectMemoryGraphTopology } from "./memoryGraphTopology";
 
@@ -222,6 +223,17 @@ export function MemoryGraph({
     setPinnedNodeId(nodeId);
     dirtyRef.current = true;
   };
+
+  // The right button pans, as Shift and a drag do.
+  const rightPanFrom = useRef({ x: 0, y: 0 });
+  useRightDragPan(canvasRef, {
+    onStart: () => { rightPanFrom.current = { x: cameraRef.current.panX, y: cameraRef.current.panY }; },
+    onPan: ({ dx, dy }) => {
+      cameraRef.current.panX = rightPanFrom.current.x + dx;
+      cameraRef.current.panY = rightPanFrom.current.y + dy;
+      dirtyRef.current = true;
+    },
+  }, scene);
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0) return;

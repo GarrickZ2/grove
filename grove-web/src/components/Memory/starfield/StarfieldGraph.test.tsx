@@ -3,12 +3,25 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DialogLayerContext } from "../../ui/dialogLayerContext";
 import { twoCliques } from "./fixtures";
+import { StarfieldEngine } from "./engine";
 import { StarfieldGraph } from "./StarfieldGraph";
 
 const escape = vi.hoisted(() => ({ active: false, handler: () => {} }));
 vi.mock("../../../keyboard/useEscapeScope", () => ({
   useEscapeScope: (active: boolean, handler: () => void) => { escape.active = active; escape.handler = handler; },
 }));
+
+/** A right-button drag across `el`; jsdom has no PointerEvent. */
+function rightDrag(el: Element, dx: number, dy: number) {
+  const send = (type: string, buttons: number, x: number, y: number) => act(() => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 2, buttons, clientX: x, clientY: y });
+    el.dispatchEvent(Object.assign(event, { pointerId: 1, pointerType: "mouse" }));
+  });
+  send("pointerdown", 2, 0, 0);
+  send("contextmenu", 2, 0, 0);
+  send("pointermove", 2, dx, dy);
+  send("pointerup", 0, dx, dy);
+}
 
 describe("StarfieldGraph", () => {
   let container: HTMLDivElement;
@@ -43,6 +56,15 @@ describe("StarfieldGraph", () => {
     expect(el.dataset.memoryConstellations).toBe("2");
     expect(el.dataset.memoryNodeRadii?.split(",")).toHaveLength(data.entities.length);
     expect(el.querySelector("canvas[role=img]")?.getAttribute("aria-label")).toContain(`${data.entities.length} memories`);
+  });
+
+  it("turns the sky with the right button", () => {
+    const move = vi.spyOn(StarfieldEngine.prototype, "pointerMove");
+    const up = vi.spyOn(StarfieldEngine.prototype, "pointerUp");
+    render();
+    rightDrag(container.querySelector("canvas")!, 30, 20);
+    expect(move).toHaveBeenCalledWith(1, 30, 20, false);
+    expect(up).toHaveBeenCalledOnce();
   });
 
   it("toggles motion from the pause button", () => {

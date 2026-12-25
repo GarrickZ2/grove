@@ -1,9 +1,10 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useReducedMotion } from "framer-motion";
 import { Maximize2, Minimize2, Minus, Pause, Play, Plus, Scan } from "lucide-react";
 import type { MemoryEntity, MemoryRelation } from "../../../api/memory";
 import { useEscapeScope } from "../../../keyboard/useEscapeScope";
+import { useRightDragPan, type RightDragHandlers } from "../../../hooks/useRightDragPan";
 import { DialogLayerContext } from "../../ui/dialogLayerContext";
 import { buildStarScene, hexRgb, type InlineLook, type RGB } from "./scene";
 import { DEFAULT_GROUND } from "./render";
@@ -55,6 +56,25 @@ function local(event: ReactPointerEvent<HTMLElement> | PointerEvent, el: HTMLEle
  * Memory mind map as a star map. Inline it is a light or dark Orbit card;
  * Expand opens the full-window night sky with a continuous transition.
  */
+/** A drag with the right button, handed to the engine as an ordinary one. */
+function useRightTurn(engine: StarfieldEngine, canvas: RefObject<HTMLCanvasElement | null>): RightDragHandlers {
+  const from = useRef({ id: 0, x: 0, y: 0 });
+  const last = useRef({ x: 0, y: 0 });
+  return {
+    onStart: ({ x, y, pointerId }) => {
+      const rect = canvas.current?.getBoundingClientRect();
+      from.current = { id: pointerId, x: x - (rect?.left ?? 0), y: y - (rect?.top ?? 0) };
+      last.current = from.current;
+      engine.pointerDown(pointerId, from.current.x, from.current.y);
+    },
+    onPan: ({ dx, dy }) => {
+      last.current = { x: from.current.x + dx, y: from.current.y + dy };
+      engine.pointerMove(from.current.id, last.current.x, last.current.y, false);
+    },
+    onEnd: () => engine.pointerUp(from.current.id, last.current.x, last.current.y, false),
+  };
+}
+
 export function StarfieldGraph({ entities, relations, onOpen, look, activeCategory, pendingCount = 0 }: StarfieldGraphProps) {
   const [focus, setFocus] = useState<FocusSnapshot>(NO_FOCUS);
   const [corner, setCorner] = useState<Corner>("tl");
@@ -135,6 +155,10 @@ export function StarfieldGraph({ entities, relations, onOpen, look, activeCatego
     targets.forEach((el) => el.addEventListener("wheel", onWheel, { passive: false }));
     return () => targets.forEach((el) => el.removeEventListener("wheel", onWheel));
   }, [engine, phase]);
+
+  // The sky turns with either button.
+  useRightDragPan(canvasRef, useRightTurn(engine, canvasRef));
+  useRightDragPan(nightRef, useRightTurn(engine, nightRef), fullOpen);
 
   const pointer = useMemo(() => ({
     onPointerDown: (event: ReactPointerEvent<HTMLCanvasElement>) => {

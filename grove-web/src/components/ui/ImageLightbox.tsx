@@ -5,6 +5,7 @@ import { X, Minimize2, Copy, Download } from "lucide-react";
 import { useEscapeScope } from "../../keyboard/useEscapeScope";
 import { wheelZoomFactor } from "./wheelZoom";
 import { usePinchZoom } from "../../hooks/usePinchZoom";
+import { useRightDragPan } from "../../hooks/useRightDragPan";
 import { ContextMenu } from "./ContextMenu";
 import { copyImage, imageBlob, imageFileName, type ImageSource } from "./imageExport";
 import { saveBlobAsFile } from "./filePreview";
@@ -92,6 +93,18 @@ export function ImageLightbox({ imageUrl, svgContent, onClose }: ImageLightboxPr
       setPan((p) => ({ x: p.x + dx, y: p.y + dy }));
       return true;
     },
+  }, lightboxOpen);
+
+  // The right button moves it as the left one does; a right click opens the menu.
+  const rightPanFrom = useRef(pan);
+  useRightDragPan(containerRef, {
+    accept: (target) => !target.closest("button"),
+    onStart: () => {
+      rightPanFrom.current = pan;
+      setMenuAt(null);
+      setEasing(false);
+    },
+    onPan: ({ dx, dy }) => setPan({ x: rightPanFrom.current.x + dx, y: rightPanFrom.current.y + dy }),
   }, lightboxOpen);
 
   const source: ImageSource | null = imageUrl ? { url: imageUrl } : svgContent ? { svg: svgContent } : null;

@@ -9,6 +9,18 @@ import { wheelZoomFactor } from "./wheelZoom";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+/** A right-button drag across `el`; jsdom has no PointerEvent. */
+function rightDrag(el: Element, dx: number, dy: number) {
+  const send = (type: string, buttons: number, x: number, y: number) => act(() => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 2, buttons, clientX: x, clientY: y });
+    el.dispatchEvent(Object.assign(event, { pointerId: 1, pointerType: "mouse" }));
+  });
+  send("pointerdown", 2, 0, 0);
+  send("contextmenu", 2, 0, 0);
+  send("pointermove", 2, dx, dy);
+  send("pointerup", 0, dx, dy);
+}
+
 describe("ImageLightbox Escape isolation", () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -33,6 +45,7 @@ describe("ImageLightbox Escape isolation", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     act(() => root.unmount());
     host.remove();
     keyboardManager._resetScopes();
@@ -46,6 +59,22 @@ describe("ImageLightbox Escape isolation", () => {
       }));
     });
   }
+
+  it("moves the image with the right button and opens no menu", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    act(() => root.render(<ImageLightbox imageUrl="/image.png" onClose={() => {}} />));
+    const image = document.querySelector("[data-lightbox-active] img")!;
+    rightDrag(image, 30, 20);
+    expect(image.parentElement!.style.transform).toBe("translate(30px, 20px) scale(1)");
+    expect(document.body.textContent).not.toContain("Copy image");
+    await act(async () => { await new Promise((done) => setTimeout(done, 5)); });
+    act(() => {
+      for (const type of ["pointerdown", "contextmenu", "pointerup"]) {
+        image.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 2 }), { pointerId: 1 }));
+      }
+    });
+    expect(document.body.textContent).toContain("Copy image");
+  });
 
   it("closes the open image rather than a later mounted closed preview", () => {
     const closeImage = vi.fn();
