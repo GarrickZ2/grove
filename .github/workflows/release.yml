@@ -127,7 +127,14 @@ jobs:
           cargo tauri bundle --target "$TARGET" --features gui --bundles dmg
           DMG=$(find "target/$TARGET/release/bundle/dmg" -name "*.dmg" | head -1)
           cp "$DMG" "grove-${TAG}-${TARGET}.dmg"
-          gh release upload "$TAG" "grove-${TAG}-${TARGET}.dmg" --clobber
+          # The same file under a name that never changes, for the README's
+          # download buttons (releases/latest/download/<name>).
+          case "$TARGET" in
+            aarch64-*) STABLE="Grove-macOS-Apple-Silicon.dmg" ;;
+            *) STABLE="Grove-macOS-Intel.dmg" ;;
+          esac
+          cp "$DMG" "$STABLE"
+          gh release upload "$TAG" "grove-${TAG}-${TARGET}.dmg" "$STABLE" --clobber
 
   # Build for Linux (x86_64) - using musl for maximum compatibility
   build-linux-x64:

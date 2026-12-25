@@ -195,6 +195,11 @@ grove tui    # terminal app
 
 Single binary. Web IDE embedded. See [Requirements](#requirements).
 
+<p>
+  <a href="https://github.com/GarrickZ2/grove/releases/latest/download/Grove-macOS-Apple-Silicon.dmg"><img src="https://img.shields.io/badge/Download-macOS%20Apple%20Silicon-black?style=for-the-badge&logo=apple" alt="Download Grove for macOS, Apple silicon (DMG)"></a>
+  <a href="https://github.com/GarrickZ2/grove/releases/latest/download/Grove-macOS-Intel.dmg"><img src="https://img.shields.io/badge/Download-macOS%20Intel-black?style=for-the-badge&logo=apple" alt="Download Grove for macOS, Intel (DMG)"></a>
+</p>
+
 ### For humans
 
 Don't read install docs. Paste this into your AI agent (Claude Code, Cursor, Codex CLI, AmpCode — any of them):
