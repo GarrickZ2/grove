@@ -34,6 +34,8 @@ pub async fn get_review_comments(
 
     let (open, resolved, outdated) = data.count_by_status();
     let shared = comments::share_comment_visitors(&project_key, &task_id).unwrap_or_default();
+    let replied = comments::share_reply_visitors(&project_key, &task_id).unwrap_or_default();
+    let owner = get_git_user_name(&project_key, &task_id);
 
     let comment_entries: Vec<ReviewCommentEntry> = data
         .comments
@@ -50,6 +52,13 @@ pub async fn get_review_comments(
                 .replies
                 .into_iter()
                 .map(|r| ReviewCommentReplyEntry {
+                    editable: comments::written_by_owner(
+                        owner.as_deref(),
+                        &r.agent,
+                        &r.role,
+                        &r.model,
+                        replied.contains_key(&(c.id, r.id)),
+                    ),
                     id: r.id,
                     content: r.content,
                     agent: r.agent,
@@ -68,6 +77,13 @@ pub async fn get_review_comments(
                 .filter(serde_json::Value::is_object);
 
             ReviewCommentEntry {
+                editable: comments::written_by_owner(
+                    owner.as_deref(),
+                    &c.agent,
+                    &c.role,
+                    &c.model,
+                    shared.contains_key(&c.id),
+                ),
                 id: c.id,
                 comment_type: Some(match c.comment_type {
                     comments::CommentType::Inline => "inline".to_string(),
@@ -96,7 +112,7 @@ pub async fn get_review_comments(
         open_count: open as u32,
         resolved_count: resolved as u32,
         outdated_count: outdated as u32,
-        git_user_name: get_git_user_name(&project_key, &task_id),
+        git_user_name: owner,
     }))
 }
 
@@ -295,6 +311,54 @@ pub async fn bulk_delete_review_comments(
     get_review_comments(Path((id, task_id))).await
 }
 
+/// The owner rewrites only what they wrote; an agent's or a visitor's words
+/// stay as they were said. Deleting is open to them for every entry.
+fn check_own(
+    project_key: &str,
+    task_id: &str,
+    comment_id: u32,
+    reply_id: Option<u32>,
+) -> Result<(), StatusCode> {
+    let failed = |_| StatusCode::INTERNAL_SERVER_ERROR;
+    let comment = comments::load_comments(project_key, task_id)
+        .map_err(failed)?
+        .comments
+        .into_iter()
+        .find(|comment| comment.id == comment_id)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let (agent, role, model, via_share) = match reply_id {
+        None => {
+            let shared = comments::share_comment_visitors(project_key, task_id).map_err(failed)?;
+            (
+                comment.agent,
+                comment.role,
+                comment.model,
+                shared.contains_key(&comment_id),
+            )
+        }
+        Some(id) => {
+            let reply = comment
+                .replies
+                .into_iter()
+                .find(|reply| reply.id == id)
+                .ok_or(StatusCode::NOT_FOUND)?;
+            let replied = comments::share_reply_visitors(project_key, task_id).map_err(failed)?;
+            (
+                reply.agent,
+                reply.role,
+                reply.model,
+                replied.contains_key(&(comment_id, id)),
+            )
+        }
+    };
+    let owner = get_git_user_name(project_key, task_id);
+    if comments::written_by_owner(owner.as_deref(), &agent, &role, &model, via_share) {
+        Ok(())
+    } else {
+        Err(StatusCode::FORBIDDEN)
+    }
+}
+
 /// PUT /api/v1/projects/{id}/tasks/{taskId}/review/comments/{commentId}/content
 pub async fn edit_review_comment(
     Path((id, task_id, comment_id)): Path<(String, String, u32)>,
@@ -302,6 +366,7 @@ pub async fn edit_review_comment(
 ) -> Result<Json<ReviewCommentsResponse>, StatusCode> {
     let (_project, project_key) = find_project_by_id(&id)?;
 
+    check_own(&project_key, &task_id, comment_id, None)?;
     let edited = comments::edit_comment(&project_key, &task_id, comment_id, &req.content)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
@@ -319,6 +384,7 @@ pub async fn edit_review_reply(
 ) -> Result<Json<ReviewCommentsResponse>, StatusCode> {
     let (_project, project_key) = find_project_by_id(&id)?;
 
+    check_own(&project_key, &task_id, comment_id, Some(reply_id))?;
     let edited = comments::edit_reply(&project_key, &task_id, comment_id, reply_id, &req.content)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 

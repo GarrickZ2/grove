@@ -214,7 +214,7 @@ function PreviewCommentList({ comments, agent, canSend, sendable, onOpen, onStat
             onStatus={onStatus ? (list, status) => list.forEach((row) => onStatus(row.id, status)) : undefined}
             onReply={onReply ? (row, text) => onReply(row.id, text) : undefined}
             changes={changes ? {
-              canChange: (row, replyId) => changes.canChange(row.entry, replyId),
+              canRemove: (row, replyId) => changes.canRemove(row.entry, replyId),
               edit: (row, text, replyId) => changes.edit(row.entry, text, replyId),
               remove: (row, replyId) => changes.remove(row.entry, replyId),
             } : undefined}
@@ -230,13 +230,13 @@ function PreviewCommentList({ comments, agent, canSend, sendable, onOpen, onStat
   );
 }
 
-/** The file's comment as a card shows it: open or resolved, and only what the reader may change is theirs. */
+/** The file's comment as a card shows it: open or resolved, and only what the reader may delete is theirs. */
 function cardOf(comment: ReviewCommentEntry, changes?: ThreadChanges<ReviewCommentEntry>): ReviewCommentEntry {
   return {
     ...comment,
     status: comment.status === "resolved" ? "resolved" : "open",
-    mine: changes?.canChange(comment) ?? false,
-    replies: comment.replies.map((reply) => ({ ...reply, mine: changes?.canChange(comment, reply.id) ?? false })),
+    mine: changes?.canRemove(comment) ?? false,
+    replies: comment.replies.map((reply) => ({ ...reply, mine: changes?.canRemove(comment, reply.id) ?? false })),
   };
 }
 
@@ -357,7 +357,7 @@ export function FilePreviewDrawer({
   }, [fileName, content]);
   const virtRef = useRef<VirtualizedMarkdownHandle>(null);
   // Tracked as state (not a ref) so consumers like TocPanel re-render when
-  // Virtuoso's internal scroller mounts — a plain ref mutation would never
+  // the virtualized list's own scroller mounts — a plain ref mutation would never
   // trigger the effects that depend on the scroll element.
   const [virtScroller, setVirtScroller] = useState<HTMLElement | null>(null);
   // Stable RefObject wrapper around `virtScroller` for the TocPanel API,
@@ -886,7 +886,7 @@ export function FilePreviewDrawer({
           {showToc && effectiveTocEntries.length > 1 && (
             <TocPanel
               entries={effectiveTocEntries}
-              // In virtualized mode the scroll surface is Virtuoso's internal
+              // In virtualized mode the scroll surface is the list's own
               // scroller, not the drawer body — TocPanel's active-heading
               // tracking watches scroll on this element.
               scrollRoot={

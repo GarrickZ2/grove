@@ -101,6 +101,8 @@ export interface CommentReply {
   timestamp: string;
   /** On a share link: written by the person reading it. */
   mine?: boolean;
+  /** False where the reader did not write it: they may still delete it, but not rewrite it. */
+  editable?: boolean;
 }
 
 export type CommentType = 'inline' | 'file' | 'project';
@@ -122,6 +124,8 @@ export interface ReviewCommentEntry {
   via_share?: boolean; // written by someone the task was shared with
   /** On a share link: written by the person reading it, who may change it. */
   mine?: boolean;
+  /** False where the reader did not write it: they may still delete it, but not rewrite it. */
+  editable?: boolean;
   /** Where in the rendered file a comment made on a preview or a design page sits. */
   anchor?: Record<string, unknown>;
 }

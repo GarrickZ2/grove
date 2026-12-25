@@ -39,7 +39,7 @@ export function SharedSketchPage({ source }: { source: SharedSketches }) {
     const { editComment, deleteComment } = source;
     if (!editComment || !deleteComment) return undefined;
     return {
-      canChange: writtenByReader,
+      canRemove: writtenByReader,
       edit: async (comment, text, replyId) => {
         await editComment(comment.id, text, replyId);
         await reload();

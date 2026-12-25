@@ -557,9 +557,9 @@ export function useArtifactsPanel({ projectId, task, previewRequest, lastChatIdl
     if (sharedComments) setFileComments(await sharedComments.reply(id, text));
     else if (projectId) setFileComments((await replyReviewComment(projectId, task.id, id, text)).comments);
   }, [projectId, task.id, sharedComments]);
-  // The owner may change every comment; a share link's reader what they wrote.
+  // The owner may delete every comment; a share link's reader what they wrote.
   const previewCommentChanges = useMemo<ThreadChanges<ReviewCommentEntry>>(() => ({
-    canChange: sharedComments ? writtenByReader : () => true,
+    canRemove: sharedComments ? writtenByReader : () => true,
     edit: async (comment, text, replyId) => {
       if (sharedComments) takeFileComments(await sharedComments.edit(comment.id, text, replyId));
       else if (projectId) {

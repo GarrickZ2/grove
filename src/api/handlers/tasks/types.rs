@@ -249,6 +249,8 @@ pub struct ReviewCommentReplyEntry {
     pub model: String,
     pub role: String,
     pub timestamp: String,
+    /// Written by the owner, who may rewrite only their own words.
+    pub editable: bool,
 }
 
 /// Review comment entry
@@ -271,6 +273,8 @@ pub struct ReviewCommentEntry {
     pub role: String,
     pub timestamp: String,
     pub status: String,
+    /// Written by the owner, who may rewrite only their own words.
+    pub editable: bool,
     pub replies: Vec<ReviewCommentReplyEntry>,
     /// Written by someone the Task was shared with.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

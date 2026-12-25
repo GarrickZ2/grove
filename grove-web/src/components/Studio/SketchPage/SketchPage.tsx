@@ -184,9 +184,9 @@ export function SketchPage({ projectId, taskId, isChatBusy, lastChatIdleAt }: Pr
     void Promise.resolve().then(reloadComments);
   }, [reloadComments, lastChatIdleAt, activeId]);
   useCommentsChanged(projectId, taskId, reloadComments);
-  // The owner may change every comment and reply, whoever wrote it.
+  // The owner may delete every comment and reply, whoever wrote it.
   const changes = useMemo<ThreadChanges<SketchComment>>(() => ({
-    canChange: () => true,
+    canRemove: () => true,
     edit: async (comment, text, replyId) => {
       if (replyId === undefined) await editComment(projectId, taskId, comment.id, text);
       else await editReply(projectId, taskId, comment.id, replyId, text);

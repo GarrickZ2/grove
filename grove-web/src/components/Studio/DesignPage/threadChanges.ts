@@ -1,9 +1,9 @@
 /** Editing and deleting what was said, for the panels that show threads.
- *  The owner may change everything; a share link's reader only what they
- *  wrote. A reply is named by its id; without one it is the comment, and
+ *  Everyone rewrites only what they wrote. The owner may delete everything;
+ *  a share link's reader only what they wrote. A reply is named by its id; without one it is the comment, and
  *  deleting the comment deletes its thread. */
 export interface ThreadChanges<C> {
-  canChange: (comment: C, replyId?: number) => boolean;
+  canRemove: (comment: C, replyId?: number) => boolean;
   edit: (comment: C, text: string, replyId?: number) => Promise<void>;
   remove: (comment: C, replyId?: number) => Promise<void>;
 }

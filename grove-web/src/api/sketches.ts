@@ -214,7 +214,7 @@ export interface SketchCommentReply {
   author: string;
   content: string;
   timestamp: string;
-  /** On a share link: written by the person reading it. */
+  /** Written by the person reading it. */
   mine?: boolean;
 }
 
@@ -227,7 +227,7 @@ export interface SketchComment {
   timestamp: string;
   status: 'open' | 'resolved';
   via_share: boolean;
-  /** On a share link: written by the person reading it. */
+  /** Written by the person reading it. */
   mine?: boolean;
   replies: SketchCommentReply[];
 }

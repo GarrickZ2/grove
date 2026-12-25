@@ -392,7 +392,7 @@ export function CommentDetailModal({
                         <Reply style={{ width: 13, height: 13 }} />
                       </button>
                     )}
-                    {onEditReply && reply.mine !== false && (
+                    {onEditReply && reply.mine !== false && reply.editable !== false && (
                       <button
                         onClick={() => handleStartEditReply(reply.id, reply.content)}
                         title="Edit reply"
@@ -535,7 +535,7 @@ export function CommentDetailModal({
               Reply
             </button>
           )}
-          {onEdit && comment.mine !== false && (
+          {onEdit && comment.mine !== false && comment.editable !== false && (
             <button
               onClick={handleStartEditComment}
               style={{

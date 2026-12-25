@@ -74,6 +74,22 @@ pub fn parse_author_to_agent_role(author: &str) -> (String, String) {
     (author.to_string(), String::new())
 }
 
+/// The name the owner's comments are signed with when git has none.
+pub const OWNER: &str = "You";
+
+/// Whether the owner wrote an entry, rather than an agent or a share link's
+/// visitor. `owner` is their git name, which their comments are signed with.
+pub fn written_by_owner(
+    owner: Option<&str>,
+    agent: &str,
+    role: &str,
+    model: &str,
+    via_share: bool,
+) -> bool {
+    let signed = |name: &str| parse_author_to_agent_role(name) == (agent.into(), role.into());
+    !via_share && model.is_empty() && (signed(OWNER) || owner.is_some_and(signed))
+}
+
 /// Build display "author" string from agent + role.
 /// ─ kept public for MCP response types and frontend migration helpers.
 pub fn build_author(agent: &str, role: &str) -> String {
@@ -871,6 +887,18 @@ pub fn delete_reply(project: &str, task_id: &str, comment_id: u32, reply_id: u32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_the_owner_from_agents_and_visitors() {
+        let ada = Some("Ada (Ops)");
+        assert!(written_by_owner(ada, "Ada", "Ops", "", false));
+        assert!(written_by_owner(ada, "You", "", "", false));
+        assert!(written_by_owner(None, "You", "", "", false));
+        // An agent, with and without a model, and a visitor of the same name.
+        assert!(!written_by_owner(ada, "Codex", "", "6.1 Sol", false));
+        assert!(!written_by_owner(ada, "Claude Code", "", "", false));
+        assert!(!written_by_owner(ada, "Ada", "Ops", "", true));
+    }
 
     #[test]
     fn test_extract_lines_basic() {

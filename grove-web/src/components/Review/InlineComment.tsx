@@ -42,7 +42,7 @@ interface CommentCardProps {
   /** Send it to the agent, instead of through the chat event; null where there is no agent. */
   onSend?: (() => void) | null;
   isCollapsed?: boolean;
-  /** For a narrow popover: one line of head, the text under the name. */
+  /** For a narrow popover, whose own head has the thread's status and actions: one line of head, the text under the name. */
   compact?: boolean;
   mentionItems?: MentionItem[] | null;
 }
@@ -114,7 +114,7 @@ export function CommentCard({ comment, onDelete, onReply, onResolve, onReopen, o
         {lineRange && (
           <span style={{ fontSize: 10, color: 'var(--color-text-muted)', fontFamily: 'monospace' }}>{lineRange}</span>
         )}
-        {!(compact && comment.status === 'open') && <span
+        {!compact && <span
           className="diff-comment-status-badge"
           style={{
             color: statusColor,
@@ -133,7 +133,7 @@ export function CommentCard({ comment, onDelete, onReply, onResolve, onReopen, o
               <CheckCircle style={{ width: 13, height: 13 }} />
             </button>
           )}
-          {activeChatId && onSend !== null && (
+          {!compact && activeChatId && onSend !== null && (
             <button
               className="diff-comment-action-btn"
               onClick={() => {
@@ -164,7 +164,7 @@ export function CommentCard({ comment, onDelete, onReply, onResolve, onReopen, o
               <Reply style={{ width: 13, height: 13 }} />
             </button>
           )}
-          {onEdit && comment.mine !== false && (
+          {onEdit && comment.mine !== false && comment.editable !== false && (
             <button
               className="diff-comment-action-btn"
               onClick={handleStartEditComment}
@@ -271,7 +271,7 @@ export function CommentCard({ comment, onDelete, onReply, onResolve, onReopen, o
                 <span className="diff-comment-author" style={compact ? undefined : { fontSize: 11 }}><AgentDisplay agent={reply.agent} role={reply.role} model={reply.model} /></span>
                 <span className="diff-comment-time" title={formatTime(reply.timestamp)}>{compact ? relativeText(reply.timestamp) : formatTime(reply.timestamp)}</span>
                 <span className="diff-comment-actions">
-                  {onReply && !compact && (
+                  {onReply && (
                     <button
                       className="diff-comment-action-btn"
                       onClick={() => onReply(comment.id)}
@@ -280,7 +280,7 @@ export function CommentCard({ comment, onDelete, onReply, onResolve, onReopen, o
                       <Reply style={{ width: 11, height: 11 }} />
                     </button>
                   )}
-                  {onEditReply && reply.mine !== false && (
+                  {onEditReply && reply.mine !== false && reply.editable !== false && (
                     <button
                       className="diff-comment-action-btn"
                       onClick={() => handleStartEditReply(reply.id, reply.content)}

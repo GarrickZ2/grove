@@ -386,7 +386,7 @@ pub struct SketchComment {
     timestamp: String,
     status: &'static str,
     via_share: bool,
-    /// Written by the share link visitor reading it.
+    /// Written by whoever is reading: the owner, or the share link's visitor.
     mine: bool,
     replies: Vec<SketchCommentReply>,
 }
@@ -495,7 +495,14 @@ pub fn sketch_comments_seen_by(
         .collect();
     let shared = comments::share_comment_visitors(project, task_id).unwrap_or_default();
     let replied = comments::share_reply_visitors(project, task_id).unwrap_or_default();
-    let by_visitor = |id: Option<&String>| visitor.is_some() && id.map(String::as_str) == visitor;
+    let owner = match visitor {
+        None => super::crud::get_git_user_name(project, task_id),
+        Some(_) => None,
+    };
+    let is_mine = |author: Option<&String>, agent: &str, role: &str, model: &str| match visitor {
+        Some(id) => author.is_some_and(|author| author == id),
+        None => comments::written_by_owner(owner.as_deref(), agent, role, model, author.is_some()),
+    };
     Ok(comments::load_comments(project, task_id)?
         .comments
         .into_iter()
@@ -520,12 +527,22 @@ pub fn sketch_comments_seen_by(
                     _ => "open",
                 },
                 via_share: shared.contains_key(&comment.id),
-                mine: by_visitor(shared.get(&comment.id)),
+                mine: is_mine(
+                    shared.get(&comment.id),
+                    &comment.agent,
+                    &comment.role,
+                    &comment.model,
+                ),
                 replies: comment
                     .replies
                     .into_iter()
                     .map(|reply| SketchCommentReply {
-                        mine: by_visitor(replied.get(&(comment.id, reply.id))),
+                        mine: is_mine(
+                            replied.get(&(comment.id, reply.id)),
+                            &reply.agent,
+                            &reply.role,
+                            &reply.model,
+                        ),
                         id: reply.id,
                         author: comments::build_author(&reply.agent, &reply.role),
                         content: reply.content,
