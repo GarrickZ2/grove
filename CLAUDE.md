@@ -304,6 +304,7 @@ Apps outside Grove (Claude Code in a terminal, Codex, Cursor, claude.ai) manage 
 - **Over HTTP** — `/mcp` on Grove's own address, signed in the standard MCP way: OAuth 2.1 with PKCE and dynamic client registration (`src/api/handlers/grove_mcp_auth.rs`, `src/storage/grove_mcp.rs`). The authorize page `/oauth/authorize` is the web app behind Grove's own sign-in. Approved apps are listed and disconnected in Settings › Grove MCP; `mcp.enabled` turns it all off.
 - Messages an app sends carry an `mcp_message` envelope and the sender `mcp:<connection>`.
 
+- **Other machines** — every tool but `list_machines` takes an optional `machine` (a paired machine's id or name; left out, this one). The call runs whole on that machine over the pair's link (`Call::GroveMcp`, `src/grove_mcp/machines.rs`), MCP Tasks included: a Task id there is `{machine}/{id}`. It works in both directions of a pair; the target's own `mcp.enabled` decides. A new tool also needs its line in `GroveMcpService::run`.
 ## AI Integration Flow (per-task)
 
 1. Task is created → git worktree (Coding) or `~/.grove/studios/<project>/tasks/<task>/` (Studio)

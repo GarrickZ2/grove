@@ -25,10 +25,16 @@ export function revokeGroveMcpConnection(id: string): Promise<void> {
   return apiClient.delete(`/api/v1/grove-mcp/connections/${encodeURIComponent(id)}`);
 }
 
+export interface AuthorizeClient {
+  name: string;
+  /** Names of the machines paired with this one, which the app can work on too. */
+  machines: string[];
+}
+
 /** The app asking to connect, once its request checks out. */
-export function getAuthorizeClient(clientId: string, redirectUri: string): Promise<{ name: string }> {
+export function getAuthorizeClient(clientId: string, redirectUri: string): Promise<AuthorizeClient> {
   const query = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri });
-  return apiClient.get<{ name: string }>(`/api/v1/grove-mcp/oauth/client?${query}`);
+  return apiClient.get<AuthorizeClient>(`/api/v1/grove-mcp/oauth/client?${query}`);
 }
 
 export interface AuthorizeDecision {

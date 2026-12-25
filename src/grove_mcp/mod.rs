@@ -7,6 +7,8 @@
 //! Transport and sign-in live in `api::handlers::grove_mcp`; this module is
 //! what the tools do.
 
+pub mod machines;
+
 use crate::agent_graph::tools::SendConfig;
 use crate::error::{GroveError, Result};
 use crate::radio::{RadioEvent, TurnActionKind, TurnEvent};
@@ -18,9 +20,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// The app on the other end: who messages carry and lists show.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct App {
-    /// The approved connection's id, or `local` for this computer.
+    /// The approved connection's id, or `local` for this computer. An app
+    /// calling through another machine has that machine's id in front.
     pub id: String,
     pub name: String,
 }

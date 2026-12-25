@@ -5,7 +5,7 @@
 //! carries frames both ways, and its traffic is the heartbeat: a machine is
 //! online exactly while a connection to it is alive.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -36,6 +36,9 @@ pub enum Frame {
     Hello {
         profile: Profile,
         version: String,
+        /// It answers `Call::GroveMcp`.
+        #[serde(default)]
+        grove_mcp: bool,
     },
     Profile {
         profile: Profile,
@@ -60,6 +63,8 @@ pub enum Frame {
 pub enum Call {
     Buddies,
     MessageBuddy(crate::buddy::chat::BuddyMessage),
+    /// Only for a machine whose hello says `grove_mcp`.
+    GroveMcp(crate::grove_mcp::machines::Request),
 }
 
 struct Session {
@@ -76,6 +81,8 @@ static CALLS: Lazy<Mutex<HashMap<(String, String), Waiting>>> = Lazy::new(Mutex:
 /// Why a machine refused us, until a connection succeeds.
 static REFUSED: Lazy<Mutex<HashMap<String, &'static str>>> = Lazy::new(Mutex::default);
 static VERSIONS: Lazy<Mutex<HashMap<String, String>>> = Lazy::new(Mutex::default);
+/// Machines that answer `Call::GroveMcp`.
+static SERVES_GROVE_MCP: Lazy<Mutex<HashSet<String>>> = Lazy::new(Mutex::default);
 
 fn lock<T>(mutex: &'static Lazy<Mutex<T>>) -> std::sync::MutexGuard<'static, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -102,6 +109,20 @@ pub fn version(id: &str) -> Option<String> {
     lock(&VERSIONS).get(id).cloned()
 }
 
+fn remember_hello(id: &str, version: String, grove_mcp: bool) {
+    lock(&VERSIONS).insert(id.to_string(), version);
+    let mut serving = lock(&SERVES_GROVE_MCP);
+    if grove_mcp {
+        serving.insert(id.to_string());
+    } else {
+        serving.remove(id);
+    }
+}
+
+pub fn serves_grove_mcp(id: &str) -> bool {
+    lock(&SERVES_GROVE_MCP).contains(id)
+}
+
 /// Send a frame to a machine; false when it isn't connected.
 pub fn send(id: &str, frame: Frame) -> bool {
     lock(&SESSIONS)
@@ -117,7 +138,11 @@ fn answers_no_calls(version: &str) -> bool {
 
 /// Ask a machine for something and wait for its answer.
 pub async fn ask(machine: &str, call: Call, limit: Duration) -> Result<serde_json::Value, String> {
-    if version(machine).is_some_and(|version| answers_no_calls(&version)) {
+    let too_old = match &call {
+        Call::GroveMcp(_) => status(machine) == "online" && !serves_grove_mcp(machine),
+        _ => version(machine).is_some_and(|version| answers_no_calls(&version)),
+    };
+    if too_old {
         return Err("That machine runs an older Grove; update it first".into());
     }
     let id = uuid::Uuid::new_v4().to_string();
@@ -132,6 +157,10 @@ pub async fn ask(machine: &str, call: Call, limit: Duration) -> Result<serde_jso
     lock(&CALLS).remove(&key);
     match result {
         Ok(Ok(answer)) => answer,
+        Ok(Err(_)) => Err(
+            "The connection to that machine was lost; what was asked may still have been done"
+                .into(),
+        ),
         _ => Err("That machine did not answer; it may need updating".into()),
     }
 }
@@ -140,6 +169,9 @@ async fn answer(machine: &str, call: Call) -> crate::error::Result<serde_json::V
     match call {
         Call::Buddies => crate::buddy::chat::here(None),
         Call::MessageBuddy(message) => crate::buddy::chat::receive(machine, message).await,
+        Call::GroveMcp(request) => {
+            crate::api::handlers::grove_mcp::answer_machine(machine, request).await
+        }
     }
 }
 
@@ -171,6 +203,8 @@ fn unregister(id: &str, generation: u64) {
         list.retain(|session| session.generation != generation);
         if list.is_empty() {
             sessions.remove(id);
+            // No answer can arrive any more.
+            lock(&CALLS).retain(|(machine, _), _| machine != id);
         }
     }
 }
@@ -179,6 +213,7 @@ fn hello() -> crate::error::Result<Frame> {
     Ok(Frame::Hello {
         profile: super::this()?,
         version: env!("CARGO_PKG_VERSION").to_string(),
+        grove_mcp: true,
     })
 }
 
@@ -200,8 +235,12 @@ enum Ended {
 /// Act on a frame from `id`; true when the pair is over.
 fn receive(id: &str, frame: Frame) -> bool {
     match frame {
-        Frame::Hello { profile, version } => {
-            lock(&VERSIONS).insert(id.to_string(), version);
+        Frame::Hello {
+            profile,
+            version,
+            grove_mcp,
+        } => {
+            remember_hello(id, version, grove_mcp);
             remember_profile(id, profile);
         }
         Frame::Profile { profile } => remember_profile(id, profile),
@@ -322,7 +361,12 @@ pub async fn accept(socket: WebSocket, device: Option<String>) {
     let Ok(Some(Wire::Text(text))) = first else {
         return;
     };
-    let Ok(Frame::Hello { profile, version }) = serde_json::from_str(&text) else {
+    let Ok(Frame::Hello {
+        profile,
+        version,
+        grove_mcp,
+    }) = serde_json::from_str(&text)
+    else {
         return;
     };
     let Ok(this) = super::this() else { return };
@@ -334,7 +378,7 @@ pub async fn accept(socket: WebSocket, device: Option<String>) {
         eprintln!("[Grove] could not record a paired machine: {error}");
         return;
     }
-    lock(&VERSIONS).insert(id.clone(), version);
+    remember_hello(&id, version, grove_mcp);
 
     let (generation, frames) = register(&id);
     if let Ok(hello) = hello() {
@@ -534,6 +578,48 @@ mod tests {
                 .contains("did not answer")
         );
         unregister("link-test-silent", session);
+    }
+
+    #[tokio::test]
+    async fn a_lost_connection_ends_the_calls_waiting_on_it() {
+        let (session, mut frames) = register("link-test-lost");
+        let asking = tokio::spawn(ask(
+            "link-test-lost",
+            Call::Buddies,
+            Duration::from_secs(60),
+        ));
+        frames.recv().await.unwrap();
+        unregister("link-test-lost", session);
+        let error = asking.await.unwrap().unwrap_err();
+        assert!(error.contains("connection"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn grove_mcp_is_asked_only_of_machines_that_say_they_serve_it() {
+        let id = "link-test-mcp";
+        let (session, mut frames) = register(id);
+        let call =
+            || Call::GroveMcp(crate::grove_mcp::machines::Request::GetTask { task: "t".into() });
+        // A hello from before Grove MCP reached other machines.
+        let old = r#"{"type":"hello","profile":{"id":"x","name":"X"},"version":"0.17.0"}"#;
+        assert!(!receive(id, serde_json::from_str(old).unwrap()));
+        let error = ask(id, call(), Duration::from_secs(5)).await.unwrap_err();
+        assert!(error.contains("older Grove"), "{error}");
+        assert!(frames.try_recv().is_err());
+
+        remember_hello(id, "0.18.0".into(), true);
+        let asking = tokio::spawn(ask(id, call(), Duration::from_secs(5)));
+        let asked = frames.recv().await.unwrap();
+        let wire = serde_json::to_string(&asked).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<Frame>(&wire).unwrap(),
+            Frame::Call {
+                call: Call::GroveMcp(_),
+                ..
+            }
+        ));
+        asking.abort();
+        unregister(id, session);
     }
 
     #[test]

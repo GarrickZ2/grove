@@ -6,7 +6,11 @@
 use super::buddy_mcp::success;
 use super::session_mcp;
 use crate::agent_graph::tools::SendConfig;
-use crate::grove_mcp::{self, App, NewSession, Outcome};
+use crate::grove_mcp::{
+    self,
+    machines::{self, Reply, Request},
+    App, NewSession, Outcome,
+};
 use crate::session_scope::SessionScope;
 use axum::http::request::Parts;
 use once_cell::sync::Lazy;
@@ -51,7 +55,9 @@ const INSTRUCTIONS: &str =
 the user: find or create the Project and Task, hand work to a Session with send, and read the \
 outcome it returns. Code changes belong in a Task of the target Project. send waits for the \
 turn to finish; if it comes back still running, call wait with the same session. A waiting \
-Session needs an answer: respond to it, or tell the user. For a small tool, form or tracker of \
+Session needs an answer: respond to it, or tell the user. Everything happens on this machine \
+unless you pass machine: list_machines shows the user's others. Ids, names and file paths belong \
+to the machine they came from, so pass the same machine with them. For a small tool, form or tracker of \
 the user's own, make a Grove App with the app_ tools; writing its code needs file access to this \
 computer, so without it, hand the work to a Session. Use read_session to look at a \
 Session's history and list_agents to pick an Agent.";
@@ -283,6 +289,15 @@ impl Default for GroveMcpService {
 impl GroveMcpService {
     #[tool(
         annotations(read_only_hint = true),
+        name = "list_machines",
+        description = "List the machines the other tools can work on: this one and those the user paired with it, each with the id machine takes and whether it is online. needs_update means its Grove is too old for this."
+    )]
+    async fn list_machines(&self) -> Result<CallToolResult, McpError> {
+        success(machines::list().map_err(internal)?)
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
         name = "list_projects",
         description = "List the user's Projects (archived ones too), each with the id other tools take."
     )]
@@ -480,7 +495,7 @@ impl GroveMcpService {
     #[tool(
         annotations(read_only_hint = true),
         name = "list_buddies",
-        description = "List the user's Buddies on this computer: id, name, role and whether each is idle, running or waiting."
+        description = "List the user's Buddies on a machine: id, name, role and whether each is idle, running or waiting."
     )]
     async fn list_buddies(&self) -> Result<CallToolResult, McpError> {
         success(json!({"buddies": crate::buddy::chat::here(None).map_err(internal)?}))
@@ -579,6 +594,120 @@ impl GroveMcpService {
     }
 }
 
+fn parse<T: serde::de::DeserializeOwned>(arguments: JsonObject) -> Result<Parameters<T>, McpError> {
+    serde_json::from_value(serde_json::Value::Object(arguments))
+        .map(Parameters)
+        .map_err(invalid)
+}
+
+impl GroveMcpService {
+    /// Run a tool on this machine, whichever machine the app is connected to.
+    async fn run(
+        &self,
+        app: App,
+        tool: &str,
+        arguments: JsonObject,
+        tasks: bool,
+    ) -> Result<CallToolResponse, McpError> {
+        if crate::apps::tools::is_tool(tool) {
+            let by = crate::apps::store::By {
+                id: format!("mcp:{}", app.id),
+                session: None,
+            };
+            let arguments = serde_json::Value::Object(arguments);
+            return Ok(crate::apps::tools::call_mcp(tool, by, arguments)
+                .await
+                .into());
+        }
+        let result = match tool {
+            "send" => {
+                let Parameters(input) = parse::<SendInput>(arguments)?;
+                if tasks && input.wait {
+                    return send_as_task(app, input).await;
+                }
+                self.send(Parameters(input), Extension(app)).await
+            }
+            "wait" => {
+                let Parameters(input) = parse::<WaitInput>(arguments)?;
+                if tasks {
+                    grove_mcp::status(&input.session).map_err(invalid)?;
+                    return Ok(wait_as_task(input.session));
+                }
+                self.wait(Parameters(input)).await
+            }
+            "list_machines" => self.list_machines().await,
+            "list_projects" => self.list_projects().await,
+            "create_project" => self.create_project(parse(arguments)?).await,
+            "list_tasks" => self.list_tasks(parse(arguments)?).await,
+            "create_task" => self.create_task(parse(arguments)?, Extension(app)).await,
+            "list_sessions" => self.list_sessions(parse(arguments)?).await,
+            "read_session" => self.read_session(parse(arguments)?).await,
+            "search_sessions" => self.search_sessions(parse(arguments)?).await,
+            "list_agents" => self.list_agents().await,
+            "respond" => self.respond(parse(arguments)?).await,
+            "manage_queue" => self.manage_queue(parse(arguments)?).await,
+            "stop" => self.stop(parse(arguments)?).await,
+            "list_buddies" => self.list_buddies().await,
+            "message_buddy" => self.message_buddy(parse(arguments)?, Extension(app)).await,
+            "create_routine" => self.create_routine(parse(arguments)?).await,
+            "list_routines" => self.list_routines(parse(arguments)?).await,
+            "update_routine" => self.update_routine(parse(arguments)?).await,
+            "delete_routine" => self.delete_routine(parse(arguments)?).await,
+            _ => return Err(invalid(format!("Unknown tool {tool}"))),
+        };
+        result.map(Into::into)
+    }
+}
+
+/// Answer a paired machine whose app works on this one. This machine's own
+/// Grove MCP switch decides whether it may.
+pub(crate) async fn answer_machine(
+    machine: &str,
+    request: Request,
+) -> crate::error::Result<serde_json::Value> {
+    use crate::error::GroveError;
+    if !enabled() {
+        return Err(GroveError::invalid_data(
+            "Grove MCP is turned off in that machine's Settings",
+        ));
+    }
+    let refused = |error: McpError| GroveError::invalid_data(error.message);
+    match request {
+        Request::Tool {
+            mut app,
+            tool,
+            arguments,
+            tasks,
+        } => {
+            app.id = format!("{machine}/{}", app.id);
+            let response = GroveMcpService::default()
+                .run(app, &tool, arguments, tasks)
+                .await
+                .map_err(refused)?;
+            let reply = match response {
+                CallToolResponse::Complete(result) => {
+                    Reply::Complete(serde_json::to_value(result)?)
+                }
+                CallToolResponse::Task(task) => Reply::Task(serde_json::to_value(task)?),
+                _ => return Err(GroveError::storage("Unexpected answer from the tool")),
+            };
+            Ok(serde_json::to_value(reply)?)
+        }
+        Request::GetTask { task } => {
+            let task = TASKS.get_task(&task).map_err(refused)?;
+            Ok(serde_json::to_value(GetTaskResult::new(task))?)
+        }
+        Request::UpdateTask { task, responses } => {
+            TASKS.update_task(&task, responses).map_err(refused)?;
+            Ok(json!({}))
+        }
+        Request::CancelTask { task } => {
+            TASKS.cancel_task(&task).map_err(refused)?;
+            Ok(json!({}))
+        }
+    }
+}
+
 /// The app behind a request: the approved connection, or the local client
 /// named by what it sent at initialize.
 fn app_of(context: &rmcp::service::RequestContext<rmcp::RoleServer>) -> Result<App, McpError> {
@@ -619,7 +748,7 @@ impl ServerHandler for GroveMcpService {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        mut context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         if !enabled() {
             return Err(McpError::invalid_request(
@@ -628,39 +757,28 @@ impl ServerHandler for GroveMcpService {
             ));
         }
         let app = app_of(&context)?;
-        let takes_tasks = context
+        let tasks = context
             .client_capabilities()
             .is_some_and(|caps| caps.supports_tasks());
-        if takes_tasks && request.name == "send" {
-            let input: SendInput = serde_json::from_value(serde_json::Value::Object(
-                request.arguments.clone().unwrap_or_default(),
-            ))
-            .map_err(invalid)?;
-            if input.wait {
-                return send_as_task(app, input).await;
-            }
+        let tool = request.name.into_owned();
+        let mut arguments = request.arguments.unwrap_or_default();
+        let Some(peer) = machines::take(&mut arguments).map_err(invalid)? else {
+            return self.run(app, &tool, arguments, tasks).await;
+        };
+        if tool == "list_machines" {
+            return Err(invalid("list_machines takes no machine"));
         }
-        if takes_tasks && request.name == "wait" {
-            let input: WaitInput = serde_json::from_value(serde_json::Value::Object(
-                request.arguments.clone().unwrap_or_default(),
-            ))
-            .map_err(invalid)?;
-            grove_mcp::status(&input.session).map_err(invalid)?;
-            return Ok(wait_as_task(input.session));
-        }
-        if crate::apps::tools::is_tool(&request.name) {
-            let by = crate::apps::store::By {
-                id: format!("mcp:{}", app.id),
-                session: None,
-            };
-            let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
-            return Ok(crate::apps::tools::call_mcp(&request.name, by, arguments)
-                .await
-                .into());
-        }
-        context.extensions.insert(app);
-        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        self.tool_router.call(call).await
+        Ok(
+            match machines::call(&peer, app, tool, arguments, tasks).await {
+                Ok(Reply::Complete(result)) => serde_json::from_value::<CallToolResult>(result)
+                    .map_err(internal)?
+                    .into(),
+                Ok(Reply::Task(task)) => {
+                    CallToolResponse::Task(serde_json::from_value(task).map_err(internal)?)
+                }
+                Err(error) => failed(error).into(),
+            },
+        )
     }
 
     async fn list_tools(
@@ -673,6 +791,9 @@ impl ServerHandler for GroveMcpService {
         }
         let mut tools = self.tool_router.list_all();
         tools.extend(crate::apps::tools::list());
+        for tool in tools.iter_mut().filter(|t| t.name != "list_machines") {
+            machines::add_parameter(tool);
+        }
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -681,7 +802,13 @@ impl ServerHandler for GroveMcpService {
         request: GetTaskParams,
         _: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<GetTaskResult, McpError> {
-        Ok(GetTaskResult::new(TASKS.get_task(&request.task_id)?))
+        match machines::remote_task(&request.task_id).map_err(invalid)? {
+            Some((peer, task)) => {
+                let result = machines::get_task(&peer, task).await.map_err(internal)?;
+                serde_json::from_value(result).map_err(internal)
+            }
+            None => Ok(GetTaskResult::new(TASKS.get_task(&request.task_id)?)),
+        }
     }
 
     async fn update_task(
@@ -689,7 +816,12 @@ impl ServerHandler for GroveMcpService {
         request: UpdateTaskParams,
         _: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<(), McpError> {
-        TASKS.update_task(&request.task_id, request.input_responses)
+        match machines::remote_task(&request.task_id).map_err(invalid)? {
+            Some((peer, task)) => machines::update_task(&peer, task, request.input_responses)
+                .await
+                .map_err(internal),
+            None => TASKS.update_task(&request.task_id, request.input_responses),
+        }
     }
 
     async fn cancel_task(
@@ -697,7 +829,10 @@ impl ServerHandler for GroveMcpService {
         request: CancelTaskParams,
         _: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<(), McpError> {
-        TASKS.cancel_task(&request.task_id)
+        match machines::remote_task(&request.task_id).map_err(invalid)? {
+            Some((peer, task)) => machines::cancel_task(&peer, task).await.map_err(internal),
+            None => TASKS.cancel_task(&request.task_id),
+        }
     }
 }
 
@@ -981,6 +1116,46 @@ mod tests {
     #[test]
     fn every_tool_says_whether_it_changes_things() {
         crate::api::handlers::session_mcp::assert_marked(GroveMcpService::tool_router().list_all());
+    }
+
+    #[tokio::test]
+    async fn every_listed_tool_runs() {
+        let _lock = crate::storage::database::test_lock().lock().await;
+        let _store = crate::storage::buddies::test_support::Store::new();
+        let app = || App {
+            id: "local".into(),
+            name: "Test App".into(),
+        };
+        for name in tool_names() {
+            // Bad input is fine; a tool nobody runs is not.
+            let result = GroveMcpService::default()
+                .run(app(), &name, JsonObject::new(), false)
+                .await;
+            if let Err(error) = result {
+                assert!(!error.message.contains("Unknown tool"), "{name}");
+            }
+        }
+        assert!(GroveMcpService::default()
+            .run(app(), "nope", JsonObject::new(), false)
+            .await
+            .is_err());
+    }
+
+    #[test]
+    fn no_tool_has_its_own_machine_input() {
+        let mut tools = GroveMcpService::tool_router().list_all();
+        tools.extend(crate::apps::tools::list());
+        for mut tool in tools {
+            let has = |tool: &Tool| {
+                tool.input_schema
+                    .get("properties")
+                    .and_then(|p| p.get("machine"))
+                    .is_some()
+            };
+            assert!(!has(&tool), "{}", tool.name);
+            machines::add_parameter(&mut tool);
+            assert!(has(&tool), "{}", tool.name);
+        }
     }
 
     #[test]

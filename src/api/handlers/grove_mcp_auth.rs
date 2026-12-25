@@ -315,7 +315,14 @@ pub async fn authorize_info(Query(query): Query<ClientQuery>) -> Response {
             .into_response();
     }
     match store::client_for_redirect(&query.client_id, &query.redirect_uri) {
-        Ok(client) => Json(json!({"name": client.name})).into_response(),
+        Ok(client) => {
+            let machines: Vec<String> = crate::storage::machines::peers()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|peer| peer.profile.name)
+                .collect();
+            Json(json!({"name": client.name, "machines": machines})).into_response()
+        }
         Err(error) => (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": error.to_string()})),

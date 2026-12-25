@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, FolderGit2, Loader2, Sprout, SquareTerminal, X } from "lucide-react";
+import { Check, FolderGit2, Loader2, MonitorSmartphone, Sprout, SquareTerminal, X } from "lucide-react";
 import { decideAuthorize, getAuthorizeClient } from "../../api/groveMcp";
 import { GroveIcon } from "../../components/Layout/GroveIcon";
 import "../tokens.css";
@@ -18,6 +18,7 @@ export function McpAuthorizePage() {
   const incomplete = params.get("response_type") !== "code" || !clientId || !redirectUri;
   const [phase, setPhase] = useState<Phase>(incomplete ? "error" : "loading");
   const [name, setName] = useState("");
+  const [machines, setMachines] = useState<string[]>([]);
   const [error, setError] = useState(
     incomplete ? "This sign-in link is incomplete. Start connecting again from the app." : "",
   );
@@ -27,6 +28,7 @@ export function McpAuthorizePage() {
     getAuthorizeClient(clientId, redirectUri)
       .then((client) => {
         setName(client.name);
+        setMachines(client.machines);
         setPhase("ask");
       })
       .catch((e: unknown) => {
@@ -88,6 +90,7 @@ export function McpAuthorizePage() {
                   <li><span><FolderGit2 size={14} /></span><b>Projects and Tasks<small>See, create and organize them</small></b></li>
                   <li><span><SquareTerminal size={14} /></span><b>Sessions<small>Start agents and send them work on this computer</small></b></li>
                   <li><span><Sprout size={14} /></span><b>Buddies and Routines<small>Message your Buddies, schedule prompts</small></b></li>
+                  <li><span><MonitorSmartphone size={14} /></span><b>Paired machines<small>{machines.length ? `All of this on ${machines.join(", ")}` : "All of this on machines you pair"}</small></b></li>
                 </ul>
                 <div className="oas-acts">
                   <button type="button" className="oas-go is-secondary" disabled={phase === "sending"} onClick={() => void decide(false)}>Cancel</button>
