@@ -178,11 +178,11 @@ impl Meter {
     fn percentage_remaining(&self) -> Option<f32> {
         let used = self
             .used_percent
-            .or_else(|| match (self.used, self.limit) {
+            .or(match (self.used, self.limit) {
                 (Some(used), Some(limit)) if limit > 0.0 => Some(used / limit * 100.0),
                 _ => None,
             })
-            .or_else(|| match (self.remaining, self.limit) {
+            .or(match (self.remaining, self.limit) {
                 (Some(remaining), Some(limit)) if limit > 0.0 => {
                     Some((limit - remaining) / limit * 100.0)
                 }
