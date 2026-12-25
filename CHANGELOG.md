@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-25
+
+### Added
+
+- **Sharing Apps** — Release an App and send links to it, each with a role that says what people may do and see. They use the version you released, on a port that leads nowhere else in Grove. An Agent can prepare a release, but only you approve it. Needs Grove on a Mac.
+- **Apps that run by themselves** — An App can have Grove call its functions on a schedule, with no window open. You can turn each one off on the App's page.
+- **Apps on your Mac** — Install one locally to open it from Applications, Spotlight or the Dock. An App can also have its own icon.
+- **Grove MCP on paired machines** — Apps connected to Grove can work on the machines you paired too, by naming one.
+- **Design board** — Copy, cut and paste elements, marks and whole pages. Undo and redo cover everything done on the board.
+- **Panning with the right button** — Drag with it to move around in Design, Sketch, the Memory graphs, the Agent graph and the image viewer.
+- **New session** — Also at the end of the Session menu in a Chat's header.
+- **macOS downloads** — The README links straight to the latest DMG for Apple silicon and Intel.
+
+### Changed
+
+- **App permissions** — Folders and websites an App names work at once, and you can turn each off on its page. Creating an App is what asks you now.
+- **Blitz** — Sessions an Agent spawned sit under the one that spawned them, and a Buddy opens beside the list like any other Session. Paired machines are asked every ten seconds for what changed, so their Sessions are up to date.
+- **Editing comments** — You edit only what you wrote yourself. Comments from Agents and from people with a share link can still be deleted.
+
+### Fixed
+
+- **Design and Sketch** — They open where you left them, and a page's frame follows its height when it gets shorter or fills the screen.
+- **Long Markdown files** — The preview no longer jumps while you scroll.
+- **Blitz on a phone** — No List / Board switch, as the board is only drawn on a computer.
+- **Buddies** — Opening one no longer counts as activity, and its sign-in is as wide as the composer.
+- **Remembered sign-in** — When Grove no longer accepts it, you are asked for the key instead of seeing “Unable to connect”.
+
 ## [0.17.0] - 2026-12-22
 
 ### Added
