@@ -47,6 +47,15 @@
 .blitz-series-toggle svg.is-collapsed { transform: rotate(-90deg); }
 .blitz-series-runs { position: relative; }
 .blitz-series-runs::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 17px; width: 1px; background: color-mix(in oklab, var(--color-text) 12%, transparent); }
+/* Sessions an Agent spawned, under the Session that spawned them. The arrow sits before the mark, so marks stay in line. */
+.blitz-kids-toggle { position: absolute; z-index: 1; top: 0; bottom: 0; left: 0; width: 11px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; background: transparent; color: var(--color-text-muted); cursor: pointer; }
+.blitz-kids-toggle:hover, .blitz-kids-toggle:focus-visible { color: var(--color-text); }
+.blitz-kids-toggle svg { flex: none; transition: transform .15s ease; }
+.blitz-kids-toggle svg.is-open { transform: rotate(90deg); }
+.blitz-kids { position: relative; }
+.blitz-kids::before { content: ""; position: absolute; z-index: 1; top: 2px; bottom: 2px; left: 17px; width: 1px; background: color-mix(in oklab, var(--color-text) 12%, transparent); }
+.blitz-kids .blitz-kids, .blitz-series-runs .blitz-kids { margin-left: 20px; }
+.blitz-kids .blitz-kids-toggle, .blitz-series-runs .blitz-kids-toggle { left: 19px; }
 .blitz-tone-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #df9c31; }
 .blitz-more { color: var(--color-text-muted); font-size: 12px; padding-left: 35px; }
 .blitz-more:hover { color: var(--color-text); }
@@ -148,6 +157,16 @@
 .blitz-card-pinbtn[aria-expanded="true"] { display: inline-flex; background: var(--o-hover); color: var(--o-text); }
 .blitz-card-pinbtn.is-on { color: var(--color-warning); }
 .blitz-card-pinbtn:hover { background: var(--o-hover); color: var(--o-text); }
+.blitz-card-kids { display: flex; flex-direction: column; gap: 1px; margin: 3px -5px -4px; padding-top: 5px; border-top: 1px solid var(--blitz-card-line); cursor: default; }
+.blitz-card-kids-toggle, .blitz-kid-row { width: 100%; min-width: 0; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 5px; border: 0; border-radius: 6px; background: transparent; color: var(--o-muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.blitz-card-kids-toggle > span:first-of-type { flex: 1; }
+.blitz-card-kids-toggle svg { flex: none; transition: transform .15s ease; }
+.blitz-card-kids-toggle svg.is-open { transform: rotate(90deg); }
+.blitz-card-kids-toggle:hover, .blitz-kid-row:hover { background: var(--o-hover); color: var(--o-text); }
+.blitz-kid-agent { flex: none; display: inline-flex; }
+.blitz-kid-title { flex: 1; color: var(--o-text); }
+.blitz-kid.is-open .blitz-kid-row { background: var(--o-selected); }
+.blitz-kid > .blitz-card-ask { padding: 2px 5px 6px 24px; }
 .blitz-card-skeleton { display: flex; flex-direction: column; gap: 6px; }
 .blitz-card-skeleton > span { display: block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--o-selected), var(--o-hover), var(--o-selected)); background-size: 200% 100%; animation: blitz-shimmer 1.3s linear infinite; }
 .blitz-card-skeleton > span:last-child { width: 62%; }
@@ -190,6 +209,7 @@
 @media (prefers-reduced-motion: reduce) {
   .blitz-cols, .blitz-toolbar { animation: none; }
   .blitz-card-skeleton > span { animation: none; }
+  .blitz-kids-toggle svg, .blitz-card-kids-toggle svg { transition: none; }
   .blitz-group-rows, .blitz-pickbar, .blitz-col-strip, .blitz-col > .blitz-col-body { animation: none; }
   .blitz-col { transition-duration: 1ms; }
 }

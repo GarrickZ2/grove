@@ -40,6 +40,7 @@ export function toSession(source: Source, project: Pick<ProjectListItem, "id" | 
     chatId: chat.id, title: chat.title || "Untitled", agent: chat.agent,
     updatedAt: Number.isFinite(updated) ? updated : null,
     pinned: !!chat.pinned, readonly: !!chat.readonly,
+    parentId: chat.parent_id,
     routine: chat.routine && typeof chat.routine === "object" ? chat.routine : null,
     buddy: null,
   };
@@ -69,7 +70,7 @@ function pool(limit: number) {
   });
 }
 
-interface ListedSession extends Pick<ChatSessionResponse, "id" | "title" | "agent" | "updated_at" | "pinned" | "readonly" | "routine"> { project: string; task_id: string; task_name: string }
+interface ListedSession extends Pick<ChatSessionResponse, "id" | "title" | "agent" | "updated_at" | "pinned" | "readonly" | "parent_id" | "routine"> { project: string; task_id: string; task_name: string }
 interface MachineAnswer { rev: string; live: unknown[]; projects?: ProjectListItem[]; buddies?: BuddySummary[]; sessions?: ListedSession[] }
 
 /**

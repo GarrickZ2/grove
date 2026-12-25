@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, useLayoutEffect } from "react";
-import { ChevronDown, CloudOff, History, Pin, PinOff, Repeat } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, useLayoutEffect } from "react";
+import { ChevronDown, ChevronRight, CloudOff, History, Pin, PinOff, Repeat } from "lucide-react";
 import { resolveAgentIcon } from "../../utils/agentIcon";
 import { Segmented, SearchField, shortAgo, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings, blitzOpenedByUser } from "./blitzMode";
-import { connectedMachines, groupItemsThen, keepOrder, searchItems, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleProjects, visibleSections, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
+import { connectedMachines, groupItemsThen, holds, isLive, keepOrder, peekingKids, searchItems, selfOf, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleProjects, visibleSections, type BlitzEntry, type BlitzGroup, type BlitzItem } from "./blitzModel";
 import { isOrdered, useBlitzOrders } from "./blitzOrder";
 import { MOVE_KEY, moveHandle } from "./groupDrag";
 import { useBlitzData } from "./blitzContext";
@@ -11,7 +11,7 @@ import { keptScroll, useKept } from "./blitzStore";
 import { justSwitched } from "../../context/workspaceSnapshots";
 import { newSessionShown } from "../../components/Orbit/newSessionDrafts";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
-import { SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
+import { pageRows, SESSIONS_FIRST, SESSIONS_STEP } from "../../components/Layout/sessionPaging";
 import { BlitzSessionMenu } from "./BlitzSessionMenu";
 import { BlitzPickBar } from "./BlitzPickBar";
 import { GroupByMenu, GroupName, HeadMark, SessionMark, StateMark } from "./blitzParts";
@@ -43,6 +43,8 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   const [limits, setLimits] = useKept<Record<string, number>>("list-rows", {});
   const [collapsed, setCollapsed] = useKept<Record<string, boolean>>("list-folded", {});
   const [openSeries, setOpenSeries] = useKept<Record<string, boolean>>("list-series", {});
+  // Parents opened or folded by hand; the others open while the Session on screen is below them.
+  const [openKids, setOpenKids] = useKept<Record<string, boolean>>("list-kids", {});
   const listRef = useRef<HTMLDivElement>(null);
   // The window went to another machine: the list comes back as it was, where it was, without coming in anew.
   const [back] = useState(justSwitched);
@@ -70,9 +72,9 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
   // Never after the user opened one themselves: the list would take over what they asked for.
   const openedFirst = useRef(back);
   // Never an unread one: opening it for the user would mark it read.
-  const first = groups.flatMap((group) => group.entries).find((entry): entry is Extract<BlitzEntry, { kind: "session" }> => entry.kind === "session" && !entry.item.buddy && entry.item.state !== "unread")?.item;
-  const firstNow = useRef(first);
-  useEffect(() => { firstNow.current = first; });
+  const first = groups.flatMap((group) => group.entries).find((entry): entry is Extract<BlitzEntry, { kind: "session" }> => entry.kind === "session" && !entry.item.buddy && entry.item.state !== "unread" && selfOf(entry.item).state !== "unread")?.item;
+  const firstNow = useRef(first && selfOf(first));
+  useEffect(() => { firstNow.current = first && selfOf(first); });
   useEffect(() => {
     if (openedFirst.current || !loaded) return;
     if (openKey || settings.view !== "list" || blitzOpenedByUser()) { openedFirst.current = true; return; }
@@ -107,19 +109,21 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
     if (next) { event.preventDefault(); next.focus(); }
   };
 
-  const renderSession = (item: BlitzItem, nested = false, inTask = false) => {
+  // A folded parent shows the state and time of all it stands for; `row` is that, `item` the Session.
+  const renderSession = (item: BlitzItem, nested = false, inTask = false, row = item, fold?: { open: boolean; onToggle: () => void }) => {
     const agent = resolveAgentIcon(item.agent);
     const AgentMark = agent.Component;
     const byProject = (settings.groupBy === "project" || settings.thenBy === "project") && !query;
     const isPicked = picked.includes(item.key);
-    const age = item.updatedAt ? shortAgo(item.updatedAt, now) : "";
+    const age = row.updatedAt ? shortAgo(row.updatedAt, now) : "";
     return (
-      <div key={item.key} className={`orbit-session-row blitz-row${item.buddy ? "" : " has-menu"}${item.key === openKey ? " is-selected" : ""}${item.pinned ? " is-pinned" : ""}${isPicked ? " is-picked" : ""}${item.state ? ` is-${item.state}` : ""}`}>
+      <div key={item.key} className={`orbit-session-row blitz-row${item.buddy ? "" : " has-menu"}${item.key === openKey ? " is-selected" : ""}${item.pinned ? " is-pinned" : ""}${isPicked ? " is-picked" : ""}${row.state ? ` is-${row.state}` : ""}`}>
+        {fold && <button type="button" className="blitz-kids-toggle" aria-expanded={fold.open} aria-label={fold.open ? `Collapse ${item.title}` : `Expand ${item.title}`} onClick={fold.onToggle}><ChevronRight size={11} strokeWidth={2} className={fold.open ? "is-open" : undefined} aria-hidden="true" /></button>}
         <button
           type="button"
           data-blitz-row
           className={`orbit-row orbit-session${nested ? " blitz-nested" : ""}`}
-          title={`${item.title}\n${whereText(item, multiMachine)}${item.updatedAt ? ` · ${age} ago` : ""}\n⌘-click to pick for side by side`}
+          title={`${item.title}\n${whereText(item, multiMachine)}${row.updatedAt ? ` · ${age} ago` : ""}\n⌘-click to pick for side by side`}
           aria-current={item.key === openKey ? "true" : undefined}
           onClick={(event) => onRowClick(event, item)}
           onKeyDown={(event) => { if (event.key === " ") { event.preventDefault(); togglePick(item.key); } }}
@@ -132,12 +136,37 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
             {!nested && !inTask && <span className="orbit-truncate blitz-row-where">{whereText(item, multiMachine && settings.groupBy !== "machine" && settings.thenBy !== "machine" && !byProject, !byProject)}</span>}
           </span>
           {item.readonly && <History size={13} strokeWidth={1.7} className="orbit-session-readonly" aria-label="Read-only history" />}
-          {item.state ? <StateMark state={item.state} /> : <span className="blitz-row-age">{age}</span>}
+          {row.state ? <StateMark state={row.state} /> : <span className="blitz-row-age">{age}</span>}
         </button>
         <button type="button" className="orbit-session-pin" title={item.pinned ? "Unpin" : "Pin"} aria-label={item.pinned ? `Unpin ${item.title}` : `Pin ${item.title}`} aria-pressed={item.pinned} onClick={() => togglePin(item)}>
           <Pin size={14} strokeWidth={1.7} className="orbit-pin-icon" /><PinOff size={14} strokeWidth={1.7} className="orbit-unpin-icon" />
         </button>
         {!item.buddy && <div className="orbit-row-menu"><BlitzSessionMenu item={item} triggerClassName="orbit-more-button" /></div>}
+      </div>
+    );
+  };
+
+  // As in the workspace's own list: Sessions an Agent spawned sit under the one that spawned them.
+  const renderNode = (item: BlitzItem, nested = false, inTask = false): ReactNode => {
+    const { kids } = item;
+    const self = selfOf(item);
+    if (!kids?.length) return renderSession(self, nested, inTask);
+    const isOpen = openKids[item.key] ?? (openKey !== item.key && holds(item, openKey));
+    const limit = limits[`${item.key}#kids`] ?? SESSIONS_FIRST;
+    const shown = isOpen ? pageRows(kids, limit, (kid) => isLive(kid) || holds(kid, openKey)) : peekingKids(item, openKey);
+    return (
+      <div key={item.key} className="blitz-branch">
+        {renderSession(self, nested, inTask, isOpen ? self : item, { open: isOpen, onToggle: () => setOpenKids((o) => ({ ...o, [item.key]: !isOpen })) })}
+        {shown.length > 0 && <div className="blitz-kids">
+          {shown.map((kid) => (isOpen ? renderNode(kid, true) : renderSession(kid, true)))}
+          {isOpen && <SessionMoreRow
+            nested
+            hidden={kids.length - shown.length}
+            extended={limit > SESSIONS_FIRST && kids.length > SESSIONS_FIRST}
+            onMore={() => setLimits((l) => ({ ...l, [`${item.key}#kids`]: limit + SESSIONS_STEP }))}
+            onLess={() => setLimits((l) => ({ ...l, [`${item.key}#kids`]: SESSIONS_FIRST }))}
+          />}
+        </div>}
       </div>
     );
   };
@@ -148,8 +177,8 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
     const age = latest.updatedAt ? shortAgo(latest.updatedAt, now) : "";
     return (
       <div key={entry.key} className="blitz-series">
-        <div className={`orbit-session-row blitz-row${entry.items.some((i) => i.key === openKey) && !isOpen ? " is-selected" : ""}`}>
-          <button type="button" data-blitz-row className="orbit-row orbit-session" aria-expanded={isOpen} title={`${entry.routine.name} in ${entry.projectName}\nClick to open the latest run`} onClick={() => open(latest)}>
+        <div className={`orbit-session-row blitz-row${entry.items.some((i) => holds(i, openKey)) && !isOpen ? " is-selected" : ""}`}>
+          <button type="button" data-blitz-row className="orbit-row orbit-session" aria-expanded={isOpen} title={`${entry.routine.name} in ${entry.projectName}\nClick to open the latest run`} onClick={() => open(selfOf(latest))}>
             <span className="blitz-series-mark" aria-hidden="true"><Repeat size={11} strokeWidth={2} /></span>
             <span className="blitz-row-text">
               <span className="orbit-truncate blitz-row-title">{entry.routine.name}</span>
@@ -161,7 +190,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
             <ChevronDown size={14} className={isOpen ? "" : "is-collapsed"} />
           </button>
         </div>
-        {isOpen && <div className="blitz-series-runs">{entry.items.slice(0, expanded[entry.key] ? undefined : 8).map((item) => renderSession(item, true))}
+        {isOpen && <div className="blitz-series-runs">{entry.items.slice(0, expanded[entry.key] ? undefined : 8).map((item) => renderNode(item, true))}
           {entry.items.length > 8 && !expanded[entry.key] && (
             <button type="button" className="orbit-row orbit-session blitz-more blitz-nested" onClick={() => setExpanded((e) => ({ ...e, [entry.key]: true }))}>Show more runs</button>
           )}
@@ -176,7 +205,7 @@ export function BlitzSidebarList({ animate }: BlitzSidebarListProps) {
     const limit = limits[group.key] ?? first;
     const shown = visibleEntries(group, limit, openKey);
     return <>
-      {shown.map((entry) => (entry.kind === "session" ? renderSession(entry.item, false, inTask) : renderSeries(entry)))}
+      {shown.map((entry) => (entry.kind === "session" ? renderNode(entry.item, false, inTask) : renderSeries(entry)))}
       <SessionMoreRow
         hidden={group.entries.length - shown.length}
         extended={limit > first && group.entries.length > first}

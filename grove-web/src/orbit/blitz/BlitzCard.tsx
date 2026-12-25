@@ -7,7 +7,7 @@ import { inlineOptions, permissionLines } from "../dashboard/dashboardModel";
 import type { LiveChat } from "../dashboard/liveChats";
 import { labelFor } from "../../utils/permissionOptions";
 import { shortAgo } from "../ui";
-import type { BlitzEntry, BlitzItem } from "./blitzModel";
+import { selfOf, type BlitzEntry, type BlitzItem } from "./blitzModel";
 import { BlitzSessionMenu } from "./BlitzSessionMenu";
 import { SessionMark, StateMark } from "./blitzParts";
 import { STATE_LABEL, whereText } from "./blitzText";
@@ -72,6 +72,8 @@ export interface BlitzCardProps {
   inProject?: boolean;
   /** The section already names the Task: the card says which Agent it is instead. */
   inTask?: boolean;
+  /** The Sessions its Agent spawned. */
+  kids?: React.ReactNode;
   onOpen: (item: BlitzItem) => void;
   onPick: (item: BlitzItem) => void;
   onPin: (item: BlitzItem) => void;
@@ -137,7 +139,7 @@ function Body({ item, live, preview, now, onAnswer, answering }: {
 }
 
 /** One Session on the board: where it is, what it is, and what it last said or is asking. */
-export function BlitzCard({ item, live, base, now, open, picked, compact, multiMachine, inProject = false, inTask = false, onOpen, onPick, onPin }: BlitzCardProps) {
+export function BlitzCard({ item, live, base, now, open, picked, compact, multiMachine, inProject = false, inTask = false, kids, onOpen, onPick, onPin }: BlitzCardProps) {
   const [ref, inView] = useInView<HTMLElement>();
   const stamp = `${item.updatedAt ?? 0}:${item.state === "unread" ? "u" : ""}`;
   const needsPreview = !compact && (item.state === null || item.state === "unread" || item.state === "input");
@@ -168,6 +170,7 @@ export function BlitzCard({ item, live, base, now, open, picked, compact, multiM
       {!compact && item.routine && (
         <footer className="blitz-card-foot"><span className="blitz-card-meta"><Repeat size={11} aria-hidden="true" />{item.routine.name}</span></footer>
       )}
+      {!compact && kids}
     </CardShell>
   );
 }
@@ -176,7 +179,7 @@ export function BlitzCard({ item, live, base, now, open, picked, compact, multiM
 export function BlitzSeriesCard({ entry, base, now, compact, onOpen }: {
   entry: Extract<BlitzEntry, { kind: "series" }>; base: string | null; now: number; compact: boolean; onOpen: (item: BlitzItem) => void;
 }) {
-  const latest = entry.items[0];
+  const latest = selfOf(entry.items[0]);
   const [ref, inView] = useInView<HTMLElement>();
   const preview = useTurnPreview({ key: latest.key, base, projectId: latest.projectId, taskId: latest.taskId, chatId: latest.chatId, stamp: `${latest.updatedAt ?? 0}:` }, inView && !compact);
   return (
@@ -194,7 +197,7 @@ export function BlitzSeriesCard({ entry, base, now, compact, onOpen }: {
         <footer className="blitz-card-foot">
           <span className="blitz-runs" onClick={(event) => event.stopPropagation()}>
             {entry.items.slice(0, 6).map((run) => (
-              <button key={run.key} type="button" className="blitz-run" title={`${run.title}${run.updatedAt ? ` · ${shortAgo(run.updatedAt, now)} ago` : ""}`} aria-label={`Open run ${run.title}`} onClick={() => onOpen(run)} />
+              <button key={run.key} type="button" className="blitz-run" title={`${run.title}${run.updatedAt ? ` · ${shortAgo(run.updatedAt, now)} ago` : ""}`} aria-label={`Open run ${run.title}`} onClick={() => onOpen(selfOf(run))} />
             ))}
           </span>
         </footer>

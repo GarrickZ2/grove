@@ -34,6 +34,8 @@ export interface BlitzSession {
   updatedAt: number | null;
   pinned: boolean;
   readonly: boolean;
+  /** The Session of the same Task whose Agent spawned this one. */
+  parentId?: string;
   /** The Routine that created it for one of its runs. */
   routine: { id: string; name: string } | null;
   /** Set when this is a Buddy's conversation: the Buddy opens instead of a Task. */
@@ -47,6 +49,10 @@ export interface BlitzItem extends BlitzSession {
   state: BlitzState;
   /** When it entered its state (ms), for live ones. */
   since: number | null;
+  /** The Sessions its Agent spawned, listed under it. It then stands for all of them: their most urgent state and latest activity. */
+  kids?: BlitzItem[];
+  /** The Session itself, where it stands for its kids too. */
+  self?: BlitzItem;
 }
 
 /** One row: a Session, or a Routine's runs folded into one. */
@@ -87,6 +93,46 @@ export function compareItems(a: BlitzItem, b: BlitzItem): number {
 
 export const entryTime = (entry: BlitzEntry) => (entry.kind === "session" ? recency(entry.item) : recency(entry.items[0]));
 const sessionEntry = (item: BlitzItem): BlitzEntry => ({ kind: "session", key: item.key, item });
+
+/** The Session a row is, without what it stands for. */
+export const selfOf = (item: BlitzItem): BlitzItem => item.self ?? item;
+
+/** Every Session below one, depth first. */
+export const belowOf = (item: BlitzItem): BlitzItem[] => (item.kids ?? []).flatMap((kid) => [selfOf(kid), ...belowOf(kid)]);
+
+/** Whether a row is the Session `key`, or has it below. */
+export const holds = (item: BlitzItem, key: string | null): boolean => key !== null && (item.key === key || belowOf(item).some((kid) => kid.key === key));
+
+/** The kids shown under a folded row: those waiting on the user, and the open one. */
+export const peekingKids = (item: BlitzItem, openKey: string | null): BlitzItem[] => belowOf(item).filter((kid) => needsYou(kid) || kid.key === openKey);
+
+const urgency = (item: BlitzItem) => (item.state === "connecting" ? 3 : liveRank(item) + (item.state === null ? 1 : 0));
+
+/** Sessions an Agent spawned go under the Session that spawned them; one whose parent is not listed stays on its own. */
+export function nestSpawned(items: BlitzItem[]): BlitzItem[] {
+  if (!items.some((item) => item.parentId)) return items;
+  const at = (item: BlitzItem, chatId: string) => `${item.machineId}|${item.projectId}|${item.taskId}|${chatId}`;
+  const listed = new Set(items.map((item) => at(item, item.chatId)));
+  const under = new Map<string, BlitzItem[]>();
+  const isKid = (item: BlitzItem) => !!item.parentId && item.parentId !== item.chatId && listed.has(at(item, item.parentId));
+  for (const item of items) {
+    if (!isKid(item)) continue;
+    const parent = at(item, item.parentId!);
+    under.set(parent, [...(under.get(parent) ?? []), item]);
+  }
+  const placed = new Set<string>();
+  const nest = (item: BlitzItem): BlitzItem => {
+    placed.add(item.key);
+    const kids = (under.get(at(item, item.chatId)) ?? []).filter((kid) => !placed.has(kid.key))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || byRecent(a, b)).map(nest);
+    if (!kids.length) return item;
+    const lead = [item, ...kids].reduce((best, one) => (urgency(one) < urgency(best) ? one : best));
+    return { ...item, state: lead.state, since: lead.since, updatedAt: Math.max(recency(item), ...kids.map(recency)) || null, kids, self: item };
+  };
+  const roots = items.filter((item) => !isKid(item)).map(nest);
+  // Sessions that name each other as parents would be under no one.
+  return [...roots, ...items.flatMap((item) => (placed.has(item.key) ? [] : [nest(item)]))];
+}
 
 /** Routine output that is not live or pinned folds into one row per Routine; the rest stay rows. */
 function fold(items: BlitzItem[]): { own: BlitzItem[]; series: BlitzEntry[] } {
@@ -229,7 +275,7 @@ export function searchItems(items: BlitzItem[], query: string): BlitzGroup[] {
 
 /** Rows the list shows in a group: the first `limit`, plus what is running or needs the user and the open one. */
 export function visibleEntries(group: BlitzGroup, limit: number, openKey: string | null): BlitzEntry[] {
-  return pageRows(group.entries, limit, (entry) => entry.kind === "session" && (needsYou(entry.item) || isLive(entry.item) || entry.key === openKey));
+  return pageRows(group.entries, limit, (entry) => entry.kind === "session" && (needsYou(entry.item) || isLive(entry.item) || holds(entry.item, openKey)));
 }
 
 /** A split group starts with this many of its sections, and each with this many rows: every group stays in reach. */
@@ -239,7 +285,7 @@ export const SECTIONS_STEP = 5;
 
 /** The sections a split group shows: the first `limit`, plus any with work going on, waiting, or open. */
 export function visibleSections(sections: BlitzGroup[], limit: number, openKey: string | null): BlitzGroup[] {
-  return pageRows(sections, limit, (section) => groupMembers(section).some((item) => needsYou(item) || isLive(item) || item.key === openKey));
+  return pageRows(sections, limit, (section) => groupMembers(section).some((item) => needsYou(item) || isLive(item) || holds(item, openKey)));
 }
 
 /**
@@ -256,14 +302,14 @@ export function connectedMachines<T extends { status: string; loaded: boolean }>
   return machines.filter((machine) => machine.status === "this" || machine.loaded).length;
 }
 
-/** Every Session in a group, a Routine row's runs included. */
+/** Every row's Session in a group, a Routine row's runs included; spawned ones stay under theirs. */
 export function groupMembers(group: BlitzGroup): BlitzItem[] {
   return group.entries.flatMap((entry) => (entry.kind === "session" ? [entry.item] : entry.items));
 }
 
-/** Groups by one grouping, each split into sections by a second. */
+/** Groups by one grouping, each split into sections by a second. A Session and those it spawned stay together. */
 export function groupItemsThen(items: BlitzItem[], by: BlitzGroupBy, then: BlitzSplitBy | "none", now: number, manyMachines = false): BlitzGroup[] {
-  const groups = groupItems(items, by, now, manyMachines);
+  const groups = groupItems(nestSpawned(items), by, now, manyMachines);
   if (then === "none" || then === by) return groups;
   return groups.map((group) => {
     const sections = groupItems(groupMembers(group), then, now, manyMachines && by !== "machine")

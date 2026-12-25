@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { connectedMachines, groupItems, groupItemsThen, keepOrder, searchItems, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem, visibleProjects, visibleSections } from "./blitzModel";
+import { belowOf, connectedMachines, groupItems, groupItemsThen, keepOrder, nestSpawned, peekingKids, searchItems, selfOf, visibleEntries, withEveryState, type BlitzEntry, type BlitzGroup, type BlitzItem, visibleProjects, visibleSections } from "./blitzModel";
 import { THEN_BY } from "./blitzMode";
 import { previewFromEvents } from "./useTurnPreview";
 
@@ -44,6 +44,44 @@ describe("status grouping", () => {
     expect(series && series.kind === "series" ? series.items.map((i) => i.key) : []).toEqual(["run1", "run2"]);
     expect(keys(find(groups, "needs"))).toEqual(["run3"]);
     expect(keys(find(groups, "idle"))[0]).toBe("mine");
+  });
+});
+
+describe("Sessions an Agent spawned", () => {
+  const kid = (key: string, parentId: string, over: Partial<BlitzItem> = {}) => item(key, { parentId, ...over });
+  const only = (groups: BlitzGroup[], key: string) => { const entry = find(groups, key)?.entries[0]; return entry?.kind === "session" ? entry.item : undefined; };
+
+  it("sit under the Session that spawned them, at any depth and in every grouping", () => {
+    const items = [item("p"), kid("c1", "p", { updatedAt: NOW - 1 }), kid("c2", "p"), kid("g", "c1"), item("mine")];
+    for (const by of ["status", "project", "machine", "recent"] as const) {
+      expect(groupItemsThen(items, by, "none", NOW).flatMap(keys).sort()).toEqual(["mine", "p"]);
+    }
+    expect(belowOf(nestSpawned(items)[0]).map((one) => one.key)).toEqual(["c2", "c1", "g"]);
+  });
+
+  it("stay on their own when the parent is not listed, is in another Task, or they name each other", () => {
+    const items = [kid("lost", "gone"), item("p", { taskId: "other" }), kid("c", "p"), kid("a", "b"), kid("b", "a")];
+    const roots = nestSpawned(items);
+    expect(roots.map((one) => one.key)).toEqual(["lost", "p", "c", "a"]);
+    expect(roots.flatMap((one) => [one, ...belowOf(one)]).length).toBe(items.length);
+  });
+
+  it("lend the parent their most urgent state and latest activity, which stay out of the Session itself", () => {
+    const groups = groupItemsThen([item("p", { updatedAt: NOW - 9 * DAY }), kid("busy", "p", { state: "working" }), kid("ask", "p", { state: "permission", updatedAt: NOW - DAY })], "status", "none", NOW);
+    expect(groups.filter((g) => g.entries.length).map((g) => g.key)).toEqual(["needs"]);
+    const parent = only(groups, "needs")!;
+    expect([parent.state, parent.updatedAt]).toEqual(["permission", NOW]);
+    expect([selfOf(parent).state, selfOf(parent).updatedAt]).toEqual([null, NOW - 9 * DAY]);
+    expect(peekingKids(parent, "busy").map((one) => one.key).sort()).toEqual(["ask", "busy"]);
+    expect(peekingKids(parent, null).map((one) => one.key)).toEqual(["ask"]);
+  });
+
+  it("keep the parent listed past the cut while one of them is open, and are still found by search", () => {
+    const items = [...Array.from({ length: 6 }, (_, n) => item(`s${n}`, { updatedAt: NOW - n })), item("p", { updatedAt: NOW - DAY }), kid("c", "p", { updatedAt: NOW - DAY, title: "deep dive" })];
+    const [group] = groupItemsThen(items, "status", "none", NOW);
+    expect(visibleEntries(group, 5, null).some((entry) => entry.key === "p")).toBe(false);
+    expect(visibleEntries(group, 5, "c").some((entry) => entry.key === "p")).toBe(true);
+    expect(searchItems(items, "deep").flatMap(keys)).toEqual(["c"]);
   });
 });
 

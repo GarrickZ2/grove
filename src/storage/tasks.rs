@@ -1029,6 +1029,9 @@ pub struct ListedSession {
     pub pinned: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readonly: Option<ChatReadOnly>,
+    /// The Session whose Agent spawned this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine: Option<RoutineRef>,
 }
@@ -1058,7 +1061,8 @@ pub fn load_listed_sessions() -> Result<Vec<ListedSession>> {
     let mut stmt = conn.prepare(
         "SELECT s.session_id, s.project, s.task_id, t.name, s.title,
                 COALESCE((SELECT bs.agent FROM buddy_segments bs WHERE bs.session_id = s.session_id AND bs.ended_at IS NOT NULL), s.agent),
-                COALESCE(s.updated_at, s.created_at), s.pinned_at IS NOT NULL, s.readonly_reason, s.readonly_meta
+                COALESCE(s.updated_at, s.created_at), s.pinned_at IS NOT NULL, s.readonly_reason, s.readonly_meta,
+                s.parent_session_id
          FROM session s
          JOIN tasks t ON t.project = s.project AND t.id = s.task_id AND t.status = 'active'
          JOIN projects p ON p.hash = s.project AND p.archived = 0
@@ -1082,6 +1086,7 @@ pub fn load_listed_sessions() -> Result<Vec<ListedSession>> {
                 updated_at: row.get(6)?,
                 pinned: row.get(7)?,
                 readonly: reason.map(|reason| parse_readonly(reason, meta)),
+                parent_id: row.get(10)?,
                 routine,
             })
         })?
@@ -2169,6 +2174,8 @@ created_at = "2025-01-01T00:00:00Z"
             .unwrap();
         }
         drop(conn);
+        let (parent, child) = (format!("old-{tag}"), format!("new-{tag}"));
+        set_chat_parent(&shown, "live", &child, &parent).unwrap();
 
         let listed: Vec<_> = load_listed_sessions()
             .unwrap()
@@ -2179,6 +2186,8 @@ created_at = "2025-01-01T00:00:00Z"
         assert_eq!(ids, [format!("new-{tag}"), format!("old-{tag}")]);
         assert_eq!(listed[0].task_name, "Its name");
         assert_eq!(listed[0].updated_at, "2026-01-02T00:00:00Z");
+        assert_eq!(listed[0].parent_id.as_deref(), Some(parent.as_str()));
+        assert_eq!(listed[1].parent_id, None);
     }
 
     #[test]

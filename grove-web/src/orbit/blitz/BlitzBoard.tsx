@@ -5,7 +5,7 @@ import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { ChevronDown, ChevronLeft, ChevronRight, CloudOff, Inbox } from "lucide-react";
 import { Segmented, SearchField, useNow } from "../ui";
 import { setBlitzGroupBy, setBlitzThenBy, setBlitzView, useBlitzSettings } from "./blitzMode";
-import { connectedMachines, groupItemsThen, keepOrder, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleProjects, visibleSections, withEveryState } from "./blitzModel";
+import { connectedMachines, groupItemsThen, holds, keepOrder, selfOf, searchItems, type BlitzEntry, type BlitzGroup, type BlitzItem, SECTION_ROWS, SECTIONS_FIRST, SECTIONS_STEP, visibleEntries, visibleProjects, visibleSections, withEveryState } from "./blitzModel";
 import { useBlitzData } from "./blitzContext";
 import { GroupByMenu, GroupName, HeadMark, StatusGlyph } from "./blitzParts";
 import { SessionMoreRow } from "../../components/Layout/SessionMoreRow";
@@ -21,6 +21,7 @@ import { isOrdered, useBlitzOrders } from "./blitzOrder";
 import { MOVE_KEY, moveHandle } from "./groupDrag";
 import { readFoldedColumns, saveFoldedColumns } from "./boardPan";
 import { BlitzCard, BlitzSeriesCard } from "./BlitzCard";
+import { BlitzCardKids } from "./BlitzCardKids";
 
 const EMPTY_NOTE: Record<string, string> = {
   needs: "Nothing is waiting on you",
@@ -147,7 +148,7 @@ export function BlitzBoard({ hidden = false, sheet, onOpen, onCloseSheet, action
   const renderCards = (entries: BlitzEntry[], inProject: boolean, inTask: boolean) => (
     <AnimatePresence initial={false} mode="popLayout">
       {entries.map((entry) => entry.kind === "session"
-        ? <BlitzCard key={entry.key} item={byKey.get(entry.key) ?? entry.item} live={live[entry.key]} base={baseOf(entry.item)} now={now} open={entry.key === sheet?.key} picked={picked.includes(entry.key)} compact={false} multiMachine={multiMachine && (!!query.trim() || (settings.groupBy !== "machine" && settings.thenBy !== "machine"))} inProject={inProject} inTask={inTask} onOpen={onOpen} onPick={(item) => togglePick(item.key)} onPin={togglePin} />
+        ? <BlitzCard key={entry.key} item={byKey.get(entry.key) ?? selfOf(entry.item)} kids={entry.item.kids && <BlitzCardKids item={entry.item} byKey={byKey} openKey={sheet?.key ?? null} live={live} baseOf={baseOf} now={now} onOpen={onOpen} onPick={(item) => togglePick(item.key)} />} live={live[entry.key]} base={baseOf(entry.item)} now={now} open={holds(entry.item, sheet?.key ?? null)} picked={picked.includes(entry.key)} compact={false} multiMachine={multiMachine && (!!query.trim() || (settings.groupBy !== "machine" && settings.thenBy !== "machine"))} inProject={inProject} inTask={inTask} onOpen={onOpen} onPick={(item) => togglePick(item.key)} onPin={togglePin} />
         : <BlitzSeriesCard key={entry.key} entry={entry} base={baseOf(entry.items[0])} now={now} compact={false} onOpen={onOpen} />)}
     </AnimatePresence>
   );
