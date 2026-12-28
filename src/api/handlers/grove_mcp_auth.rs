@@ -26,8 +26,8 @@ fn enabled() -> bool {
     crate::storage::config::load_config().mcp.enabled
 }
 
-/// The address the app reached this server at, for the URLs it is told to use.
-fn base_url(headers: &HeaderMap) -> String {
+/// The address the caller reached this server at, for the URLs it is told to use.
+pub(crate) fn base_url(headers: &HeaderMap) -> String {
     let header = |name: &str| {
         headers
             .get(name)

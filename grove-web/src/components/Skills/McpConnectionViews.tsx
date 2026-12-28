@@ -125,6 +125,29 @@ export function McpSignInWaiting({
   controller: McpConnectionController;
 }) {
   const [callbackUrl, setCallbackUrl] = useState("");
+  const manual = controller.flow?.manual_callback === true;
+  const pasteForm = (
+    <>
+      <label className="block text-xs font-medium text-[var(--color-text)]">
+        Callback URL
+        <input
+          value={callbackUrl}
+          onChange={(event) => setCallbackUrl(event.target.value)}
+          className={mcpInputClass}
+          placeholder="http://127.0.0.1:…/callback?code=…"
+          autoComplete="off"
+        />
+      </label>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={controller.busy || !callbackUrl.trim()}
+        onClick={() => void controller.completeSignIn(callbackUrl)}
+      >
+        Complete sign-in
+      </Button>
+    </>
+  );
   return (
     <div className="space-y-4">
       <div className="flex items-start gap-3">
@@ -136,7 +159,9 @@ export function McpSignInWaiting({
               : "Complete sign-in in your browser"}
           </p>
           <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">
-            This page will update when authorization is complete.
+            {manual
+              ? "The final page will not open in this browser. Paste its full address below."
+              : "This page will update when authorization is complete."}
           </p>
         </div>
       </div>
@@ -162,30 +187,17 @@ export function McpSignInWaiting({
           Cancel sign-in
         </Button>
       </div>
-      <McpDisclosure title="Complete sign-in from another device">
-        <p className="text-xs leading-5 text-[var(--color-text-muted)]">
-          If the final page cannot open, paste its full address from the
-          browser.
-        </p>
-        <label className="block text-xs font-medium text-[var(--color-text)]">
-          Callback URL
-          <input
-            value={callbackUrl}
-            onChange={(event) => setCallbackUrl(event.target.value)}
-            className={mcpInputClass}
-            placeholder="http://127.0.0.1:…/callback?code=…"
-            autoComplete="off"
-          />
-        </label>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={controller.busy || !callbackUrl.trim()}
-          onClick={() => void controller.completeSignIn(callbackUrl)}
-        >
-          Complete sign-in
-        </Button>
-      </McpDisclosure>
+      {manual ? (
+        <div className="space-y-4">{pasteForm}</div>
+      ) : (
+        <McpDisclosure title="Complete sign-in from another device">
+          <p className="text-xs leading-5 text-[var(--color-text-muted)]">
+            If the final page cannot open, paste its full address from the
+            browser.
+          </p>
+          {pasteForm}
+        </McpDisclosure>
+      )}
     </div>
   );
 }

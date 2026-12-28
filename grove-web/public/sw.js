@@ -62,6 +62,8 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   const path = url.pathname;
   if (path.startsWith("/api/")) return;
+  // The way back from an MCP sign-in: the server's own page, never a copy.
+  if (path === "/oauth/callback") return;
 
   if (req.mode === "navigate") {
     event.respondWith(page(event, url));

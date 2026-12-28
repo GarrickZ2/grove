@@ -46,6 +46,8 @@ export interface McpAuthFlow {
   authorization_url?: string;
   error: string | null;
 }
+  /** The provider's final page can't open in this browser: paste its address. */
+  manual_callback?: boolean;
 
 export interface McpInstallation {
   repo_key: string;

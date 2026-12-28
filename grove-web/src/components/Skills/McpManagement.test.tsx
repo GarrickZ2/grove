@@ -261,6 +261,21 @@ describe("MCP connection lifecycle", () => {
     );
   });
 
+  it("shows the paste field unfolded when the callback cannot reach Grove", async () => {
+    vi.mocked(api.authorizeMcp).mockResolvedValue({
+      id: "manual-flow",
+      status: "pending",
+      authorization_url: "https://provider.example/auth",
+      manual_callback: true,
+      error: null,
+    });
+    await act(async () => root.render(<Harness />));
+    await click("Authorize");
+    const field = host.querySelector('input[placeholder^="http://127.0.0.1:"]');
+    expect(field).not.toBeNull();
+    expect(field?.closest("details")).toBeNull();
+  });
+
   it("reads the saved grant if a browser callback completes just before cancellation", async () => {
     vi.mocked(api.authorizeMcp).mockResolvedValue({
       id: "cancel-race",

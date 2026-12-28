@@ -110,6 +110,53 @@ pub struct FlowSummary {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authorization_url: Option<String>,
+    /// The provider sends the browser to a loopback address on this machine,
+    /// and the browser is probably on another one: its address has to be pasted.
+    pub manual_callback: bool,
+}
+
+/// Public path the browser returns to when Grove is reached over HTTPS.
+pub const CALLBACK_PATH: &str = "/oauth/callback";
+
+/// The callback on Grove's own address, when a provider can be given it.
+/// Providers take plain HTTP for loopback addresses only.
+fn public_callback(origin: &Url) -> Option<String> {
+    (origin.scheme() == "https" && !is_loopback(origin))
+        .then(|| origin.join(CALLBACK_PATH).ok().map(String::from))
+        .flatten()
+}
+
+fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+async fn loopback_callback(port: u16) -> Result<(tokio::net::TcpListener, String)> {
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+        .await
+        .map_err(|_| "Could not open a local authorization callback.")?;
+    let port = listener
+        .local_addr()
+        .map_err(|_| "Could not open callback.")?
+        .port();
+    Ok((listener, format!("http://127.0.0.1:{port}/callback")))
+}
+
+async fn register_client(
+    client: &reqwest::Client,
+    endpoint: &str,
+    redirect_uri: &str,
+) -> Result<reqwest::Response> {
+    let application_type = if redirect_uri.starts_with("https://") {
+        "web"
+    } else {
+        "native"
+    };
+    client.post(endpoint).json(&json!({"client_name":"Grove","application_type":application_type,"redirect_uris":[redirect_uri],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"})).send().await.map_err(|_| "OAuth client registration failed.".into())
 }
 
 mod package;
@@ -806,8 +853,10 @@ async fn probe_inner(
     Ok(())
 }
 
+/// `origin` is the address the user's client reached this server at.
 pub async fn start_auth(
     input: &str,
+    origin: &str,
     client_id: Option<String>,
     client_secret: Option<String>,
     callback_url: Option<String>,
@@ -828,26 +877,33 @@ pub async fn start_auth(
             }
         }
     }
-    let callback = callback_url.filter(|value| !value.trim().is_empty()).map(|value| {
-        let parsed = Url::parse(value.trim()).map_err(|_| "Invalid callback URL.")?;
+    let origin = Url::parse(origin).map_err(|_| "Invalid server address.")?;
+    let public = public_callback(&origin);
+    let entered = callback_url
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let own_client = client_id.as_ref().is_some_and(|id| !id.trim().is_empty());
+    // A client registered by hand has fixed callbacks: Grove's own address is
+    // used for one only when the user entered it.
+    let public = public.filter(|url| match &entered {
+        Some(value) => value == url,
+        None => !own_client,
+    });
+    let callback = entered.filter(|_| public.is_none()).map(|value| {
+        let parsed = Url::parse(&value).map_err(|_| "Invalid callback URL.")?;
         if parsed.scheme() != "http" || !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost")) || parsed.path() != "/callback" || parsed.port().is_none() || parsed.query().is_some() || parsed.fragment().is_some() || !parsed.username().is_empty() || parsed.password().is_some() {
             return Err("Use a registered HTTP loopback callback URL with an explicit port and /callback path.");
         }
         Ok(parsed)
     }).transpose()?;
-    let listener = tokio::net::TcpListener::bind((
-        std::net::Ipv4Addr::LOCALHOST,
-        callback.as_ref().and_then(Url::port).unwrap_or(0),
-    ))
-    .await
-    .map_err(|_| "Could not open a local authorization callback.")?;
-    let redirect_uri = callback.map(String::from).unwrap_or(format!(
-        "http://127.0.0.1:{}/callback",
-        listener
-            .local_addr()
-            .map_err(|_| "Could not open callback.")?
-            .port()
-    ));
+    let (mut listener, mut redirect_uri) = match public {
+        Some(url) => (None, url),
+        None => {
+            let port = callback.as_ref().and_then(Url::port).unwrap_or(0);
+            let (listener, url) = loopback_callback(port).await?;
+            (Some(listener), callback.map(String::from).unwrap_or(url))
+        }
+    };
     let client = http()?;
     let (client_id, client_secret) = if let Some(id) = client_id.filter(|s| !s.trim().is_empty()) {
         if id.starts_with("https://") && !oauth.cimd_supported {
@@ -858,7 +914,14 @@ pub async fn start_auth(
         (id, client_secret.filter(|s| !s.is_empty()))
     } else {
         let endpoint = oauth.registration_endpoint.as_ref().ok_or("This server needs a registered client ID. Enter it in advanced authentication settings.")?;
-        let response = client.post(endpoint).json(&json!({"client_name":"Grove","application_type":"native","redirect_uris":[redirect_uri],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"})).send().await.map_err(|_| "OAuth client registration failed.")?;
+        let mut response = register_client(&client, endpoint, &redirect_uri).await?;
+        if listener.is_none() && response.status().is_client_error() {
+            // This provider only takes loopback callbacks.
+            let (opened, url) = loopback_callback(0).await?;
+            listener = Some(opened);
+            redirect_uri = url;
+            response = register_client(&client, endpoint, &redirect_uri).await?;
+        }
         if !response.status().is_success() {
             return Err(format!("OAuth client registration failed (HTTP {}). Enter a registered client ID if required.", response.status().as_u16()));
         }
@@ -928,27 +991,50 @@ pub async fn start_auth(
         },
     );
     drop(pending);
-    let flow_id = id.clone();
-    let app = axum::Router::new().route("/callback", axum::routing::get(move |axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>| {
-        let flow_id = flow_id.clone();
-        async move {
-            let message = if finish_auth(&flow_id, params).await.is_ok() { "Authorization completed. You can close this tab and return to Grove." } else { "Authorization could not be completed. Return to Grove to retry." };
-            ([(axum::http::header::CACHE_CONTROL, "no-store"), (axum::http::header::REFERRER_POLICY, "no-referrer")], axum::response::Html(format!("<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Grove</title></head><body style=\"font:16px system-ui;padding:48px;line-height:1.6\"><h1>Grove</h1><p>{message}</p></body></html>")))
-        }
-    }));
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = tokio::time::timeout(Duration::from_secs(FLOW_SECONDS), stopped).await;
-            })
-            .await;
-    });
+    let manual_callback = listener.is_some() && !is_loopback(&origin);
+    if let Some(listener) = listener {
+        let app = axum::Router::new().route("/callback", axum::routing::get(browser_callback));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = tokio::time::timeout(Duration::from_secs(FLOW_SECONDS), stopped).await;
+                })
+                .await;
+        });
+    }
     Ok(FlowSummary {
         id,
         status: "pending".into(),
         error: None,
         authorization_url: Some(authorization.into()),
+        manual_callback,
     })
+}
+
+/// Where the provider sends the browser back to. Outside Grove's sign-in: the
+/// single-use random `state` is what ties the request to a flow started here.
+pub async fn browser_callback(
+    axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+) -> impl axum::response::IntoResponse {
+    let id = match params.get("state") {
+        Some(state) => flows()
+            .lock()
+            .await
+            .iter()
+            .find(|(_, flow)| &flow.state == state)
+            .map(|(id, _)| id.clone()),
+        None => None,
+    };
+    let done = match id {
+        Some(id) => finish_auth(&id, params).await.is_ok(),
+        None => false,
+    };
+    let message = if done {
+        "Authorization completed. You can close this tab and return to Grove."
+    } else {
+        "Authorization could not be completed. Return to Grove to retry."
+    };
+    ([(axum::http::header::CACHE_CONTROL, "no-store"), (axum::http::header::REFERRER_POLICY, "no-referrer")], axum::response::Html(format!("<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Grove</title></head><body style=\"font:16px system-ui;padding:48px;line-height:1.6\"><h1>Grove</h1><p>{message}</p></body></html>")))
 }
 
 fn random_secret() -> Result<String> {
@@ -973,6 +1059,7 @@ pub async fn flow_status(id: &str) -> Result<FlowSummary> {
         status: flow.status.clone(),
         error: flow.error.clone(),
         authorization_url: None,
+        manual_callback: false,
     })
 }
 
@@ -1170,8 +1257,13 @@ mod tests {
             .route("/.well-known/oauth-protected-resource/mcp", get(|State(p): State<Provider>| async move { Json(json!({"resource":format!("{}/mcp",p.base),"authorization_servers":[format!("{}/auth",p.base)],"scopes_supported":["read","write"]})) }))
             .route("/.well-known/oauth-authorization-server/auth", get(|State(p): State<Provider>| async move { Json(json!({"issuer":format!("{}/auth",p.base),"authorization_endpoint":format!("{}/authorize",p.base),"token_endpoint":format!("{}/token",p.base),"registration_endpoint":format!("{}/register",p.base),"revocation_endpoint":format!("{}/revoke",p.base),"response_types_supported":["code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"authorization_response_iss_parameter_supported":true})) }))
             .route("/register", post(|Json(value): Json<Value>| async move {
-                assert_eq!(value["application_type"], "native");
-                Json(json!({"client_id":"grove-test"}))
+                let redirect = value["redirect_uris"][0].as_str().unwrap();
+                let public = redirect.starts_with("https://");
+                assert_eq!(value["application_type"], if public { "web" } else { "native" });
+                if redirect.starts_with("https://refused.") {
+                    return (StatusCode::BAD_REQUEST, Json(json!({"error":"invalid_redirect_uri"})));
+                }
+                (StatusCode::OK, Json(json!({"client_id":"grove-test"})))
             }))
             .route("/token", post(|State(p): State<Provider>, Form(form): Form<HashMap<String,String>>| async move {
                 assert_eq!(form["resource"], format!("{}/mcp", p.base));
@@ -1371,7 +1463,9 @@ mod tests {
         let initial = probe(&url, HashMap::new()).await.unwrap();
         assert_eq!(initial.status, "auth_required");
         assert_eq!(initial.auth_type, "oauth");
-        let flow = start_auth(&url, None, None, None).await.unwrap();
+        let flow = start_auth(&url, "http://localhost:3001", None, None, None)
+            .await
+            .unwrap();
         let authorize = Url::parse(flow.authorization_url.as_deref().unwrap()).unwrap();
         let parameters: HashMap<String, String> = authorize
             .query_pairs()
@@ -1453,6 +1547,109 @@ mod tests {
         server.abort();
     }
 
+    fn query(flow: &FlowSummary) -> HashMap<String, String> {
+        Url::parse(flow.authorization_url.as_deref().unwrap())
+            .unwrap()
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn remote_sign_in_returns_to_groves_own_https_address() {
+        use tower::ServiceExt;
+        let _dir = TestDir::new();
+        let (provider, server) = provider().await;
+        let url = format!("{}/mcp", provider.base);
+        probe(&url, HashMap::new()).await.unwrap();
+        let flow = start_auth(&url, "https://grove.example", None, None, None)
+            .await
+            .unwrap();
+        assert!(!flow.manual_callback);
+        let parameters = query(&flow);
+        assert_eq!(
+            parameters["redirect_uri"],
+            "https://grove.example/oauth/callback"
+        );
+        provider
+            .challenges
+            .lock()
+            .await
+            .insert("challenge".into(), parameters["code_challenge"].clone());
+        // The whole server's router, passkey on: the browser has no signature.
+        let auth = Arc::new(crate::api::auth::ServerAuth::hmac("passkey".into(), false));
+        let app = crate::api::create_router(None, auth, None);
+        let visit = |state: String| {
+            let mut target = Url::parse("https://grove.example/oauth/callback").unwrap();
+            target
+                .query_pairs_mut()
+                .append_pair("state", &state)
+                .append_pair("code", "valid-code")
+                .append_pair("iss", &format!("{}/auth", provider.base));
+            let uri = format!("{}?{}", target.path(), target.query().unwrap());
+            let request = axum::http::Request::get(uri)
+                .header("sec-fetch-site", "cross-site")
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let response = app.oneshot(request).await.unwrap();
+                let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                String::from_utf8(body.to_vec()).unwrap()
+            }
+        };
+        assert!(visit("wrong".into())
+            .await
+            .contains("could not be completed"));
+        assert_eq!(flow_status(&flow.id).await.unwrap().status, "pending");
+        let state = parameters["state"].clone();
+        assert!(visit(state.clone())
+            .await
+            .contains("Authorization completed"));
+        assert_eq!(flow_status(&flow.id).await.unwrap().status, "complete");
+        assert!(visit(state).await.contains("could not be completed"));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn sign_in_falls_back_to_loopback_where_the_public_address_cannot_be_used() {
+        let _dir = TestDir::new();
+        let (provider, server) = provider().await;
+        let url = format!("{}/mcp", provider.base);
+        probe(&url, HashMap::new()).await.unwrap();
+        for (origin, client, manual) in [
+            ("http://localhost:3001", None, false),
+            ("https://127.0.0.1:3001", None, false),
+            ("http://192.168.1.5:3001", None, true),
+            ("https://refused.example", None, true),
+            ("https://grove.example", Some("my-client"), true),
+        ] {
+            let flow = start_auth(&url, origin, client.map(String::from), None, None)
+                .await
+                .unwrap();
+            assert!(
+                query(&flow)["redirect_uri"].starts_with("http://127.0.0.1:"),
+                "{origin}"
+            );
+            assert_eq!(flow.manual_callback, manual, "{origin}");
+            cancel_flow(&flow.id).await.unwrap();
+        }
+        let own = "https://grove.example/oauth/callback";
+        let flow = start_auth(
+            &url,
+            "https://grove.example",
+            Some("my-client".into()),
+            None,
+            Some(own.into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(query(&flow)["redirect_uri"], own);
+        server.abort();
+    }
+
     #[tokio::test]
     async fn cancelled_and_disconnected_flows_cannot_restore_credentials() {
         let _dir = TestDir::new();
@@ -1460,7 +1657,9 @@ mod tests {
         let url = format!("{}/mcp", provider.base);
         probe(&url, HashMap::new()).await.unwrap();
         for disconnect_grant in [false, true] {
-            let flow = start_auth(&url, None, None, None).await.unwrap();
+            let flow = start_auth(&url, "http://localhost:3001", None, None, None)
+                .await
+                .unwrap();
             let auth = Url::parse(flow.authorization_url.as_deref().unwrap()).unwrap();
             let state = auth
                 .query_pairs()

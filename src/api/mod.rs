@@ -1786,6 +1786,7 @@ pub fn create_router(
             .layer(middleware::from_fn(csrf::csrf_middleware))
             // Grove MCP checks its own tokens; its OAuth endpoints are public.
             .merge(handlers::grove_mcp_auth::public_router())
+            .merge(handlers::mcp_connections::public_router())
     };
 
     let router =

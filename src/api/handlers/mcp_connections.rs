@@ -1,5 +1,6 @@
-//! Authenticated management APIs. OAuth callbacks use a short-lived loopback
-//! listener bound to the flow's state; credentials never appear in responses.
+//! Authenticated management APIs. OAuth callbacks come to Grove's own address
+//! when it is reached over HTTPS, else to a short-lived loopback listener, and
+//! are bound to the flow's state; credentials never appear in responses.
 use crate::{api::error::ApiError, mcp_client};
 use axum::{extract::Path, Json};
 use serde::Deserialize;
@@ -62,13 +63,30 @@ pub async fn cancel_package(Path(id): Path<String>) -> Json<Value> {
     Json(json!({"ok":true}))
 }
 
+/// The browser's way back from a provider. No Grove sign-in: see
+/// `mcp_client::browser_callback`.
+pub fn public_router() -> axum::Router {
+    axum::Router::new().route(
+        mcp_client::CALLBACK_PATH,
+        axum::routing::get(mcp_client::browser_callback),
+    )
+}
+
 pub async fn authorize(
+    headers: axum::http::HeaderMap,
     Json(req): Json<ConnectionRequest>,
 ) -> Result<Json<mcp_client::FlowSummary>, (axum::http::StatusCode, Json<ApiError>)> {
-    mcp_client::start_auth(&req.url, req.client_id, req.client_secret, req.callback_url)
-        .await
-        .map(Json)
-        .map_err(ApiError::bad_request)
+    let origin = super::grove_mcp_auth::base_url(&headers);
+    mcp_client::start_auth(
+        &req.url,
+        &origin,
+        req.client_id,
+        req.client_secret,
+        req.callback_url,
+    )
+    .await
+    .map(Json)
+    .map_err(ApiError::bad_request)
 }
 
 pub async fn disconnect(
