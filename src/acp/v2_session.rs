@@ -1008,6 +1008,7 @@ async fn handle_command(
             cursor_id,
             cwd,
             reply,
+            session_id: fork_source,
         } => {
             if !state
                 .handle
@@ -1017,11 +1018,16 @@ async fn handle_command(
                 let _ = reply.send(Err("Unsupported".into()));
                 return;
             }
-            let request = v2::ForkSessionRequest::new(session_id.clone(), cwd)
-                .cursor_id(cursor_id.clone().map(v2::CursorId::new))
-                .mcp_servers(servers.to_vec())
-                .additional_directories(directories.to_vec())
-                .system_prompt(system_prompt.clone());
+            let request = v2::ForkSessionRequest::new(
+                fork_source
+                    .map(v2::SessionId::new)
+                    .unwrap_or_else(|| session_id.clone()),
+                cwd,
+            )
+            .cursor_id(cursor_id.clone().map(v2::CursorId::new))
+            .mcp_servers(servers.to_vec())
+            .additional_directories(directories.to_vec())
+            .system_prompt(system_prompt.clone());
             let result = connection
                 .send_request(request)
                 .block_task()
@@ -1593,6 +1599,14 @@ fn handle_update(
             messages.apply(&update);
             state
                 .handle
+            let entity = match &update {
+                SessionUpdate::AgentMessageChunk(m) => ("agent_message", m.message_id.to_string()),
+                SessionUpdate::AgentMessage(m) => ("agent_message", m.message_id.to_string()),
+                SessionUpdate::AgentThoughtChunk(m) => ("agent_thought", m.message_id.to_string()),
+                SessionUpdate::AgentThought(m) => ("agent_thought", m.message_id.to_string()),
+                _ => unreachable!(),
+            };
+            state.handle.cursors.lock().unwrap().answered(Some(entity));
                 .emit(super::AcpUpdate::V2MessageUpdate { update });
             let text = messages
                 .entries()
@@ -1617,6 +1631,12 @@ fn handle_update(
                 *messages = super::v2_messages::Messages::default();
                 state.handle.last_turn_reply.lock().unwrap().clear();
             }
+                state
+                    .handle
+                    .cursors
+                    .lock()
+                    .unwrap()
+                    .answered(Some(("tool_call", id.clone())));
             match &update {
                 SessionUpdate::ToolCallUpdate(patch) => {
                     let tool = tools.update(patch.clone());

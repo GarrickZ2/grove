@@ -18,19 +18,39 @@ export function showMessageActions(messages: ChatMessage[], index: number, isBus
 export function forkTarget(messages: ChatMessage[], index: number): string | null | undefined {
   if (messages[index]?.type !== "assistant") return undefined;
   const next = messages.slice(index + 1).find((message) => message.type === "user");
-  return next?.type === "user" ? next.forkCursor : null;
+  if (next?.type !== "user") return null;
+  const reply = messages[index];
+  return next.forkCursor ?? (reply.type === "assistant" ? reply.endCursor : undefined);
+}
+
+/** The reply that ends the latest turn, or -1 when it has none. */
+function latestReply(messages: ChatMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.type === "user") return -1;
+    if (message.type === "assistant" && (message.content.trim() || message.blocks?.some((block) => block.type !== "text"))) return i;
+  }
+  return -1;
 }
 
 /**
  * Apply a `fork_point` event: the Agent can fork (`available`) or rewind
  * (`rewind`) right before the latest user message. A cursor already placed is
- * updated where it is; one that offers neither is withdrawn.
+ * updated where it is; one that offers neither is withdrawn. With `end` the
+ * cursor lies after the latest reply instead, for when the message that
+ * follows gets none of its own.
  */
-export function reduceForkPoint(messages: ChatMessage[], event: { type: string; cursor_id?: unknown; available?: unknown; rewind?: unknown }): ChatMessage[] {
+export function reduceForkPoint(messages: ChatMessage[], event: { type: string; cursor_id?: unknown; available?: unknown; rewind?: unknown; end?: unknown }): ChatMessage[] {
   const cursor = typeof event.cursor_id === "string" ? event.cursor_id : undefined;
   if (!cursor) return messages;
   const fork = event.available === true;
   const rewind = event.rewind === true;
+  const ended = messages.findIndex((message) => message.type === "assistant" && message.endCursor === cursor);
+  if (event.end === true || ended >= 0) {
+    const reply = ended >= 0 ? ended : latestReply(messages);
+    if (reply < 0 || (ended < 0 && !fork)) return messages;
+    return messages.map((message, i) => i === reply && message.type === "assistant" ? { ...message, endCursor: fork ? cursor : undefined } : message);
+  }
   const placed = messages.findIndex((message) => message.type === "user" && (message.forkCursor === cursor || message.rewindCursor === cursor));
   const index = placed >= 0 ? placed : messages.map((message) => message.type).lastIndexOf("user");
   if (index < 0 || (placed < 0 && !fork && !rewind)) return messages;

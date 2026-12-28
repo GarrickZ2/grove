@@ -585,6 +585,8 @@ export type ChatMessage =
       content: string;
       complete: boolean;
       /** Ordered ACP content blocks. Absent for legacy text-only cached state. */
+      /** Session cursor at the end of the turn this reply closes: the Agent can fork here. */
+      endCursor?: string;
       blocks?: AgentContentBlock[];
       /** Per-turn token accounting from the agent's PromptResponse, attached
        * by the `complete` reducer to the most recent assistant message in

@@ -1,5 +1,6 @@
 //! ACP session cursors. Grove uses the ones that lie right before a user
-//! message: a Chat can be forked at the end of the reply that precedes it.
+//! message, and those at the end of what the Agent reported so far: a Chat
+//! can be forked at the end of the reply that precedes them.
 //! A cursor's position comes from its anchor; one that Grove cannot place is
 //! ignored, never guessed.
 use super::{acp, AcpSessionHandle, AcpUpdate};
@@ -17,6 +18,8 @@ struct Placed {
     message: u64,
     /// The entity right before that user message.
     before: Option<Entity>,
+    /// It lies at the end of the turn before that message, not yet sent then.
+    end: bool,
 }
 
 #[derive(Default)]
@@ -30,6 +33,8 @@ pub(crate) struct CursorTracker {
     seen_user_messages: HashSet<String>,
     /// The prompt Grove sent has no output yet, so an unshown user message is its echo.
     awaiting_echo: bool,
+    /// The Agent reported nothing since the latest user message.
+    unanswered: bool,
     /// User messages shown on this connection: numbers where cursors lie.
     shown: u64,
     /// Cursors already offered on this connection.
@@ -50,10 +55,12 @@ impl CursorTracker {
         self.before_user = self.last.clone();
         self.user_message = None;
         self.awaiting_echo = true;
+        self.unanswered = true;
     }
 
     /// A message joined the running turn: no cursor lies before it.
     pub(super) fn steered(&mut self) {
+        self.unanswered = true;
         self.before_user = None;
         self.user_message = None;
         self.awaiting_echo = false;
@@ -67,6 +74,7 @@ impl CursorTracker {
                 self.shown += 1;
             }
             self.user_message = Some(id.to_owned());
+            self.unanswered = true;
         }
     }
 
@@ -102,14 +110,22 @@ impl CursorTracker {
             }
             _ => return,
         };
+        self.answered(entity);
+    }
+
+    /// The Agent reported output, as `entity` when it can hold an anchor.
+    pub(super) fn answered(&mut self, entity: Option<Entity>) {
         self.awaiting_echo = false;
+        self.unanswered = false;
         if entity.is_some() {
             self.last = entity;
         }
     }
 
-    /// Whether `anchor` is the position right before the latest user message.
-    fn before_latest_user_message(&self, anchor: &acp::CursorAnchor) -> bool {
+    /// Whether `anchor` is a position Grove knows: right before the latest
+    /// user message (`Some(false)`), or after all the Agent reported so far
+    /// (`Some(true)`).
+    fn place(&self, anchor: &acp::CursorAnchor) -> Option<bool> {
         use acp::{CursorAnchor, CursorAnchorPosition as Position};
         let (entity, position): (Entity, _) = match anchor {
             CursorAnchor::UserMessage(a) => {
@@ -125,14 +141,17 @@ impl CursorTracker {
             CursorAnchor::Compaction(a) => {
                 (("compaction", a.compaction_id.to_string()), &a.position)
             }
-            _ => return false,
+            _ => return None,
         };
         match position {
-            Position::Before => {
-                entity.0 == "user_message" && self.user_message.as_ref() == Some(&entity.1)
+            Position::Before => (entity.0 == "user_message"
+                && self.user_message.as_ref() == Some(&entity.1))
+            .then_some(false),
+            Position::After if self.before_user.as_ref() == Some(&entity) => Some(false),
+            Position::After => {
+                (!self.unanswered && self.last.as_ref() == Some(&entity)).then_some(true)
             }
-            Position::After => self.before_user.as_ref() == Some(&entity),
-            _ => false,
+            _ => None,
         }
     }
 
@@ -145,6 +164,7 @@ impl CursorTracker {
             MaybeUndefined::Null => (false, false),
             MaybeUndefined::Value(capabilities) => (capabilities.fork.is_some(), rewind),
         };
+        let mut end = false;
         if available || rewind {
             match self.placed.get_mut(&cursor_id) {
                 // Unchanged, or withdrawn for good: nothing to tell.
@@ -154,16 +174,17 @@ impl CursorTracker {
                     return None;
                 }
                 // What a placed cursor offers changed: update it where it is.
-                Some(placed) => placed.offer = (available, rewind),
+                Some(placed) => {
+                    placed.offer = (available, rewind);
+                    end = placed.end;
+                }
                 None => {
-                    let anchor = update.anchor.as_ref()?;
-                    if !self.before_latest_user_message(anchor) {
-                        return None;
-                    }
+                    end = self.place(update.anchor.as_ref()?)?;
                     let placed = Placed {
                         offer: (available, rewind),
-                        message: self.shown,
-                        before: self.before_user.clone(),
+                        message: self.shown + u64::from(end),
+                        before: if end { &self.last } else { &self.before_user }.clone(),
+                        end,
                     };
                     self.placed.insert(cursor_id.clone(), placed);
                 }
@@ -175,6 +196,8 @@ impl CursorTracker {
             cursor_id,
             available,
             rewind,
+            end,
+            session_id: None,
         })
     }
 
@@ -201,6 +224,7 @@ impl CursorTracker {
         self.before_user = None;
         self.user_message = None;
         self.awaiting_echo = false;
+        self.unanswered = true;
         false
     }
 }
@@ -243,13 +267,16 @@ impl AcpSessionHandle {
         }
     }
 
-    /// The Agent answered that it no longer accepts `cursor_id`: stop offering it.
+    /// The Agent answered that it no longer accepts `cursor_id`, or no longer
+    /// has the session it belongs to: stop offering it.
     pub(super) fn drop_rejected_cursor(&self, cursor_id: Option<String>, code: i32) {
-        if let (Some(cursor_id), -32602) = (cursor_id, code) {
+        if let (Some(cursor_id), -32602 | -32002) = (cursor_id, code) {
             self.emit(AcpUpdate::ForkPoint {
                 cursor_id,
                 available: false,
                 rewind: false,
+                end: false,
+                session_id: None,
             });
         }
     }
@@ -368,11 +395,7 @@ mod tests {
         let mut tracker = CursorTracker::default();
         tracker.prompt_started();
         observe(&mut tracker, message("agent_message_chunk", "a1"), false);
-        // Nothing follows a1 yet, so this is not a position before a user message.
         let fork = json!({"fork": {}});
-        assert!(tracker
-            .offer(&cursor("early", fork.clone(), after_agent("a1")))
-            .is_none());
         tracker.prompt_started();
         assert_eq!(
             offered(tracker.offer(&cursor("c1", fork.clone(), after_agent("a1")))),
@@ -400,6 +423,37 @@ mod tests {
                 fork,
                 json!({"type": "future", "position": "after"})
             ))
+            .is_none());
+    }
+
+    #[test]
+    fn a_cursor_after_the_last_reply_is_placed_at_the_end_of_the_turn() {
+        let mut tracker = CursorTracker::default();
+        let fork = json!({"fork": {}});
+        // Nothing precedes the first prompt on a resumed connection.
+        tracker.prompt_started();
+        observe(&mut tracker, message("agent_message_chunk", "a1"), false);
+        assert!(tracker
+            .offer(&cursor("e0", fork.clone(), after_agent("a0")))
+            .is_none());
+        assert!(matches!(
+            tracker.offer(&cursor("e1", fork.clone(), after_agent("a1"))),
+            Some(AcpUpdate::ForkPoint {
+                available: true,
+                end: true,
+                ..
+            })
+        ));
+        tracker.prompt_started();
+        assert!(matches!(
+            tracker.offer(&cursor("c2", fork.clone(), after_agent("a1"))),
+            Some(AcpUpdate::ForkPoint { end: false, .. })
+        ));
+        // A message that joined the running turn follows the reply already.
+        observe(&mut tracker, message("agent_message_chunk", "a2"), false);
+        tracker.steered();
+        assert!(tracker
+            .offer(&cursor("e2", fork, after_agent("a2")))
             .is_none());
     }
 

@@ -33,6 +33,20 @@ describe("fork from a reply", () => {
     expect(forkTarget(messages, 5)).toBeNull();
     expect(forkTarget(messages, 0)).toBeUndefined();
   });
+  it("forks at the end of a reply when the next message has no cursor", () => {
+    let messages = reduceForkPoint([user("one"), assistant("first")], { ...point("e1"), end: true });
+    expect(forkTarget(messages, 1)).toBeNull();
+    messages = [...messages, user("two"), assistant("second")];
+    expect(forkTarget(messages, 1)).toBe("e1");
+    expect(forkTarget(reduceForkPoint(messages, point("e1", false)), 1)).toBeUndefined();
+    // A cursor right before the next message is the closer one.
+    const next = reduceForkPoint(messages, point("c2"));
+    expect(forkTarget(next, 1)).toBe("c2");
+  });
+  it("places no end where the turn has no reply", () => {
+    const messages = [user("one"), assistant("first"), user("two")];
+    expect(reduceForkPoint(messages, { ...point("e2"), end: true })).toBe(messages);
+  });
   it("stops offering a withdrawn cursor", () => {
     const messages = reduceForkPoint([user("one"), assistant("first"), user("two")], point("c2"));
     expect(forkTarget(reduceForkPoint(messages, point("c2", false)), 1)).toBeUndefined();

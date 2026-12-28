@@ -625,25 +625,69 @@ pub fn unresolved_permission_ids(history: &[AcpUpdate]) -> Vec<String> {
 }
 
 /// The history a fork of the chat starts with: everything, or what precedes
-/// the user message that `cursor_id` lies before. `None` when the chat cannot
-/// be forked at that cursor. Cursors belong to the source session only.
+/// `cursor_id`. `None` when the chat cannot be forked at that cursor.
+///
+/// The fork keeps the cursors of what it inherits, each with the session that
+/// the Agent knows it in: `session_id`, the chat's own, or the one the chat
+/// itself inherited it from. The second value is that session for `cursor_id`
+/// when it is not the chat's own.
 pub fn history_for_fork(
     project: &str,
     task_id: &str,
     chat_id: &str,
+    session_id: Option<&str>,
     cursor_id: Option<&str>,
-) -> Option<Vec<AcpUpdate>> {
+) -> Option<(Vec<AcpUpdate>, Option<String>)> {
     let path = history_file_path(project, task_id, chat_id);
-    cut_for_fork(load_history_from_path(&path, None), cursor_id)
+    cut_for_fork(load_history_from_path(&path, None), session_id, cursor_id)
 }
 
-fn cut_for_fork(mut events: Vec<AcpUpdate>, cursor_id: Option<&str>) -> Option<Vec<AcpUpdate>> {
-    if let Some(cursor_id) = cursor_id {
-        let cut = fork_position(&events, cursor_id, CursorUse::Fork)?;
+fn cut_for_fork(
+    mut events: Vec<AcpUpdate>,
+    own_session: Option<&str>,
+    cursor_id: Option<&str>,
+) -> Option<(Vec<AcpUpdate>, Option<String>)> {
+    let mut source = None;
+    if let Some(cursor) = cursor_id {
+        let cut = fork_position(&events, cursor, CursorUse::Fork)?;
+        source = events.iter().find_map(|event| match event {
+            AcpUpdate::ForkPoint {
+                cursor_id,
+                session_id,
+                ..
+            } if cursor_id == cursor => session_id.clone(),
+            _ => None,
+        });
         events.truncate(cut);
+        // The message the cursor lay before is gone: from here on the cursor
+        // is where the last inherited turn ends.
+        let kept = events.iter().any(
+            |event| matches!(event, AcpUpdate::ForkPoint { cursor_id, .. } if cursor_id == cursor),
+        );
+        if !kept {
+            events.push(AcpUpdate::ForkPoint {
+                cursor_id: cursor.to_owned(),
+                available: true,
+                rewind: false,
+                end: true,
+                session_id: source.clone(),
+            });
+        }
     }
-    events.retain(|event| !matches!(event, AcpUpdate::ForkPoint { .. }));
-    Some(events)
+    events.retain_mut(|event| match event {
+        AcpUpdate::ForkPoint {
+            rewind, session_id, ..
+        } => {
+            // Only the source session can be rewound there.
+            *rewind = false;
+            if session_id.is_none() {
+                *session_id = own_session.map(str::to_owned);
+            }
+            session_id.is_some()
+        }
+        _ => true,
+    });
+    Some((events, source))
 }
 
 /// Cut the Chat's history where the Agent rewound its session: right before
@@ -680,26 +724,38 @@ enum CursorUse {
     Rewound,
 }
 
-/// Index of the user message that the cursor lies before.
+/// Index of the first event after the cursor: the user message it lies before,
+/// or for a cursor at the end of a turn, what follows that turn.
 fn fork_position(events: &[AcpUpdate], cursor: &str, purpose: CursorUse) -> Option<usize> {
+    // Where it was placed first; later events only change what it offers.
     let mut point = None;
+    let mut offered = false;
     for (index, event) in events.iter().enumerate() {
         if let AcpUpdate::ForkPoint {
             cursor_id,
             available,
             rewind,
+            end,
+            ..
         } = event
         {
             if cursor_id == cursor {
-                point = match purpose {
-                    CursorUse::Fork => available.then_some(index),
-                    // A withdrawal names no place of its own.
-                    CursorUse::Rewound => point.or((*available || *rewind).then_some(index)),
-                };
+                offered = *available;
+                // A withdrawal names no place of its own.
+                point = point.or((*available || *rewind).then_some((index, *end)));
             }
         }
     }
-    let user = events[..point?]
+    if purpose == CursorUse::Fork && !offered {
+        return None;
+    }
+    let (point, end) = point?;
+    if end {
+        // The turn's closing records follow its cursor; more conversation does not belong.
+        let next = events[point..].iter().position(continues_conversation);
+        return Some(next.map_or(events.len(), |next| point + next));
+    }
+    let user = events[..point]
         .iter()
         .rposition(|event| user_message_id(event).is_some())?;
     // One message can span several events: the prompt as Grove sent it, the
@@ -723,6 +779,20 @@ fn fork_position(events: &[AcpUpdate], cursor: &str, purpose: CursorUse) -> Opti
             })
         })
         .or(Some(user))
+}
+
+/// Whether `event` adds a message or a tool call to the conversation.
+fn continues_conversation(event: &AcpUpdate) -> bool {
+    user_message_id(event).is_some()
+        || matches!(
+            event,
+            AcpUpdate::MessageChunk { .. }
+                | AcpUpdate::ThoughtChunk { .. }
+                | AcpUpdate::ToolCall { .. }
+                | AcpUpdate::ToolCallV1 { .. }
+                | AcpUpdate::V2MessageUpdate { .. }
+                | AcpUpdate::V2ToolUpdate { .. }
+        )
 }
 
 /// Client and Agent IDs of a user message event; `None` for other events.
@@ -1194,17 +1264,89 @@ mod tests {
                 {"type": "fork_point", "cursor_id": "c3", "available": false},
             ]))
         };
-        let cut = cut_for_fork(events(), Some("c2")).unwrap();
-        assert_eq!(cut.len(), 2);
+        let fork = |cursor| cut_for_fork(events(), Some("source"), cursor);
+        let (cut, session) = fork(Some("c2")).unwrap();
+        assert_eq!(session, None);
+        assert_eq!(cut.len(), 3);
         assert_eq!(reply_texts(&cut), ["first"]);
         // Withdrawn and unknown cursors fork nothing.
-        assert!(cut_for_fork(events(), Some("c3")).is_none());
-        assert!(cut_for_fork(events(), Some("other")).is_none());
-        let whole = cut_for_fork(events(), None).unwrap();
+        assert!(fork(Some("c3")).is_none());
+        assert!(fork(Some("other")).is_none());
+        let (whole, _) = fork(None).unwrap();
         assert_eq!(reply_texts(&whole), ["first", "second", "third"]);
-        assert!(!whole
+    }
+
+    #[test]
+    fn a_fork_can_be_forked_again_at_every_inherited_reply() {
+        let source = history(serde_json::json!([
+            {"type": "user_message", "text": "one"},
+            {"type": "message_chunk", "text": "first"},
+            {"type": "fork_point", "cursor_id": "e1", "available": true, "end": true},
+            {"type": "complete", "stop_reason": "end_turn"},
+            {"type": "user_message", "text": "two"},
+            {"type": "fork_point", "cursor_id": "c2", "available": true, "rewind": true},
+            {"type": "message_chunk", "text": "second"},
+            {"type": "complete", "stop_reason": "end_turn"},
+            {"type": "user_message", "text": "three"},
+            {"type": "fork_point", "cursor_id": "c3", "available": true},
+            {"type": "message_chunk", "text": "third"},
+        ]));
+        let (mut fork, session) = cut_for_fork(source, Some("source"), Some("c3")).unwrap();
+        assert_eq!(session, None);
+        assert_eq!(reply_texts(&fork), ["first", "second"]);
+        fork.extend(history(serde_json::json!([
+            {"type": "user_message", "text": "mine"},
+            {"type": "message_chunk", "text": "own"},
+            {"type": "fork_point", "cursor_id": "e9", "available": true, "end": true},
+            {"type": "complete", "stop_reason": "end_turn"},
+            {"type": "user_message", "text": "more"},
+        ])));
+        let again =
+            |cursor| cut_for_fork(fork.clone(), Some("fork"), Some(cursor)).expect("a fork point");
+        // Inherited cursors are the source session's, wherever they lie.
+        for (cursor, replies) in [
+            ("e1", vec!["first"]),
+            ("c2", vec!["first"]),
+            ("c3", vec!["first", "second"]),
+        ] {
+            let (cut, session) = again(cursor);
+            assert_eq!(session.as_deref(), Some("source"), "{cursor}");
+            assert_eq!(reply_texts(&cut), replies, "{cursor}");
+        }
+        // The fork's own cursor is its own session's, and keeps the end of the turn.
+        let (own, session) = again("e9");
+        assert_eq!(session, None);
+        assert_eq!(reply_texts(&own), ["first", "second", "own"]);
+        assert!(own
             .iter()
-            .any(|event| matches!(event, AcpUpdate::ForkPoint { .. })));
+            .rev()
+            .take(2)
+            .any(|event| matches!(event, AcpUpdate::Complete { .. })));
+        // Through a second fork each cursor still names the session it came from.
+        let sessions: Vec<_> = own
+            .iter()
+            .filter_map(|event| match event {
+                AcpUpdate::ForkPoint {
+                    cursor_id,
+                    rewind,
+                    session_id,
+                    ..
+                } => {
+                    assert!(!rewind);
+                    Some((cursor_id.as_str(), session_id.as_deref().unwrap()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sessions,
+            [
+                ("e1", "source"),
+                ("c2", "source"),
+                ("c3", "source"),
+                ("e9", "fork"),
+            ]
+        );
     }
 
     #[test]
@@ -1295,7 +1437,11 @@ mod tests {
             {"type": "v2_message_update", "update": {"sessionUpdate": "user_message", "messageId": "u2", "content": []}},
             {"type": "fork_point", "cursor_id": "c", "available": true},
         ]));
-        assert_eq!(cut_for_fork(v2, Some("c")).unwrap().len(), 2);
+        let messages = |events| {
+            let (cut, _) = cut_for_fork(events, Some("s"), Some("c")).unwrap();
+            cut.len() - 1
+        };
+        assert_eq!(messages(v2), 2);
         // Import: one event per content block of the message.
         let replay = history(serde_json::json!([
             {"type": "message_chunk", "text": "first"},
@@ -1303,7 +1449,7 @@ mod tests {
             {"type": "user_message", "text": "b", "message_id": "u2"},
             {"type": "fork_point", "cursor_id": "c", "available": true},
         ]));
-        assert_eq!(cut_for_fork(replay, Some("c")).unwrap().len(), 1);
+        assert_eq!(messages(replay), 1);
     }
 
     #[test]

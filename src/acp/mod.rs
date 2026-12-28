@@ -397,6 +397,8 @@ enum AcpCommand {
     /// 调用 ACP `session/fork`(`unstable_session_fork`),要求 agent 基于当前
     /// session 派生一个新的会话副本。reply 回传 fork 后的 acp session_id。
     ForkSession {
+        /// The session to fork, when it is not this one.
+        session_id: Option<String>,
         /// Where to fork; the whole session when absent.
         cursor_id: Option<String>,
         cwd: PathBuf,
@@ -876,14 +878,21 @@ pub enum AcpUpdate {
     BackgroundWork {
         items: Vec<BackgroundItem>,
     },
-    /// The Agent can fork the session right before the user message that
-    /// precedes this event, at `cursor_id`. `available: false` withdraws it.
+    /// The Agent can fork the session at `cursor_id`: right before the user
+    /// message that precedes this event, or with `end`, right after the turn
+    /// that precedes it. `available: false` withdraws it.
     ForkPoint {
         cursor_id: String,
         available: bool,
         /// The Agent can also rewind the session to this point.
         #[serde(default)]
         rewind: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        end: bool,
+        /// The Agent session the cursor belongs to, when a fork inherited it
+        /// from another Chat; the Chat's own session when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
     },
     /// The Agent removed the session's history after `cursor_id` (the user
     /// message the cursor lies before and all that follows). `placed`: Grove
@@ -8915,6 +8924,7 @@ async fn drive_session(
                     .map_err(|e| format!("Logout failed: {}", e));
                 if result.is_ok() {
                     if let Ok(mut slot) = handle.pending_auth.lock() {
+                session_id: fork_source,
                         *slot = None;
                     }
                     if let Ok(mut slot) = handle.pending_auth_retry.lock() {
@@ -8950,11 +8960,16 @@ async fn drive_session(
                         Ok(mcp_servers) => {
                             match conn
                                 .send_request(
-                                    acp::ForkSessionRequest::new(session_id_arc.clone(), cwd)
-                                        .cursor_id(cursor_id.clone().map(acp::CursorId::new))
-                                        .additional_directories(fork_directories)
-                                        .mcp_servers(mcp_servers)
-                                        .system_prompt(system_prompt.clone()),
+                                    acp::ForkSessionRequest::new(
+                                        fork_source
+                                            .map(acp::SessionId::new)
+                                            .unwrap_or_else(|| session_id_arc.clone()),
+                                        cwd,
+                                    )
+                                    .cursor_id(cursor_id.clone().map(acp::CursorId::new))
+                                    .additional_directories(fork_directories)
+                                    .mcp_servers(mcp_servers)
+                                    .system_prompt(system_prompt.clone()),
                                 )
                                 .block_task()
                                 .await
@@ -11221,15 +11236,19 @@ impl AcpSessionHandle {
         self.cmd_tx
             .send(AcpCommand::Kill)
             .await
+    /// `session_id`: the session to fork, when `cursor_id` is not one of this
+    /// session but of the one it was forked from.
             .map_err(|_| crate::error::GroveError::Session("ACP session closed".to_string()))
     }
 
+        session_id: Option<String>,
     /// 通过 ACP `session/fork` 派生新会话(`unstable_session_fork`)。
     /// 成功返回 fork 后的 acp session_id;调用方据此创建新 chat 行,
     /// 用户首次打开新 chat 时走 `load_session(new_id)` 复活。
     pub async fn fork_session(
         &self,
         cwd: PathBuf,
+                session_id,
         cursor_id: Option<String>,
     ) -> crate::error::Result<String> {
         let _activity = self.begin_activity()?;

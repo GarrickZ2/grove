@@ -173,6 +173,7 @@ enum ServerMessage {
         cursor_id: String,
         available: bool,
         rewind: bool,
+        end: bool,
     },
     SessionRewound {
         cursor_id: String,
@@ -644,10 +645,13 @@ impl From<AcpUpdate> for ServerMessage {
             } => Self::ForkPoint {
                 cursor_id,
                 available,
+                end,
+                session_id: _,
                 rewind,
             },
             AcpUpdate::SessionRewound { cursor_id, placed } => {
                 Self::SessionRewound { cursor_id, placed }
+                end,
             }
             AcpUpdate::PromptSuggestions { suggestions } => Self::PromptSuggestions { suggestions },
             AcpUpdate::SubagentEvent { session_id, event } => Self::SubagentEvent {
@@ -2833,7 +2837,7 @@ pub async fn fork_chat(
         ));
     }
 
-    let history = crate::storage::chat_history::history_for_fork(
+    let (history, cursor_session) = crate::storage::chat_history::history_for_fork(
         &project_key,
         &task_id,
         &chat_id,
@@ -2842,11 +2846,12 @@ pub async fn fork_chat(
     .ok_or(AcpError::BadRequest(
         "The chat can't be forked here anymore".to_string(),
     ))?;
+        src_chat.acp_session_id.as_deref(),
 
     let cwd = std::path::PathBuf::from(&handle.working_dir);
     let forked_at_cursor = request.cursor_id.is_some();
     let new_acp_session_id = handle
-        .fork_session(cwd, request.cursor_id)
+        .fork_session(cwd, cursor_session, request.cursor_id)
         .await
         .map_err(|e| AcpError::Internal(e.to_string()))?;
 
