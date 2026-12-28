@@ -52,6 +52,12 @@ pub fn set_grove_dir_override(path: Option<PathBuf>) {
     GROVE_DIR_OVERRIDE.with(|o| *o.borrow_mut() = path);
 }
 
+/// This thread's override, for work a test hands to another thread.
+#[cfg(test)]
+pub fn grove_dir_override() -> Option<PathBuf> {
+    GROVE_DIR_OVERRIDE.with(|o| o.borrow().clone())
+}
+
 /// 获取 ~/.grove/ 目录路径
 pub fn grove_dir() -> PathBuf {
     if let Some(path) = GROVE_DIR_OVERRIDE.with(|o| o.borrow().clone()) {

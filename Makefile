@@ -101,8 +101,12 @@ test: ## cargo test
 
 # ─── Combined ───────────────────────────────────────────────────────────
 
+.PHONY: rust-update
+rust-update: ## Update Rust to the latest stable, which is what GitHub's CI installs
+	rustup update stable
+
 .PHONY: ci
-ci: fmt lint test web-lint web-build ## Full pre-push check (fmt + clippy + test + web build)
+ci: rust-update fmt lint test web-lint web-build ## Full pre-push check (latest Rust + fmt + clippy + test + web build)
 
 .PHONY: clean
 clean: ## Clean cargo + dist + node_modules build artifacts (keeps node_modules)

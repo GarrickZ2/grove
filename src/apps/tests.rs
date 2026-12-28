@@ -871,7 +871,11 @@ fn only_creating_an_app_asks_the_user() {
         id: chat.into(),
         session: Some(("apps-ask".into(), "t".into())),
     };
-    let runtime = tokio::runtime::Runtime::new().unwrap();
+    // One thread: the folder override is this thread's.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let made = runtime.block_on(async {
         let create = |allow: bool| async move {
             let name = json!({ "name": " Receipts " });

@@ -173,6 +173,17 @@ fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, String> {
 pub async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
+    // The override is per thread: without it a test writes the real ~/.grove.
+    #[cfg(test)]
+    let work = {
+        let dir = crate::storage::grove_dir_override();
+        move || {
+            crate::storage::set_grove_dir_override(dir);
+            let result = work();
+            crate::storage::set_grove_dir_override(None);
+            result
+        }
+    };
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| error.to_string())?
