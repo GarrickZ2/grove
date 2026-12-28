@@ -45,7 +45,7 @@ describe("composer @-mentions", () => {
     const el = document.createElement("div");
     el.append("read ", createMentionChip(file, file.path, false, undefined, undefined), " and ", createMentionChip(history, history.path, false, undefined, undefined));
     const prompt = getPromptFromEditable(el);
-    expect(prompt.startsWith("read src/main.rs and <grove-meta>")).toBe(true);
+    expect(prompt).toMatch(/^read <grove-meta>.*"type":"mention_file".*"system-prompt":"src\/main\.rs"}<\/grove-meta> and <grove-meta>/);
     expect(prompt).toContain("mention_chat_history");
     expect(prompt).toContain("/h/c1.jsonl");
   });

@@ -87,6 +87,6 @@ export function reduceUserMessage(messages: ChatMessage[], event: ServerEvent, a
   }
   return [...messages, {
     type: "user", content: event.text, messageId, clientMessageId,
-    terminal: !!event.terminal, sender: event.sender || undefined, attachments,
+    terminal: !!event.terminal, sender: event.sender || undefined, senderName: event.sender_name || undefined, attachments,
   }];
 }

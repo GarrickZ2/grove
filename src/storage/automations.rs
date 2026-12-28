@@ -1117,6 +1117,21 @@ pub fn nonterminal_run_id_for_chat(
         .optional()?)
 }
 
+/// The name of the Automation a run belongs to.
+pub fn name_of_run(run_id: &str) -> Result<Option<String>> {
+    let conn = super::database::connection();
+    Ok(conn
+        .query_row(
+            "SELECT a.name
+             FROM automation_runs r
+             JOIN automations a ON a.id = r.automation_id
+             WHERE r.id = ?1",
+            params![run_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 pub fn run_is_memory_organization(run_id: &str) -> Result<bool> {
     let conn = super::database::connection();
     Ok(conn

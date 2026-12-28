@@ -447,6 +447,9 @@ enum ServerMessage {
         attachments: Vec<ContentBlockData>,
         #[serde(skip_serializing_if = "Option::is_none")]
         sender: Option<String>,
+        /// Grove's name for `sender`, when the message doesn't carry one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sender_name: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         terminal: bool,
     },
@@ -642,16 +645,16 @@ impl From<AcpUpdate> for ServerMessage {
                 cursor_id,
                 available,
                 rewind,
+                end,
+                session_id: _,
             } => Self::ForkPoint {
                 cursor_id,
                 available,
-                end,
-                session_id: _,
                 rewind,
+                end,
             },
             AcpUpdate::SessionRewound { cursor_id, placed } => {
                 Self::SessionRewound { cursor_id, placed }
-                end,
             }
             AcpUpdate::PromptSuggestions { suggestions } => Self::PromptSuggestions { suggestions },
             AcpUpdate::SubagentEvent { session_id, event } => Self::SubagentEvent {
@@ -1060,6 +1063,7 @@ impl From<AcpUpdate> for ServerMessage {
                 message_id,
                 client_message_id,
                 attachments,
+                sender_name: sender.as_deref().and_then(crate::grove_meta::sender_name),
                 sender,
                 terminal,
             },
@@ -2553,6 +2557,7 @@ pub struct ImportSessionRequest {
 fn import_session_title(title: Option<String>) -> String {
     const MAX_CHARS: usize = 80;
     let title = title
+        .and_then(|title| crate::grove_meta::agent_title(&title))
         .filter(|title| !title.trim().is_empty())
         .unwrap_or_else(|| "Imported Session".into());
     let mut chars = title.trim().chars();
@@ -2841,12 +2846,12 @@ pub async fn fork_chat(
         &project_key,
         &task_id,
         &chat_id,
+        src_chat.acp_session_id.as_deref(),
         request.cursor_id.as_deref(),
     )
     .ok_or(AcpError::BadRequest(
         "The chat can't be forked here anymore".to_string(),
     ))?;
-        src_chat.acp_session_id.as_deref(),
 
     let cwd = std::path::PathBuf::from(&handle.working_dir);
     let forked_at_cursor = request.cursor_id.is_some();

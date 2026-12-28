@@ -9,6 +9,8 @@ import "./orbit/ui/overlays.css";
 import "./components/Buddy/buddy-avatar.css";
 import "./components/Layout/sidebar-resizer.css";
 import "./components/ui/picker-menu.css";
+import "./components/ui/foldable-text.css";
+import "./components/Tasks/TaskView/message-chip.css";
 import "./components/Tasks/TaskView/composer/orbit-composer.css";
 import "./components/Buddy/buddy-status.css";
 import "./components/Tasks/TaskView/conversation/sent-pop.css";

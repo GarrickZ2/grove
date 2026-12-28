@@ -1603,16 +1603,7 @@ Use a structured form when several related user decisions need to be collected t
 
 fn initial_prompt_title(text: &str) -> Option<String> {
     // Context chips are serialized as metadata; do not expose their JSON as a title.
-    let mut visible = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("<grove-meta>") {
-        let Some(end) = rest[start..].find("</grove-meta>") else {
-            break;
-        };
-        visible.push_str(&rest[..start]);
-        rest = &rest[start + end + "</grove-meta>".len()..];
-    }
-    visible.push_str(rest);
+    let visible = crate::grove_meta::title_text(text);
     let normalized = visible.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.is_empty() {
         return None;
@@ -8924,7 +8915,6 @@ async fn drive_session(
                     .map_err(|e| format!("Logout failed: {}", e));
                 if result.is_ok() {
                     if let Ok(mut slot) = handle.pending_auth.lock() {
-                session_id: fork_source,
                         *slot = None;
                     }
                     if let Ok(mut slot) = handle.pending_auth_retry.lock() {
@@ -8934,6 +8924,7 @@ async fn drive_session(
                 let _ = reply.send(result);
             }
             AcpCommand::ForkSession {
+                session_id: fork_source,
                 cursor_id,
                 cwd,
                 reply,
@@ -9018,7 +9009,10 @@ async fn drive_session(
                             .map(|session| ListedSession {
                                 session_id: session.session_id.to_string(),
                                 cwd: session.cwd.to_string_lossy().to_string(),
-                                title: session.title,
+                                title: session
+                                    .title
+                                    .as_deref()
+                                    .and_then(crate::grove_meta::agent_title),
                                 updated_at: session.updated_at.map(|value| value.to_string()),
                             })
                             .collect(),
@@ -11236,25 +11230,25 @@ impl AcpSessionHandle {
         self.cmd_tx
             .send(AcpCommand::Kill)
             .await
-    /// `session_id`: the session to fork, when `cursor_id` is not one of this
-    /// session but of the one it was forked from.
             .map_err(|_| crate::error::GroveError::Session("ACP session closed".to_string()))
     }
 
-        session_id: Option<String>,
     /// 通过 ACP `session/fork` 派生新会话(`unstable_session_fork`)。
     /// 成功返回 fork 后的 acp session_id;调用方据此创建新 chat 行,
     /// 用户首次打开新 chat 时走 `load_session(new_id)` 复活。
+    /// `session_id`: the session to fork, when `cursor_id` is not one of this
+    /// session but of the one it was forked from.
     pub async fn fork_session(
         &self,
         cwd: PathBuf,
-                session_id,
+        session_id: Option<String>,
         cursor_id: Option<String>,
     ) -> crate::error::Result<String> {
         let _activity = self.begin_activity()?;
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         self.cmd_tx
             .send(AcpCommand::ForkSession {
+                session_id,
                 cursor_id,
                 cwd,
                 reply: reply_tx,

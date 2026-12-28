@@ -28,8 +28,8 @@ impl AcpSessionHandle {
             return Ok(());
         };
         let title = match &update.title {
-            MaybeUndefined::Value(value) => Some(value.as_str()),
-            MaybeUndefined::Null => Some(""),
+            MaybeUndefined::Value(value) => crate::grove_meta::agent_title(value),
+            MaybeUndefined::Null => Some(String::new()),
             MaybeUndefined::Undefined => None,
         };
         // The Agent's `updatedAt` is ignored: a Session's place in the list
@@ -38,7 +38,7 @@ impl AcpSessionHandle {
             &self.project_key,
             &self.task_id,
             chat_id,
-            title,
+            title.as_deref(),
         )
         .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         if changed {

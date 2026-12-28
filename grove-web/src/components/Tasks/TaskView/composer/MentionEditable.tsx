@@ -3,7 +3,8 @@ import { FileMentionDropdown } from "../../../ui/FileMentionDropdown";
 import { useTheme } from "../../../../context";
 import { nextMentionIndex } from "../../../../utils/fileMention";
 import { useProjectMentions } from "../useProjectMentions";
-import { createMentionChip, filterComposerMentions, getPromptFromEditable, isComposerChip, mentionCategorySelectors, mentionStartIndex, parseMentionQuery } from "../composerMentions";
+import { createMentionChip, filterComposerMentions, getPromptFromEditable, mentionCategorySelectors, mentionStartIndex, parseMentionQuery } from "../composerMentions";
+import { COMPOSER_CHIP_SELECTOR, isComposerChip } from "../composerChip";
 import type { MentionSources } from "./useMentionSources";
 import { readPastedContent } from "./pastedContent";
 
@@ -83,7 +84,7 @@ export const MentionEditable = forwardRef<MentionEditableHandle, MentionEditable
     const el = elRef.current;
     if (!el) return;
     const text = getPromptFromEditable(el);
-    const hasChip = !!el.querySelector("[data-file],[data-mention-kind],[data-command]");
+    const hasChip = !!el.querySelector(COMPOSER_CHIP_SELECTOR);
     setEmpty(!text && !hasChip);
     // A browser leaves a lone <br> behind once everything is deleted.
     if (!text && !hasChip && el.innerHTML) el.innerHTML = "";
@@ -268,7 +269,7 @@ export const MentionEditable = forwardRef<MentionEditableHandle, MentionEditable
           const target = event.target as HTMLElement;
           if (!target.closest("[data-chip-close]")) return;
           event.preventDefault();
-          target.closest("[data-command],[data-file],[data-mention-kind]")?.remove();
+          target.closest(COMPOSER_CHIP_SELECTOR)?.remove();
           emit();
         }}
       />

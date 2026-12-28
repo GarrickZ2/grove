@@ -244,26 +244,10 @@ impl App {
         );
     }
 
-    /// A message's sender as people know it: `buddy:<id>` → the Buddy's name.
-    fn sender_name(&self, sender: &str) -> String {
-        sender
-            .strip_prefix("buddy:")
-            .and_then(|id| self.sidebar.buddies.iter().find(|b| b.id == id))
-            .map(|buddy| format!("◈ {}", buddy.name))
-            .unwrap_or_else(|| sender.to_string())
-    }
-
     /// Move every settled leading block into the transcript.
     fn flush(&mut self) {
         while self.flushed < self.session.blocks.len() && self.session.settled(self.flushed) {
-            let mut block = self.session.blocks[self.flushed].clone();
-            if let Block::User {
-                sender: Some(sender),
-                ..
-            } = &mut block
-            {
-                *sender = self.sender_name(sender);
-            }
+            let block = self.session.blocks[self.flushed].clone();
             self.transcript.push(Item::Block(block), &self.palette);
             self.flushed += 1;
         }

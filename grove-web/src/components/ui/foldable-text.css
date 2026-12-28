@@ -1,0 +1,21 @@
+/* A long message the user sent: its first lines, then "Show more". */
+.foldable-text-body.is-folded {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+}
+.foldable-text-content { display: flow-root; }
+.foldable-text-toggle {
+  display: block;
+  margin-top: 4px;
+  padding: 2px 0;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  opacity: .62;
+  cursor: pointer;
+  transition: opacity 120ms;
+}
+.foldable-text-toggle:hover, .foldable-text-toggle:focus-visible { opacity: 1; }
+@media (pointer: coarse) { .foldable-text-toggle { padding: 8px 12px 8px 0; margin-bottom: -6px; } }

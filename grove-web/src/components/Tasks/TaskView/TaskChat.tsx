@@ -4,7 +4,7 @@ import { reduceV2Tool } from "./v2Tools";
 import { chatConnectionLabels, chatConnectionStatusAfterClose, MAX_CHAT_RECONNECT_ATTEMPTS, type ChatConnectionStatus } from "./chatConnectionStatus";
 import { watchChatConnection, withConnectionDeadline } from "./chatConnectionAttempt";
 import { resolveAuthenticationMessages } from "./authenticationState";
-import { compactConversationText, readableConversationText } from "./conversationPreview";
+import { compactConversationText, copyableConversationText, readableConversationText } from "./conversationPreview";
 import { useComposerInteractionBoundary } from "./useComposerInteractionBoundary";
 import { BackgroundChatConnections, retrackChatSocketSends, trackChatSocketSends, watchBackgroundChatConnections } from "./backgroundChatConnections";
 import { adoptSession, parkedSessionKeys, parkSession } from "./sessionPool";
@@ -79,8 +79,6 @@ import {
   Pencil,
   Paperclip,
   Mic,
-  Sparkle,
-  Sprout,
   Globe,
   Terminal,
   Eye,
@@ -92,7 +90,6 @@ import {
   ExternalLink,
   Bookmark,
   Search,
-  User,
   Download,
   ArrowRightLeft,
   Database,
@@ -124,12 +121,13 @@ import {
 } from "../../../utils/fileMention";
 import {
   buildGroveMetaTag,
-  parseGroveMetaSegments,
 } from "../../../utils/groveMeta";
-import { buddyMessageSender, renderGroveMetaEnvelope } from "./groveMetaRenderers";
+import { messageSender, type MessageSender } from "./messageSender";
+import { MessageSenderLine } from "./MessageSenderLine";
+import { UserMessageBody } from "./UserMessageBody";
+import { COMPOSER_CHIP_SELECTOR, createAttachmentChip, createCommandChip, isComposerChip } from "./composerChip";
 import { updateView } from "../../../utils/viewReporter";
 import { buildReviewCommentMessage, buildReviewCommentsMessage, isReviewCommentBatch, publishActiveChatAgent } from "./reviewCommentPrompt";
-import { BuddyAvatar } from "../../Buddy/BuddyAvatar";
 import { composerPresenceUpdate } from "./composerPresence";
 import { FormPill } from "./FormPill";
 import { PendingQueueAttachments } from "./PendingQueueAttachments";
@@ -186,6 +184,7 @@ import {
   type BottomOriginTurnListHandle,
 } from "./BottomOriginTurnList";
 import { useChatSearch } from "./useChatSearch";
+import { FoldableText } from "../../ui/FoldableText";
 import { useChatPositioning } from "./useChatPositioning";
 import { ChatListErrorBoundary } from "./ChatListErrorBoundary";
 import { useDeferredVirtuosoRangeValue } from "./useDeferredVirtuosoRangeValue";
@@ -564,6 +563,8 @@ export type ChatMessage =
       type: "user";
       content: string;
       sender?: string;
+      /** Grove's name for `sender`, e.g. the Automation's. */
+      senderName?: string;
       attachments?: Attachment[];
       terminal?: boolean;
       clientMessageId?: string;
@@ -584,9 +585,9 @@ export type ChatMessage =
       messageId?: string;
       content: string;
       complete: boolean;
-      /** Ordered ACP content blocks. Absent for legacy text-only cached state. */
       /** Session cursor at the end of the turn this reply closes: the Agent can fork here. */
       endCursor?: string;
+      /** Ordered ACP content blocks. Absent for legacy text-only cached state. */
       blocks?: AgentContentBlock[];
       /** Per-turn token accounting from the agent's PromptResponse, attached
        * by the `complete` reducer to the most recent assistant message in
@@ -1668,8 +1669,14 @@ function buildConversationTurns(
   return turns;
 }
 
+type UserMessage = Extract<ChatMessage, { type: "user" }>;
+interface ResolvedSender {
+  sender: MessageSender;
+  sessionIcon?: React.ComponentType<{ size?: number; className?: string }>;
+}
+
 /** Flatten a render item to a plain text blob for data-layer chat search. */
-function extractRenderItemText(item: RenderItem, expandedSections: Set<string>): string {
+function extractRenderItemText(item: RenderItem, expandedSections: Set<string>, senderOf: (message: UserMessage) => ResolvedSender | null): string {
   if (item.kind === "single") {
     const m = item.message;
     switch (m.type) {
@@ -1685,7 +1692,10 @@ function extractRenderItemText(item: RenderItem, expandedSections: Set<string>):
       case "child_plan":
         return m.entries.map((entry) => entry.content).join("\n");
       case "user":
-        return [m.sender ?? "", readableConversationText(m.content)].filter(Boolean).join("\n");
+      {
+        const from = senderOf(m)?.sender;
+        return [from?.name, from?.type, readableConversationText(m.content)].filter(Boolean).join("\n");
+      }
       case "thinking":
         return "";
       case "assistant":
@@ -2111,32 +2121,6 @@ function resolveLatestPendingPermission(
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-/** Create a non-editable command chip DOM element */
-function createCommandChip(name: string): HTMLSpanElement {
-  const chip = document.createElement("span");
-  chip.contentEditable = "false";
-  chip.dataset.command = name;
-  chip.style.cssText =
-    "display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:4px;" +
-    "background:color-mix(in srgb,var(--color-highlight) 15%,transparent);" +
-    "border:1px solid color-mix(in srgb,var(--color-highlight) 30%,transparent);" +
-    "font-size:12px;font-weight:500;color:var(--color-highlight);" +
-    "margin:0 2px;user-select:none;vertical-align:baseline;line-height:1.5;";
-
-  const label = document.createElement("span");
-  label.textContent = `/${name}`;
-  chip.appendChild(label);
-
-  const closeBtn = document.createElement("span");
-  closeBtn.dataset.chipClose = "true";
-  closeBtn.textContent = "\u00d7";
-  closeBtn.style.cssText =
-    "margin-left:2px;cursor:pointer;opacity:0.6;font-size:13px;line-height:1;";
-  chip.appendChild(closeBtn);
-
-  return chip;
-}
 
 function attachmentFromContent(a: ServerEvent): Attachment {
   return {
@@ -4142,7 +4126,7 @@ export function TaskChat({
       });
   }, [baseAgents, acpAvailabilityLoaded]);
 
-  const getChatIcon = (agentId: string) => {
+  const getChatIcon = useCallback((agentId: string) => {
     // Custom Agent Server (user-configured remote / local) takes precedence
     // over the static brand table — servers aren't registered with
     // agentIconComponent. Personas are resolved transparently by the util
@@ -4151,35 +4135,16 @@ export function TaskChat({
     if (custom?.type === "remote") return Globe;
     if (custom) return Terminal;
     return agentIconComponent(agentId);
-  };
+  }, [customAgents]);
 
-  // Resolve a message sender id ("user" | "agent:<chat_id>" | other) into a
-  // human-readable label + an icon component. For agent-to-agent injects
-  // (sender = "agent:<chat_id>") we look up the chat's title and agent kind
-  // so the receiving panel shows e.g. "测试子 Session" with the codex icon
-  // instead of the raw "agent:chat-0daa3a" + generic robot.
-  // Plain function — React Compiler memoizes based on actual reads (chats,
-  // customAgents, getChatIcon's own closure). agentIconComponent is module-
-  // imported and stable; persona registry is consulted via a singleton util.
-  const resolveSender = (sender?: string): { label: string; Icon: React.ComponentType<{ size?: number; className?: string }> } => {
-    if (!sender) return { label: "", Icon: Sparkle };
-    if (sender === "user") return { label: "user", Icon: User };
-    if (sender.startsWith("agent:")) {
-      const chatId = sender.slice("agent:".length);
-      const chat = chats.find((c) => c.id === chatId);
-      if (chat) {
-        return { label: chat.title || "Untitled chat", Icon: getChatIcon(chat.agent) };
-      }
-    }
-    if (sender === "connect") {
-      return {
-        label: "IM Connect",
-        Icon: MessageSquare,
-      };
-    }
-    if (sender.startsWith("buddy:")) return { label: "Buddy", Icon: Sprout };
-    return { label: sender, Icon: Sparkle };
-  };
+  // Who sent a message; a Session in this Task goes by its current title and icon.
+  const resolveSender = useCallback((message: UserMessage): ResolvedSender | null => {
+    const sender = messageSender(message.sender, message.content, message.senderName);
+    const chat = sender?.chatId ? chats.find((c) => c.id === sender.chatId) : undefined;
+    if (!sender || !chat) return sender && { sender };
+    return { sender: { ...sender, name: chat.title || "Untitled chat" }, sessionIcon: getChatIcon(chat.agent) };
+  }, [chats, getChatIcon]);
+  const commandNames = useMemo(() => new Set(slashCommands.map((command) => command.name)), [slashCommands]);
 
   // Agent identity belongs to the persisted ChatSession, not the transient
   // per-chat UI cache. Resolve known chat agents synchronously so an async
@@ -5030,7 +4995,7 @@ export function TaskChat({
       el.innerHTML = draftHtml;
       // Refresh hasContent since the draft and its attachments bypass onInput.
       const text = el.textContent?.trim() || "";
-      const hasChips = el.querySelector("[data-command],[data-file]") !== null;
+      const hasChips = el.querySelector(COMPOSER_CHIP_SELECTOR) !== null;
       setHasContent(text.length > 0 || hasChips || restoredAttachments.length > 0);
     }
   }, [resolveMessages, updateBusy, updateHiddenMessageCount]);
@@ -5089,13 +5054,13 @@ export function TaskChat({
     const el = editableRef.current;
     if (!el) return;
     // Never clobber content the user already typed while the chat connected.
-    const hasChips = el.querySelector("[data-command],[data-file]") !== null;
+    const hasChips = el.querySelector(COMPOSER_CHIP_SELECTOR) !== null;
     if ((el.textContent?.trim().length ?? 0) > 0 || hasChips) return;
     const draftHtml = loadChatDraft(activeChatId);
     if (!draftHtml) return;
     el.innerHTML = draftHtml;
     const text = el.textContent?.trim() || "";
-    setHasContent(text.length > 0 || el.querySelector("[data-command],[data-file]") !== null);
+    setHasContent(text.length > 0 || el.querySelector(COMPOSER_CHIP_SELECTOR) !== null);
   }, [activeChatId]);
 
   // A history-only view has no composer, so `restoreChatState` found no editor
@@ -7565,7 +7530,7 @@ export function TaskChat({
     const hasDomContent = Boolean(
       el &&
         ((el.textContent?.trim().length ?? 0) > 0 ||
-          el.querySelector("[data-command],[data-file]") !== null),
+          el.querySelector(COMPOSER_CHIP_SELECTOR) !== null),
     );
     const update = composerPresenceUpdate(
       hasDomContent,
@@ -7592,7 +7557,7 @@ export function TaskChat({
       const current = editableRef.current;
       const stillEmpty =
         !current?.textContent?.trim() &&
-        current?.querySelector("[data-command],[data-file]") === null;
+        current?.querySelector(COMPOSER_CHIP_SELECTOR) === null;
       if (stillEmpty && attachments.length === 0) setHasContent(false);
     }, 200);
   }, [attachments.length]);
@@ -7659,13 +7624,7 @@ export function TaskChat({
     (label: string) => {
       const el = editableRef.current;
       if (!el) return;
-      // Build a non-editable chip span
-      const chip = document.createElement("span");
-      chip.contentEditable = "false";
-      chip.setAttribute("data-ref", label);
-      chip.className =
-        "inline-flex items-center gap-0.5 rounded-md bg-[color-mix(in_srgb,var(--color-highlight)_14%,transparent)] text-[var(--color-highlight)] text-xs font-medium px-1.5 py-0.5 mx-0.5 align-baseline select-none cursor-default";
-      chip.textContent = label;
+      const chip = createAttachmentChip(label);
 
       // Insert at cursor or append at end
       el.focus();
@@ -8103,8 +8062,9 @@ export function TaskChat({
       if (!prompt || isBusy || !ws) return;
       if (!composerStillCurrent() || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return;
       requestBottom("auto");
+      // A shell takes plain paths, not the chips' envelopes.
       ws.send(
-        JSON.stringify({ type: "terminal_execute", command: prompt }),
+        JSON.stringify({ type: "terminal_execute", command: copyableConversationText(prompt) }),
       );
       promoteChatForLocalActivity(activeChatId);
       el.innerHTML = "";
@@ -8282,7 +8242,7 @@ export function TaskChat({
     pendingAttachmentsRef.current.delete(input.id);
     const draft = document.createElement("div");
     if (input.draftHtml !== undefined) draft.innerHTML = input.draftHtml;
-    else setPromptInEditable(draft, input.text);
+    else setPromptInEditable(draft, input.text, { commands: commandNames, attachments: new Set(restored.map((attachment) => attachment.label)) }, theme.accentPalette);
     if (getPromptFromEditable(el) && draft.hasChildNodes()) el.appendChild(document.createElement("br"));
     el.append(...Array.from(draft.childNodes));
     const nextAttachments = [...attachmentsRef.current, ...restored];
@@ -8307,7 +8267,7 @@ export function TaskChat({
       selection.selectAllChildren(el);
       selection.collapseToEnd();
     }
-  }, [activeChatId, isPhoneLayout, updatePendingInputs, updateLocalInputPlacements]);
+  }, [activeChatId, isPhoneLayout, updatePendingInputs, updateLocalInputPlacements, commandNames, theme.accentPalette]);
 
   /** Rewind the session to before `rewindTarget`, and put that message back in the composer to edit. */
   const performRewind = useCallback(async () => {
@@ -8328,7 +8288,7 @@ export function TaskChat({
     const el = editableRef.current;
     if (!el || getActiveChatId() !== chatId) return;
     const draft = document.createElement("div");
-    setPromptInEditable(draft, target.content);
+    setPromptInEditable(draft, target.content, { commands: commandNames, attachments: new Set(target.attachments?.map((attachment) => attachment.label)) }, theme.accentPalette);
     if (getPromptFromEditable(el) && draft.hasChildNodes()) el.appendChild(document.createElement("br"));
     el.append(...Array.from(draft.childNodes));
     // Media whose bytes were not kept can't be sent again.
@@ -8352,7 +8312,7 @@ export function TaskChat({
       selection.selectAllChildren(el);
       selection.collapseToEnd();
     }
-  }, [activeChatId, getActiveChatId, isPhoneLayout, isRewinding, projectId, rewindTarget, taskId]);
+  }, [activeChatId, getActiveChatId, isPhoneLayout, isRewinding, projectId, rewindTarget, taskId, commandNames, theme.accentPalette]);
 
   const cancelPendingInput = useCallback((id: string) => {
     if (!activeChatId) return;
@@ -8511,7 +8471,7 @@ export function TaskChat({
     attachmentsRef.current = restored;
     setAttachments(restored);
     if (msg.input?.draftHtml && msg.input.text === msg.text) el.innerHTML = msg.input.draftHtml;
-    else setPromptInEditable(el, msg.text);
+    else setPromptInEditable(el, msg.text, { commands: commandNames, attachments: new Set(restored.map((attachment) => attachment.label)) }, theme.accentPalette);
     restored.forEach((attachment) => {
       const number = Number(attachment.label.match(/#(\d+)$/)?.[1] ?? 0);
       attachCountersRef.current[attachment.type] = Math.max(attachCountersRef.current[attachment.type], number);
@@ -8534,7 +8494,7 @@ export function TaskChat({
     const selection = window.getSelection();
     selection?.selectAllChildren(el);
     selection?.collapseToEnd();
-  }, [getActiveChatId, finishPendingQueueEdit, isTerminalMode, isInputExpanded, isPhoneLayout, savePendingInputState, pendingMessages]);
+  }, [getActiveChatId, finishPendingQueueEdit, isTerminalMode, isInputExpanded, isPhoneLayout, savePendingInputState, pendingMessages, commandNames, theme.accentPalette]);
 
   const handleCancelPendingEdit = useCallback(() => {
     if (!pendingQueueEditRef.current?.attemptId) finishPendingQueueEdit();
@@ -9575,7 +9535,7 @@ export function TaskChat({
       const target = e.target as HTMLElement;
       if (target.dataset.chipClose || target.closest("[data-chip-close]")) {
         e.preventDefault();
-        const chip = target.closest("[data-command],[data-file],[data-mention-kind]");
+        const chip = target.closest(COMPOSER_CHIP_SELECTOR);
         if (chip) {
           chip.remove();
           checkContent();
@@ -9756,16 +9716,10 @@ export function TaskChat({
         if (sel && sel.isCollapsed && sel.anchorNode) {
           const anchor = sel.anchorNode;
           const offset = sel.anchorOffset;
-          const isChipEl = (n: Node): n is HTMLElement =>
-            n instanceof HTMLElement &&
-            (n.dataset.command !== undefined ||
-              n.dataset.file !== undefined ||
-              n.dataset.mentionKind !== undefined);
-
           // Case A: Cursor at start of text node — chip is previous sibling → delete chip
           if (anchor.nodeType === Node.TEXT_NODE && offset === 0) {
             const prev = anchor.previousSibling;
-            if (prev && isChipEl(prev)) {
+            if (prev && isComposerChip(prev)) {
               e.preventDefault();
               const before = prev.previousSibling;
               prev.remove();
@@ -9785,7 +9739,7 @@ export function TaskChat({
           // Case B: Cursor in element node — previous child is chip → delete chip
           if (anchor.nodeType === Node.ELEMENT_NODE && offset > 0) {
             const prevChild = anchor.childNodes[offset - 1];
-            if (isChipEl(prevChild)) {
+            if (isComposerChip(prevChild)) {
               e.preventDefault();
               const before = prevChild.previousSibling;
               prevChild.remove();
@@ -9807,7 +9761,7 @@ export function TaskChat({
           if (anchor.nodeType === Node.TEXT_NODE && offset > 0) {
             const text = anchor.textContent || "";
             const prev = anchor.previousSibling;
-            if (prev && isChipEl(prev) && text.trimEnd().length === 0) {
+            if (prev && isComposerChip(prev) && text.trimEnd().length === 0) {
               e.preventDefault();
               if (text.length <= 1) {
                 // Last whitespace char — delete both the padding text node and the chip
@@ -10383,7 +10337,7 @@ export function TaskChat({
     items: renderItems,
     query: chatSearchOpen ? chatSearchQuery : "",
     enabled: chatSearchOpen,
-    extractText: useCallback((item: RenderItem) => extractRenderItemText(item, expandedSections), [expandedSections]),
+    extractText: useCallback((item: RenderItem) => extractRenderItemText(item, expandedSections, resolveSender), [expandedSections, resolveSender]),
     scrollerRef: messagesViewportRef,
     renderToken,
     ensureItemAvailable: ensureVirtualItemAvailable,
@@ -10636,6 +10590,7 @@ export function TaskChat({
             onRemovePreviewComment={removePreviewCommentDraft}
             isStudio={isStudioProject}
             resolveSender={resolveSender}
+            commandNames={commandNames}
             onPermissionResponse={handlePermissionResponse}
             onOpenSubagent={openSubagentPanel}
             subagentConnected={isConnected} planFilesLocal={!isRemoteSession}
@@ -12689,66 +12644,6 @@ export function TaskChat({
 // ─── Sub-components ──────────────────────────────────────────────────────────
 
 /**
- * Render a user-message body, replacing every `<grove-meta>` envelope with the
- * type's pretty React renderer (mention pill / inject badge / future kinds).
- * Plain text segments keep `whitespace-pre-wrap` so user formatting survives.
- *
- * Inline vs block layout is decided per envelope type — pills stay inline;
- * block meta renders in sequence, with pure whitespace separators suppressed.
- */
-function UserMessageBody({ content }: { content: string }) {
-  const segments = parseGroveMetaSegments(content);
-  if (segments.length === 0) {
-    return <div className="whitespace-pre-wrap break-words">{content}</div>;
-  }
-  const nodes: React.ReactNode[] = [];
-  let inlineBody: React.ReactNode[] = [];
-
-  const flushInline = (key: string) => {
-    if (inlineBody.length === 0) return;
-    nodes.push(
-      <div key={key} className="whitespace-pre-wrap break-words">
-        {inlineBody}
-      </div>,
-    );
-    inlineBody = [];
-  };
-
-  segments.forEach((seg, i) => {
-    if (seg.kind === "text") {
-      if (!seg.content) return;
-      if (seg.content.trim() === "") return;
-      // Strip leading newlines when this text segment immediately follows a
-      // meta envelope. Source from agent_graph CLI/MCP often has `\n\n` after
-      // `</grove-meta>` for raw-string readability, but pre-wrap renders
-      // those as visible blank lines above the body text.
-      const prev = segments[i - 1];
-      const text =
-        prev && prev.kind === "meta" ? seg.content.replace(/^\n+/, "") : seg.content;
-      if (!text) return;
-      inlineBody.push(<span key={`t-${i}`}>{text}</span>);
-      return;
-    }
-    const isBlockMeta =
-      seg.envelope.type.startsWith("agent_inject_") ||
-      seg.envelope.type.startsWith("plugin") ||
-      seg.envelope.type === "preview_comment";
-    const node = renderGroveMetaEnvelope(seg.envelope, {
-      layout: isBlockMeta ? "block" : "inline",
-    });
-    if (isBlockMeta) {
-      flushInline(`inline-before-${i}`);
-      nodes.push(<div key={`b-${i}`}>{node}</div>);
-    } else {
-      inlineBody.push(<span key={`m-${i}`}>{node}</span>);
-    }
-  });
-  flushInline("inline-tail");
-
-  return <>{nodes}</>;
-}
-
-/**
  * A compact, session-local table of contents for the conversation. It mirrors
  * the affordance in document editors: hover a tick to preview the user prompt
  * and response, click to jump to that turn in the virtualized chat list.
@@ -13133,6 +13028,7 @@ const MessageItem = memo(function MessageItem({
   onD2Click,
   onInsertReference,
   resolveSender,
+  commandNames,
   delivery,
   deliveryError,
   showActions = true,
@@ -13173,10 +13069,8 @@ const MessageItem = memo(function MessageItem({
   onMermaidClick?: (svg: string) => void;
   onD2Click?: (svg: string) => void;
   onInsertReference?: (label: string) => void;
-  resolveSender?: (sender?: string) => {
-    label: string;
-    Icon: React.ComponentType<{ size?: number; className?: string }>;
-  };
+  resolveSender?: (message: UserMessage) => ResolvedSender | null;
+  commandNames?: ReadonlySet<string>;
 }) {
   const [hoverTime, setHoverTime] = useState(Date.now);
   const orbitConversation = useOrbitConversation();
@@ -13254,6 +13148,7 @@ const MessageItem = memo(function MessageItem({
 
   switch (message.type) {
     case "user": {
+      const foldId = `${activeChatId ?? taskId}:${message.clientMessageId ?? message.messageId ?? index}`;
       if (message.terminal) {
         // Simple highlight: first token = command (accent), rest = args (normal)
         const parts = message.content.match(/^(\S+)([\s\S]*)$/);
@@ -13263,21 +13158,28 @@ const MessageItem = memo(function MessageItem({
           <div className="group/message flex justify-end" onMouseEnter={() => setHoverTime(Date.now())} onFocus={() => setHoverTime(Date.now())}>
             <div className="max-w-[85%] min-w-0">
               <div className="rounded-xl px-3.5 py-2 bg-[var(--color-bg-tertiary)] border border-[color-mix(in_srgb,var(--color-border)_72%,transparent)] shadow-[0_10px_30px_rgba(0,0,0,0.08)]">
-                <code className="text-[13px] font-mono whitespace-pre-wrap">
-                  <span className="text-[var(--color-text-muted)] select-none">
-                    ${" "}
-                  </span>
-                  <span className="text-[var(--color-accent)] font-semibold">
-                    {cmd}
-                  </span>
-                  <span className="text-[var(--color-text)]">{args}</span>
-                </code>
+                <FoldableText id={foldId}>
+                  <code className="text-[13px] font-mono whitespace-pre-wrap">
+                    <span className="text-[var(--color-text-muted)] select-none">
+                      ${" "}
+                    </span>
+                    <span className="text-[var(--color-accent)] font-semibold">
+                      {cmd}
+                    </span>
+                    <span className="text-[var(--color-text)]">{args}</span>
+                  </code>
+                </FoldableText>
               </div>
               <MessageActions text={message.content} timestamp={message.sentAt} now={hoverTime} alignRight />
             </div>
           </div>
         );
       }
+      const sender = messageSender(message.sender, message.content, message.senderName);
+      const from = resolveSender ? resolveSender(message) : sender && { sender };
+      const bodyText = readableConversationText(message.content);
+      // A reminder or a hand-off may carry nothing to read beyond who sent it.
+      const hasBody = !!bodyText || !!message.attachments?.length || !!delivery;
       const userRow = (
         <div className={`group/message flex items-end justify-end gap-1${orbitConversation ? " ocv-user-row" : ""}`} onMouseEnter={() => setHoverTime(Date.now())} onFocus={() => setHoverTime(Date.now())}>
           <div className="max-w-[80%] min-w-0">
@@ -13290,32 +13192,8 @@ const MessageItem = memo(function MessageItem({
                 />
               </div>
             )}
-            {message.sender && (() => {
-              const buddy = message.sender.startsWith("buddy:") ? buddyMessageSender(message.content) : null;
-              if (buddy) {
-                return (
-                  <div className="text-[11px] text-[var(--color-text-muted)] text-right mb-1 px-1 flex items-center justify-end gap-1.5">
-                    <BuddyAvatar id={buddy.id} avatar={buddy.avatar} size={14} />
-                    <span className="truncate max-w-[200px] font-medium text-[var(--color-text)]">{buddy.name}</span>
-                  </div>
-                );
-              }
-              const resolved = resolveSender?.(message.sender) ?? {
-                label: message.sender,
-                Icon: Sparkle,
-              };
-              const SenderIcon = resolved.Icon;
-              return (
-                <div
-                  className="text-[10px] text-[var(--color-text-muted)] text-right mb-0.5 px-1 flex items-center justify-end gap-1"
-                  title={message.sender}
-                >
-                  <SenderIcon size={10} className="shrink-0" />
-                  <span className="truncate max-w-[200px]">{resolved.label}</span>
-                </div>
-              );
-            })()}
-            <div ref={userBubbleRef} className={orbitConversation ? "ocv-user-bubble" : "relative ml-auto w-fit max-w-full rounded-2xl px-3.5 py-2.5 bg-[color-mix(in_srgb,var(--color-bg-tertiary)_78%,transparent)] border border-[color-mix(in_srgb,var(--color-border)_72%,transparent)] text-sm text-[var(--color-text)] shadow-[0_10px_30px_rgba(0,0,0,0.08)]"}>
+            {from && <MessageSenderLine {...from} />}
+            {hasBody && <div ref={userBubbleRef} className={orbitConversation ? "ocv-user-bubble" : "relative ml-auto w-fit max-w-full rounded-2xl px-3.5 py-2.5 bg-[color-mix(in_srgb,var(--color-bg-tertiary)_78%,transparent)] border border-[color-mix(in_srgb,var(--color-border)_72%,transparent)] text-sm text-[var(--color-text)] shadow-[0_10px_30px_rgba(0,0,0,0.08)]"}>
               {delivery && (
                 <div className="absolute right-full top-1/2 mr-1 -translate-y-1/2">
                   {delivery}
@@ -13401,16 +13279,16 @@ const MessageItem = memo(function MessageItem({
                   </div>
                 ) : null,
               )}
-              {message.content && (
-                <UserMessageBody content={message.content} />
+              {bodyText && (
+                <FoldableText id={foldId}><UserMessageBody content={message.content} tokens={{ commands: commandNames, attachments: new Set(message.attachments?.map((attachment) => attachment.label)) }} /></FoldableText>
               )}
-            </div>
+            </div>}
             {deliveryError && (
               <div role="alert" className="mt-1 px-1 text-right text-xs text-[var(--color-error)] [overflow-wrap:anywhere]">
                 {deliveryError}
               </div>
             )}
-            <MessageActions text={readableConversationText(message.content)} timestamp={message.sentAt} now={hoverTime} alignRight onRewind={onRewind ? () => onRewind(message) : undefined} />
+            <MessageActions text={copyableConversationText(message.content)} timestamp={message.sentAt} now={hoverTime} alignRight onRewind={onRewind ? () => onRewind(message) : undefined} />
           </div>
         </div>
       );

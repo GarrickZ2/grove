@@ -1092,9 +1092,14 @@ impl Session {
                 if value.get("terminal").and_then(Value::as_bool) == Some(true) {
                     return;
                 }
+                let raw = s(value, "text").unwrap_or_default();
                 self.push(Block::User {
-                    text: readable_user_text(&s(value, "text").unwrap_or_default()),
-                    sender: s(value, "sender"),
+                    text: crate::grove_meta::readable(&raw),
+                    sender: crate::grove_meta::sender_label(
+                        &raw,
+                        s(value, "sender").as_deref(),
+                        s(value, "sender_name").as_deref(),
+                    ),
                 });
             }
             "message_chunk" => {
@@ -1315,7 +1320,9 @@ impl Session {
                             .iter()
                             .map(|message| Queued {
                                 id: s(message, "id").unwrap_or_default(),
-                                text: readable_user_text(&s(message, "text").unwrap_or_default()),
+                                text: crate::grove_meta::readable(
+                                    &s(message, "text").unwrap_or_default(),
+                                ),
                             })
                             .collect()
                     })
@@ -1409,39 +1416,6 @@ impl Session {
             self.busy_since = Some(Instant::now());
         }
     }
-}
-
-/// Replace `<grove-meta>{…}</grove-meta>` envelopes in a user message with a
-/// short chip, as the web chat does. Grove's own session bootstrap is hidden;
-/// a malformed envelope stays as typed so user text never disappears.
-fn readable_user_text(raw: &str) -> String {
-    const OPEN: &str = "<grove-meta>";
-    const CLOSE: &str = "</grove-meta>";
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some(start) = rest.find(OPEN) {
-        let after = &rest[start + OPEN.len()..];
-        let Some(end) = after.find(CLOSE) else { break };
-        let Ok(envelope) = serde_json::from_str::<Value>(after[..end].trim()) else {
-            out.push_str(&rest[..start + OPEN.len()]);
-            rest = after;
-            continue;
-        };
-        out.push_str(&rest[..start]);
-        let kind = s(&envelope, "type").unwrap_or_default();
-        // Mentioned Buddies are already named in the text.
-        if kind != "grove_session_init" && kind != "buddy_mentions" {
-            let data = envelope.get("data").cloned().unwrap_or_default();
-            let label = ["name", "title", "label", "path", "sender_name"]
-                .iter()
-                .find_map(|key| s(&data, key))
-                .unwrap_or_else(|| kind.replace('_', " "));
-            out.push_str(&format!("⟨{label}⟩"));
-        }
-        rest = &after[end + CLOSE.len()..];
-    }
-    out.push_str(rest);
-    out.trim().to_string()
 }
 
 fn plan_entries(value: Option<&Value>) -> Vec<PlanEntry> {
@@ -1620,25 +1594,6 @@ mod tests {
         assert_eq!(session.permission.as_ref().unwrap().options.len(), 1);
         session.apply(&json!({"type":"permission_response","id":"p","option_id":"allow"}));
         assert!(session.permission.is_none());
-    }
-
-    #[test]
-    fn grove_meta_is_hidden_or_chipped() {
-        let init = r#"<grove-meta>{"v":1,"type":"grove_session_init","data":{},"system-prompt":"x"}</grove-meta>
-
-hello"#;
-        assert_eq!(readable_user_text(init), "hello");
-        let mention = r#"see <grove-meta>{"v":1,"type":"file","data":{"path":"a.rs"},"system-prompt":"x"}</grove-meta>"#;
-        assert_eq!(readable_user_text(mention), "see ⟨a.rs⟩");
-        let mentions = r#"<grove-meta>{"v":1,"type":"buddy_mentions","data":{},"system-prompt":"x"}</grove-meta>
-@Jack hi"#;
-        assert_eq!(readable_user_text(mentions), "@Jack hi");
-        let review = r#"<grove-meta>{"v":1,"type":"review_comment","data":{},"system-prompt":"x"}</grove-meta>"#;
-        assert_eq!(readable_user_text(review), "⟨review comment⟩");
-        assert_eq!(
-            readable_user_text("<grove-meta>not json</grove-meta>"),
-            "<grove-meta>not json</grove-meta>"
-        );
     }
 
     #[test]

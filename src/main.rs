@@ -18,6 +18,7 @@ mod fs_link;
 mod git;
 mod grove;
 mod grove_mcp;
+mod grove_meta;
 mod hooks;
 mod machines;
 mod mcp_client;

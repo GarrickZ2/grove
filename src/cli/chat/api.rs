@@ -403,7 +403,6 @@ pub async fn pin_chat(
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Buddy {
-    pub id: String,
     /// The Buddy's own project; its session lives in that project's Local Task.
     pub project_hash: String,
     #[serde(default)]

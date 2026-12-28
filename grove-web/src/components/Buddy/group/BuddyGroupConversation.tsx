@@ -8,6 +8,7 @@ import { useDelegationRequests } from "../../../hooks/useBuddyDelegations";
 import type { BuddyDelegation } from "../../../api/buddies";
 import { invokeQuiet, isTauriShell } from "../../../utils/tauriShell";
 import { MarkdownRenderer } from "../../ui/MarkdownRenderer";
+import { FoldableText } from "../../ui/FoldableText";
 import { BuddyAvatar } from "../BuddyAvatar";
 import { BuddyComposer } from "../BuddyComposer";
 import { resolveBuddyAvatar } from "../buddyAvatarConfig";
@@ -39,7 +40,7 @@ function Spoken({ message, known }: { message: BuddyGroupMessage; known: Mention
   const files = message.attachments.map((file) => <span className="buddy-file" key={file.path}><File size={14} />{file.name}</span>);
   if (message.sender_kind === "buddy") return <div className="buddy-assistant-message"><MarkdownRenderer content={message.text} />{files}</div>;
   return <div className="buddy-user-turn"><div className="buddy-user-message">
-    {mentionRuns(message.text, known).map((run, index) => "buddy" in run ? <span key={index} className="buddy-group-mention">@{run.buddy.name}</span> : <span key={index}>{run.text}</span>)}
+    <FoldableText id={`${message.group_id}:${message.seq}`}>{mentionRuns(message.text, known).map((run, index) => "buddy" in run ? <span key={index} className="buddy-group-mention">@{run.buddy.name}</span> : <span key={index}>{run.text}</span>)}</FoldableText>
     {files}
   </div></div>;
 }

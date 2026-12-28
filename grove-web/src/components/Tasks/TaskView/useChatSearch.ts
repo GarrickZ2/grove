@@ -6,6 +6,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { revealFolded } from "../../ui/foldedText";
 
 interface Match {
   itemIndex: number;
@@ -203,11 +204,15 @@ export function useChatSearch<T>(opts: {
   // gate, a streaming chunk arriving minutes after the user settled on
   // a match would yank the viewport back to center on the match.
   const lastScrolledKeyRef = useRef<string>("");
+  // The match last opened out of a folded message: closing it again by hand
+  // must stick while the same match stays current.
+  const lastRevealedKeyRef = useRef<string>("");
   // Reset the gate when the search session changes (new query, toggled
   // off/on) so the first nav of a fresh session can re-center.
   useEffect(() => {
     if (!enabled) {
       lastScrolledKeyRef.current = "";
+      lastRevealedKeyRef.current = "";
     } else if (navKey !== focusKey.navKey) {
       lastScrolledKeyRef.current = "";
     }
@@ -352,6 +357,25 @@ export function useChatSearch<T>(opts: {
       // viewport back as soon as Virtuoso decided to mount a new
       // range above/below the current position.
       const targetKey = target ? matchKey(target) : "";
+      const revealKey = `${navKey}|${targetKey}`;
+      if (targetKey && revealKey !== lastRevealedKeyRef.current) {
+        lastRevealedKeyRef.current = revealKey;
+        // The row was centered while folded. Center the match itself, over a
+        // few frames: the list moves its rows again once it measures this one.
+        if (revealFolded(cr.startContainer)) {
+          let frames = 12;
+          const center = () => {
+            const at = cr.getBoundingClientRect();
+            if (at.height === 0) return;
+            const pane = scroller.getBoundingClientRect();
+            const off = at.top + at.height / 2 - (pane.top + pane.height / 2);
+            if (Math.abs(off) > 1) scroller.scrollBy({ top: off });
+            frames -= 1;
+            if (frames > 0) requestAnimationFrame(center);
+          };
+          requestAnimationFrame(center);
+        }
+      }
       if (targetKey && targetKey !== lastScrolledKeyRef.current) {
         lastScrolledKeyRef.current = targetKey;
         cr.startContainer.parentElement?.scrollIntoView({
@@ -369,6 +393,7 @@ export function useChatSearch<T>(opts: {
     scrollerRef,
     renderToken,
     visibleRows,
+    navKey,
     clearHighlights,
   ]);
 

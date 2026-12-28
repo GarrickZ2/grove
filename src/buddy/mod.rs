@@ -519,9 +519,10 @@ pub(crate) struct SessionEntry {
 }
 
 /// Grove's `<grove-meta>` envelope (instructions, Buddy routing) is not part
-/// of what was said.
+/// of what was said. Mentioned files are.
 fn strip_meta(text: &str) -> String {
-    let mut body = text;
+    let expanded = crate::grove_meta::expand_file_mentions(text);
+    let mut body = expanded.as_str();
     while let Some(rest) = body.trim_start().strip_prefix("<grove-meta>") {
         match rest.find("</grove-meta>") {
             Some(end) => body = &rest[end + "</grove-meta>".len()..],

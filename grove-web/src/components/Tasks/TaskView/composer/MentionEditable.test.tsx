@@ -73,7 +73,7 @@ describe("MentionEditable", () => {
     expect(key("Enter").defaultPrevented).toBe(true);
     expect(onSubmit).not.toHaveBeenCalled();
     expect(editor().querySelector("[data-file]")?.getAttribute("data-file")).toBe("src/main.rs");
-    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ text: "look at src/main.rs" }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ text: expect.stringMatching(/^look at <grove-meta>.*"path":"src\/main\.rs"/) }));
   });
 
   it("narrows to a category row, then inserts a history chip", () => {

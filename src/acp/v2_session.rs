@@ -978,7 +978,10 @@ async fn handle_command(
                         .map(|item| super::ListedSession {
                             session_id: item.session_id.to_string(),
                             cwd: item.cwd.0.to_string_lossy().into_owned(),
-                            title: item.title,
+                            title: item
+                                .title
+                                .as_deref()
+                                .and_then(crate::grove_meta::agent_title),
                             updated_at: item.updated_at,
                         })
                         .collect(),
@@ -1005,10 +1008,10 @@ async fn handle_command(
             let _ = reply.send(result);
         }
         AcpCommand::ForkSession {
+            session_id: fork_source,
             cursor_id,
             cwd,
             reply,
-            session_id: fork_source,
         } => {
             if !state
                 .handle
@@ -1596,9 +1599,6 @@ fn handle_update(
         | SessionUpdate::AgentMessage(_)
         | SessionUpdate::AgentThoughtChunk(_)
         | SessionUpdate::AgentThought(_) => {
-            messages.apply(&update);
-            state
-                .handle
             let entity = match &update {
                 SessionUpdate::AgentMessageChunk(m) => ("agent_message", m.message_id.to_string()),
                 SessionUpdate::AgentMessage(m) => ("agent_message", m.message_id.to_string()),
@@ -1607,6 +1607,9 @@ fn handle_update(
                 _ => unreachable!(),
             };
             state.handle.cursors.lock().unwrap().answered(Some(entity));
+            messages.apply(&update);
+            state
+                .handle
                 .emit(super::AcpUpdate::V2MessageUpdate { update });
             let text = messages
                 .entries()
@@ -1628,15 +1631,15 @@ fn handle_update(
                 _ => unreachable!(),
             };
             if !tools.contains(&id) {
-                *messages = super::v2_messages::Messages::default();
-                state.handle.last_turn_reply.lock().unwrap().clear();
-            }
                 state
                     .handle
                     .cursors
                     .lock()
                     .unwrap()
                     .answered(Some(("tool_call", id.clone())));
+                *messages = super::v2_messages::Messages::default();
+                state.handle.last_turn_reply.lock().unwrap().clear();
+            }
             match &update {
                 SessionUpdate::ToolCallUpdate(patch) => {
                     let tool = tools.update(patch.clone());

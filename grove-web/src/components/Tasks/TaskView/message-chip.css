@@ -1,0 +1,80 @@
+/* Inline chips in the composer and in sent messages: mentions, files, commands. */
+.message-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin: 0 2px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--color-text) 12%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.55;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+span.message-chip[contenteditable="false"] { user-select: none; }
+button.message-chip { cursor: pointer; }
+button.message-chip:hover { background: color-mix(in srgb, var(--color-text) 10%, transparent); }
+.message-chip img, .message-chip svg { display: block; flex-shrink: 0; }
+.message-chip-verb { opacity: .65; }
+.message-chip-label { min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.message-chip-project {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+}
+.message-chip-close { margin-left: 1px; cursor: pointer; font-size: 13px; line-height: 1; opacity: .55; }
+.message-chip-close:hover { opacity: 1; }
+
+/* Who sent a message that is not the user's own, above the bubble. */
+.message-sender {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-bottom: 4px;
+  padding: 0 4px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+.message-sender > svg, .message-sender > img { flex-shrink: 0; }
+.message-sender-name { max-width: 240px; overflow: hidden; color: var(--color-text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A comment or plugin card inside a message. */
+.message-card {
+  max-width: 100%;
+  margin: 6px 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--color-text) 12%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-text) 3%, transparent);
+  color: var(--color-text);
+}
+.message-card:first-child { margin-top: 0; }
+.message-card:last-child { margin-bottom: 0; }
+.message-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.message-card-head > svg { flex-shrink: 0; color: var(--color-text-muted); }
+.message-card-title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.message-card-note { overflow: hidden; color: var(--color-text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.message-card-end { flex-shrink: 0; margin-left: auto; padding-left: 8px; color: var(--color-text-muted); font-size: 11px; }
+.message-card-body { padding: 0 10px 9px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-card-meta { margin-top: 4px; color: var(--color-text-muted); font-size: 11px; }
+.message-card-fields { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin-top: 4px; font-size: 12px; }
+.message-card-fields dt { color: var(--color-text-muted); }

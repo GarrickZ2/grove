@@ -420,7 +420,7 @@ pub fn block(
             let mut lines = Vec::new();
             if let Some(sender) = sender {
                 lines.push(Line::from(Span::styled(
-                    format!("  from {sender}"),
+                    format!("  {sender}"),
                     p.style(p.muted),
                 )));
             }

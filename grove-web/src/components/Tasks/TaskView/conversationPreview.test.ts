@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildGroveMetaTag } from "../../../utils/groveMeta";
-import { compactConversationText, readableConversationText } from "./conversationPreview";
+import { fileMentionTag } from "./chipSpec";
+import { compactConversationText, copyableConversationText, readableConversationText } from "./conversationPreview";
 
 describe("conversation preview text", () => {
   it("removes a long session bootstrap before clipping the real prompt", () => {
@@ -11,7 +12,7 @@ describe("conversation preview text", () => {
 
   it("keeps readable envelope text and the surrounding user prompt", () => {
     const mention = buildGroveMetaTag("mention_send", { name: "Reviewer", sid: "private-session-id" }, "Send to Reviewer");
-    expect(compactConversationText(`${mention}\n\nReview this change`)).toBe("Send to Reviewer Review this change");
+    expect(compactConversationText(`${mention}\n\nReview this change`)).toBe("Send To Reviewer Review this change");
   });
 
   it("drops a Buddy envelope, which the sender line already covers", () => {
@@ -24,11 +25,23 @@ describe("conversation preview text", () => {
     expect(readableConversationText(`${mentions}\n@Jack look\n\nat this`)).toBe("@Jack look\n\nat this");
   });
 
-  it("processes multiple envelopes and uses the fallback for unknown types and versions", () => {
+  it("processes multiple envelopes and names unknown types and versions without their Agent text", () => {
     const bootstrap = buildGroveMetaTag("grove_session_init", {}, "Hidden");
     const unknown = buildGroveMetaTag("future_type", { internal: "not for preview" }, "Readable context");
     const future = buildGroveMetaTag("grove_session_init", {}, "Future fallback", 2);
-    expect(compactConversationText(`${bootstrap}${unknown}\n${future}\nQuestion`)).toBe("Readable context Future fallback Question");
+    expect(compactConversationText(`${bootstrap}${unknown}\n${future}\nQuestion`)).toBe("Future type Grove session init Question");
+  });
+
+  it("reads a Buddy group's wake-up as the conversation it delivers", () => {
+    const group = buildGroveMetaTag("group_message", { name: "Launch" }, "Agent text");
+    expect(readableConversationText(`${group}\nNew in the group:\n<group-history-a1>\n[User] hi\n</group-history-a1>\nReply only if needed.`)).toBe("[User] hi");
+    expect(readableConversationText(`${group}\nNothing new was said.`)).toBe("");
+  });
+
+  it("names a mentioned file, and copies it by its path", () => {
+    const text = `Read ${fileMentionTag({ path: "src/a.rs" })} and ${fileMentionTag({ path: "/w/t", label: "Task A", category: "Task" })}`;
+    expect(readableConversationText(text)).toBe("Read a.rs and Task A");
+    expect(copyableConversationText(text)).toBe("Read src/a.rs and Task A(/w/t)");
   });
 
   it("preserves literal malformed tags instead of silently deleting user text", () => {

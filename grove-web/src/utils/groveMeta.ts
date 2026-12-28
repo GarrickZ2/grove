@@ -130,6 +130,8 @@ export function buildGroveMetaTag(
     type,
     data,
     "system-prompt": systemPrompt,
-  });
+  })
+    // A value that holds a tag of its own must not close this one.
+    .replace(/<(?=\/?grove-meta)/g, "\\u003c");
   return `<grove-meta>${payload}</grove-meta>`;
 }
