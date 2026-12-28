@@ -252,6 +252,7 @@ fn usage_from_summary(value: &Value) -> Option<AgentUsage> {
             .get("displayName")
             .and_then(Value::as_str)
             .unwrap_or("Quota");
+        let first = usage.windows.len();
         for bucket in group
             .get("buckets")
             .and_then(Value::as_array)
@@ -278,6 +279,9 @@ fn usage_from_summary(value: &Value) -> Option<AgentUsage> {
                 total_window_seconds: window_seconds(name).or_else(|| window_seconds(window)),
             });
         }
+        // The API lists the weekly limit first; show the shortest one first,
+        // as for the other Agents. Limits of unknown length stay last.
+        usage.windows[first..].sort_by_key(|w| w.total_window_seconds.unwrap_or(i64::MAX));
     }
     (!usage.windows.is_empty()).then_some(usage)
 }
@@ -376,16 +380,16 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Gemini Models · Weekly",
                 "Gemini Models · Five Hour",
+                "Gemini Models · Weekly",
                 "Claude and GPT models · Weekly"
             ]
         );
         assert_eq!(usage.percentage_remaining, 79.0);
-        assert_eq!(usage.windows[0].total_window_seconds, Some(7 * 86_400));
-        assert_eq!(usage.windows[1].total_window_seconds, Some(5 * 3_600));
+        assert_eq!(usage.windows[0].total_window_seconds, Some(5 * 3_600));
+        assert_eq!(usage.windows[1].total_window_seconds, Some(7 * 86_400));
         assert_eq!(
-            usage.windows[0].resets_at.as_deref(),
+            usage.windows[1].resets_at.as_deref(),
             Some("2026-12-15T07:07:00Z")
         );
     }
