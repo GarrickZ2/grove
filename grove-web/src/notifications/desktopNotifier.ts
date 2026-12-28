@@ -17,6 +17,7 @@
 // window attaches to a remote backend (shell says remote mode). The legacy
 // `renders_os_notifications` boolean remains a fallback for older servers.
 
+import { getMachineApiBase } from "../api/client";
 import { getVersion } from "../api/version";
 import {
   getConfig,
@@ -37,9 +38,13 @@ type HookAddedEvent = Extract<RadioEvent, { type: "hook_added" }>;
 // ─── Activation: should this surface render notifications? ──────────────────
 
 let activation: Promise<boolean> | null = null;
+let activationBase: string | null = null;
 
 function engineActive(): Promise<boolean> {
-  if (!activation) {
+  // Each machine names its own owner, and this window can switch between them.
+  const base = getMachineApiBase();
+  if (!activation || activationBase !== base) {
+    activationBase = base;
     const explicitlyRemote = isTauriShell
       ? isRemoteMode()
       : Promise.resolve(hasInjectedRemoteBackend());
@@ -49,7 +54,7 @@ function engineActive(): Promise<boolean> {
         return clientOwnsNotifications(await getVersion());
       } catch {
         // Do not permanently cache a transient startup/auth/network failure.
-        activation = null;
+        if (activationBase === base) activation = null;
         return false;
       }
     });

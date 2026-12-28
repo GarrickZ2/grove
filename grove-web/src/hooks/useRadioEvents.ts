@@ -77,7 +77,6 @@ interface SubscriberRef {
 
 const subscribers = new Set<SubscriberRef>();
 let sharedWs: WebSocket | null = null;
-let intentionalClose = false;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempts = 0;
 let radioClientCount = 0;
@@ -169,13 +168,15 @@ async function openSharedWs() {
   const host = getApiHost();
   const url = await appendHmacToUrl(`${protocol}//${host}/api/v1/radio/events/ws`);
   // A second caller may have raced us — bail if so.
-  if (sharedWs) return;
+  if (sharedWs || subscribers.size === 0) return;
+  // The window moved to another machine while the URL was being signed.
+  if (host !== getApiHost()) return openSharedWs();
 
   const ws = new WebSocket(url);
   sharedWs = ws;
-  intentionalClose = false;
 
   ws.onopen = () => {
+    if (sharedWs !== ws) return;
     reconnectAttempts = 0;
     invalidateAgentCatalog();
     // Notify subscribers so they can do a one-shot re-sync (covers events
@@ -190,6 +191,7 @@ async function openSharedWs() {
     if (ws.readyState === WebSocket.OPEN) ws.send('activity_heartbeat');
   }, 25000) : null;
   ws.onmessage = (event) => {
+    if (sharedWs !== ws) return;
     lastReceived = Date.now();
     try {
       const data: RadioEvent = JSON.parse(event.data);
@@ -201,11 +203,14 @@ async function openSharedWs() {
 
   ws.onclose = () => {
     if (heartbeat) clearInterval(heartbeat);
+    // Closed on purpose. Its close event arrives late: switching machines has
+    // already opened the next socket, which must not be dropped or doubled.
+    if (sharedWs !== ws) return;
     for (const s of subscribers) s.current.onDisconnected?.();
     sharedWs = null;
     radioClientCount = 0;
     notifyClientCount();
-    if (intentionalClose || subscribers.size === 0) return;
+    if (subscribers.size === 0) return;
     const delay = Math.min(
       RECONNECT_BASE_DELAY * Math.pow(2, reconnectAttempts),
       RECONNECT_MAX_DELAY,
@@ -224,14 +229,16 @@ async function openSharedWs() {
 
 function maybeCloseSharedWs() {
   if (subscribers.size > 0) return;
-  intentionalClose = true;
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
   if (sharedWs) {
-    sharedWs.close();
+    const ws = sharedWs;
     sharedWs = null;
+    ws.close();
+    radioClientCount = 0;
+    notifyClientCount();
   }
 }
 
