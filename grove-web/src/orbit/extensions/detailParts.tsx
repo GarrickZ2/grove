@@ -18,9 +18,9 @@ export function OkLine({ children, off = false }: { children: ReactNode; off?: b
   return <div className="oex-okline"><StatusDot tone={off ? "off" : "live"} ring={!off} />{children}</div>;
 }
 
-export function Section({ title, aside, children }: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
+export function Section({ title, aside, fill = false, children }: { title: ReactNode; aside?: ReactNode; /** Take the pane's remaining height; the content scrolls by itself. */ fill?: boolean; children: ReactNode }) {
   return (
-    <div className="oex-dsec">
+    <div className={`oex-dsec${fill ? " is-fill" : ""}`}>
       <div className="oex-shead"><h3>{title}</h3>{aside}</div>
       {children}
     </div>

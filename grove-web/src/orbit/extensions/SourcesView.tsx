@@ -9,6 +9,7 @@ import { useCommand } from "../../keyboard";
 import { Button, Card, EmptyState, SearchField, StatusDot } from "../ui";
 import { ExtIcon } from "./parts";
 import { usePhoneSplit } from "./usePhoneSplit";
+import { useScrollToSelected } from "./useScrollToSelected";
 import { KIND_LABEL, accessText, contentSummary, recordsBySource, resolveSelection, sinceText, versionText } from "./catalogModel";
 
 interface SourcesViewProps {
@@ -19,6 +20,8 @@ interface SourcesViewProps {
   now: number;
   onRefresh: () => Promise<void>;
   onAddSource: () => void;
+  /** Source to select on mount, e.g. one just added. */
+  initialSelectedName?: string | null;
   /** Jump to a provided item in the Catalog. */
   onOpenRecord: (key: string) => void;
 }
@@ -27,10 +30,10 @@ const sourceKey = (source: SkillSource) => source.name;
 
 /** Master / detail like Catalog: sources on the left, the selected source's
  *  location, state and the extensions it provides on the right. */
-export function SourcesView({ sources, records, recordsLoading, now, onRefresh, onAddSource, onOpenRecord }: SourcesViewProps) {
+export function SourcesView({ sources, records, recordsLoading, now, onRefresh, onAddSource, initialSelectedName = null, onOpenRecord }: SourcesViewProps) {
   const [search, setSearch] = useState("");
-  const [selectedName, setSelectedName] = useState<string | null>(null);
-  const phoneSplit = usePhoneSplit();
+  const [selectedName, setSelectedName] = useState<string | null>(initialSelectedName);
+  const phoneSplit = usePhoneSplit(initialSelectedName !== null);
   const [editSource, setEditSource] = useState<SkillSource | null>(null);
   const [removing, setRemoving] = useState<SkillSource | null>(null);
   // Bumped per finished sync so the "Synced" text flashes once.
@@ -42,6 +45,7 @@ export function SourcesView({ sources, records, recordsLoading, now, onRefresh, 
     return sources.filter((source) => !query || sourceDisplayName(source).toLowerCase().includes(query) || source.url.toLowerCase().includes(query));
   }, [search, sources]);
   const selected = resolveSelection(visible, selectedName, sourceKey);
+  const list = useScrollToSelected(selectedName !== null && selected?.name === selectedName);
   const provided = useMemo(() => recordsBySource(records), [records]);
 
   const syncAll = async () => {
@@ -64,7 +68,7 @@ export function SourcesView({ sources, records, recordsLoading, now, onRefresh, 
           </Button>
         </div>
         {actions.error ? <p className="oex-err oex-ptools-err" role="alert">{actions.error}</p> : null}
-        <div className="oui-card-list oui-scroll">
+        <div ref={list} className="oui-card-list oui-scroll">
           {visible.length === 0 ? (
             <EmptyState
               title={sources.length ? "No sources match" : "No sources yet"}
@@ -83,7 +87,7 @@ export function SourcesView({ sources, records, recordsLoading, now, onRefresh, 
                 style={{ animationDelay: `${Math.min(index, 12) * 30 + 60}ms` }}
                 onClick={() => { setSelectedName(source.name); phoneSplit.open(); }}
               >
-                <SourceIcon source={source} />
+                <SourceIcon source={source} items={provided.get(source.name) ?? []} loading={recordsLoading} />
                 <span className="oex-ecopy">
                   <b><span className="oui-truncate">{sourceDisplayName(source)}</span>{source.has_remote_updates ? <span className="oex-badge">Update</span> : null}</b>
                   <small>{contentSummary(source)} · <span key={flashed(source.name) ? flash?.seq : "idle"} className={flashed(source.name) ? "oex-flash" : undefined}>{sinceText(source.last_synced, now)}</span></small>
@@ -130,12 +134,15 @@ export function SourcesView({ sources, records, recordsLoading, now, onRefresh, 
   );
 }
 
-function SourceIcon({ source, large = false }: { source: SkillSource; large?: boolean }) {
-  return (
-    <span className={`oex-sic is-${source.source_type}${large ? " is-lg" : ""}`} aria-hidden="true">
-      {source.source_type === "git" ? <GitBranch /> : <FolderOpen />}
-    </span>
-  );
+/** A source with one extension wears that extension's icon; any other gets a
+ *  tile of its own. */
+function SourceIcon({ source, items, loading, large = false }: { source: SkillSource; items: CatalogRecord[]; loading: boolean; large?: boolean }) {
+  if (loading && items.length === 0) return <span className={`oex-eicon is-skel${large ? " is-lg" : ""}`} aria-hidden="true" />;
+  if (items.length === 1) {
+    const [{ item, plugin }] = items;
+    return <ExtIcon kind={item.kind} name={item.name} manifest={item.manifest} image={item.icon} plugin={plugin} large={large} />;
+  }
+  return <ExtIcon kind="source" name={sourceDisplayName(source)} large={large} />;
 }
 
 function SourceDetail({ source, items, itemsLoading, now, syncing, flash, onSync, onEdit, onRemove, onOpenRecord }: {
@@ -157,7 +164,7 @@ function SourceDetail({ source, items, itemsLoading, now, syncing, flash, onSync
     <>
       <div className="oex-dbody oui-scroll">
         <div className="oex-dsec oex-ident">
-          <SourceIcon source={source} large />
+          <SourceIcon source={source} items={items} loading={itemsLoading} large />
           <div className="oex-ident-copy">
             <h2><span className="oui-truncate" title={source.name}>{sourceDisplayName(source)}</span></h2>
             <p className="oui-truncate">{source.source_type === "git" ? "Git repository" : "Local folder"} · {formatMode(source.management_mode)}</p>
@@ -206,7 +213,7 @@ function SourceDetail({ source, items, itemsLoading, now, syncing, flash, onSync
                 const { item, plugin: installed } = record;
                 return (
                   <button key={catalogRecordKey(record)} type="button" className="oex-use oex-use-link" style={{ animationDelay: `${Math.min(index, 10) * 25}ms` }} onClick={() => onOpenRecord(catalogRecordKey(record))}>
-                    <ExtIcon kind={item.kind} name={item.name} manifest={item.manifest} plugin={installed} />
+                    <ExtIcon kind={item.kind} name={item.name} manifest={item.manifest} image={item.icon} plugin={installed} />
                     <span className="oex-use-name oui-truncate">{installed?.name || item.name}<span className="oex-type">{KIND_LABEL[item.kind]}</span></span>
                     <span className="oex-use-where oui-truncate">{[versionText(item, installed), accessText(record)].filter(Boolean).join(" · ")}</span>
                     <ChevronRight className="oex-use-chev" aria-hidden="true" />

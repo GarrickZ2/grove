@@ -12,11 +12,11 @@ import { identityHue } from "./identityHue";
 /** Identity tile: the plugin's or manifest's own icon when it has one,
  *  otherwise a tinted tile with the initial. */
 export function ExtIcon({ kind, name, manifest, plugin, image, large = false }: {
-  kind: ExtensionArtifact["kind"] | "app";
+  kind: ExtensionArtifact["kind"] | "app" | "source";
   name: string;
   manifest?: Record<string, unknown> | null;
   plugin?: Plugin;
-  /** An App's own icon. */
+  /** An App's or a not yet installed plugin's own icon. */
   image?: string | null;
   large?: boolean;
 }) {

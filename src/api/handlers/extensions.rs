@@ -31,6 +31,19 @@ pub struct ExtensionSummary {
     pub mcp_connections: Vec<crate::mcp_client::ConnectionSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installed_plugin_id: Option<String>,
+    /// The image a not yet installed plugin ships as its icon. An installed
+    /// one serves its own through the plugin asset route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+/// The folder a source's files are in on this machine.
+fn source_root(source: &skills::SkillSourceDef) -> std::path::PathBuf {
+    if source.source_type == "git" {
+        skills::repos_dir().join(&source.repo_key)
+    } else {
+        std::path::PathBuf::from(crate::storage::workspace::expand_tilde(&source.url))
+    }
 }
 
 /// GET /api/v1/extensions/explore
@@ -77,6 +90,7 @@ pub async fn explore(Query(query): Query<ExploreQuery>) -> impl IntoResponse {
             installed_agents: agents,
             mcp_connections: Vec::new(),
             installed_plugin_id: None,
+            icon: None,
         });
     }
 
@@ -128,7 +142,19 @@ pub async fn explore(Query(query): Query<ExploreQuery>) -> impl IntoResponse {
         } else {
             Vec::new()
         };
+        let icon = (artifact.kind == "plugin" && !installed)
+            .then(|| {
+                let source = sources
+                    .sources
+                    .iter()
+                    .find(|s| s.name == artifact.source_name)?;
+                let icon = artifact.manifest.get("icon")?.as_str()?.to_string();
+                let dir = source_root(source).join(&artifact.repo_path);
+                crate::plugins::agents::resolve_icon(Some(icon), &dir)
+            })
+            .flatten();
         out.push(ExtensionSummary {
+            icon,
             name: if artifact.kind == "mcp" {
                 display_names
                     .get(&(artifact.repo_key.clone(), artifact.repo_path.clone()))
@@ -195,6 +221,7 @@ pub async fn explore(Query(query): Query<ExploreQuery>) -> impl IntoResponse {
             installed_agents: Vec::new(),
             mcp_connections: Vec::new(),
             installed_plugin_id: Some(plugin.id.clone()),
+            icon: None,
         });
     }
 
@@ -419,12 +446,7 @@ pub async fn install_plugin(Json(req): Json<InstallPluginRequest>) -> impl IntoR
     else {
         return ApiError::response(StatusCode::NOT_FOUND, "Plugin source not found");
     };
-    let root = if source.source_type == "git" {
-        skills::repos_dir().join(&source.repo_key)
-    } else {
-        std::path::PathBuf::from(crate::storage::workspace::expand_tilde(&source.url))
-    };
-    let path = root.join(&artifact.repo_path);
+    let path = source_root(source).join(&artifact.repo_path);
     let result = crate::api::handlers::plugins::install_plugin_from_source(
         &path,
         if source.source_type == "git" {
@@ -451,6 +473,67 @@ mod tests {
     impl Drop for GroveDirGuard {
         fn drop(&mut self) {
             crate::storage::set_grove_dir_override(None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plugin_shows_its_own_icon_before_it_is_installed() {
+        let _lock = crate::storage::database::test_lock().lock().await;
+        let temp = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(temp.path().join("grove")));
+        let _guard = GroveDirGuard;
+        let folder = temp.path().join("source");
+        std::fs::create_dir_all(folder.join("demo/assets")).unwrap();
+        std::fs::write(folder.join("demo/assets/icon.png"), b"png").unwrap();
+        std::fs::write(folder.join("outside.png"), b"png").unwrap();
+        skills::save_sources(&skills::SourcesFile {
+            sources: vec![skills::SkillSourceDef {
+                name: "local".into(),
+                source_type: "local".into(),
+                management_mode: "referenced".into(),
+                url: folder.display().to_string(),
+                subpath: None,
+                repo_key: "repo".into(),
+                last_synced: None,
+                local_head: None,
+            }],
+        })
+        .unwrap();
+        for (icon, shown) in [
+            ("assets/icon.png", true),
+            ("missing.png", false),
+            ("../outside.png", false),
+        ] {
+            let artifact = extensions::ExtensionArtifact {
+                repo_key: "repo".into(),
+                repo_path: "demo".into(),
+                source_name: "local".into(),
+                kind: "plugin".into(),
+                name: "demo".into(),
+                version: None,
+                description: String::new(),
+                relative_path: "demo".into(),
+                manifest: json!({"name": "demo", "icon": icon}),
+            };
+            extensions::replace_source_artifacts("local", &[artifact]).unwrap();
+            let response = explore(Query(ExploreQuery {
+                kind: Some("plugin".into()),
+                search: None,
+                source: None,
+            }))
+            .await
+            .into_response();
+            let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            let items: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                items[0]["icon"]
+                    .as_str()
+                    .is_some_and(|icon| icon.starts_with("data:image/png;base64,")),
+                shown,
+                "{icon}"
+            );
         }
     }
 

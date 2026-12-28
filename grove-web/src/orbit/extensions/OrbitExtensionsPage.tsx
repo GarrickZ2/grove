@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppWindow, Blocks, FolderGit2, PackagePlus, Plus, Server } from "lucide-react";
-import type { ExtensionArtifact } from "../../api/extensions";
+import type { ExtensionArtifact, ManagedMcpServer } from "../../api/extensions";
 import { listPlugins, type Plugin } from "../../api/plugins";
 import { useProject } from "../../context";
 import { useCommand } from "../../keyboard";
@@ -22,6 +22,9 @@ import type { DetailContext } from "./ExtensionDetail";
 import "./orbit-extensions.css";
 
 type ViewId = "catalog" | "sources" | "agents";
+
+/** At most one of these. */
+interface Focus { recordKey?: string; pluginId?: string; source?: string }
 
 /** Relative "synced" times re-render on this cadence. */
 const CLOCK_MS = 60_000;
@@ -53,9 +56,15 @@ export function OrbitExtensionsPage() {
   const [mcpSetup, setMcpSetup] = useState<ExtensionArtifact | null>(null);
   const [managedPlugin, setManagedPlugin] = useState<Plugin | null>(null);
   const [detailRevision, setDetailRevision] = useState(0);
-  // Catalog entry to open when arriving from a source's "Provides" list.
-  const [catalogFocus, setCatalogFocus] = useState<string | null>(null);
   const [searchConsumed, setSearchConsumed] = useState(false);
+  // What to open: an item just added, or one picked in a source's "Provides"
+  // list. Each new focus starts its view afresh, without old filters.
+  const [focus, setFocus] = useState<Focus & { seq: number }>({ seq: 0 });
+  const show = useCallback((next: ViewId, target: Focus) => {
+    setFocus((current) => ({ ...target, seq: current.seq + 1 }));
+    setSearchConsumed(true);
+    setView(next);
+  }, []);
 
   useCommand("skills.tab.explore", () => setView("catalog"), []);
   useCommand("skills.tab.sources", () => setView("sources"), []);
@@ -70,6 +79,12 @@ export function OrbitExtensionsPage() {
   const { refreshSources, refreshAfterInstall, refreshAgents, bumpCatalog } = data;
   const silentReload = useCallback(() => { void reload({ silent: true }); }, [reload]);
   const sourcesChanged = useCallback(async () => { await refreshSources(); bumpCatalog(); }, [refreshSources, bumpCatalog]);
+
+  const mcpAdded = useCallback(async (server?: ManagedMcpServer) => {
+    setShowAddMcp(false);
+    if (server) show("catalog", { recordKey: `mcp/${server.repo_key}/${server.repo_path}` });
+    await sourcesChanged();
+  }, [show, sourcesChanged]);
 
   const context = useMemo<DetailContext>(() => ({
     enabledAgents: data.enabledAgents,
@@ -97,9 +112,9 @@ export function OrbitExtensionsPage() {
       overlays={(
         <>
           {/* Legacy dialogs, reused as they are. */}
-          <AddSourceDialog isOpen={sourceDialog !== null} editingSource={null} initialSourceType={sourceDialog ?? "git"} onClose={() => setSourceDialog(null)} onSaved={async () => { setSourceDialog(null); await sourcesChanged(); }} />
-          {showAddPlugin && <AddPluginDialog onClose={() => { setShowAddPlugin(false); bumpCatalog(); }} onReview={(id) => { setShowAddPlugin(false); bumpCatalog(); void openPluginReview(id); }} />}
-          {showAddMcp && <AddMcpDialog projectPath={projectPath} onClose={() => { setShowAddMcp(false); void sourcesChanged(); }} onCreated={async () => { setShowAddMcp(false); await sourcesChanged(); }} />}
+          <AddSourceDialog isOpen={sourceDialog !== null} editingSource={null} initialSourceType={sourceDialog ?? "git"} onClose={() => setSourceDialog(null)} onSaved={async (name) => { setSourceDialog(null); await sourcesChanged(); show("sources", { source: name }); }} />
+          {showAddPlugin && <AddPluginDialog onClose={(id) => { setShowAddPlugin(false); bumpCatalog(); if (id) show("catalog", { pluginId: id }); }} onReview={(id) => { setShowAddPlugin(false); bumpCatalog(); show("catalog", { pluginId: id }); void openPluginReview(id); }} />}
+          {showAddMcp && <AddMcpDialog projectPath={projectPath} onClose={mcpAdded} onCreated={mcpAdded} />}
           {mcpSetup && <McpManagementDrawer artifact={mcpSetup} agents={catalog.agentOptions} projectPath={projectPath} onClose={() => { setMcpSetup(null); setDetailRevision((value) => value + 1); silentReload(); }} onSaved={silentReload} />}
           {managedPlugin && <PluginDetailDialog plugin={managedPlugin} onClose={() => { setManagedPlugin(null); setDetailRevision((value) => value + 1); silentReload(); }} onDeleted={async () => { setManagedPlugin(null); await refreshAfterInstall(); silentReload(); }} />}
         </>
@@ -114,7 +129,7 @@ export function OrbitExtensionsPage() {
             <Segmented
               ariaLabel="View"
               value={view}
-              onChange={(next) => { setView(next); setCatalogFocus(null); setSearchConsumed(true); }}
+              onChange={(next) => { setView(next); setFocus((current) => ({ seq: current.seq })); setSearchConsumed(true); }}
               options={[
                 { value: "catalog", label: "Catalog", count: data.isLoading || catalog.loading || apps.loading ? undefined : catalog.records.length + apps.apps.length },
                 { value: "sources", label: "Sources", count: data.isLoading ? undefined : data.sources.length },
@@ -139,6 +154,7 @@ export function OrbitExtensionsPage() {
 
       {view === "catalog" ? (
         <CatalogView
+          key={focus.seq}
           records={catalog.records}
           apps={apps.apps}
           appsLoading={apps.loading}
@@ -150,19 +166,22 @@ export function OrbitExtensionsPage() {
           agents={data.agents}
           buddies={buddies}
           context={context}
-          initialSearch={catalogFocus || searchConsumed ? "" : initialSearch}
-          initialSelectedKey={catalogFocus}
+          initialSearch={searchConsumed ? "" : initialSearch}
+          initialSelectedKey={focus.recordKey ?? null}
+          initialPluginId={focus.pluginId ?? null}
           onAddSource={() => setSourceDialog("git")}
         />
       ) : view === "sources" ? (
         <SourcesView
+          key={focus.seq}
           sources={data.sources}
           records={catalog.records}
           recordsLoading={catalog.loading}
           now={now}
           onRefresh={sourcesChanged}
           onAddSource={() => setSourceDialog("git")}
-          onOpenRecord={(key) => { setCatalogFocus(key); setView("catalog"); }}
+          initialSelectedName={focus.source ?? null}
+          onOpenRecord={(key) => show("catalog", { recordKey: key })}
         />
       ) : (
         <AgentsView agents={data.agents} installed={data.installed} onRefresh={refreshAgents} />

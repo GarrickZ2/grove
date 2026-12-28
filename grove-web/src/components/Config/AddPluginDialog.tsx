@@ -57,7 +57,7 @@ const MODE_META: Record<Mode, { label: string; icon: typeof Terminal }> = {
  */
 /** `onReview` opens the review for a just-installed plugin: plugins only take
  *  effect once the user has approved what they can do. */
-export function AddPluginDialog({ onClose, onReview }: { onClose: () => void; onReview?: (pluginId: string) => void }) {
+export function AddPluginDialog({ onClose, onReview }: { onClose: (addedPluginId?: string) => void; onReview?: (pluginId: string) => void }) {
   const { browseFolder, folderPicker } = useBrowseFolder("Select Plugin Folder");
   const [mode, setMode] = useState<Mode>("local");
   const [gitUrl, setGitUrl] = useState("");
@@ -176,7 +176,7 @@ export function AddPluginDialog({ onClose, onReview }: { onClose: () => void; on
 
   return (
     <>
-      <DialogShell isOpen onClose={onClose} maxWidth="max-w-lg">
+      <DialogShell isOpen onClose={() => onClose(done?.pluginId)} maxWidth="max-w-lg">
         <DialogPanel>
           {done ? (
             <>
@@ -205,10 +205,10 @@ export function AddPluginDialog({ onClose, onReview }: { onClose: () => void; on
               <DialogFoot>
                 {done.pluginId && onReview ? (
                   <>
-                    <OrbitButton variant="ghost" onClick={onClose}>Later</OrbitButton>
+                    <OrbitButton variant="ghost" onClick={() => onClose(done.pluginId)}>Later</OrbitButton>
                     <OrbitButton variant="primary" onClick={() => onReview(done.pluginId!)}>Review &amp; enable</OrbitButton>
                   </>
-                ) : <OrbitButton variant="primary" onClick={onClose}>Done</OrbitButton>}
+                ) : <OrbitButton variant="primary" onClick={() => onClose(done.pluginId)}>Done</OrbitButton>}
               </DialogFoot>
             </>
           ) : (
@@ -321,7 +321,7 @@ export function AddPluginDialog({ onClose, onReview }: { onClose: () => void; on
                 {error && <p className="oui-dlg-error" role="alert" style={{ overflowWrap: "anywhere" }}>{error}</p>}
               </DialogBody>
               <DialogFoot>
-                <OrbitButton variant="ghost" onClick={onClose}>Cancel</OrbitButton>
+                <OrbitButton variant="ghost" onClick={() => onClose()}>Cancel</OrbitButton>
                 {mode === "git" && (
                   <OrbitButton variant="primary" onClick={() => void handleGit()} disabled={busy}>
                     <GitBranch aria-hidden="true" />

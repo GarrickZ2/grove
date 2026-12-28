@@ -329,13 +329,13 @@ function SkillDetailPane({ record, context }: { record: CatalogRecord; context: 
           ]}
         />
 
-        <Section title="SKILL.md">
+        <Section title="SKILL.md" fill>
           {loading ? (
             <div className="oex-md-skel" aria-hidden="true"><span className="oui-skel" /><span className="oui-skel" /><span className="oui-skel" /></div>
           ) : error ? (
             <p className="oex-err" role="alert">{error}<button type="button" className="oex-link" onClick={reload}>Retry</button></p>
           ) : detail?.skill_md_content ? (
-            <div className="oex-md"><MarkdownRenderer content={detail.skill_md_content} /></div>
+            <div key={detail.name} className="oex-md oui-scroll" tabIndex={0} role="region" aria-label="SKILL.md"><MarkdownRenderer content={detail.skill_md_content} /></div>
           ) : (
             <p className="oex-hint">This skill has no instructions beyond its description.</p>
           )}

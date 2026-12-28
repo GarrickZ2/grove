@@ -72,8 +72,9 @@ export function AddMcpDialog({
   onCreated,
   projectPath = null,
 }: {
-  onClose: () => void;
-  onCreated: () => void | Promise<void>;
+  /** Both get the server once it is saved, even if its setup isn't finished. */
+  onClose: (server?: ManagedMcpServer) => void;
+  onCreated: (server?: ManagedMcpServer) => void | Promise<void>;
   projectPath?: string | null;
 }) {
   const [runtime, setRuntime] = useState<Runtime>("remote");
@@ -117,7 +118,7 @@ export function AddMcpDialog({
     };
   }, [revision]);
   const close = () => {
-    if (!saving) onClose();
+    if (!saving) onClose(created.current ?? undefined);
   };
   useMcpDialogFocus(root, close);
   const access: McpAccessOptions = {
@@ -254,7 +255,7 @@ export function AddMcpDialog({
               </p>
             </div>
             <footer className="flex shrink-0 justify-end border-t border-[var(--color-border)] px-6 py-4">
-              <Button onClick={() => void onCreated()}>Done</Button>
+              <Button onClick={() => void onCreated(created.current ?? undefined)}>Done</Button>
             </footer>
           </>
         ) : (

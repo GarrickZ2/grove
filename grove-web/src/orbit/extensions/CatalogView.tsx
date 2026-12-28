@@ -14,6 +14,7 @@ import { AppsIntro } from "./AppsIntro";
 import { ExtensionDetail, type DetailContext } from "./ExtensionDetail";
 import { AgentMark, ExtIcon, type MarkTarget } from "./parts";
 import { usePhoneSplit } from "./usePhoneSplit";
+import { useScrollToSelected } from "./useScrollToSelected";
 
 interface CatalogViewProps {
   records: CatalogRecord[];
@@ -28,8 +29,10 @@ interface CatalogViewProps {
   buddies: McpBuddyTarget[];
   context: DetailContext;
   initialSearch: string;
-  /** Record to select on mount (e.g. opened from a source). */
+  /** Record to select on mount: opened from a source, or just added. */
   initialSelectedKey?: string | null;
+  /** The same for a plugin known by its installed id only. */
+  initialPluginId?: string | null;
   onAddSource: () => void;
 }
 
@@ -43,11 +46,13 @@ const entryKey = (entry: Entry) => (entry.app ? `app:${entry.app.id}` : catalogR
 const isShared = (app: GroveApp) => app.sharing.releasedAt !== null;
 
 /** Master / detail: grouped list on the left, the selection on the right. */
-export function CatalogView({ records, apps, appsLoading, appsError, onAppsChanged, loading: recordsLoading, error: recordsError, onRetry, agents, buddies, context, initialSearch, initialSelectedKey = null, onAddSource }: CatalogViewProps) {
+export function CatalogView({ records, apps, appsLoading, appsError, onAppsChanged, loading: recordsLoading, error: recordsError, onRetry, agents, buddies, context, initialSearch, initialSelectedKey = null, initialPluginId = null, onAddSource }: CatalogViewProps) {
   const [kind, setKind] = useState<KindFilter>("all");
   const [search, setSearch] = useState(initialSearch);
-  const [selectedKey, setSelectedKey] = useState<string | null>(initialSelectedKey);
-  const phoneSplit = usePhoneSplit(initialSelectedKey !== null);
+  const [pickedKey, setSelectedKey] = useState<string | null>(initialSelectedKey);
+  const phoneSplit = usePhoneSplit(initialSelectedKey !== null || initialPluginId !== null);
+  const initialPlugin = initialPluginId ? records.find((record) => record.plugin?.id === initialPluginId) : undefined;
+  const selectedKey = pickedKey ?? (initialPlugin ? catalogRecordKey(initialPlugin) : null);
 
   const visible = useMemo(() => filterRecords(records, kind, search), [records, kind, search]);
   const groups = useMemo(() => groupRecords(visible), [visible]);
@@ -62,6 +67,7 @@ export function CatalogView({ records, apps, appsLoading, appsError, onAppsChang
     ...[...groups.installed, ...groups.available].map((record) => ({ record })),
   ], [groups, visibleApps]);
   const selected = resolveSelection(ordered, selectedKey, entryKey);
+  const list = useScrollToSelected(selected !== null && entryKey(selected) === selectedKey && !recordsLoading);
   const loading = kind === "app" ? appsLoading : recordsLoading;
   const error = kind === "app" ? appsError : recordsError;
   const kindCounts = useMemo(() => {
@@ -110,7 +116,7 @@ export function CatalogView({ records, apps, appsLoading, appsError, onAppsChang
         style={{ animationDelay: `${delay}ms` }}
         onClick={() => { setSelectedKey(key); phoneSplit.open(); }}
       >
-        <ExtIcon kind={item.kind} name={item.name} manifest={item.manifest} plugin={plugin} />
+        <ExtIcon kind={item.kind} name={item.name} manifest={item.manifest} image={item.icon} plugin={plugin} />
         <span className="oex-ecopy">
           <b><span className="oui-truncate">{plugin?.name || item.name}</span>{kind === "all" ? <span className="oex-type">{KIND_LABEL[item.kind]}</span> : null}</b>
           <small>{attention ? attentionText(record) : [version, marks.length === 0 ? accessText(record) : item.install_status === "partial" ? "partial" : null].filter(Boolean).join(" · ")}</small>
@@ -166,7 +172,7 @@ export function CatalogView({ records, apps, appsLoading, appsError, onAppsChang
             options={KINDS.map((value) => ({ value, label: KIND_TAB[value], count: value === "all" ? undefined : kindCounts[value] }))}
           />
         </div>
-        <div className="oui-card-list oui-scroll" key={kind}>
+        <div ref={list} className="oui-card-list oui-scroll" key={kind}>
           {error ? (
             <div className="oex-inline-err" role="alert"><AlertTriangle aria-hidden="true" /><span>{error}</span><Button variant="ghost" size="sm" onClick={onRetry}>Retry</Button></div>
           ) : null}

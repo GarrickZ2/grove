@@ -112,6 +112,14 @@
 .oex-meta span{display:block;font-size:12px;color:var(--o-muted)}
 .oex-meta b{display:block;margin-top:2px;font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .oex-md{padding:14px 16px;border-radius:var(--o-radius-md);border:1px solid var(--o-border);background:var(--o-bg);font-size:13px}
+/* A section that takes the height left in the pane: its content scrolls inside
+   it. The pane itself scrolls only when what is above leaves too little room. */
+.oex-dbody:has(>.oex-dsec.is-fill){display:flex;flex-direction:column}
+.oex-dbody:has(>.oex-dsec.is-fill)>.oex-dsec{flex-shrink:0}
+.oex-dsec.is-fill{flex:1 0 200px;min-height:0;display:flex;flex-direction:column}
+.oex-dsec.is-fill>.oex-shead{flex-shrink:0}
+.oex-dsec.is-fill>.oex-md{min-height:0;overflow-y:auto;overscroll-behavior:auto}
+.oex-md ol{margin-left:22px}
 .oex-changelog{max-height:320px;overflow-y:auto;overscroll-behavior:auto}
 .oex-changelog ul{list-style-position:outside;margin-left:18px}
 .oex-md-skel{display:flex;flex-direction:column;gap:10px;padding:4px 0}
@@ -150,10 +158,6 @@
 .oex-ptools-err{margin:-4px 14px 8px}
 .oex-sp{flex:1}
 .oex-mtools-row{flex-direction:row;align-items:center}
-.oex-sic{width:34px;height:34px;border-radius:var(--o-radius-md);flex-shrink:0;display:flex;align-items:center;justify-content:center;background:var(--o-selected);color:var(--o-muted);box-shadow:inset 0 0 0 .5px var(--o-border)}
-.oex-sic svg{width:15px;height:15px}
-.oex-sic.is-lg{width:52px;height:52px;border-radius:15px;color:var(--o-text);background:var(--o-bg);box-shadow:inset 0 0 0 1px var(--o-border),0 14px 30px -16px rgb(0 0 0 / 30%);animation:oex-iconin 520ms var(--o-ease-pop) both}
-.oex-sic.is-lg svg{width:22px;height:22px}
 .oex-badge{flex-shrink:0;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:500;color:var(--o-accent);background:var(--o-accent-soft)}
 .oex-flash{animation:oex-flash 900ms ease both}
 @keyframes oex-flash{0%{color:var(--o-accent)}100%{color:inherit}}
@@ -177,6 +181,8 @@
 @media (max-width:860px){
   .oex .oex-split{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(260px,40vh) auto}
   .oex-master{border-right:0;border-bottom:1px solid var(--o-border)}
+  .oex-dsec.is-fill{flex:none}
+  .oex-dsec.is-fill>.oex-md{max-height:60vh}
 }
 /* Phone: the list, then the picked item on its own with Back (usePhoneSplit);
    section heads stack their switch, the facts table reads as rows. */

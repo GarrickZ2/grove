@@ -50,7 +50,7 @@ fn runnable(agent: &RegistryAgent) -> bool {
 
 /// A relative `icon` names an image in the plugin folder: inline it, since
 /// the plugin's own asset route needs Grove's sign-in. URLs are kept.
-fn resolve_icon(icon: Option<String>, dir: &Path) -> Option<String> {
+pub(crate) fn resolve_icon(icon: Option<String>, dir: &Path) -> Option<String> {
     let icon = icon?.trim().to_string();
     if icon.is_empty() {
         return None;

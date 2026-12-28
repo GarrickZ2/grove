@@ -17,6 +17,8 @@ export interface ExtensionArtifact {
   installed_agents: string[];
   installed_plugin_id?: string;
   mcp_connections?: McpConnection[];
+  /** Image of a plugin that isn't installed yet, ready for `<img>`. */
+  icon?: string;
 }
 
 export interface McpServerInfo {
@@ -44,10 +46,10 @@ export interface McpAuthFlow {
   id: string;
   status: "pending" | "exchanging" | "complete" | "failed" | "cancelled" | "expired";
   authorization_url?: string;
-  error: string | null;
-}
   /** The provider's final page can't open in this browser: paste its address. */
   manual_callback?: boolean;
+  error: string | null;
+}
 
 export interface McpInstallation {
   repo_key: string;

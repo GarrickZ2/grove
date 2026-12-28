@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Adding an extension** — Grove opens what you just added: a Source under Sources, an MCP server or Plugin in the Catalog.
+- **Source icons** — A Source shows the icon of the extension it provides, or a tile of its own, instead of the same folder everywhere.
+- **SKILL.md** — A Skill's instructions scroll in their own box, so what is above them stays in view.
+
+### Fixed
+
+- **Plugin icons** — A Plugin that isn't installed yet shows its own icon.
+- **MCP sign-in from another device** — When you reach Grove over HTTPS, signing in to an MCP server now returns to Grove by itself. Where that isn't possible, the field for pasting the final address is shown right away.
+
 ## [0.17.1] - 2026-12-25
 
 ### Added

@@ -15,7 +15,7 @@ interface AddSourceDialogProps {
   isOpen: boolean;
   editingSource: SkillSource | null;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (name: string) => void;
   initialSourceType?: "git" | "local";
 }
 
@@ -142,7 +142,7 @@ export function AddSourceDialog({ isOpen, editingSource, onClose, onSaved, initi
     if (saveErr !== null) {
       setError(saveErr instanceof Error ? saveErr.message : "Failed to save source");
     } else {
-      onSaved();
+      onSaved(req.name);
     }
     setIsSaving(false);
   };
