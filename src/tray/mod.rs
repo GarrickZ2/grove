@@ -436,6 +436,15 @@ fn shell_theme_config(
     }
 }
 
+/// The icon chosen in Settings on this machine, and whether its light variant
+/// is the one to show.
+#[cfg(target_os = "macos")]
+pub(crate) fn local_app_icon() -> (String, bool) {
+    let theme = crate::storage::config::load_config().theme;
+    let is_light = resolve_theme_is_light(&theme);
+    (theme.app_icon, is_light)
+}
+
 fn initial_theme_config() -> crate::storage::config::ThemeConfig {
     shell_theme_config(crate::cli::gui::is_remote_mode(), || {
         crate::storage::config::load_config().theme
@@ -456,7 +465,9 @@ pub fn update_tray_icon(app: &AppHandle, is_light: bool, style: &str) {
 
 /// Load the exact AppKit image used by the Dock update, also exercised by tests.
 #[cfg(target_os = "macos")]
-fn dock_image_from_png(bytes: &[u8]) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+pub(crate) fn dock_image_from_png(
+    bytes: &[u8],
+) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
     use objc2::msg_send;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject};
@@ -518,7 +529,14 @@ pub fn tray_update_theme_icons(
     let windows = app.webview_windows();
     app.run_on_main_thread(move || {
         #[cfg(target_os = "macos")]
-        set_dock_icon(&png);
+        {
+            set_dock_icon(&png);
+            // A remote window shows the other machine's choice, which is not
+            // this app's own icon.
+            if !crate::cli::gui::is_remote_mode() {
+                crate::update::app::sync_current_icon(&style, is_light);
+            }
+        }
         #[cfg(not(target_os = "macos"))]
         if let Ok(icon) = Image::from_bytes(&png) {
             for window in windows.values() {

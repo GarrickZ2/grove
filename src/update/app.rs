@@ -346,6 +346,12 @@ pub fn install(mode: InstallMode, at: Option<&Path>) -> Result<Option<PathBuf>, 
         return Ok(None);
     };
     build_bundle(&origin, &target)?;
+    // A rebuilt app has the default icon again.
+    #[cfg(feature = "gui")]
+    {
+        let (style, is_light) = crate::tray::local_app_icon();
+        apply_icon(&target, &style, is_light);
+    }
     Ok(Some(target))
 }
 
@@ -497,6 +503,113 @@ fn build_bundle(origin: &Origin, target: &Path) -> Result<(), String> {
         lsregister(&["-f"], target);
     }
     Ok(())
+}
+
+/// The file macOS keeps a bundle's custom icon in.
+#[cfg(all(target_os = "macos", feature = "gui"))]
+const CUSTOM_ICON: &str = "Icon\r";
+/// On that file: which of Grove's icons it holds.
+#[cfg(all(target_os = "macos", feature = "gui"))]
+const ICON_MARK: &std::ffi::CStr = c"com.grove.app-icon";
+
+/// Give the app this process runs from the icon chosen in Settings. The Dock
+/// tile set at run time lasts only while Grove runs; Spotlight, Finder and
+/// Launchpad read the bundle's own. Call it on the main thread.
+#[cfg(all(target_os = "macos", feature = "gui"))]
+pub fn sync_current_icon(style: &str, is_light: bool) {
+    if let Some(bundle) = current_bundle().filter(|bundle| bundle.origin.is_some()) {
+        apply_icon(&bundle.path, style, is_light);
+    }
+}
+
+/// Set the bundle's custom icon, as Finder's Get Info does. The signed
+/// contents stay as they are, so macOS keeps what it allowed the app. Not
+/// having the icon is no reason to fail an install: problems are only logged.
+#[cfg(all(target_os = "macos", feature = "gui"))]
+fn apply_icon(app: &Path, style: &str, is_light: bool) {
+    let mark = format!("{style}-{}", if is_light { "light" } else { "dark" });
+    let icon_file = app.join(CUSTOM_ICON);
+    if icon_mark(&icon_file).as_deref() == Some(mark.as_bytes()) {
+        return;
+    }
+    let Some(png) = crate::app_icons::png(style, is_light) else {
+        return;
+    };
+    if !set_custom_icon(app, &png) {
+        eprintln!("[icon] Could not set the icon of {}", app.display());
+        return;
+    }
+    set_icon_mark(&icon_file, mark.as_bytes());
+    if !cfg!(test) {
+        lsregister(&["-f"], app);
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "gui"))]
+fn set_custom_icon(app: &Path, png: &[u8]) -> bool {
+    use objc2::msg_send;
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+
+    let Ok(path) = std::ffi::CString::new(app.as_os_str().as_encoded_bytes()) else {
+        return false;
+    };
+    autoreleasepool(|_| {
+        let (Some(image), Some(string), Some(workspace)) = (
+            crate::tray::dock_image_from_png(png),
+            AnyClass::get("NSString"),
+            AnyClass::get("NSWorkspace"),
+        ) else {
+            return false;
+        };
+        unsafe {
+            let path: *mut AnyObject = msg_send![string, stringWithUTF8String: path.as_ptr()];
+            let workspace: *mut AnyObject = msg_send![workspace, sharedWorkspace];
+            if path.is_null() || workspace.is_null() {
+                return false;
+            }
+            let done: Bool = msg_send![workspace, setIcon: &*image, forFile: path, options: 0usize];
+            done.as_bool()
+        }
+    })
+}
+
+#[cfg(all(target_os = "macos", feature = "gui"))]
+fn icon_mark(file: &Path) -> Option<Vec<u8>> {
+    let file = std::ffi::CString::new(file.as_os_str().as_encoded_bytes()).ok()?;
+    let mut value = vec![0u8; 128];
+    // SAFETY: both strings end in NUL and `value` is writable for its length.
+    let size = unsafe {
+        libc::getxattr(
+            file.as_ptr(),
+            ICON_MARK.as_ptr(),
+            value.as_mut_ptr().cast(),
+            value.len(),
+            0,
+            0,
+        )
+    };
+    value.truncate(usize::try_from(size).ok()?);
+    Some(value)
+}
+
+#[cfg(all(target_os = "macos", feature = "gui"))]
+fn set_icon_mark(file: &Path, mark: &[u8]) {
+    let Ok(file) = std::ffi::CString::new(file.as_os_str().as_encoded_bytes()) else {
+        return;
+    };
+    // SAFETY: both strings end in NUL and `mark` is readable for its length.
+    // Without the mark the same icon is only set once more.
+    unsafe {
+        libc::setxattr(
+            file.as_ptr(),
+            ICON_MARK.as_ptr(),
+            mark.as_ptr().cast(),
+            mark.len(),
+            0,
+            0,
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -792,6 +905,44 @@ mod tests {
             .filter(|name| name != "Grove.app")
             .collect();
         assert!(leftovers.is_empty(), "left behind: {leftovers:?}");
+    }
+
+    #[cfg(all(target_os = "macos", feature = "gui"))]
+    #[test]
+    fn the_chosen_icon_is_set_on_the_app_and_keeps_its_signature() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("Grove.app");
+        let origin = Origin {
+            method: InstallMethod::Homebrew,
+            binary: PathBuf::from("/opt/homebrew/bin/grove"),
+        };
+        build_bundle(&origin, &target).unwrap();
+        let file = target.join(CUSTOM_ICON);
+        let icon = || std::fs::read(file.join("..namedfork/rsrc")).unwrap();
+
+        apply_icon(&target, "pixel", false);
+        let pixel = icon();
+        assert!(!pixel.is_empty());
+        assert_eq!(icon_mark(&file).unwrap(), b"pixel-dark");
+
+        apply_icon(&target, "moss", true);
+        assert_ne!(icon(), pixel);
+        assert_eq!(icon_mark(&file).unwrap(), b"moss-light");
+
+        // An unknown one changes nothing.
+        apply_icon(&target, "missing", true);
+        assert_eq!(icon_mark(&file).unwrap(), b"moss-light");
+
+        let verified = std::process::Command::new("codesign")
+            .arg("--verify")
+            .arg(&target)
+            .status()
+            .unwrap();
+        assert!(verified.success());
+
+        // A rebuild starts over, so `install` sets it again.
+        build_bundle(&origin, &target).unwrap();
+        assert_eq!(icon_mark(&file), None);
     }
 
     #[cfg(target_os = "macos")]
