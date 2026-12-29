@@ -39,12 +39,22 @@ pub enum Frame {
         /// It answers `Call::GroveMcp`.
         #[serde(default)]
         grove_mcp: bool,
+        /// It sends `Notification` frames and answers `Call::Notifications`.
+        #[serde(default)]
+        notifications: bool,
     },
     Profile {
         profile: Profile,
     },
     SetProfile(ProfilePatch),
     Unpair,
+    /// Something there wants attention. The id tells one sent twice.
+    Notification {
+        id: String,
+        hook: crate::radio::HookNotice,
+    },
+    /// Its notifications changed otherwise: some were removed there.
+    NotificationsChanged,
     /// Asks the machine for something; it answers with `Answer` and this id.
     Call {
         id: String,
@@ -65,6 +75,8 @@ pub enum Call {
     MessageBuddy(crate::buddy::chat::BuddyMessage),
     /// Only for a machine whose hello says `grove_mcp`.
     GroveMcp(crate::grove_mcp::machines::Request),
+    /// Only for a machine whose hello says `notifications`.
+    Notifications(super::notifications::Request),
 }
 
 struct Session {
@@ -83,6 +95,8 @@ static REFUSED: Lazy<Mutex<HashMap<String, &'static str>>> = Lazy::new(Mutex::de
 static VERSIONS: Lazy<Mutex<HashMap<String, String>>> = Lazy::new(Mutex::default);
 /// Machines that answer `Call::GroveMcp`.
 static SERVES_GROVE_MCP: Lazy<Mutex<HashSet<String>>> = Lazy::new(Mutex::default);
+/// Machines that pass their notifications on.
+static SENDS_NOTIFICATIONS: Lazy<Mutex<HashSet<String>>> = Lazy::new(Mutex::default);
 
 fn lock<T>(mutex: &'static Lazy<Mutex<T>>) -> std::sync::MutexGuard<'static, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -109,14 +123,22 @@ pub fn version(id: &str) -> Option<String> {
     lock(&VERSIONS).get(id).cloned()
 }
 
-fn remember_hello(id: &str, version: String, grove_mcp: bool) {
+fn remember_hello(id: &str, version: String, grove_mcp: bool, notifications: bool) {
     lock(&VERSIONS).insert(id.to_string(), version);
-    let mut serving = lock(&SERVES_GROVE_MCP);
-    if grove_mcp {
-        serving.insert(id.to_string());
-    } else {
-        serving.remove(id);
+    for (machines, able) in [
+        (&SERVES_GROVE_MCP, grove_mcp),
+        (&SENDS_NOTIFICATIONS, notifications),
+    ] {
+        if able {
+            lock(machines).insert(id.to_string());
+        } else {
+            lock(machines).remove(id);
+        }
     }
+}
+
+pub fn sends_notifications(id: &str) -> bool {
+    lock(&SENDS_NOTIFICATIONS).contains(id)
 }
 
 pub fn serves_grove_mcp(id: &str) -> bool {
@@ -131,6 +153,19 @@ pub fn send(id: &str, frame: Frame) -> bool {
         .is_some_and(|session| session.frames.send(frame).is_ok())
 }
 
+/// Send a notification frame over every connection to a machine that knows
+/// them. Two Groves on one machine each hold their own, with their own windows.
+pub fn broadcast(frame: &Frame) {
+    let able = lock(&SENDS_NOTIFICATIONS).clone();
+    for (machine, sessions) in lock(&SESSIONS).iter() {
+        if able.contains(machine) {
+            for session in sessions {
+                let _ = session.frames.send(frame.clone());
+            }
+        }
+    }
+}
+
 /// Machines before 0.14.3 ignore calls.
 fn answers_no_calls(version: &str) -> bool {
     semver::Version::parse(version).is_ok_and(|version| version < semver::Version::new(0, 14, 3))
@@ -140,6 +175,7 @@ fn answers_no_calls(version: &str) -> bool {
 pub async fn ask(machine: &str, call: Call, limit: Duration) -> Result<serde_json::Value, String> {
     let too_old = match &call {
         Call::GroveMcp(_) => status(machine) == "online" && !serves_grove_mcp(machine),
+        Call::Notifications(_) => status(machine) == "online" && !sends_notifications(machine),
         _ => version(machine).is_some_and(|version| answers_no_calls(&version)),
     };
     if too_old {
@@ -172,6 +208,7 @@ async fn answer(machine: &str, call: Call) -> crate::error::Result<serde_json::V
         Call::GroveMcp(request) => {
             crate::api::handlers::grove_mcp::answer_machine(machine, request).await
         }
+        Call::Notifications(request) => super::notifications::answer(request).await,
     }
 }
 
@@ -205,6 +242,7 @@ fn unregister(id: &str, generation: u64) {
             sessions.remove(id);
             // No answer can arrive any more.
             lock(&CALLS).retain(|(machine, _), _| machine != id);
+            super::notifications::changed(id);
         }
     }
 }
@@ -214,6 +252,7 @@ fn hello() -> crate::error::Result<Frame> {
         profile: super::this()?,
         version: env!("CARGO_PKG_VERSION").to_string(),
         grove_mcp: true,
+        notifications: true,
     })
 }
 
@@ -239,9 +278,11 @@ fn receive(id: &str, frame: Frame) -> bool {
             profile,
             version,
             grove_mcp,
+            notifications,
         } => {
-            remember_hello(id, version, grove_mcp);
+            remember_hello(id, version, grove_mcp, notifications);
             remember_profile(id, profile);
+            super::notifications::changed(id);
         }
         Frame::Profile { profile } => remember_profile(id, profile),
         Frame::SetProfile(patch) => {
@@ -249,6 +290,10 @@ fn receive(id: &str, frame: Frame) -> bool {
                 eprintln!("[Grove] ignored a machine profile change: {error}");
             }
         }
+        Frame::Notification { id: notice, hook } => {
+            super::notifications::received(id, &notice, hook)
+        }
+        Frame::NotificationsChanged => super::notifications::changed(id),
         Frame::Unpair => {
             if let Err(error) = super::forget(id) {
                 eprintln!("[Grove] could not unpair a machine: {error}");
@@ -365,6 +410,7 @@ pub async fn accept(socket: WebSocket, device: Option<String>) {
         profile,
         version,
         grove_mcp,
+        notifications,
     }) = serde_json::from_str(&text)
     else {
         return;
@@ -378,9 +424,10 @@ pub async fn accept(socket: WebSocket, device: Option<String>) {
         eprintln!("[Grove] could not record a paired machine: {error}");
         return;
     }
-    remember_hello(&id, version, grove_mcp);
+    remember_hello(&id, version, grove_mcp, notifications);
 
     let (generation, frames) = register(&id);
+    super::notifications::changed(&id);
     if let Ok(hello) = hello() {
         send(&id, hello);
     }
@@ -607,7 +654,7 @@ mod tests {
         assert!(error.contains("older Grove"), "{error}");
         assert!(frames.try_recv().is_err());
 
-        remember_hello(id, "0.18.0".into(), true);
+        remember_hello(id, "0.18.0".into(), true, false);
         let asking = tokio::spawn(ask(id, call(), Duration::from_secs(5)));
         let asked = frames.recv().await.unwrap();
         let wire = serde_json::to_string(&asked).unwrap();
@@ -635,6 +682,28 @@ mod tests {
         unregister("link-test-a", older);
         assert_eq!(status("link-test-a"), "offline");
         assert!(!send("link-test-a", Frame::Unpair));
+    }
+
+    #[test]
+    fn a_notification_goes_over_every_connection() {
+        let (first, mut first_frames) = register("link-test-all");
+        let (second, mut second_frames) = register("link-test-all");
+        let (old, mut old_frames) = register("link-test-all-old");
+        remember_hello("link-test-all", "9.0.0".into(), true, true);
+        remember_hello("link-test-all-old", "0.17.0".into(), true, false);
+        broadcast(&Frame::Notification {
+            id: "link-test-all".into(),
+            hook: Default::default(),
+        });
+        // Other tests' notifications come over them too.
+        let ours = |frame: &Frame| matches!(frame, Frame::Notification { id, .. } if id == "link-test-all");
+        for frames in [&mut first_frames, &mut second_frames] {
+            assert!(std::iter::from_fn(|| frames.try_recv().ok()).any(|frame| ours(&frame)));
+        }
+        assert!(old_frames.try_recv().is_err());
+        unregister("link-test-all-old", old);
+        unregister("link-test-all", first);
+        unregister("link-test-all", second);
     }
 
     #[test]

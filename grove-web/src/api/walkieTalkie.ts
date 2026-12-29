@@ -35,11 +35,34 @@ export type NodeStatus =
   | "disconnected";
 
 /**
- * Settled outcome of an idle chat's last turn, sent beside `status`:
+ * Settled outcome of the last turn of a chat at rest (`idle` or `disconnected`),
+ * sent beside `status`:
  * `error` — the prompt failed; `done` — it replied to its graph message and
  * ended its turn normally. Absent otherwise.
  */
 export type NodeOutcome = "error" | "done";
+
+interface HookFields {
+  project_id: string;
+  task_id: string;
+  /** Attention level — always present on new backends, absent on old ones. */
+  level?: "notice" | "warn" | "critical";
+  /** What produced the hook: presentation policy keys off this. */
+  kind?: "turn_complete" | "permission_required" | "elicitation_required" | "external" | "comment";
+  /** Semantic event label, e.g. "Task Complete" / "Permission Required". */
+  label?: string;
+  message?: string;
+  chat_id?: string;
+  /** Full permission payload when kind==="permission_required" — lets a
+   *  surface render Approve/Deny without a follow-up fetch. */
+  permission?: {
+    description: string;
+    options: Array<{ option_id: string; name: string; kind: string }>;
+  };
+  project_name?: string;
+  task_name?: string;
+  chat_title?: string;
+}
 
 export type RadioEvent =
   | { type: "chat_input_status"; project_id: string; task_id: string; chat_id: string; waiting_for_input: boolean }
@@ -75,7 +98,7 @@ export type RadioEvent =
       todo_completed?: number;
       /** Total entries in the latest plan. See `todo_completed`. */
       todo_total?: number;
-      /** Settled outcome while idle. See `NodeOutcome`. */
+      /** Settled outcome while at rest. See `NodeOutcome`. */
       outcome?: NodeOutcome;
     }
   | {
@@ -88,27 +111,11 @@ export type RadioEvent =
       op: "inserted" | "deleted";
       body_excerpt?: string;
     }
-  | {
-      type: "hook_added";
-      project_id: string;
-      task_id: string;
-      /** Attention level — always present on new backends, absent on old ones. */
-      level?: "notice" | "warn" | "critical";
-      /** What produced the hook: presentation policy keys off this. */
-      kind?: "turn_complete" | "permission_required" | "elicitation_required" | "external" | "comment";
-      /** Semantic event label, e.g. "Task Complete" / "Permission Required". */
-      label?: string;
-      message?: string;
-      chat_id?: string;
-      /** Full permission payload when kind==="permission_required" — lets a
-       *  surface render Approve/Deny without a follow-up fetch. */
-      permission?: {
-        description: string;
-        options: Array<{ option_id: string; name: string; kind: string }>;
-      };
-      project_name?: string;
-      task_name?: string;
-    }
+  | ({ type: "hook_added" } & HookFields)
+  /** The same from a paired machine. Its ids mean something there only. */
+  | ({ type: "machine_hook_added"; machine_id: string; machine_name: string } & HookFields)
+  /** An inbox changed otherwise: some were removed, or its machine came or went. No machine: this server's. */
+  | { type: "notifications_changed"; machine_id?: string }
   | { type: "chat_list_changed"; project_id: string; task_id: string }
   /** A Task's review comments changed: written, answered, edited, resolved
    *  or deleted, by anyone. Surfaces showing them read them again. */

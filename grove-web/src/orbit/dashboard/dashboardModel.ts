@@ -107,7 +107,7 @@ export function buildNeedsYou(
     const kind: NeedsYouKind = hook.level === "critical" ? "critical" : hook.level === "warn" ? "warn" : "notice";
     const at = Date.parse(hook.timestamp);
     notes.push({
-      id: `hook:${hook.project_id}:${hook.task_id}`,
+      id: `hook:${hook.project_id}:${hook.task_id}:${hook.chat_id ?? ""}`,
       kind,
       title: hook.message ? oneLine(hook.message, 90) : kind === "notice" ? "Finished" : "Needs attention",
       source: taskLabel(hook.task_id, taskNames.get(hook.task_id) ?? hook.task_name),

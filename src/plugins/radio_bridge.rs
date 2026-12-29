@@ -22,7 +22,6 @@ fn task_of(event: &RadioEvent) -> Option<&str> {
         RadioEvent::FocusTask { task_id, .. }
         | RadioEvent::PromptSent { task_id, .. }
         | RadioEvent::TaskBusy { task_id, .. }
-        | RadioEvent::HookAdded { task_id, .. }
         | RadioEvent::FocusTarget { task_id, .. }
         | RadioEvent::TerminalInput { task_id, .. }
         | RadioEvent::ChatListChanged { task_id, .. }
@@ -30,12 +29,15 @@ fn task_of(event: &RadioEvent) -> Option<&str> {
         | RadioEvent::ChatInputStatus { task_id, .. }
         | RadioEvent::Turn { task_id, .. }
         | RadioEvent::PendingChanged { task_id, .. } => Some(task_id),
+        RadioEvent::HookAdded(hook) => Some(&hook.task_id),
         RadioEvent::ClientConnected
         | RadioEvent::ClientDisconnected
         | RadioEvent::ClientCount { .. }
         | RadioEvent::GroupChanged
         // Not part of the plugin event API.
         | RadioEvent::CommentsChanged { .. }
+        | RadioEvent::MachineHookAdded { .. }
+        | RadioEvent::NotificationsChanged { .. }
         | RadioEvent::BuddyGroupChanged { .. }
         | RadioEvent::AgentsChanged
         | RadioEvent::ThemeChanged { .. } => None,

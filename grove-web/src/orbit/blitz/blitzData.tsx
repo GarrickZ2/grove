@@ -13,7 +13,7 @@ import { showBuddy, useShownBuddy } from "./blitzBuddy";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { noteBlitzOpen, useBlitzSettings } from "./blitzMode";
 import { groupItems, HOME_MACHINE, LOCAL_TASK_ID, LOCAL_TASK_NAME, sessionKey, type BlitzItem, type BlitzSession, type BlitzState } from "./blitzModel";
-import { isHere, newElsewhere, openElsewhere, PENDING_OPEN_KEY, reloadTask, reread, setOpening, setPinned, syncMachines, useBlitzStore, useKept, type PendingOpen } from "./blitzStore";
+import { isHere, newElsewhere, openElsewhere, PENDING_OPEN_KEY, reloadTask, reread, setOpening, setPinned, syncMachines, useBlitzStore, useKept, useMachinesInStep, type PendingOpen } from "./blitzStore";
 import { noteGroups } from "./blitzOrder";
 import { useSessionActions } from "./useSessionActions";
 
@@ -26,8 +26,6 @@ import { useSessionActions } from "./useSessionActions";
  * channel as it happens. The lists themselves are kept in blitzStore, which a
  * change of machine leaves alone.
  */
-
-const REFRESH_MS = 10_000;
 
 const UNREAD_KEY = "grove:blitz-unread";
 
@@ -87,15 +85,7 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
   const hereName = here?.name ?? "This machine";
 
   const refresh = useCallback(() => { void syncMachines("asked"); }, []);
-  // Again when Projects changed here, and when the window comes back into view: timers sleep while it is hidden.
-  useEffect(() => {
-    if (!active) return;
-    void syncMachines("enter");
-    const timer = window.setInterval(() => { void syncMachines("tick"); }, REFRESH_MS);
-    const seen = () => { if (document.visibilityState === "visible") void syncMachines("enter"); };
-    document.addEventListener("visibilitychange", seen);
-    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", seen); };
-  }, [active, projects]);
+  useMachinesInStep(active, projects);
   useRadioEvents({ onChatListChanged: (projectId: string, taskId: string) => {
     if (active) void reloadTask(projectId, taskId, taskId === LOCAL_TASK_ID ? LOCAL_TASK_NAME : (selectedProject?.id === projectId && selectedProject.tasks.find((task) => task.id === taskId)?.name) || taskId).catch(() => undefined);
   } });
@@ -200,9 +190,10 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
     setOpening(null);
     if (machineId && machineId !== hereId) return newElsewhere(machineId);
     setSheet(null);
-    navigate("new");
+    // It starts in the Task on screen: on the board, that of the Session in the sheet.
+    navigate("new", settings.view === "board" && !phone && !sheet ? { taskId: LOCAL_TASK_ID } : undefined);
     return true;
-  }, [hereId, navigate]);
+  }, [hereId, navigate, settings.view, phone, sheet]);
 
   // After a switch to another machine, open what was asked for once its Projects are known.
   const hasProjects = projects.length > 0;
@@ -215,7 +206,7 @@ export function BlitzProvider({ active, openChat, navigate, children }: BlitzPro
     try { sessionStorage.removeItem(PENDING_OPEN_KEY); } catch { /* Nothing pending. */ }
     // Already open there, Tasks and all: asking for it again would go back to what the list knows of it.
     if (pending.page === "new") navigate("new", pending.projectId && pending.projectId !== shownProjectId ? { projectId: pending.projectId } : undefined);
-    else if (!pending.buddy) navigate("tasks", { projectId: pending.projectId, taskId: pending.taskId, chatId: pending.chatId, taskKnown: true, viewMode: "terminal" });
+    else if (!pending.buddy) navigate("tasks", { projectId: pending.projectId, taskId: pending.taskId, chatId: pending.chatId || undefined, taskKnown: true, viewMode: "terminal" });
     else if (!inSheet) openBuddy(pending.buddy.id);
   }, [hasProjects, navigate, openBuddy, inSheet, shownProjectId]);
 

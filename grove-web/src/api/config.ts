@@ -1,6 +1,6 @@
 // Config API
 
-import { apiClient } from './client';
+import { apiAt, apiClient, getHomeApiBase } from './client';
 import { invalidateAgentCatalog } from './agentCatalogChanges';
 
 export interface CustomThemeConfig {
@@ -232,9 +232,10 @@ export interface TestNotificationResult {
 
 /** Ask the server to render one test notification. Nothing is persisted. */
 export async function sendTestNotification(): Promise<TestNotificationResult> {
-  return apiClient.post<Record<string, never>, TestNotificationResult>('/api/v1/hooks/test', {});
+  // Where the person sits, not on the machine the window shows.
+  return apiAt(getHomeApiBase()).post<Record<string, never>, TestNotificationResult>('/api/v1/hooks/test', {});
 }
 
 export async function previewHookSound(sound: string): Promise<void> {
-  return apiClient.post<{ sound: string }, void>('/api/v1/hooks/preview', { sound });
+  return apiAt(getHomeApiBase()).post<{ sound: string }, void>('/api/v1/hooks/preview', { sound });
 }

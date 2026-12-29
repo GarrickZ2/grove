@@ -1,10 +1,4 @@
-// Hooks (notification) API client
-
-import { apiClient } from './client';
-
-// ============================================================================
-// Types
-// ============================================================================
+// A notification as a Grove server lists it. Lists and changes: api/inbox.ts.
 
 export interface HookEntryResponse {
   task_id: string;
@@ -16,25 +10,8 @@ export interface HookEntryResponse {
   project_name: string;
   /** null for legacy entries written before hooks tracked chat context. */
   chat_id: string | null;
-}
-
-interface HooksListResponse {
-  hooks: HookEntryResponse[];
-  total: number;
-}
-
-// ============================================================================
-// API Functions
-// ============================================================================
-
-export async function listAllHooks(): Promise<HooksListResponse> {
-  return apiClient.get<HooksListResponse>('/api/v1/hooks');
-}
-
-export async function dismissHook(projectId: string, taskId: string): Promise<void> {
-  await apiClient.delete(`/api/v1/projects/${projectId}/hooks/${taskId}`);
-}
-
-export async function clearAllHooks(): Promise<void> {
-  await apiClient.delete('/api/v1/hooks');
+  /** The Session's title; absent on older servers. */
+  chat_title?: string | null;
+  /** What produced it; absent for older entries and older servers. */
+  kind?: string | null;
 }

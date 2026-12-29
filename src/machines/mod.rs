@@ -4,8 +4,10 @@
 //! any client would: a passkey once, then a revocable device key. Pairing is
 //! mutual, so both sides keep a record and either can talk over the one
 //! connection the adding side holds open (see [`link`]).
+//! Notifications of all of them come together in [`notifications`].
 
 pub mod link;
+pub mod notifications;
 pub mod proxy;
 
 use std::collections::BTreeMap;

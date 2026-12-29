@@ -3,7 +3,8 @@
 //! One of Grove's notification *surfaces*: renders sounds + OS banners for a
 //! human sitting at this machine (TUI, `grove web`, local GUI). The backend
 //! itself never renders — [`crate::acp`] publishes attention facts on the
-//! radio `HookAdded` stream, and each surface decides presentation:
+//! radio `HookAdded` stream (and relays paired machines' as
+//! `MachineHookAdded`), and each surface decides presentation:
 //!
 //! - this renderer, for surfaces whose human shares the backend's machine
 //! - the frontend notification engine (grove-web), for remote GUI / browser
@@ -15,7 +16,7 @@
 //! attached frontends know to render instead.
 
 use crate::hooks::{self, HookKind};
-use crate::radio::{PermissionInfo, RadioEvent};
+use crate::radio::{HookNotice, PermissionInfo, RadioEvent};
 use std::sync::Once;
 
 static STARTED: Once = Once::new();
@@ -37,8 +38,14 @@ pub fn spawn() {
         let mut rx = crate::radio::subscribe();
         let run = async move {
             while let Some(event) = rx.recv().await {
-                if let RadioEvent::HookAdded { .. } = event {
-                    render(&event);
+                match event {
+                    RadioEvent::HookAdded(hook) => render(&hook, None),
+                    RadioEvent::MachineHookAdded {
+                        machine_id,
+                        machine_name,
+                        hook,
+                    } => render(&hook, Some((&machine_id, &machine_name))),
+                    _ => {}
                 }
             }
         };
@@ -61,8 +68,9 @@ pub fn spawn() {
     });
 }
 
-fn render(event: &RadioEvent) {
-    let RadioEvent::HookAdded {
+/// `machine`: the id and name of the paired machine it is from.
+fn render(hook: &HookNotice, machine: Option<(&str, &str)>) {
+    let HookNotice {
         project_id,
         task_id,
         message,
@@ -72,17 +80,16 @@ fn render(event: &RadioEvent) {
         permission,
         project_name,
         task_name,
+        chat_title,
         ..
-    } = event
-    else {
-        return;
-    };
+    } = hook;
     let Some(kind) = kind.as_deref().and_then(HookKind::parse) else {
         return;
     };
     // External hooks were already rendered by the `grove hooks` process that
-    // fired them — re-rendering here would notify this machine twice.
-    if kind == HookKind::External {
+    // fired them — re-rendering here would notify this machine twice. One fired
+    // on another machine was rendered over there only.
+    if kind == HookKind::External && machine.is_none() {
         return;
     }
 
@@ -92,10 +99,9 @@ fn render(event: &RadioEvent) {
         return;
     }
     let event_enabled = match kind {
-        HookKind::TurnComplete => notif.notification_show_done,
+        HookKind::TurnComplete | HookKind::External => notif.notification_show_done,
         HookKind::PermissionRequired => notif.notification_show_permission,
         HookKind::ElicitationRequired => notif.notification_show_elicitation,
-        HookKind::External => false,
         // People on a share link: only the master switch.
         HookKind::Comment => true,
     };
@@ -106,7 +112,9 @@ fn render(event: &RadioEvent) {
     // ── 声音（延续历史策略：完成=Glass 类，权限=Purr 类，elicitation 无声）──
     let hooks_cfg = &cfg.hooks;
     let sound = match kind {
-        HookKind::TurnComplete | HookKind::Comment if hooks_cfg.response_sound_enabled => {
+        HookKind::TurnComplete | HookKind::Comment | HookKind::External
+            if hooks_cfg.response_sound_enabled =>
+        {
             Some(if hooks_cfg.response_sound.is_empty() {
                 "Glass"
             } else {
@@ -128,13 +136,19 @@ fn render(event: &RadioEvent) {
 
     // ── 系统横幅 ───────────────────────────────────────────────────────────
     let project_label = project_name.clone().unwrap_or_else(|| "Grove".to_string());
-    let task_label = task_name.clone().unwrap_or_else(|| task_id.clone());
+    let task_label = chat_title
+        .clone()
+        .or_else(|| task_name.clone())
+        .unwrap_or_else(|| task_id.clone());
     let label = label
         .clone()
         .unwrap_or_else(|| default_label(kind).to_string());
-    let title = format!("{} - {}", project_label, label);
+    let title = match machine {
+        Some((_, name)) => format!("{name} · {project_label} - {label}"),
+        None => format!("{project_label} - {label}"),
+    };
     let banner_msg = match message {
-        Some(m) if !m.is_empty() => format!("{} — {}", task_label, m),
+        Some(m) if !m.is_empty() => format!("{} — {}", task_label, short(m)),
         _ => task_label,
     };
     let (approve_opt, deny_opt) = match permission {
@@ -150,7 +164,17 @@ fn render(event: &RadioEvent) {
         kind == HookKind::PermissionRequired,
         approve_opt.as_deref(),
         deny_opt.as_deref(),
+        machine.map(|(id, _)| id),
     );
+}
+
+/// A banner has room for a line or two; the inbox has the rest.
+fn short(message: &str) -> String {
+    const CHARS: usize = 120;
+    match message.char_indices().nth(CHARS) {
+        Some((end, _)) => format!("{}…", message[..end].trim_end()),
+        None => message.to_string(),
+    }
 }
 
 /// 只匹配明确的 allow 类型，找不到就不设按钮（不猜测）。
@@ -253,7 +277,7 @@ pub fn render_test() -> TestPlan {
         hooks::play_sound(sound);
     }
     if plan.banner {
-        hooks::send_banner(TEST_TITLE, TEST_BODY, "", "", None, false, None, None);
+        hooks::send_banner(TEST_TITLE, TEST_BODY, "", "", None, false, None, None, None);
     }
     plan
 }

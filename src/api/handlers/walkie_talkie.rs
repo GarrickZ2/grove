@@ -347,12 +347,12 @@ pub async fn handle_walkie_talkie_ws_inner(socket: WebSocket) {
                     Some(RadioEvent::ThemeChanged { name }) => {
                         let _ = msg_tx.send(ServerMessage::ThemeChanged { theme: name });
                     }
-                    Some(RadioEvent::HookAdded { project_id, task_id, level, message, .. }) => {
+                    Some(RadioEvent::HookAdded(hook)) => {
                         let _ = msg_tx.send(ServerMessage::HookAdded {
-                            project_id,
-                            task_id,
-                            level,
-                            message,
+                            project_id: hook.project_id,
+                            task_id: hook.task_id,
+                            level: hook.level,
+                            message: hook.message,
                         });
                     }
                     Some(RadioEvent::ChatStatus { project_id, task_id, chat_id, status, permission, project_name, task_name, chat_title, agent, prompt, message, todo_completed, todo_total, outcome }) => {
@@ -1027,12 +1027,18 @@ pub async fn start_radio(
                 "message": "Audio transcription is not enabled. Please enable it in Settings → AI → Audio first.",
             }));
         }
-        let providers = crate::storage::ai::load_providers();
-        let has_transcribe = providers.providers.iter().any(|p| {
-            p.id == audio_settings.transcribe_provider
-                || p.name == audio_settings.transcribe_provider
-        });
-        if !has_transcribe {
+        let transcribe = crate::api::handlers::ai::speech_choice(&audio_settings);
+        // Radio sends a recording once the button is let go.
+        if let Some(Err(message)) = transcribe
+            .as_ref()
+            .map(crate::api::handlers::ai::one_shot_model)
+        {
+            return axum::response::Json(serde_json::json!({
+                "error": "transcribe_not_configured",
+                "message": message,
+            }));
+        }
+        if transcribe.is_none() {
             return axum::response::Json(serde_json::json!({
                 "error": "transcribe_not_configured",
                 "message": "Audio transcription provider is not configured. Please set up a provider in Settings → AI → Audio first.",
@@ -1287,8 +1293,13 @@ pub async fn tray_open_in_app(
 
     #[cfg(feature = "gui")]
     if let Some(app) = crate::cli::gui::TAURI_APP.get() {
-        let _ =
-            crate::tray::tray_open_task(app.clone(), body.project_id, body.task_id, body.chat_id);
+        let _ = crate::tray::tray_open_task(
+            app.clone(),
+            body.project_id,
+            body.task_id,
+            body.chat_id,
+            None,
+        );
     }
 
     axum::response::Json(serde_json::json!({ "status": "ok" }))

@@ -39,6 +39,9 @@ export function plainText(markdown: string): string {
     .trim();
 }
 
+/** An envelope is written for Agents; one that repeats it means nothing here. */
+const ENVELOPE = /<grove-meta>\s*\{[\s\S]*?\}\s*<\/grove-meta>/g;
+
 /** The last turn of a history window. Exported for tests. */
 export function previewFromEvents(events: HistoryEvent[]): TurnPreview | null {
   let start = -1;
@@ -49,7 +52,7 @@ export function previewFromEvents(events: HistoryEvent[]): TurnPreview | null {
   // The reply is the Agent's last message in the turn; earlier ones were narration between tools.
   const chunks = turn.filter((event) => event.type === "message_chunk" && event.text);
   const lastId = chunks.length ? chunks[chunks.length - 1].message_id : undefined;
-  const reply = plainText(chunks.filter((event) => event.message_id === lastId).map((event) => event.text).join("")).slice(0, 420);
+  const reply = plainText(chunks.filter((event) => event.message_id === lastId).map((event) => event.text).join("").replace(ENVELOPE, "")).slice(0, 420);
   const complete = [...turn].reverse().find((event) => event.type === "complete");
   const stop = complete?.stop_reason ?? "";
   return {

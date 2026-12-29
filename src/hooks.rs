@@ -33,6 +33,18 @@ pub struct HookEntry {
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
+    /// [`HookKind`] as text; None for entries older than the inbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+/// Names notifications: a Session's, or a Task's own when it names none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookRef {
+    pub project_id: String,
+    pub task_id: String,
+    #[serde(default)]
+    pub chat_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -125,8 +137,8 @@ pub struct HookFact {
 pub fn load_all_hooks() -> Vec<HookNotificationRecord> {
     let conn = database::connection();
     let mut stmt = match conn.prepare(
-        "SELECT project_key, task_id, level, timestamp, message, chat_id
-         FROM hook_notifications
+        "SELECT project_key, task_id, level, timestamp, message, chat_id, kind
+         FROM inbox_notifications
          ORDER BY timestamp DESC",
     ) {
         Ok(stmt) => stmt,
@@ -139,8 +151,17 @@ pub fn load_all_hooks() -> Vec<HookNotificationRecord> {
         let level: String = row.get(2)?;
         let timestamp: String = row.get(3)?;
         let message: Option<String> = row.get(4)?;
-        let chat_id: Option<String> = row.get(5)?;
-        Ok((project_key, task_id, level, timestamp, message, chat_id))
+        let chat_id: String = row.get(5)?;
+        let kind: Option<String> = row.get(6)?;
+        Ok((
+            project_key,
+            task_id,
+            level,
+            timestamp,
+            message,
+            chat_id,
+            kind,
+        ))
     }) {
         Ok(rows) => rows,
         Err(_) => return Vec::new(),
@@ -148,7 +169,7 @@ pub fn load_all_hooks() -> Vec<HookNotificationRecord> {
 
     rows.flatten()
         .filter_map(
-            |(project_key, task_id, level, timestamp, message, chat_id)| {
+            |(project_key, task_id, level, timestamp, message, chat_id, kind)| {
                 let level = level_from_str(&level)?;
                 let timestamp = DateTime::parse_from_rfc3339(&timestamp)
                     .map(|dt| dt.with_timezone(&Utc))
@@ -160,7 +181,8 @@ pub fn load_all_hooks() -> Vec<HookNotificationRecord> {
                         level,
                         timestamp,
                         message,
-                        chat_id,
+                        chat_id: (!chat_id.is_empty()).then_some(chat_id),
+                        kind,
                     },
                 })
             },
@@ -168,18 +190,65 @@ pub fn load_all_hooks() -> Vec<HookNotificationRecord> {
         .collect()
 }
 
+/// Take notifications out of the inbox: seen, or waved away.
+pub fn remove_hooks(items: &[HookRef]) -> Result<()> {
+    let mut removed = 0;
+    {
+        let conn = database::connection();
+        let tx = conn.unchecked_transaction()?;
+        for item in items {
+            removed += tx.execute(
+                "DELETE FROM inbox_notifications
+                 WHERE project_key = ?1 AND task_id = ?2 AND chat_id = ?3",
+                params![
+                    item.project_id,
+                    item.task_id,
+                    item.chat_id.as_deref().unwrap_or_default(),
+                ],
+            )?;
+        }
+        tx.commit()?;
+    }
+    if removed > 0 {
+        crate::machines::notifications::announce_change();
+    }
+    Ok(())
+}
+
+/// What a Session waited for was answered, wherever that was done.
+pub fn settle(project_key: &str, task_id: &str, chat_id: &str, kind: HookKind) {
+    let removed = database::connection()
+        .execute(
+            "DELETE FROM inbox_notifications
+             WHERE project_key = ?1 AND task_id = ?2 AND chat_id = ?3 AND kind = ?4",
+            params![project_key, task_id, chat_id, kind.as_str()],
+        )
+        .unwrap_or(0);
+    if removed > 0 {
+        crate::machines::notifications::announce_change();
+    }
+}
+
 /// 删除指定 task 的 hook 通知
 pub fn remove_task_hook(project_key: &str, task_id: &str) {
-    let conn = database::connection();
-    let _ = conn.execute(
-        "DELETE FROM hook_notifications WHERE project_key = ?1 AND task_id = ?2",
-        params![project_key, task_id],
-    );
+    let removed = database::connection()
+        .execute(
+            "DELETE FROM inbox_notifications WHERE project_key = ?1 AND task_id = ?2",
+            params![project_key, task_id],
+        )
+        .unwrap_or(0);
+    if removed > 0 {
+        crate::machines::notifications::announce_change();
+    }
 }
 
 pub fn remove_all_hooks() {
-    let conn = database::connection();
-    let _ = conn.execute("DELETE FROM hook_notifications", []);
+    let removed = database::connection()
+        .execute("DELETE FROM inbox_notifications", [])
+        .unwrap_or(0);
+    if removed > 0 {
+        crate::machines::notifications::announce_change();
+    }
 }
 
 /// Set on headless serving surfaces (`grove mobile`): the process must not
@@ -202,26 +271,28 @@ pub fn os_render_disabled() -> bool {
 /// funnel through here — the radio publish is what lets every surface render
 /// its own notification purely via push, no polling.
 ///
-/// The write is a single atomic UPSERT guarded by level rank (a higher level
-/// overwrites, equal/lower leaves the existing record untouched — same
-/// keep-highest semantics `HooksFile::update` had). No load→modify→rewrite
-/// round-trip, so concurrent writes to different tasks of one project can't
-/// clobber each other. Errors propagate: the report API turns them into a 5xx
-/// so the CLI falls back to its local write instead of losing the fact.
-pub fn update_hook(project_key: &str, task_id: &str, fact: HookFact) -> Result<()> {
+/// The write is a single atomic UPSERT, so concurrent writes can't clobber each
+/// other. A Session's newest notification replaces its last one: a finished
+/// turn means its permission request is over. Where no Session is named, a
+/// lower level leaves a higher one alone. Errors propagate: the report
+/// API turns them into a 5xx so the CLI falls back to its local write instead
+/// of losing the fact.
+pub fn update_hook(project_key: &str, task_id: &str, mut fact: HookFact) -> Result<()> {
+    fact.message = fact.message.as_deref().and_then(plain_message);
     let level = fact.level.unwrap_or_else(|| fact.kind.default_level());
     let timestamp = Utc::now().to_rfc3339();
     {
         let conn = database::connection();
         conn.execute(
-            "INSERT INTO hook_notifications (project_key, task_id, level, timestamp, message, chat_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(project_key, task_id) DO UPDATE SET
+            "INSERT INTO inbox_notifications (project_key, task_id, chat_id, level, kind, timestamp, message)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(project_key, task_id, chat_id) DO UPDATE SET
                 level = excluded.level,
+                kind = excluded.kind,
                 timestamp = excluded.timestamp,
-                message = excluded.message,
-                chat_id = excluded.chat_id
-             WHERE (CASE hook_notifications.level
+                message = excluded.message
+             WHERE excluded.chat_id <> ''
+                OR (CASE inbox_notifications.level
                         WHEN 'notice' THEN 0
                         WHEN 'warn' THEN 1
                         ELSE 2 END)
@@ -232,10 +303,11 @@ pub fn update_hook(project_key: &str, task_id: &str, fact: HookFact) -> Result<(
             params![
                 project_key,
                 task_id,
+                fact.chat_id.as_deref().unwrap_or_default(),
                 level_to_str(level),
+                fact.kind.as_str(),
                 timestamp,
                 fact.message.clone(),
-                fact.chat_id.clone()
             ],
         )?;
     }
@@ -249,7 +321,11 @@ pub fn update_hook(project_key: &str, task_id: &str, fact: HookFact) -> Result<(
         .ok()
         .flatten()
         .map(|t| t.name);
-    crate::radio::publish(crate::radio::RadioEvent::HookAdded {
+    let chat_title = fact
+        .chat_id
+        .as_deref()
+        .and_then(|chat| chat_title(project_key, task_id, chat));
+    let notice = crate::radio::HookNotice {
         project_id: project_key.to_string(),
         task_id: task_id.to_string(),
         level: Some(level_to_str(level).to_string()),
@@ -260,8 +336,24 @@ pub fn update_hook(project_key: &str, task_id: &str, fact: HookFact) -> Result<(
         permission: fact.permission,
         project_name,
         task_name,
-    });
+        chat_title,
+    };
+    crate::machines::notifications::relay(&notice);
+    crate::radio::publish(crate::radio::RadioEvent::HookAdded(notice));
     Ok(())
+}
+
+/// What a notification says, for a person: nothing written only for Agents.
+pub(crate) fn plain_message(message: &str) -> Option<String> {
+    Some(crate::grove_meta::plain(message)).filter(|text| !text.is_empty())
+}
+
+pub(crate) fn chat_title(project_key: &str, task_id: &str, chat_id: &str) -> Option<String> {
+    tasks::get_chat_session_including_archived(project_key, task_id, chat_id)
+        .ok()
+        .flatten()
+        .map(|chat| chat.title)
+        .filter(|title| !title.trim().is_empty())
 }
 
 // === Notification utilities (shared by CLI hooks and ACP) ===
@@ -347,6 +439,8 @@ pub fn send_banner(
     is_permission: bool,
     approve_opt: Option<&str>,
     deny_opt: Option<&str>,
+    // The paired machine it is about; None for this one.
+    machine_id: Option<&str>,
 ) {
     let notify_bin = ensure_grove_app();
     if notify_bin.exists() {
@@ -371,6 +465,7 @@ pub fn send_banner(
                     approve_opt.unwrap_or(""),
                     deny_opt.unwrap_or(""),
                     &base_url,
+                    machine_id.unwrap_or(""),
                 ])
                 .spawn()
                 .ok();
@@ -397,6 +492,7 @@ pub fn send_banner(
     _is_permission: bool,
     _approve_opt: Option<&str>,
     _deny_opt: Option<&str>,
+    _machine_id: Option<&str>,
 ) {
     // Windows 10+ toast notification via PowerShell
     let icon_attr = ensure_notification_icon()
@@ -499,6 +595,7 @@ pub fn send_banner(
     _is_permission: bool,
     _approve_opt: Option<&str>,
     _deny_opt: Option<&str>,
+    _machine_id: Option<&str>,
 ) {
     // Linux: use notify-send if available, with custom icon when present.
     // Use `--` so a title/message starting with `-` is not parsed as an option flag.
@@ -596,6 +693,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             let approveRaw = args.count > 7 ? args[7] : "allow"
             let denyRaw = args.count > 8 ? args[8] : "deny"
             let baseUrl = args.count > 9 ? args[9] : "http://127.0.0.1:3001"
+            let machineId = args.count > 10 ? args[10] : ""
 
             var categories: Set<UNNotificationCategory> = []
             let categoryId = "PERMISSION_CATEGORY_" + UUID().uuidString
@@ -637,7 +735,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                     "chatId": chatId,
                     "approveOpt": approveRaw,
                     "denyOpt": denyRaw,
-                    "baseUrl": baseUrl
+                    "baseUrl": baseUrl,
+                    "machineId": machineId
                 ]
 
                 let req = UNNotificationRequest(
@@ -648,7 +747,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             }
         } else {
             // ─── Activation Mode: macOS launched us on banner click ───
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12.0) {
                 NSApp.terminate(nil)
             }
         }
@@ -677,6 +776,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         // shared local endpoint could route a remote action to the local GUI.
         let baseUrl = userInfo["baseUrl"] as? String ?? "http://127.0.0.1:3001"
 
+        let machineId = userInfo["machineId"] as? String ?? ""
+
         func encode(_ s: String) -> String {
             s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s
         }
@@ -690,6 +791,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             urlString = "\(baseUrl)/api/v1/gui/open-task?projectId=\(encode(projectId))&taskId=\(encode(taskId))&chatId=\(encode(chatId))"
         }
 
+        // The paired machine it is about, when not this client's own.
+        if !machineId.isEmpty { urlString += "&machineId=\(encode(machineId))" }
+
         if let url = URL(string: urlString) {
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
@@ -698,7 +802,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 semaphore.signal()
             }
             task.resume()
-            _ = semaphore.wait(timeout: .now() + 2.0)
+            _ = semaphore.wait(timeout: .now() + 10.0)
         }
 
         completionHandler()
@@ -843,8 +947,8 @@ pub struct HooksFile {
 pub fn load_hooks(project_key: &str) -> HooksFile {
     let conn = database::connection();
     let mut stmt = match conn.prepare(
-        "SELECT task_id, level, timestamp, message, chat_id
-         FROM hook_notifications
+        "SELECT task_id, level, timestamp, message, chat_id, kind
+         FROM inbox_notifications
          WHERE project_key = ?1",
     ) {
         Ok(stmt) => stmt,
@@ -856,8 +960,15 @@ pub fn load_hooks(project_key: &str) -> HooksFile {
         let level: String = row.get(1)?;
         let timestamp: String = row.get(2)?;
         let message: Option<String> = row.get(3)?;
-        let chat_id: Option<String> = row.get(4)?;
-        Ok((task_id, level, timestamp, message, chat_id))
+        let chat_id: String = row.get(4)?;
+        Ok((
+            task_id,
+            level,
+            timestamp,
+            message,
+            (!chat_id.is_empty()).then_some(chat_id),
+            row.get(5)?,
+        ))
     }) {
         Ok(rows) => rows,
         Err(_) => return HooksFile::default(),
@@ -865,7 +976,7 @@ pub fn load_hooks(project_key: &str) -> HooksFile {
 
     let mut hooks = HooksFile::default();
     for row in rows.flatten() {
-        let (task_id, level, timestamp, message, chat_id) = row;
+        let (task_id, level, timestamp, message, chat_id, kind) = row;
         let Some(level) = level_from_str(&level) else {
             continue;
         };
@@ -879,6 +990,7 @@ pub fn load_hooks(project_key: &str) -> HooksFile {
                 timestamp,
                 message,
                 chat_id,
+                kind,
             },
         );
     }
@@ -891,12 +1003,12 @@ pub fn save_hooks(project_key: &str, hooks: &HooksFile) -> Result<()> {
     let conn = database::connection();
     let tx = conn.unchecked_transaction()?;
     tx.execute(
-        "DELETE FROM hook_notifications WHERE project_key = ?1",
+        "DELETE FROM inbox_notifications WHERE project_key = ?1",
         params![project_key],
     )?;
     for (task_id, entry) in &hooks.tasks {
         tx.execute(
-            "INSERT INTO hook_notifications (project_key, task_id, level, timestamp, message, chat_id)
+            "INSERT INTO inbox_notifications (project_key, task_id, level, timestamp, message, chat_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 project_key,
@@ -904,7 +1016,7 @@ pub fn save_hooks(project_key: &str, hooks: &HooksFile) -> Result<()> {
                 level_to_str(entry.level),
                 entry.timestamp.to_rfc3339(),
                 entry.message,
-                entry.chat_id,
+                entry.chat_id.as_deref().unwrap_or_default(),
             ],
         )?;
     }
@@ -986,6 +1098,7 @@ mod tests {
                 timestamp: Utc::now(),
                 message: Some("hello".into()),
                 chat_id: None,
+                kind: None,
             },
         );
 
@@ -1007,6 +1120,7 @@ mod tests {
                 timestamp: Utc::now(),
                 message: None,
                 chat_id: None,
+                kind: None,
             },
         );
         save_hooks("project-a", &hooks).unwrap();
@@ -1082,5 +1196,62 @@ mod tests {
 
         remove_all_hooks();
         let _ = std::fs::remove_dir_all(temp_home);
+    }
+
+    #[test]
+    fn the_inbox_holds_what_nobody_has_dealt_with() {
+        let _lock = crate::storage::database::test_lock().blocking_lock();
+        let _home_guard = HomeGuard(std::env::var("HOME").unwrap_or_default());
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("HOME", home.path());
+
+        let notify = |kind: HookKind, chat: Option<&str>| {
+            let fact = HookFact {
+                kind,
+                label: None,
+                level: None,
+                message: Some(kind.as_str().to_string()),
+                chat_id: chat.map(str::to_string),
+                permission: None,
+            };
+            update_hook("inbox", "task", fact).unwrap();
+        };
+        let item = |chat: Option<&str>| HookRef {
+            project_id: "inbox".into(),
+            task_id: "task".into(),
+            chat_id: chat.map(str::to_string),
+        };
+        let of = |chat: Option<&str>| {
+            load_all_hooks()
+                .into_iter()
+                .map(|record| record.entry)
+                .find(|entry| entry.chat_id.as_deref() == chat)
+        };
+
+        // Two Sessions of a Task, and the Task itself, keep one each.
+        notify(HookKind::PermissionRequired, Some("a"));
+        notify(HookKind::TurnComplete, Some("b"));
+        notify(HookKind::Comment, None);
+        assert_eq!(load_all_hooks().len(), 3);
+
+        // The permission request is over once the turn is.
+        notify(HookKind::TurnComplete, Some("a"));
+        assert_eq!(load_all_hooks().len(), 3);
+        assert_eq!(
+            of(Some("a")).unwrap().kind.as_deref(),
+            Some("turn_complete")
+        );
+
+        // Seen ones go, and only those.
+        remove_hooks(&[item(Some("a")), item(None)]).unwrap();
+        assert!(of(Some("a")).is_none() && of(None).is_none());
+        assert!(of(Some("b")).is_some());
+
+        // An answered request goes; a finished turn is not one.
+        notify(HookKind::PermissionRequired, Some("a"));
+        settle("inbox", "task", "a", HookKind::PermissionRequired);
+        settle("inbox", "task", "b", HookKind::PermissionRequired);
+        assert!(of(Some("a")).is_none() && of(Some("b")).is_some());
+        assert_eq!(load_all_hooks().len(), 1);
     }
 }

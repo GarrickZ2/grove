@@ -79,9 +79,9 @@ describe("Orbit sidebar", () => {
     expect(navigate).toHaveBeenCalledWith("tasks", { taskId: "task-a", chatId: "task-chat", viewMode: "terminal" });
     const newChat = [...container.querySelectorAll("button")].find((button) => button.textContent === "New")!;
     await act(async () => newChat.click());
-    // New opens the draft page; the Session is only created on first send.
+    // New opens the draft page, in the Task on screen; the Session is only created on first send.
     expect(createChat).not.toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith("new", { taskId: "_local" });
+    expect(navigate).toHaveBeenCalledWith("new", undefined);
   });
   it("opens task creation from the Tasks section", async () => {
     await act(async () => root.render(<OrbitSidebar activeItem="dashboard" collapsed={false} onCollapse={vi.fn()} onItemClick={vi.fn()} onNavigate={navigate} onSearch={vi.fn()} onProjectSwitch={vi.fn()} onManageProjects={vi.fn()} onAddProject={vi.fn()} />));

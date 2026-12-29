@@ -87,6 +87,33 @@ pub fn title_text(raw: &str) -> String {
     })
 }
 
+/// Any text for a list or a banner: file mentions by name and no other
+/// envelope, not even part of one that was cut. Words about the tag stay.
+pub fn plain(raw: &str) -> String {
+    if !raw.contains("grove-meta") {
+        return raw.to_string();
+    }
+    let text = title_text(raw);
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(end) = rest.find(CLOSE) {
+        let before = &rest[..end];
+        // An envelope that lost its start ends as its JSON does.
+        if !before.trim_end().ends_with('}') {
+            out.push_str(before);
+        }
+        rest = &rest[end + CLOSE.len()..];
+    }
+    out.push_str(rest);
+    // One that lost its end.
+    if let Some(start) = out.rfind(OPEN) {
+        if out[start + OPEN.len()..].trim_start().starts_with('{') {
+            out.truncate(start);
+        }
+    }
+    out.replace(OPEN, "").trim().to_string()
+}
+
 /// A title an Agent reports. Some take the first prompt as it is, or its first
 /// characters, envelopes included: `None` when nothing else is left of it.
 pub fn agent_title(raw: &str) -> Option<String> {
@@ -196,6 +223,25 @@ pub fn sender_label(raw: &str, sender: Option<&str>, sender_name: Option<&str>) 
         _ => "Unknown Sender",
     };
     Some(named(sender_name, kind))
+}
+
+/// Whether the message is one another Session sent and waits on an answer to:
+/// its envelope comes first, or right after the Session's own instructions.
+pub fn is_session_message(raw: &str) -> bool {
+    let mut rest = raw;
+    while let Some((envelope, after)) = rest
+        .trim_start()
+        .strip_prefix(OPEN)
+        .and_then(|rest| rest.split_once(CLOSE))
+    {
+        let envelope = serde_json::from_str::<Value>(envelope).unwrap_or_default();
+        match kind(&envelope) {
+            "agent_inject_send" => return true,
+            "grove_session_init" => rest = after,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Grove's name for a `sender` id whose message doesn't carry one.
@@ -327,5 +373,23 @@ mod tests {
             Some("Unknown Sender")
         );
         assert_eq!(sender_label("hi", None, None), None);
+    }
+
+    #[test]
+    fn plain_text_has_no_part_of_an_envelope() {
+        assert_eq!(plain("All tests pass"), "All tests pass");
+        assert_eq!(
+            plain("<grove-meta>{\"v\":1,\"type\":\"grove_session\"}</grove-meta>\n\nFixed it"),
+            "Fixed it"
+        );
+        assert_eq!(
+            plain("instructions>\"}</grove-meta> please ask"),
+            "please ask"
+        );
+        assert_eq!(plain("Sent <grove-meta>{\"v\":1,\"ty…"), "Sent");
+        assert_eq!(
+            plain("The <grove-meta> tag closes with </grove-meta> now"),
+            "The  tag closes with  now"
+        );
     }
 }

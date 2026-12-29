@@ -20,7 +20,7 @@ use tokio::sync::{broadcast, mpsc};
 /// - **UI state stream** (`Turn`, `ChatStatus`, `TaskBusy`, focus/terminal
 ///   events): drives what a surface renders right now. Not a notification
 ///   trigger.
-/// - **Attention stream** (`HookAdded`): the human-attention inbox. The ONLY
+/// - **Attention stream** (`HookAdded`, `MachineHookAdded`): the human-attention inbox. The ONLY
 ///   trigger for transient notifications (banners, sounds). Surfaces decide
 ///   their own presentation — the backend publishes facts, never renders.
 #[derive(Debug, Clone, Serialize)]
@@ -60,30 +60,19 @@ pub enum RadioEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         started_at: Option<i64>,
     },
-    HookAdded {
-        project_id: String,
-        task_id: String,
+    HookAdded(HookNotice),
+    /// The same, from a paired machine. Its ids mean something there only.
+    MachineHookAdded {
+        machine_id: String,
+        machine_name: String,
+        #[serde(flatten)]
+        hook: HookNotice,
+    },
+    /// The inbox changed other than by a new notification: something was read
+    /// or removed, or a paired machine came or went. No machine: this one's.
+    NotificationsChanged {
         #[serde(skip_serializing_if = "Option::is_none")]
-        level: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        message: Option<String>,
-        /// What produced the hook — surfaces key their presentation policy
-        /// (banner text, sound, permission buttons, config switch) off this.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        kind: Option<String>,
-        /// Semantic event label, e.g. "Task Complete" / "Permission Required".
-        #[serde(skip_serializing_if = "Option::is_none")]
-        label: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        chat_id: Option<String>,
-        /// Full permission payload for `kind == "permission_required"` so a
-        /// surface can render Approve/Deny without a follow-up fetch.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        permission: Option<PermissionInfo>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        project_name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        task_name: Option<String>,
+        machine_id: Option<String>,
     },
     FocusTarget {
         project_id: String,
@@ -136,7 +125,8 @@ pub enum RadioEvent {
         todo_completed: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         todo_total: Option<u32>,
-        /// Settled outcome of the chat's last turn while it is idle:
+        /// Settled outcome of the chat's last turn while it is idle or its
+        /// process is stopped:
         /// `"error"` (the prompt failed) or `"done"` (it replied to its graph
         /// message and ended its turn). Absent otherwise. Additive — clients
         /// that only read `status` are unaffected.
@@ -353,7 +343,38 @@ pub enum TargetMode {
     Terminal,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One attention fact, as surfaces and paired machines receive it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookNotice {
+    pub project_id: String,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// What produced the hook — surfaces key their presentation policy
+    /// (banner text, sound, permission buttons, config switch) off this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Semantic event label, e.g. "Task Complete" / "Permission Required".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
+    /// Full permission payload for `kind == "permission_required"` so a
+    /// surface can render Approve/Deny without a follow-up fetch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<PermissionInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_name: Option<String>,
+    /// The Session's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionInfo {
     pub description: String,
     /// The request in a few words, for a list. `description` says all of it.
@@ -380,7 +401,7 @@ impl std::fmt::Display for PermissionSummary {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionOptionInfo {
     pub option_id: String,
     pub name: String,

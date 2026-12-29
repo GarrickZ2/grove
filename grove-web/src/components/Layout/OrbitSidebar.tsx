@@ -237,10 +237,11 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
   };
   // The Session is created by the New page on first send, with the Agent and
   // config chosen there — not here.
-  const newChat = (taskId: string) => {
+  // With no Task named it starts in the one on screen.
+  const newChat = (taskId?: string) => {
     if (!projectId || !ready) return;
     setSelection(null);
-    onNavigate("new", { taskId });
+    onNavigate("new", taskId ? { taskId } : undefined);
   };
   const showError = (message: string) => setError(message);
   const beginRename = (target: Target) => { setRenameValue(target.name); setRenameTarget(target); };
@@ -514,7 +515,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
         <div className={`orbit-project${swapped ? " orbit-blitz-in" : ""}`}><OrbitProjectSelector onProjectSwitch={onProjectSwitch} onManageProjects={onManageProjects} onAddProject={onAddProject} /></div>
         <div className={`orbit-scroll${swapped ? " orbit-blitz-in" : ""}`}>
         <nav className="orbit-navigation" aria-label="Project navigation">
-          {!drawer && <button type="button" className={`orbit-row orbit-nav-row${activeItem === "new" ? " is-selected" : ""}`} disabled={!ready} onClick={() => newChat("_local")}><Plus size={16} strokeWidth={1.6} /><span>New</span></button>}
+          {!drawer && <button type="button" className={`orbit-row orbit-nav-row${activeItem === "new" ? " is-selected" : ""}`} disabled={!ready} onClick={() => newChat()}><Plus size={16} strokeWidth={1.6} /><span>New</span></button>}
           {navigation.map(renderNavRow)}
           <button type="button" className="orbit-row orbit-nav-row" aria-expanded={moreOpen} onClick={() => setMoreExpanded(!moreOpen)}><MoreHorizontal size={16} strokeWidth={1.6} /><span>More</span><ChevronDown size={13} className={`orbit-more-chevron${moreOpen ? "" : " is-collapsed"}`} /></button>
           {moreOpen && moreNavigation.map(renderNavRow)}
@@ -590,7 +591,7 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
           <div className="orbit-footer-actions">
           <button type="button" className={`orbit-row orbit-nav-row${activeItem === "settings" ? " is-selected" : ""}`} onClick={() => onItemClick("settings")}><Settings size={16} strokeWidth={1.6} /><span>Settings</span></button>
           <button type="button" className="orbit-icon-button" title="IM Connect" aria-label="IM Connect" onClick={() => onItemClick("connect")}><MonitorSmartphone size={17} strokeWidth={1.6} /></button>
-          {drawer && <button type="button" className="orbit-drawer-new" disabled={!ready} onClick={() => newChat("_local")}><Plus size={17} strokeWidth={1.8} /><span>New session</span></button>}
+          {drawer && <button type="button" className="orbit-drawer-new" disabled={!ready} onClick={() => newChat()}><Plus size={17} strokeWidth={1.8} /><span>New session</span></button>}
           </div>
         </footer>
       </>}

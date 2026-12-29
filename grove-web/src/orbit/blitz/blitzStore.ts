@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { apiAt, getApiBaseUrl, getHomeApiBase, getMachineApiBase, setMachineApiBase } from "../../api/client";
 import { getMachines, openMachine, type MachineStatus } from "../../api/machines";
-import { switchHome, switchMachine } from "../../api/machineSwitch";
+import { machineSwitchFailure, switchHome, switchMachine } from "../../api/machineSwitch";
 import type { ChatSessionResponse } from "../../api/tasks";
 import type { ProjectResponse } from "../../api/projects";
 import { convertProject, noteSwitch, projectFromListItem, workspaces } from "../../context/workspaceSnapshots";
@@ -157,6 +157,19 @@ export async function syncMachines(why: "asked" | "enter" | "tick"): Promise<voi
   }
 }
 
+const REFRESH_MS = 10_000;
+/** Keeps every machine's lists in step while `on`: again when `again` changes, and when the window comes back into view, as timers sleep while it is hidden. */
+export function useMachinesInStep(on: boolean, again?: unknown): void {
+  useEffect(() => {
+    if (!on) return;
+    void syncMachines("enter");
+    const timer = window.setInterval(() => { void syncMachines("tick"); }, REFRESH_MS);
+    const seen = () => { if (document.visibilityState === "visible") void syncMachines("enter"); };
+    document.addEventListener("visibilitychange", seen);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", seen); };
+  }, [on, again]);
+}
+
 /** Another machine's live state; that of the one shown comes as it happens. Returns what it was and is. */
 function noteLive(id: string, chats: unknown[]): { before: LiveChats | undefined; live: LiveChats } {
   const before = state.live[id];
@@ -244,7 +257,9 @@ async function goTo(machineId: string, pending: PendingOpen): Promise<boolean> {
   try { sessionStorage.setItem(PENDING_OPEN_KEY, JSON.stringify(pending)); } catch { /* Opens the machine only. */ }
   const { addr } = machine;
   try {
-    if (addr === null || machine.error || !machine.loaded) await switchMachine(machine);
+    // Home is not a paired machine: there is nothing to connect to first.
+    if (addr === getHomeApiBase() && (machine.error || !machine.loaded)) { noteSwitch(); switchHome(); }
+    else if (addr === null || machine.error || !machine.loaded) await switchMachine(machine);
     else {
       const projects = (state.lists[machine.id]?.projects ?? []).map(projectFromListItem);
       const seen = workspaces.get(addr);
@@ -272,6 +287,21 @@ async function goTo(machineId: string, pending: PendingOpen): Promise<boolean> {
 
 /** Shows another machine's Session. */
 export const openElsewhere = (target: BlitzOpenTarget) => goTo(target.machineId, target);
+
+/** A Task's Session on a machine, by the machine's own id; null for the one this window belongs to. */
+export interface PlaceElsewhere { machineId: string | null; projectId: string; taskId: string; chatId: string | null }
+
+/** Goes there unless the window already shows that machine: then the caller opens it. Throws why it can't. */
+export async function openPlace({ machineId, projectId, taskId, chatId }: PlaceElsewhere): Promise<"here" | "opening"> {
+  if (machineId === null && getMachineApiBase() === null) return "here";
+  await findAll();
+  const machine = machineId === null ? state.machines.find((m) => m.addr === getHomeApiBase()) : machineOf(machineId);
+  if (!machine) throw new Error("That machine is no longer paired");
+  if (isHere(machine)) return "here";
+  const target = { key: sessionKey(machine.id, projectId, taskId, chatId ?? ""), machineId: machine.id, projectId, taskId, chatId: chatId ?? "" };
+  if (!await goTo(machine.id, target)) throw new Error(`Couldn't reach ${machine.name}: ${machineSwitchFailure(machine.id) ?? "something went wrong"}`);
+  return "opening";
+}
 
 /** The Project a new Session on a machine starts in: the one last shown there, else the one last worked in. */
 export function startingProject(list: MachineList | undefined, lastShown: string | null): string | null {

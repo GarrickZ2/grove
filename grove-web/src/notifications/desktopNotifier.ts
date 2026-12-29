@@ -17,8 +17,8 @@
 // window attaches to a remote backend (shell says remote mode). The legacy
 // `renders_os_notifications` boolean remains a fallback for older servers.
 
-import { getMachineApiBase } from "../api/client";
-import { getVersion } from "../api/version";
+import { apiAt, getHomeApiBase } from "../api/client";
+import type { VersionResponse } from "../api/version";
 import {
   getConfig,
   previewHookSound as previewBackendSound,
@@ -33,31 +33,34 @@ import {
   isLikelyRemoteBrowser,
 } from "./notificationRouting";
 
-type HookAddedEvent = Extract<RadioEvent, { type: "hook_added" }>;
+export type HookAddedEvent = Extract<RadioEvent, { type: "hook_added" }> & {
+  /** The paired machine it is from; none for the one this window belongs to. */
+  machine_id?: string;
+  machine_name?: string;
+};
 
 // ─── Activation: should this surface render notifications? ──────────────────
 
-let activation: Promise<boolean> | null = null;
-let activationBase: string | null = null;
+const activations = new Map<string, Promise<boolean>>();
 
-function engineActive(): Promise<boolean> {
-  // Each machine names its own owner, and this window can switch between them.
-  const base = getMachineApiBase();
-  if (!activation || activationBase !== base) {
-    activationBase = base;
+/** Each server names its own owner. Settings' preview and test ask the window's own. */
+function engineActive(base: string = getHomeApiBase()): Promise<boolean> {
+  let activation = activations.get(base);
+  if (!activation) {
     const explicitlyRemote = isTauriShell
       ? isRemoteMode()
       : Promise.resolve(hasInjectedRemoteBackend());
     activation = explicitlyRemote.then(async (remote) => {
       if (remote) return true;
       try {
-        return clientOwnsNotifications(await getVersion());
+        return clientOwnsNotifications(await apiAt(base).get<VersionResponse>("/api/v1/version"));
       } catch {
         // Do not permanently cache a transient startup/auth/network failure.
-        if (activationBase === base) activation = null;
+        activations.delete(base);
         return false;
       }
     });
+    activations.set(base, activation);
   }
   return activation;
 }
@@ -102,12 +105,16 @@ function defaultLabel(kind: HookAddedEvent["kind"]): string {
 }
 
 function composeTitle(event: HookAddedEvent): string {
-  return `${event.project_name ?? "Grove"} - ${event.label ?? defaultLabel(event.kind)}`;
+  const title = `${event.project_name ?? "Grove"} - ${event.label ?? defaultLabel(event.kind)}`;
+  return event.machine_name ? `${event.machine_name} · ${title}` : title;
 }
 
 function composeBody(event: HookAddedEvent): string {
-  const task = event.task_name ?? event.task_id;
-  return event.message ? `${task} — ${event.message}` : task;
+  const task = event.chat_title ?? event.task_name ?? event.task_id;
+  // A banner has room for a line or two; the inbox has the rest.
+  const message = [...(event.message ?? "")];
+  if (!message.length) return task;
+  return `${task} — ${message.length > 120 ? `${message.slice(0, 120).join("").trimEnd()}…` : message.join("")}`;
 }
 
 /** Port of the Rust banner-button matching: only explicit allow/deny kinds,
@@ -219,6 +226,7 @@ function showBanner(event: HookAddedEvent): void {
       isPermission,
       approveOpt,
       denyOpt,
+      machineId: event.machine_id ?? null,
     });
     return;
   }
@@ -245,7 +253,7 @@ function spawnBrowserNotification(
   body: string,
   event: HookAddedEvent,
 ): void {
-  const tag = `grove:${event.project_id}:${event.task_id}`;
+  const tag = ["grove", event.machine_id, event.project_id, event.task_id, event.chat_id].filter(Boolean).join(":");
   try {
     const n = new Notification(title, { body, tag });
     n.onclick = () => {
@@ -259,6 +267,7 @@ function spawnBrowserNotification(
             project_id: event.project_id,
             task_id: event.task_id,
             chat_id: event.chat_id ?? null,
+            machine_id: event.machine_id ?? null,
           },
         }),
       );
@@ -332,11 +341,12 @@ let permissionArmed = false;
 // ─── Entry point ─────────────────────────────────────────────────────────────
 
 /** Render one attention fact as this surface's transient notification.
+ *  `base`: the server it came from, which may render it itself.
  *  Fire-and-forget: never throws into the caller's refresh flow. */
-export function renderHookNotification(event: HookAddedEvent): void {
+export function renderHookNotification(event: HookAddedEvent, base: string = getHomeApiBase()): void {
   void (async () => {
     try {
-      if (!(await engineActive())) return;
+      if (!(await engineActive(base))) return;
       const policy = await loadPolicy();
       if (!policy) return;
       const n = policy.notifications;

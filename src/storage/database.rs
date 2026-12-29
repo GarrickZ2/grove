@@ -148,6 +148,11 @@ fn open_at(db_path: &std::path::Path) -> Result<Connection> {
 
 /// Create all tables if they don't exist
 pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
+    let had_inbox: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inbox_notifications')",
+        [],
+        |row| row.get(0),
+    )?;
     // Dev-only schema reset for automation_runs. The table evolved during
     // development (started_at/finished_at → triggered_at/queued_at/completed_at
     // + several new columns) and the new CREATE INDEX references columns the
@@ -315,6 +320,21 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS ix_hook_notifications_timestamp
             ON hook_notifications (timestamp DESC);
 
+        -- The notification inbox: the latest of each Session, or of a Task
+        -- where no Session is named (chat_id ''). It took over from
+        -- hook_notifications, which stays as it was for an older Grove
+        -- running on the same folder.
+        CREATE TABLE IF NOT EXISTS inbox_notifications (
+            project_key TEXT NOT NULL,
+            task_id     TEXT NOT NULL,
+            chat_id     TEXT NOT NULL DEFAULT '',
+            level       TEXT NOT NULL,
+            kind        TEXT,
+            timestamp   TEXT NOT NULL,
+            message     TEXT,
+            PRIMARY KEY (project_key, task_id, chat_id)
+        );
+
         -- AI Providers
         CREATE TABLE IF NOT EXISTS ai_providers (
             id            TEXT PRIMARY KEY,
@@ -333,6 +353,16 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
             provider_id  TEXT PRIMARY KEY REFERENCES ai_providers(id) ON DELETE CASCADE,
             schema_json  TEXT NOT NULL,
             refreshed_at TEXT NOT NULL
+        );
+
+        -- What each provider offers (from its own model list) and what a test
+        -- of a model found. Both are JSON; a model typed by hand has no info.
+        CREATE TABLE IF NOT EXISTS ai_models (
+            provider_id TEXT NOT NULL REFERENCES ai_providers(id) ON DELETE CASCADE,
+            model_id    TEXT NOT NULL,
+            info        TEXT,
+            model_check TEXT,
+            PRIMARY KEY (provider_id, model_id)
         );
 
         -- Agent Voice speaking profiles. Provider-specific voice settings stay
@@ -494,7 +524,10 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
             initial_config  TEXT,
             -- the Session whose Agent spawned this one (grove_agent_spawn);
             -- NULL for a Session the user started
-            parent_session_id TEXT
+            parent_session_id TEXT,
+            -- how the last turn ended, for the agent graph ('done' | 'error',
+            -- '' for neither); NULL when no turn ran since this was recorded
+            last_outcome TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_session_task ON session(project, task_id);
 
@@ -1133,6 +1166,12 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
     // chat_id is nullable: pre-migration rows have no chat context, and the
     // notification UI falls back to navigating to the task only when NULL.
     let _ = conn.execute_batch("ALTER TABLE hook_notifications ADD COLUMN chat_id TEXT;");
+    if !had_inbox {
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO inbox_notifications (project_key, task_id, chat_id, level, timestamp, message)
+             SELECT project_key, task_id, COALESCE(chat_id, ''), level, timestamp, message FROM hook_notifications;",
+        )?;
+    }
     // Plugins installed before approval existed keep working: approve what
     // their manifests ask for today. Only runs when the column is new.
     if conn
@@ -1182,6 +1221,7 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
     )?;
     add_column_if_missing(conn, "session", "initial_config", "TEXT")?;
     add_column_if_missing(conn, "session", "parent_session_id", "TEXT")?;
+    add_column_if_missing(conn, "session", "last_outcome", "TEXT")?;
     add_column_if_missing(
         conn,
         "connects",

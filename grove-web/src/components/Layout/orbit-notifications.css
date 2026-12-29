@@ -1,0 +1,59 @@
+/* The inbox: hangs from the header, wider than the sidebar and over the page beside it. */
+.orbit-notification-menu { position: absolute; z-index: 60; top: 100%; left: 8px; display: flex; flex-direction: column; width: min(440px, calc(100vw - 16px)); height: min(560px, calc(100vh - 96px)); padding: 5px; border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent); border-radius: 14px; background: var(--color-bg); box-shadow: 0 8px 30px rgba(0, 0, 0, .14); }
+.orbit-notification-sheet { position: fixed; z-index: 90; inset: auto 0 0; display: flex; flex-direction: column; height: 78vh; padding: 0 8px calc(8px + var(--grove-safe-bottom,env(safe-area-inset-bottom))); border-top: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent); border-radius: 18px 18px 0 0; background: var(--color-bg); box-shadow: 0 -8px 28px rgba(0, 0, 0, .12); }
+.orbit-notification-scrim { position: fixed; z-index: 89; inset: 0; background: rgba(0, 0, 0, .32); }
+.orbit-notification-grabber { width: 36px; height: 4px; flex: none; margin: 8px auto 2px; border-radius: 999px; background: color-mix(in oklab, var(--color-text) 18%, transparent); }
+.orbit-notification-header { display: flex; flex: none; align-items: center; min-height: 32px; gap: 7px; padding: 2px 4px 7px 9px; border-bottom: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent); font-size: 13px; font-weight: 600; }
+.orbit-inbox-count { color: var(--color-text-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.orbit-inbox-clear, .orbit-inbox-group button, .orbit-notification-empty button { flex: none; padding: 3px 7px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); font-size: 12px; font-weight: 400; cursor: pointer; }
+.orbit-inbox-clear:hover, .orbit-inbox-group button:hover, .orbit-notification-empty button:hover { color: var(--color-text); background: color-mix(in oklab, var(--color-text) 8%, transparent); }
+
+.orbit-inbox-choices-row { display: flex; min-width: 0; margin-left: auto; justify-content: flex-end; }
+.orbit-inbox-choice { position: relative; display: flex; min-width: 0; }
+.orbit-inbox-choice > button { display: flex; min-width: 0; align-items: center; gap: 3px; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); font-size: 12px; font-weight: 400; cursor: pointer; }
+.orbit-inbox-choice > button svg { flex: none; }
+.orbit-inbox-choice > button:hover, .orbit-inbox-choice > button[aria-expanded="true"] { color: var(--color-text); background: color-mix(in oklab, var(--color-text) 8%, transparent); }
+.orbit-inbox-choice > button.is-set { color: var(--color-highlight); }
+.orbit-inbox-choices { position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; min-width: 150px; max-width: 240px; max-height: 260px; padding: 4px; overflow-y: auto; border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent); border-radius: 10px; background: var(--color-bg); box-shadow: 0 4px 18px rgba(0, 0, 0, .12); }
+.orbit-inbox-choices button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text); font-size: 13px; font-weight: 400; text-align: left; cursor: pointer; }
+.orbit-inbox-choices button:hover { background: color-mix(in oklab, var(--color-text) 7%, transparent); }
+.orbit-inbox-choices button svg { flex: none; }
+
+.orbit-notification-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.orbit-inbox-group { position: sticky; z-index: 1; top: 0; display: flex; align-items: center; gap: 7px; height: 30px; padding: 4px 5px 0 9px; background: var(--color-bg); color: var(--color-text-muted); font-size: 12px; font-weight: 500; }
+.orbit-inbox-group > span:nth-child(2) { flex: 1; font-weight: 400; font-variant-numeric: tabular-nums; }
+.orbit-notification-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; padding: 40px 9px; color: var(--color-text-muted); font-size: 13px; }
+.orbit-inbox-error { display: flex; align-items: center; gap: 7px; margin: 6px 0 0; padding: 6px 9px; color: var(--color-text-muted); font-size: 12px; }
+.orbit-inbox-error > .orbit-truncate { flex: 0 1 auto; color: var(--color-text); }
+.orbit-inbox-error svg { flex: none; color: var(--color-warning); }
+
+.orbit-notification-item { position: relative; border-radius: 8px; }
+.orbit-notification-item + .orbit-notification-item { margin-top: 1px; }
+.orbit-notification-item:hover, .orbit-notification-item:focus-within { background: color-mix(in oklab, var(--color-text) 6%, transparent); }
+.orbit-notification-main { width: 100%; display: flex; align-items: flex-start; gap: 9px; padding: 8px 9px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text); text-align: left; cursor: pointer; }
+.orbit-notification-level { flex: none; margin-top: 1px; color: var(--color-text-muted); }
+.orbit-notification-level.is-warning { color: var(--color-warning); }
+.orbit-notification-level.is-error { color: var(--color-error); }
+.orbit-notification-body { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 1px; }
+.orbit-notification-title > .orbit-truncate, .orbit-inbox-group > .orbit-truncate, .orbit-inbox-choice > button > .orbit-truncate { flex: 0 1 auto; }
+.orbit-notification-title { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.35; }
+.orbit-notification-time { flex: none; margin-left: auto; color: var(--color-text-muted); font-size: 11.5px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.orbit-notification-project { color: var(--color-text-muted); font-size: 12px; line-height: 1.35; }
+.orbit-notification-message { display: -webkit-box; margin-top: 3px; overflow: hidden; color: color-mix(in oklab, var(--color-text) 82%, transparent); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.orbit-notification-message b { font-weight: 500; color: var(--color-text); }
+.orbit-notification-sheet .orbit-notification-header { flex-wrap: wrap; }
+.orbit-notification-sheet .orbit-inbox-choices-row { width: 100%; margin-left: -6px; }
+.orbit-notification-sheet .orbit-inbox-clear { margin-left: auto; }
+.orbit-notification-sheet .orbit-inbox-choices { right: auto; left: 0; }
+/* The button takes the time's place under the pointer. */
+.orbit-notification-remove { position: absolute; top: 5px; right: 5px; display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); cursor: pointer; opacity: 0; }
+.orbit-notification-remove:hover { color: var(--color-text); background: color-mix(in oklab, var(--color-text) 9%, transparent); }
+.orbit-notification-item:hover .orbit-notification-remove, .orbit-notification-item:focus-within .orbit-notification-remove { opacity: 1; }
+.orbit-notification-item:hover .orbit-notification-time, .orbit-notification-item:focus-within .orbit-notification-time { visibility: hidden; }
+/* No hover on touch: the button stays, below the time. */
+@media (hover: none) {
+  .orbit-notification-main { min-height: 66px; }
+  .orbit-notification-project, .orbit-notification-message { padding-right: 34px; }
+  .orbit-notification-remove { top: 28px; right: 3px; width: 34px; height: 34px; opacity: 1; }
+  .orbit-notification-item:hover .orbit-notification-time, .orbit-notification-item:focus-within .orbit-notification-time { visibility: visible; }
+}

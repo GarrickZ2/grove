@@ -240,7 +240,7 @@ export function OrbitDashboardPage({ onNavigate }: OrbitDashboardPageProps) {
               now={now}
               onAnswer={(item, option) => void answer(item, option)}
               onOpen={(item) => openTask(item.taskId, item.chatId)}
-              onDismiss={(item) => void dismissNotification(item.projectId, item.taskId)}
+              onDismiss={(item) => void dismissNotification(item.projectId, item.taskId, item.chatId)}
               formFor={pendingForms.formFor}
               onAnswerForm={(item, form, value) => void answerForm(item, form, value)}
               onDeclineForm={(item, form) => void answerForm(item, form, null)}

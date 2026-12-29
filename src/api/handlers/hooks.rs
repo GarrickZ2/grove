@@ -1,10 +1,16 @@
 //! Hooks (notification) API handlers
 
-use axum::{extract::Path, http::HeaderMap, http::StatusCode, Json};
+use axum::{
+    extract::{Path, Query},
+    http::HeaderMap,
+    http::StatusCode,
+    Json,
+};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+use super::buddies::{error, ApiError};
 use crate::hooks::{self, NotificationLevel};
 use crate::storage::{tasks, workspace};
 
@@ -12,7 +18,7 @@ use crate::storage::{tasks, workspace};
 // Response DTOs
 // ============================================================================
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct HookEntryResponse {
     pub task_id: String,
     pub task_name: String,
@@ -24,6 +30,10 @@ pub struct HookEntryResponse {
     /// None for legacy entries written before hooks tracked chat context.
     /// Frontend falls back to navigating to the task only when null.
     pub chat_id: Option<String>,
+    /// The Session's title.
+    pub chat_title: Option<String>,
+    /// What produced it; None for entries older than the inbox.
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,6 +63,7 @@ mod buddy_tests {
                     timestamp: Utc::now(),
                     message: Some("Please review".into()),
                     chat_id: buddy.active_session_id,
+                    kind: None,
                 },
             )]),
         };
@@ -69,23 +80,58 @@ mod buddy_tests {
 // Handlers
 // ============================================================================
 
-/// GET /hooks — list all hook notifications across all projects
+/// GET /hooks — list this machine's notifications across all projects
 pub async fn list_all_hooks() -> Result<Json<HooksListResponse>, StatusCode> {
+    let hooks = entries().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let total = hooks.len() as u32;
+    Ok(Json(HooksListResponse { hooks, total }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RemoveRequest {
+    /// The paired machine they are on; this one when left out.
+    #[serde(default)]
+    pub machine_id: Option<String>,
+    pub items: Vec<hooks::HookRef>,
+}
+
+/// POST /hooks/remove — take notifications out of this machine's inbox
+pub async fn remove_hooks(Json(req): Json<RemoveRequest>) -> Result<StatusCode, ApiError> {
+    hooks::remove_hooks(&req.items).map_err(error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct InboxQuery {
+    #[serde(default)]
+    pub machine: Option<String>,
+}
+
+/// GET /machines/notifications — every machine's, or one's
+pub async fn inbox(Query(query): Query<InboxQuery>) -> Result<Json<serde_json::Value>, ApiError> {
+    let inbox = crate::machines::notifications::inbox(query.machine.as_deref()).await;
+    Ok(Json(inbox.map_err(error)?))
+}
+
+/// POST /machines/notifications/remove — the same, on any machine
+pub async fn remove_from_inbox(Json(req): Json<RemoveRequest>) -> Result<StatusCode, ApiError> {
+    crate::machines::notifications::remove(req.machine_id.as_deref(), req.items)
+        .await
+        .map_err(error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// This machine's notifications, with names. Ones whose Task or Project is
+/// gone are removed.
+pub(crate) fn entries() -> crate::error::Result<Vec<HookEntryResponse>> {
     let records = hooks::load_all_hooks();
-    if records.is_empty() {
-        return Ok(Json(HooksListResponse {
-            hooks: Vec::new(),
-            total: 0,
-        }));
-    }
 
     // Discovery excludes Buddy projects; resolve the actual notification owner
     // before deciding a hook is orphaned. A read error must not trigger cleanup.
     let mut project_names: HashMap<String, Option<String>> = HashMap::new();
     for record in &records {
         if !project_names.contains_key(&record.project_key) {
-            let project = workspace::load_project_by_hash(&record.project_key)
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let project = workspace::load_project_by_hash(&record.project_key)?;
             project_names.insert(record.project_key.clone(), project.map(|p| p.name));
         }
     }
@@ -99,6 +145,11 @@ pub async fn list_all_hooks() -> Result<Json<HooksListResponse>, StatusCode> {
     let mut stale_notifications = Vec::new();
 
     for record in records {
+        let chat_title = record
+            .entry
+            .chat_id
+            .as_deref()
+            .and_then(|chat| hooks::chat_title(&record.project_key, &record.task_id, chat));
         let Some(project_name) = project_names
             .get(&record.project_key)
             .and_then(Option::as_ref)
@@ -131,10 +182,16 @@ pub async fn list_all_hooks() -> Result<Json<HooksListResponse>, StatusCode> {
                 task_name: "(unknown task)".to_string(),
                 level: level_to_string(record.entry.level),
                 timestamp: record.entry.timestamp,
-                message: record.entry.message,
+                message: record
+                    .entry
+                    .message
+                    .as_deref()
+                    .and_then(hooks::plain_message),
                 project_id: record.project_key,
                 project_name: project_name.clone(),
                 chat_id: record.entry.chat_id,
+                chat_title,
+                kind: record.entry.kind,
             });
             continue;
         };
@@ -149,10 +206,16 @@ pub async fn list_all_hooks() -> Result<Json<HooksListResponse>, StatusCode> {
             task_name: task_name.clone(),
             level: level_to_string(record.entry.level),
             timestamp: record.entry.timestamp,
-            message: record.entry.message,
+            message: record
+                .entry
+                .message
+                .as_deref()
+                .and_then(hooks::plain_message),
             project_id: record.project_key,
             project_name: project_name.clone(),
             chat_id: record.entry.chat_id,
+            chat_title,
+            kind: record.entry.kind,
         });
     }
 
@@ -165,11 +228,7 @@ pub async fn list_all_hooks() -> Result<Json<HooksListResponse>, StatusCode> {
         }
     }
 
-    let total = all_hooks.len() as u32;
-    Ok(Json(HooksListResponse {
-        hooks: all_hooks,
-        total,
-    }))
+    Ok(all_hooks)
 }
 
 /// DELETE /projects/{id}/hooks/{taskId} — dismiss a single hook notification
@@ -343,14 +402,14 @@ fn level_to_string(level: NotificationLevel) -> String {
     }
 }
 
-use axum::extract::Query;
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GuiOpenTaskQuery {
     pub project_id: String,
     pub task_id: String,
     pub chat_id: Option<String>,
+    /// The paired machine the Task is on; this one when left out.
+    pub machine_id: Option<String>,
 }
 
 /// POST /gui/open-task — banner "Open" click-through. Broadcasts a FocusTask
@@ -359,21 +418,31 @@ pub struct GuiOpenTaskQuery {
 /// GUI reaches it through its signing proxy, non-gui mobile builds still
 /// serve the radio half.
 pub async fn handle_gui_open_task(Query(q): Query<GuiOpenTaskQuery>) -> StatusCode {
+    let machine_id = q.machine_id.filter(|id| !id.is_empty());
     // 广播 RadioEvent 焦点切换事件，使得所有连接的 Grove Web 网页端以及移动端客户端都能自动完成跳转！
-    let target = q
-        .chat_id
-        .clone()
-        .filter(|s| !s.is_empty())
-        .map(|chat_id| crate::radio::TargetMode::Chat { chat_id });
-    crate::radio::publish(crate::radio::RadioEvent::FocusTask {
-        project_id: q.project_id.clone(),
-        task_id: q.task_id.clone(),
-        target,
-    });
+    // Its ids are this machine's; another's mean nothing to them.
+    if machine_id.is_none() {
+        let target = q
+            .chat_id
+            .clone()
+            .filter(|s| !s.is_empty())
+            .map(|chat_id| crate::radio::TargetMode::Chat { chat_id });
+        crate::radio::publish(crate::radio::RadioEvent::FocusTask {
+            project_id: q.project_id.clone(),
+            task_id: q.task_id.clone(),
+            target,
+        });
+    }
 
     #[cfg(feature = "gui")]
     if let Some(app) = crate::cli::gui::TAURI_APP.get() {
-        let _ = crate::tray::tray_open_task(app.clone(), q.project_id, q.task_id, q.chat_id);
+        let _ = crate::tray::tray_open_task(
+            app.clone(),
+            q.project_id,
+            q.task_id,
+            q.chat_id,
+            machine_id,
+        );
     }
 
     StatusCode::OK
@@ -386,25 +455,32 @@ pub struct GuiResolvePermissionQuery {
     pub task_id: String,
     pub chat_id: String,
     pub option_id: String,
+    /// The paired machine its Session runs on; this one when left out.
+    pub machine_id: Option<String>,
 }
 
 /// POST /gui/resolve-permission — permission response from a native banner's
 /// Approve/Deny buttons. Mirrors `walkie_talkie::tray_resolve_permission`:
-/// look up the live ACP session by key and respond. Same session handles as
+/// look up the live ACP session by key and respond, on the machine it runs on. Same session handles as
 /// the Tauri tray command, but reachable over authenticated HTTP so remote
 /// GUI proxies (which sign these) and non-gui builds work too.
 pub async fn handle_gui_resolve_permission(
     Query(q): Query<GuiResolvePermissionQuery>,
 ) -> StatusCode {
-    let session_key = format!("{}:{}:{}", q.project_id, q.task_id, q.chat_id);
-    match crate::acp::get_session_handle(&session_key) {
-        Some(handle) => {
-            if handle.respond_permission(q.option_id) {
-                StatusCode::OK
-            } else {
-                StatusCode::CONFLICT
-            }
+    let answer = crate::machines::notifications::PermissionAnswer {
+        project_id: q.project_id,
+        task_id: q.task_id,
+        chat_id: q.chat_id,
+        option_id: q.option_id,
+    };
+    let machine = q.machine_id.as_deref().filter(|id| !id.is_empty());
+    match crate::machines::notifications::resolve_permission(machine, answer).await {
+        Ok(()) => StatusCode::OK,
+        Err(crate::error::GroveError::NotFound(_)) => StatusCode::NOT_FOUND,
+        Err(crate::error::GroveError::InvalidData(_)) => StatusCode::CONFLICT,
+        Err(error) => {
+            eprintln!("[Grove] could not answer a permission request: {error}");
+            StatusCode::BAD_GATEWAY
         }
-        None => StatusCode::NOT_FOUND,
     }
 }
