@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-28
+
+### Added
+
+- **Fork from the latest reply** — With Agents that support it, a Chat can be forked at its last reply too, and a forked Chat can be forked again at the replies it started with.
+- **Who sent a message** — A message you didn't type names its sender: a Session, Buddy, Routine, Plugin, connected app or reminder.
+- **Long messages** — A long message you sent is folded, with “Show more” to open it.
+- **App icon on a Mac** — Spotlight, Finder and Launchpad show the icon chosen in Settings, not only the Dock while Grove runs.
+
 ### Changed
 
+- **Mentions, commands and attachments** — They look the same in a sent message as in the composer. Titles and the terminal app show them as readable text.
+- **Antigravity usage** — The shortest limit comes first, as for the other Agents.
 - **Adding an extension** — Grove opens what you just added: a Source under Sources, an MCP server or Plugin in the Catalog.
 - **Source icons** — A Source shows the icon of the extension it provides, or a tile of its own, instead of the same folder everywhere.
 - **SKILL.md** — A Skill's instructions scroll in their own box, so what is above them stays in view.
@@ -17,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Plugin icons** — A Plugin that isn't installed yet shows its own icon.
 - **MCP sign-in from another device** — When you reach Grove over HTTPS, signing in to an MCP server now returns to Grove by itself. Where that isn't possible, the field for pasting the final address is shown right away.
+- **Switching machines** — Live updates and desktop notifications follow the machine you switched to.
 
 ## [0.17.1] - 2026-12-25
 
