@@ -573,7 +573,10 @@ html:not(.grove-keyboard-open) .is-laptop-idle .oc-shell.is-phone > .oc-bar { gr
 html:not(.grove-keyboard-open) .is-laptop-idle .oc-shell.is-phone { --olb-line: color-mix(in oklab, var(--color-text) 12%, transparent); }
 html:not(.grove-keyboard-open) .is-laptop-idle .oc-shell.is-phone .oc-hint { display: none; }
 /* Mode and context are on the Agent card; the line keeps the input tools and send. */
-html:not(.grove-keyboard-open) .is-laptop-idle .oc-shell.is-phone .oc-who > :not(:last-child) { display: none; }
+html:not(.grove-keyboard-open) .is-laptop-idle .oc-shell.is-phone .oc-who > :not(:last-child, .oc-mic) { display: none; }
+/* Listening takes the whole line. */
+html:not(.grove-keyboard-open) .is-laptop-idle .oc-shell.is-phone > .oc-dictation { border-radius: 25px; background: var(--color-bg); box-shadow: 0 0 0 .5px var(--olb-line); }
+html:not(.grove-keyboard-open) .is-laptop-idle .oc-shell.is-phone:has(> .oc-dictation) > .oc-body { display: none; }
 /* The jump-to-latest arrow belongs to the conversation, above the crease. */
 html:not(.grove-keyboard-open) .ide-workbench.is-fold-laptop.is-laptop-idle .task-chat-jump { top: calc(-1 * (100dvh - var(--fold-deck-top) - var(--grove-safe-bottom, 0px) - 60px) - var(--fold-gap, 0px) - 8px); }
 html:not(.grove-keyboard-open) .ide-workbench.is-fold-laptop.is-laptop-idle .task-chat-input-area > .ocv-fade { display: none; }

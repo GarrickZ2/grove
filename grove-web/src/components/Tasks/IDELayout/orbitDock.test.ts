@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   fitOrbitBottom,
+  fitOrbitSurfaces,
   fitOrbitWidths,
   isOrbitPanelOpen,
   migrateToOrbitSlots,
@@ -13,7 +14,9 @@ import {
   ORBIT_DOCK_MAX,
   ORBIT_SIDE_MIN,
   visibilityToPersist,
+  shownOrbitSurfaces,
   withAgentRule,
+  withOrbitFront,
   type OrbitDockState,
 } from "./orbitDock";
 
@@ -120,11 +123,16 @@ describe("fitOrbitWidths / fitOrbitBottom", () => {
 });
 
 describe("Agent visibility", () => {
-  it("keeps the Agent unless a left panel is open", () => {
-    expect(withAgentRule({ auxType: null, auxVisible: false, chatVisible: false }).chatVisible).toBe(true);
-    expect(withAgentRule({ auxType: "review", auxVisible: false, chatVisible: false }).chatVisible).toBe(true);
-    const behindPanel = { auxType: "artifacts", auxVisible: true, chatVisible: false };
-    expect(withAgentRule(behindPanel)).toBe(behindPanel);
+  it("keeps the Agent unless another panel is open", () => {
+    const none = { ...base, chatVisible: false };
+    expect(withAgentRule(none).chatVisible).toBe(true);
+    expect(withAgentRule({ ...none, auxType: "review" }).chatVisible).toBe(true);
+    for (const hidden of [{ ...none, auxType: "artifacts", auxVisible: true }, { ...none, infoType: "graph", infoVisible: true }, { ...none, bottomVisible: true }]) {
+      expect(withAgentRule(hidden)).toBe(hidden);
+    }
+    // Closing the last of them brings it back.
+    expect(withAgentRule(toggleOrbitPanel({ ...none, infoType: "graph", infoVisible: true }, "graph", "dock")).chatVisible).toBe(true);
+    expect(withAgentRule(toggleOrbitPanel({ ...none, bottomVisible: true }, "terminal", "bottom")).chatVisible).toBe(true);
   });
 
   it("never saves the automatic narrow-window collapse", () => {
@@ -137,7 +145,60 @@ describe("Agent visibility", () => {
   it("saves the user's own desktop choice, with the Agent rule", () => {
     const hidden = { auxType: "artifacts", auxVisible: true, chatVisible: false, infoVisible: false };
     expect(visibilityToPersist(hidden, hidden, false)).toEqual(hidden);
-    const infoOnly = { auxType: null, auxVisible: false, chatVisible: false, infoVisible: true };
-    expect(visibilityToPersist(infoOnly, infoOnly, false).chatVisible).toBe(true);
+    const infoOnly = { auxType: null, auxVisible: false, chatVisible: false, infoType: "graph", infoVisible: true };
+    expect(visibilityToPersist(infoOnly, infoOnly, false)).toEqual(infoOnly);
+    const nothing = { ...infoOnly, infoVisible: false };
+    expect(visibilityToPersist(nothing, nothing, false).chatVisible).toBe(true);
+  });
+});
+
+describe("a shell without room for every surface", () => {
+  const both: OrbitDockState = { ...base, auxType: "review", auxVisible: true, infoType: "git", infoVisible: true, panelFront: "aux", agentFront: true };
+  const NARROW = ORBIT_CHAT_MIN + ORBIT_SIDE_MIN - 1;
+  const MEDIUM = ORBIT_CHAT_MIN + ORBIT_SIDE_MIN * 2 - 1;
+  const shown = (state: OrbitDockState, width: number) => Object.entries(shownOrbitSurfaces(state, width)).filter(([, on]) => on).map(([key]) => key).sort().join("+");
+  const press = (state: OrbitDockState, key: string, slot: "aux" | "dock" | "bottom", width: number) => withOrbitFront(state, toggleOrbitPanel(state, key, slot, width));
+
+  it("shows one surface, or one panel beside the Agent, or everything", () => {
+    expect(shown(both, NARROW)).toBe("chat");
+    expect(shown({ ...both, agentFront: false }, NARROW)).toBe("aux");
+    expect(shown({ ...both, chatVisible: false }, NARROW)).toBe("aux");
+    expect(shown(both, MEDIUM)).toBe("aux+chat");
+    expect(shown({ ...both, panelFront: "dock" }, MEDIUM)).toBe("chat+dock");
+    expect(shown(both, MEDIUM + 1)).toBe("aux+chat+dock");
+    // Not measured yet.
+    expect(fitOrbitSurfaces(0, { aux: true, dock: true, chat: true }, both)).toEqual({ aux: true, dock: true, chat: true });
+  });
+
+  it("brings a covered panel to the front instead of closing it, then closes it to the Agent", () => {
+    const git = press(both, "git", "dock", NARROW);
+    expect(shown(git, NARROW)).toBe("dock");
+    const review = press(git, "review", "aux", NARROW);
+    expect(shown(review, NARROW)).toBe("aux");
+    expect(shown(review, MEDIUM + 1)).toBe("aux+chat+dock");
+    const closed = press(review, "review", "aux", NARROW);
+    expect(closed.auxVisible).toBe(false);
+    expect(shown(closed, NARROW)).toBe("chat");
+  });
+
+  it("opens a new panel in front", () => {
+    const editor = press({ ...base, agentFront: true }, "editor", "aux", NARROW);
+    expect(shown(editor, NARROW)).toBe("aux");
+    expect(shown(press(editor, "notes", "dock", MEDIUM), MEDIUM)).toBe("chat+dock");
+  });
+
+  it("leaves a right panel for the terminal, which sits under the Agent", () => {
+    const git = press(base, "git", "dock", NARROW);
+    const terminal = press(git, "terminal", "bottom", NARROW);
+    expect(shown(terminal, NARROW)).toBe("chat");
+    const back = press(terminal, "git", "dock", NARROW);
+    expect(isOrbitPanelOpen(back, "terminal", "bottom", NARROW)).toBe(false);
+    const again = press(back, "terminal", "bottom", NARROW);
+    expect(again.bottomVisible).toBe(true);
+    expect(shown(again, NARROW)).toBe("chat");
+    // With the Agent hidden the terminal shows alone.
+    const alone = press({ ...back, chatVisible: false }, "terminal", "bottom", NARROW);
+    expect(shown(alone, NARROW)).toBe("");
+    expect(isOrbitPanelOpen(alone, "terminal", "bottom", NARROW)).toBe(true);
   });
 });

@@ -44,6 +44,12 @@ import {
   ORBIT_BOTTOM_MIN,
   ORBIT_BOTTOM_RESERVE,
   type OrbitSlot,
+  AUX_FRONT,
+  DOCK_FRONT,
+  fitOrbitSurfaces,
+  isOrbitSingle,
+  shownOrbitSurfaces,
+  withOrbitFront,
 } from "./orbitDock";
 import type { PanelMenuItem } from "../../../orbit/ui";
 import { ORBIT_PHONE_ACTIONS_SLOT, ORBIT_PHONE_SHOW_CHAT_EVENT } from "../../Layout/OrbitPhoneHeader";
@@ -163,6 +169,9 @@ interface IDELayoutInternalState {
   /** Orbit desktop: the bottom terminal dock is open / has been opened once. */
   bottomVisible: boolean;
   visitedBottom: boolean;
+  /** Orbit desktop, without room for every open surface: which one shows (fitOrbitSurfaces). */
+  panelFront: "aux" | "dock";
+  agentFront: boolean;
 }
 
 function PanelSlot({
@@ -321,6 +330,8 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         visitedInfo: [],
         bottomVisible: orbitDesk && (persisted.bottomVisible ?? false),
         visitedBottom: false,
+        panelFront: "aux",
+        agentFront: true,
       };
       if (orbitDesk) initial = withAgentRule(migrateToOrbitSlots(initial, terminalPosition));
       return {
@@ -339,6 +350,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
     const shellRef = useRef<HTMLDivElement>(null);
     // Orbit desktop: the shell's size bounds the docks; a drag follows the pointer.
     const [shellSize, setShellSize] = useState({ w: 0, h: 0 });
+    const shellWidthRef = useRef(0);
     const [orbitResizing, setOrbitResizing] = useState<"aux" | "dock" | "bottom" | null>(null);
     useLayoutEffect(() => {
       const el = shellRef.current;
@@ -353,6 +365,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       ro.observe(el);
       return () => ro.disconnect();
     }, [orbitDesk]);
+    useLayoutEffect(() => { shellWidthRef.current = shellSize.w; }, [shellSize.w]);
     // Where the shell starts on screen, to place the crease inside it.
     const [shellOrigin, setShellOrigin] = useState({ x: 0, y: 0 });
     const phoneFolded = !!phoneBook || !!phoneLaptop;
@@ -453,10 +466,11 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
     const orbitDeskRef = useRef(orbitDesk);
     useEffect(() => { orbitDeskRef.current = orbitDesk; }, [orbitDesk]);
     const setStateTagged = useCallback(
-      (updater: (prev: IDELayoutInternalState) => IDELayoutInternalState) => {
+      (updater: (prev: IDELayoutInternalState) => IDELayoutInternalState, { background = false } = {}) => {
         setState((prev) => {
           const updated = updater(prev);
-          const next = orbitDeskRef.current ? withAgentRule(updated) : updated;
+          const ruled = orbitDeskRef.current ? withAgentRule(updated) : updated;
+          const next = orbitDeskRef.current && !background ? withOrbitFront(prev, ruled) : ruled;
           let visitedAux = next.visitedAux;
           let visitedInfo = next.visitedInfo;
           if (next.auxVisible && next.auxType && !visitedAux.includes(next.auxType)) {
@@ -478,14 +492,24 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       (partial: Partial<IDELayoutInternalState>) => {
         setStateTagged((prev) => {
           const next = { ...prev, ...partial };
-          if (!next.auxVisible && !next.infoVisible && !next.chatVisible) {
+          // On a desktop the terminal can stand alone too (withAgentRule).
+          if (!orbitDesk && !next.auxVisible && !next.infoVisible && !next.chatVisible) {
             next.chatVisible = true;
           }
           return next;
         });
       },
-      [setStateTagged],
+      [setStateTagged, orbitDesk],
     );
+    // A window made too narrow for a panel beside the Agent keeps the Agent. A
+    // hidden page has no width and says nothing.
+    const wasSingleRef = useRef(false);
+    useLayoutEffect(() => {
+      if (!shellSize.w) return;
+      const single = isOrbitSingle(shellSize.w);
+      if (single && !wasSingleRef.current) update({ agentFront: true });
+      wasSingleRef.current = single;
+    }, [shellSize.w, update]);
     // The last arrangement the user chose on a desktop-width window (seeded
     // from what was saved). The phone's single surface is automatic, so it is
     // never saved, and widening the window again brings that arrangement back.
@@ -493,7 +517,9 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       auxType: persisted.auxType ?? null,
       auxVisible: persisted.auxVisible ?? false,
       chatVisible: persisted.chatVisible ?? true,
+      infoType: persisted.infoType ?? null,
       infoVisible: persisted.infoVisible ?? false,
+      bottomVisible: persisted.bottomVisible ?? false,
     });
     const wasMobileRef = useRef(isMobile);
     useEffect(() => {
@@ -557,6 +583,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           ...prev,
           auxType: route.kind,
           auxVisible: true,
+          ...AUX_FRONT,
           ...(isMobile ? { chatVisible: false, infoVisible: false } : {}),
         }));
         return true;
@@ -584,7 +611,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       if (started) {
         const { auxVisible, infoVisible, bottomVisible, chatVisible } = stateRef.current;
         if (alreadyHere) {
-          update({ chatVisible: true });
+          update({ chatVisible: true, agentFront: true });
         } else {
           putAwayRef.current = { auxVisible, infoVisible, bottomVisible, chatVisible };
           update({ auxVisible: false, infoVisible: false, bottomVisible: false, chatVisible: true });
@@ -606,7 +633,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         if (!detail) return;
         if (detail.projectId !== projectId || detail.taskId !== task.id) return;
         setStateTagged((prev) => {
-          if (prev.auxVisible && prev.auxType === "sketch") return prev;
+          if (prev.auxVisible && prev.auxType === "sketch") return { ...prev, ...AUX_FRONT };
           return { ...prev, auxType: "sketch", auxVisible: true, ...(phoneSingle ? { chatVisible: false, infoVisible: false } : {}) };
         });
       };
@@ -622,7 +649,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         const detail = (e as CustomEvent<OpenDesignDetail>).detail;
         if (!detail || detail.projectId !== projectId || detail.taskId !== task.id) return;
         setStateTagged((prev) => {
-          if (prev.auxVisible && prev.auxType === "design" && !(phoneSingle && prev.chatVisible)) return prev;
+          if (prev.auxVisible && prev.auxType === "design" && !(phoneSingle && prev.chatVisible)) return { ...prev, ...AUX_FRONT };
           // The phone shows one thing at a time: the design replaces the chat.
           return { ...prev, auxType: "design", auxVisible: true, ...(phoneSingle ? { chatVisible: false, infoVisible: false } : {}) };
         });
@@ -637,7 +664,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         const detail = (e as CustomEvent<OpenCallsDetail>).detail;
         if (detail?.projectId !== projectId || detail.taskId !== task.id) return;
         setStateTagged((prev) => {
-          if (prev.infoVisible && prev.infoType === "calls") return prev;
+          if (prev.infoVisible && prev.infoType === "calls") return { ...prev, ...DOCK_FRONT };
           return { ...prev, infoType: "calls", infoVisible: true, ...(isMobile ? { chatVisible: false, auxVisible: false } : {}) };
         });
       };
@@ -646,11 +673,12 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
     }, [projectId, task.id, setStateTagged, isMobile]);
 
     // An agent started using the browser: show it unless another panel is open.
+    // Where that would cover the conversation, it opens behind it.
     useEffect(() => {
       const handler = (e: Event) => {
         const detail = (e as CustomEvent<OpenBrowserDetail>).detail;
         if (detail?.projectId !== projectId || detail.taskId !== task.id) return;
-        setStateTagged((prev) => (prev.auxVisible ? prev : { ...prev, auxType: "browser", auxVisible: true }));
+        setStateTagged((prev) => (prev.auxVisible ? prev : { ...prev, auxType: "browser", auxVisible: true, panelFront: "aux" }), { background: true });
       };
       window.addEventListener(OPEN_BROWSER_EVENT, handler);
       return () => window.removeEventListener(OPEN_BROWSER_EVENT, handler);
@@ -661,7 +689,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         const detail = (e as CustomEvent<{ chatId?: string }>).detail;
         // The phone shows one thing at a time (a fold shows a panel beside
         // the chat): unfolded, the chat replaces the panel that opened it.
-        update(orbitPhone && !phoneFolded ? { chatVisible: true, auxVisible: false, infoVisible: false } : { chatVisible: true });
+        update(orbitPhone && !phoneFolded ? { chatVisible: true, auxVisible: false, infoVisible: false } : { chatVisible: true, agentFront: true });
         if (detail?.chatId) {
           setTimeout(() => {
             window.dispatchEvent(
@@ -685,10 +713,10 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         const key = `${PLUGIN_PANEL_PREFIX}${plugin.id}`;
         if (plugin.contributes?.panel?.side === "right") {
           setStateTagged((prev) =>
-            prev.infoVisible && prev.infoType === key ? prev : { ...prev, infoType: key, infoVisible: true });
+            prev.infoVisible && prev.infoType === key ? { ...prev, ...DOCK_FRONT } : { ...prev, infoType: key, infoVisible: true });
         } else {
           setStateTagged((prev) =>
-            prev.auxVisible && prev.auxType === key ? prev : { ...prev, auxType: key, auxVisible: true });
+            prev.auxVisible && prev.auxType === key ? { ...prev, ...AUX_FRONT } : { ...prev, auxType: key, auxVisible: true });
         }
       };
       window.addEventListener(OPEN_PLUGIN_PANEL_EVENT, handler);
@@ -701,7 +729,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
     const openReviewPanel = useCallback((request: OpenReviewRequest) => {
       const showPanel = () => setStateTagged((prev) => (
         prev.auxVisible && prev.auxType === "review"
-          ? prev
+          ? { ...prev, ...AUX_FRONT }
           : { ...prev, auxType: "review", auxVisible: true, ...(isMobile ? { chatVisible: false, infoVisible: false } : {}) }
       ));
       // A Studio task's own files open in Artifacts, so only jump for coding tasks.
@@ -794,10 +822,11 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
     // Persist layout state whenever relevant fields change
     useEffect(() => {
       const current: SurfaceVisibility = {
-        auxType: state.auxType, auxVisible: state.auxVisible, chatVisible: state.chatVisible, infoVisible: state.infoVisible,
+        auxType: state.auxType, auxVisible: state.auxVisible, chatVisible: state.chatVisible,
+        infoType: state.infoType, infoVisible: state.infoVisible, bottomVisible: orbitDesk && terminalAvailable && state.bottomVisible,
       };
       const putAway = putAwayRef.current;
-      if (putAway) Object.assign(current, { auxVisible: putAway.auxVisible, infoVisible: putAway.infoVisible, chatVisible: putAway.chatVisible });
+      if (putAway) Object.assign(current, { auxVisible: putAway.auxVisible, infoVisible: putAway.infoVisible, chatVisible: putAway.chatVisible, bottomVisible: putAway.bottomVisible });
       if (!isMobile) desktopVisibilityRef.current = current;
       const saved = visibilityToPersist(current, desktopVisibilityRef.current, isMobile);
       // The File panel is opened by a chat link alone; it is not reopened on reload.
@@ -820,7 +849,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       state.auxType, state.auxVisible, state.chatVisible,
       state.infoType, state.infoVisible,
       state.terminalTabs, state.terminalActiveId,
-      auxWidth, infoWidth, state.bottomVisible, bottomHeight, isMobile, writingNew,
+      auxWidth, infoWidth, state.bottomVisible, bottomHeight, isMobile, orbitDesk, terminalAvailable, writingNew,
     ]);
 
     const slotOf = useCallback((key: string): OrbitSlot =>
@@ -831,7 +860,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
       () => ({
         focusPanel: (type: AuxPanelType) => {
           if (orbitDesk) {
-            setStateTagged((prev) => openOrbitPanel(prev, type, slotOf(type)));
+            setStateTagged((prev) => openOrbitPanel(prev, type, slotOf(type), shellWidthRef.current));
             return;
           }
           setStateTagged((prev) => {
@@ -842,7 +871,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         focusAuxPanel: (type: AuxPanelType) => {
           if (orbitDesk) {
             // Terminal docks below, graph in the right dock.
-            setStateTagged((prev) => toggleOrbitPanel(prev, type, slotOf(type)));
+            setStateTagged((prev) => toggleOrbitPanel(prev, type, slotOf(type), shellWidthRef.current));
             return;
           }
           // A phone's surfaces are stacked (chat overlays aux/info), so opening
@@ -856,7 +885,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         },
         focusInfoPanel: (type: InfoTabType) => {
           if (orbitDesk) {
-            setStateTagged((prev) => toggleOrbitPanel(prev, type, "dock"));
+            setStateTagged((prev) => toggleOrbitPanel(prev, type, "dock", shellWidthRef.current));
             return;
           }
           setStateTagged((prev) => {
@@ -872,14 +901,17 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           // no info), in which case we force it to stay visible.
           setStateTagged((prev) => {
             if (!prev.chatVisible) return { ...prev, chatVisible: true };
+            if (orbitDesk && isOrbitSingle(shellWidthRef.current)) {
+              return { ...prev, agentFront: !shownOrbitSurfaces(prev, shellWidthRef.current).chat };
+            }
             const hasOtherSurface =
-              (prev.auxVisible && !!prev.auxType) || (prev.infoVisible && !!prev.infoType);
+              (prev.auxVisible && !!prev.auxType) || (prev.infoVisible && !!prev.infoType) || (orbitDesk && prev.bottomVisible);
             if (!hasOtherSurface) return prev;
             return { ...prev, chatVisible: false };
           });
         },
         showChat: () => {
-          setStateTagged((prev) => prev.chatVisible ? prev : { ...prev, chatVisible: true });
+          setStateTagged((prev) => prev.chatVisible && prev.agentFront ? prev : { ...prev, chatVisible: true, agentFront: true });
         },
         selectTabByIndex: () => {
           // IDE Layout has no tab concept — Cmd+1..9 should fall through to
@@ -965,7 +997,11 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           setStateTagged((prev) => {
             // Prefer closing the side that was most recently focused. Fall
             // back to whichever side is visible if the recorded side isn't.
-            const preferAux =
+            const shown = shownOrbitSurfaces(prev, shellWidthRef.current);
+            const single = orbitDesk && isOrbitSingle(shellWidthRef.current);
+            if (single && shown.chat) return prev;
+            const covered = orbitDesk && prev.auxVisible && prev.infoVisible && shown.aux !== shown.dock;
+            const preferAux = covered ? shown.aux :
               (lastFocusedSideRef.current === "aux" && prev.auxVisible) ||
               (lastFocusedSideRef.current === "info" && !prev.infoVisible && prev.auxVisible);
             const next = preferAux
@@ -973,7 +1009,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
               : prev.infoVisible
                 ? { ...prev, infoVisible: false }
                 : { ...prev, auxVisible: false };
-            if (!next.auxVisible && !next.infoVisible && !next.chatVisible) {
+            if (!orbitDesk && !next.auxVisible && !next.infoVisible && !next.chatVisible) {
               next.chatVisible = true;
             }
             return next;
@@ -1150,7 +1186,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           name: panelShortLabel(d),
           icon: panelGlyph(d),
           shortcut: panelShortcutDisplay(d.key),
-          active: (foldBook || foldLaptop) && slot === "dock" ? orbitShowDock && state.infoType === d.key : isOrbitPanelOpen(state, d.key, slot),
+          active: (foldBook || foldLaptop) && slot === "dock" ? orbitShowDock && state.infoType === d.key : isOrbitPanelOpen(state, d.key, slot, foldBook || foldLaptop ? 0 : shellSize.w),
           onToggle: () => {
             if (slot === "bottom") lastFocusedSideRef.current = "bottom";
             // Beside the Agent a book fold has one screen for panels, so the
@@ -1164,7 +1200,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
               update({ auxType: d.key, auxVisible: true, infoVisible: false });
               return;
             }
-            setStateTagged((prev) => toggleOrbitPanel(prev, d.key, slot));
+            setStateTagged((prev) => toggleOrbitPanel(prev, d.key, slot, foldBook || foldLaptop ? 0 : shellSize.w));
           },
         };
       };
@@ -1181,49 +1217,62 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
           onClose={onClose}
         />
       );
-      const orbitShowAux = Boolean(state.auxVisible && state.auxType && slotOf(state.auxType) === "aux");
+      const auxOpen = Boolean(state.auxVisible && state.auxType && slotOf(state.auxType) === "aux");
       // With the sidebar open the workspace no longer starts at the screen's
       // edge, so the crease means nothing to it: back to the plain layout.
       // Spans the page (sidebar closed); the page itself stops short of iPhone Duo's column.
       const foldBook = foldable && shellSize.w >= window.innerWidth - rightInset() - 1 ? foldable : null;
+      const terminalOpen = terminalPosition === "bottom" && state.bottomVisible && terminalAvailable;
+      const dockOpen = Boolean(state.infoVisible && state.infoType);
+      const fitting = foldBook || foldLaptop ? null : fitOrbitSurfaces(shellSize.w, {
+        aux: auxOpen,
+        dock: dockOpen,
+        bottom: terminalOpen,
+        chat: writingNew || state.chatVisible || !(auxOpen || dockOpen || terminalOpen),
+      }, state);
+      const single = !!fitting && isOrbitSingle(shellSize.w);
+      const orbitShowAux = fitting ? fitting.aux : auxOpen;
       // Two screens show two of the three: the Agent keeps its place if it was
       // open, and the hidden dock returns when the phone flattens.
-      const orbitShowDock = Boolean(state.infoVisible && state.infoType)
+      const orbitShowDock = fitting ? fitting.dock : dockOpen
         && !(foldBook && orbitShowAux && state.chatVisible)
         && !(foldLaptop && orbitShowAux);
       // The Composer lives in the Agent's surface, so a laptop fold always keeps it; a panel covers the transcript.
-      const orbitShowChat = !!foldLaptop || writingNew || state.chatVisible || !orbitShowAux;
+      const orbitShowChat = fitting ? fitting.chat : !!foldLaptop || writingNew || state.chatVisible || !orbitShowAux;
       // Panels on the left screen, the Agent on the right, as with a left panel.
       const foldDockLeft = !!foldBook && orbitShowDock && !orbitShowAux;
       const foldPicker = !!foldBook && !orbitShowAux && !orbitShowDock;
-      const orbitShowBottom = terminalPosition === "bottom" && state.bottomVisible && terminalAvailable;
+      const orbitShowBottom = terminalOpen && !(single && orbitShowDock);
       const chatDescriptor = getPanelDescriptor("chat");
-      // The Agent leads the strip. It can only be hidden behind a left panel,
-      // so without one it reads as on and does nothing.
+      // The Agent leads the strip. It can be hidden while another panel is
+      // open; without one it reads as on and does nothing.
+      const agentAlone = foldBook ? !orbitShowAux : !orbitShowAux && !orbitShowDock && !orbitShowBottom;
+      // Without the Agent and a left panel, the terminal and the dock take the centre.
+      const centreEmpty = !orbitShowChat && !orbitShowAux;
       const agentTool: OrbitToolItem | null = chatDescriptor && !writingNew ? {
         key: "chat",
         label: "Agent",
-        tip: foldLaptop ? "Agent" : !orbitShowAux ? "Agent · open a left panel to hide it" : orbitShowChat ? "Hide Agent" : "Show Agent",
+        tip: foldLaptop || single ? "Agent" : agentAlone ? "Agent · open a panel to hide it" : orbitShowChat ? "Hide Agent" : "Show Agent",
         icon: panelGlyph(chatDescriptor),
         shortcut: panelShortcutDisplay("chat"),
         active: foldLaptop ? !orbitShowAux && !orbitShowDock : orbitShowChat,
-        disabled: foldLaptop ? false : !orbitShowAux,
+        disabled: foldLaptop ? false : single ? orbitShowChat : agentAlone,
         primary: true,
-        onToggle: () => update(foldLaptop ? { auxVisible: false, infoVisible: false, chatVisible: true } : { chatVisible: !orbitShowChat }),
+        onToggle: () => update(foldLaptop ? { auxVisible: false, infoVisible: false, chatVisible: true } : single ? { chatVisible: true, agentFront: true } : { chatVisible: !orbitShowChat }),
       } : null;
-      const fitted = fitOrbitWidths(shellSize.w, { aux: auxWidth, dock: infoWidth }, { aux: orbitShowAux, dock: orbitShowDock, chat: orbitShowChat });
+      const fitted = fitOrbitWidths(shellSize.w, { aux: auxWidth, dock: infoWidth }, { aux: orbitShowAux, dock: orbitShowDock, chat: orbitShowChat || centreEmpty });
       // With the Agent hidden the left panel takes the whole centre.
       const auxSize = foldBook
         ? foldBook.left
         : orbitShowChat ? fitted.aux : Math.max(ORBIT_SIDE_MIN, shellSize.w - (orbitShowDock ? fitted.dock : 0));
       const dockSize = foldBook
         ? (foldDockLeft ? foldBook.left : shellSize.w - foldBook.left)
-        : fitted.dock;
-      const bottomSize = fitOrbitBottom(shellSize.h, bottomHeight);
+        : single || (centreEmpty && !orbitShowBottom) ? shellSize.w : fitted.dock;
+      const bottomSize = centreEmpty && shellSize.h ? shellSize.h : fitOrbitBottom(shellSize.h, bottomHeight);
 
       // Workspace-level rows live in the toolbar's ⋯, never in a panel's.
       const workspaceMenu: PanelMenuItem[] = [
-        ...(orbitShowAux && !writingNew
+        ...(!agentAlone && !writingNew && !single
           ? [orbitShowChat
             ? { id: "hide-agent", label: "Hide Agent", icon: PanelLeftOpen, onSelect: () => update({ chatVisible: false }) }
             : { id: "show-agent", label: "Show Agent", icon: PanelLeftClose, onSelect: () => update({ chatVisible: true }) }]
@@ -1235,7 +1284,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
         event.preventDefault();
         const startX = event.clientX;
         const startY = event.clientY;
-        const centre = orbitShowChat ? ORBIT_CHAT_MIN : 0;
+        const centre = orbitShowChat || centreEmpty ? ORBIT_CHAT_MIN : 0;
         const startAux = fitted.aux;
         const startDock = fitted.dock;
         const startBottom = bottomSize;
@@ -1309,7 +1358,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
             )}
             <div className="ows-main">
               <div className="ows-row">
-                <OrbitDock open={orbitShowAux || foldPicker} axis="x" size={auxSize} resizing={orbitResizing === "aux" || !shellSize.w} className="is-left">
+                <OrbitDock open={orbitShowAux || foldPicker} axis="x" size={auxSize} resizing={orbitResizing === "aux" || !shellSize.w || single} className="is-left">
                   <div
                     className="ows-pane"
                     onFocusCapture={() => { lastFocusedSideRef.current = "aux"; }}
@@ -1335,7 +1384,7 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
                   {renderChat()}
                 </div>
               </div>
-              {orbitShowBottom && (
+              {orbitShowBottom && !centreEmpty && (
                 <OrbitGrip axis="y" label="Resize terminal" onPointerDown={(e) => startOrbitResize("bottom", e)} onDoubleClick={() => setBottomHeight(ORBIT_BOTTOM_DEFAULT)} />
               )}
               <OrbitDock open={orbitShowBottom} axis="y" size={bottomSize} resizing={orbitResizing === "bottom" || !shellSize.h} className="is-bottom">
@@ -1350,10 +1399,10 @@ export const IDELayoutContainer = forwardRef<IDELayoutHandle, IDELayoutContainer
                 </div>
               </OrbitDock>
             </div>
-            {orbitShowDock && !foldBook && !foldLaptop && (
+            {orbitShowDock && !foldBook && !foldLaptop && !single && !(centreEmpty && !orbitShowBottom) && (
               <OrbitGrip axis="x" label="Resize dock" onPointerDown={(e) => startOrbitResize("dock", e)} onDoubleClick={() => setInfoWidth(ORBIT_DOCK_DEFAULT)} />
             )}
-            <OrbitDock open={orbitShowDock} axis="x" size={dockSize} resizing={orbitResizing === "dock" || !shellSize.w} className="is-right">
+            <OrbitDock open={orbitShowDock} axis="x" size={dockSize} resizing={orbitResizing === "dock" || !shellSize.w || single} className="is-right">
               <div
                 className="ows-pane"
                 onFocusCapture={() => { lastFocusedSideRef.current = "info"; }}

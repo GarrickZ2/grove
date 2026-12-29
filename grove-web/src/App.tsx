@@ -21,6 +21,8 @@ import { findPluginPage, pluginPageEntries, pluginPageTitle } from "./components
 import { performPluginNavigation, PLUGIN_NAVIGATE_EVENT, type PluginNavigateDetail } from "./components/Plugins/pluginNavigation";
 import { listActivePlugins, PLUGINS_CHANGED_EVENT, type Plugin } from "./api/plugins";
 import { OrbitSidebar } from "./components/Layout/OrbitSidebar";
+import { useNarrowWindow } from "./components/Layout/useNarrowWindow";
+import { useEscapeScope } from "./keyboard/useEscapeScope";
 import { TransferDock } from "./transfers/TransferDock";
 import { GroveSplash } from "./components/Layout/GroveSplash";
 import { OrbitPhoneHeader, ORBIT_PHONE_SHOW_CHAT_EVENT } from "./components/Layout/OrbitPhoneHeader";
@@ -32,6 +34,8 @@ import { beginNewSession, endNewSession, newSessionShown, useNewSession } from "
 import { LOCAL_TASK_ID, resolveLocalTask } from "./utils/localTask";
 import { toggleBlitzMode, useBlitzMode, useBlitzSettings } from "./orbit/blitz/blitzMode";
 import { BlitzProvider } from "./orbit/blitz/blitzData";
+import { removeFromInbox } from "./api/inbox";
+import { openPlace } from "./orbit/blitz/blitzStore";
 import { showBuddy, useShownBuddy } from "./orbit/blitz/blitzBuddy";
 import { BlitzStage } from "./orbit/blitz/BlitzStage";
 import { useGlobalActiveChatId } from "./components/Tasks/TaskView/useActiveChatId";
@@ -49,7 +53,7 @@ import { GlobalAgentVoiceRuntime, GlobalAudioRecorder } from "./components/AI";
 import { CommandPalette } from "./components/ui/CommandPalette";
 import { ProjectCommandPalette } from "./components/ui/ProjectCommandPalette";
 import { TaskCommandPalette } from "./components/ui/TaskCommandPalette";
-import { ThemeProvider, BannerProvider, ProjectProvider, TerminalThemeProvider, NotificationProvider, ConfigProvider, CommandPaletteProvider, PreviewCommentProvider, useProject, useCommandPalette, useTheme, useConfig } from "./context";
+import { ThemeProvider, BannerProvider, ProjectProvider, TerminalThemeProvider, NotificationProvider, useBanner, ConfigProvider, CommandPaletteProvider, PreviewCommentProvider, useProject, useCommandPalette, useTheme, useConfig } from "./context";
 import { ConfirmDialog } from "./components/Dialogs";
 import { useReportDebugId } from "./perf/debugIdsStore";
 import { AppWindowPage } from './orbit/apps/AppWindowPage';
@@ -69,7 +73,7 @@ import type { UseCommandsOptions } from "./hooks/useCommands";
 import { REPO_NAV_IDS, STUDIO_NAV_IDS } from "./data/nav";
 import { readLastProjectView, writeLastProjectView } from "./utils/lastProjectView";
 import { justSwitched } from "./context/workspaceSnapshots";
-import { readNavigationState, restoredTaskNavigation, writeNavigationState } from "./utils/navigationState";
+import { readNavigationState, readTaskPageLocation, restoredTaskNavigation, writeNavigationState } from "./utils/navigationState";
 import { isStandaloneDisplay } from "./utils/standalone";
 import { updateView } from "./utils/viewReporter";
 import { fuzzyFindByName } from "./utils/fuzzySearch";
@@ -277,11 +281,21 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // Blitz's list shows a Buddy in place of the workspace, as it would any other Session.
   const blitzList = !isMobile && blitzSettings.on && blitzSettings.view === "list";
   const buddyInPlace = useShownBuddy() !== null && blitzList;
-  const effectiveSidebarMode: "expanded" | "collapsed" = sidebarCollapsed || blitzBoard ? "collapsed" : "expanded";
+  // A narrow window puts the sidebar away and opens it over the page; the
+  // user's choice is kept for when there is room again.
+  const sidebarFloats = useNarrowWindow() && !isMobile && !laptopFolded;
+  const [sidebarOver, setSidebarOver] = useState(false);
+  if (!sidebarFloats && sidebarOver) setSidebarOver(false);
+  const effectiveSidebarMode: "expanded" | "collapsed" = (sidebarFloats ? !sidebarOver : sidebarCollapsed) || blitzBoard ? "collapsed" : "expanded";
   const setSidebarMode = useCallback((next: "expanded" | "collapsed") => {
     if (blitzBoard) return;
-    setSidebarCollapsed(next === "collapsed");
-  }, [blitzBoard]);
+    if (sidebarFloats) setSidebarOver(next === "expanded");
+    else setSidebarCollapsed(next === "collapsed");
+  }, [blitzBoard, sidebarFloats]);
+  const closeSidebarOver = useCallback(() => setSidebarOver(false), []);
+  useEscapeScope(sidebarFloats && effectiveSidebarMode === "expanded", closeSidebarOver);
+  /** The page starts at the window's left edge. */
+  const pageFillsWindow = effectiveSidebarMode === "collapsed" || sidebarFloats;
   // A book fold gives each screen to the workspace; flattening brings the sidebar back.
   const folded = (!!useBookFold() && !isMobile) || laptopFolded;
   const sidebarBeforeFoldRef = useRef<typeof effectiveSidebarMode | null>(null);
@@ -852,6 +866,9 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // events arriving in the gap.
   const projectsRef = useRef(projects);
   const selectProjectRef = useRef(selectProject);
+  const { showBanner } = useBanner();
+  const showBannerRef = useRef(showBanner);
+  useEffect(() => { showBannerRef.current = showBanner; }, [showBanner]);
   const launchBuddy = buddies.open;
   const openBuddy = useCallback((id: string) => { if (blitzList) showBuddy(id); else launchBuddy(id); }, [blitzList, launchBuddy]);
   const openBuddyRef = useRef(openBuddy);
@@ -885,6 +902,9 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       project_id?: string | null;
       task_id?: string | null;
       chat_id?: string | null;
+      /** Whose ids these are: a paired machine's, or null for the one this
+       *  window belongs to. Left out, the one it shows. */
+      machine_id?: string | null;
     };
     const allowedRoutes = new Set<string>([
       ...REPO_NAV_IDS,
@@ -955,11 +975,25 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       }
     };
 
+    const navigateThere = (p: NavigatePayload) => {
+      if (p.machine_id === undefined || !p.project_id || !p.task_id) { applyNavigate(p); return; }
+      const seen = { project_id: p.project_id, task_id: p.task_id, chat_id: p.chat_id ?? null };
+      openPlace({ machineId: p.machine_id, projectId: p.project_id, taskId: p.task_id, chatId: p.chat_id ?? null })
+        .then((where) => {
+          if (where === "here") applyNavigate(p);
+          // Seen: nothing left for the inbox to say. It keeps what it can't remove.
+          void removeFromInbox(p.machine_id ?? null, [seen]).catch(() => undefined);
+        })
+        .catch((error: Error) => showBannerRef.current(error.message, "error"));
+    };
+    // The shell leaves out a machine that is its own.
+    const fromShell = (p: NavigatePayload) => navigateThere({ ...p, machine_id: p.machine_id ?? null });
+
     // 1. Drain any tray:navigate that Rust stashed before this listener
     //    was alive (covers the async-listen race).
     invoke<NavigatePayload | null>("tray_take_pending_navigate")
       .then((p) => {
-        if (p) applyNavigate(p);
+        if (p) fromShell(p);
       })
       .catch(() => {
         /* not running in Tauri or command unavailable — silently skip */
@@ -970,7 +1004,11 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     //    listener.
     let cancelled = false;
     let unlistenFn: (() => void) | null = null;
-    listen<NavigatePayload>("tray:navigate", (e) => applyNavigate(e.payload))
+    listen<NavigatePayload>("tray:navigate", (e) => {
+      // Handled: kept, it would come again when the app is rebuilt for another machine.
+      void invokeQuiet("tray_take_pending_navigate");
+      fromShell(e.payload);
+    })
       .then((fn) => {
         if (cancelled) {
           fn();
@@ -985,7 +1023,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
     //    windows ignore it; they use the tray:navigate channel above.
     const onWindowNavigate = (e: Event) => {
       const detail = (e as CustomEvent<NavigatePayload>).detail;
-      if (detail) applyNavigate(detail);
+      if (detail) navigateThere(detail);
     };
     window.addEventListener("grove:navigate", onWindowNavigate);
     const onActivityOpen = () => {
@@ -1026,8 +1064,11 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // Counts the times the user asked for a page: over Blitz's board, that page has to come to the front.
   const [pageAsks, setPageAsks] = useState(0);
   const openPage = useCallback((page: string) => { showBuddy(null); setActiveItem(page); setPageAsks((n) => n + 1); }, []);
-  const handleNavigate = (page: string, data?: Record<string, unknown>) => {
+  const handleNavigate = (page: string, asked?: Record<string, unknown>) => {
     setPageAsks((n) => n + 1);
+    // New starts where the user is: in the Task on screen, unless another is named.
+    const place = page === "new" && !asked && activeItem === "tasks" && !buddyInPlace ? readTaskPageLocation(selectedProject?.id) : null;
+    const data = place?.taskId ? { taskId: place.taskId } : asked;
     // A Buddy's own Project never opens in the shell; show that Buddy instead.
     const buddy = buddies.items.find((item) => item.project_hash === data?.projectId);
     if (buddy) { openBuddy(buddy.id); return; }
@@ -1601,7 +1642,7 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
   // Both workspace layouts put their Orbit toolbar (panel toggles, git actions) in this header.
   // The laptop fold's workspace has no window header: its toolbar is on the lower screen.
   const laptopWorkspace = laptopFolded && inWorkspace && (activeItem === "tasks" || workShown);
-  const orbitHeaderVisible = !laptopWorkspace && (((activeItem === "tasks" || workShown) && !buddyInPlace) || effectiveSidebarMode === "collapsed");
+  const orbitHeaderVisible = !laptopWorkspace && (((activeItem === "tasks" || workShown) && !buddyInPlace) || pageFillsWindow);
   // Orbit pages that own their whole surface (own scroll, no outer padding).
   const isOrbitEdgeToEdgePage = (activeItem === "settings" || activeItem === "dashboard" || activeItem === "skills" || activeItem === "memory" || activeItem === "automation" || activeItem === "statistics" || activeItem === "resource" || activeItem === "projects" || activeItem.startsWith("plugin:") || activeItem.startsWith("shared:"));
   const isFullWidthPage =
@@ -1782,16 +1823,16 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
       {orbitPhone && <button ref={orbitScrimRef} type="button" className={`orbit-phone-scrim${drawerOpen ? " is-open" : ""}`} aria-label="Close menu" tabIndex={drawerOpen ? undefined : -1} aria-hidden={!drawerOpen || undefined} onClick={() => setDrawerOpen(false)} />}
       <div className={isMobile ? "flex w-full min-h-0 flex-1" : "flex w-full h-full"}>
             {!isMobile && <div className={`orbit-window-header${hasMacTrafficLights ? " has-mac-controls" : ""}${orbitHeaderVisible ? "" : " is-hidden"}`}>
-              <div id="orbit-window-toolbar" className={`orbit-workspace-toolbar${effectiveSidebarMode === "collapsed" ? " is-collapsed" : ""}${hasMacTrafficLights ? " has-mac-controls" : ""}`} data-tauri-drag-region="deep" data-window-drag-strip>
+              <div id="orbit-window-toolbar" className={`orbit-workspace-toolbar${pageFillsWindow ? " is-collapsed" : ""}${hasMacTrafficLights ? " has-mac-controls" : ""}`} data-tauri-drag-region="deep" data-window-drag-strip>
                 <div id="orbit-workspace-toolbar" className="orbit-toolbar-slot" />
               </div>
             </div>}
             <div
               data-grove-sidebar
-              className={isMobile ? "hidden" : laptopFolded ? `is-fold-sheet${laptopWorkspace ? " is-fold-laptop" : ""}` : undefined}
+              className={isMobile ? "hidden" : laptopFolded ? `is-fold-sheet${laptopWorkspace ? " is-fold-laptop" : ""}` : sidebarFloats ? "is-over" : undefined}
               style={laptopFold && laptopFolded ? ({ "--fold-top": `${laptopFold.top + laptopFold.gap}px` } as CSSProperties) : undefined}
-              onClickCapture={laptopFolded ? (event) => {
-                // On the lower screen the sidebar is a sheet: picking a page or a session closes it.
+              onClickCapture={laptopFolded || sidebarFloats ? (event) => {
+                // On the lower screen the sidebar is a sheet, in a narrow window it lies over the page: picking a page or a session closes it.
                 const row = (event.target as HTMLElement).closest(".orbit-row");
                 if (row && !row.hasAttribute("aria-expanded")) setSidebarMode("collapsed");
               } : undefined}
@@ -1800,13 +1841,14 @@ function AppContent({ pageVisible = true }: { pageVisible?: boolean }) {
                 <div className="orbit-fold-scrim" aria-hidden="true" onClick={() => setSidebarMode("collapsed")} />
                 <button type="button" className="orbit-fold-grab" aria-label="Close sidebar" onClick={() => setSidebarMode("collapsed")} onTouchStart={(event) => { foldGrabY.current = event.touches[0].clientY; }} onTouchMove={(event) => { if (event.touches[0].clientY - foldGrabY.current > 40) setSidebarMode("collapsed"); }} />
               </>}
+              {sidebarFloats && effectiveSidebarMode === "expanded" && <div className="orbit-over-scrim" aria-hidden="true" onClick={closeSidebarOver} />}
               {!isMobile && <OrbitSidebar activeItem={buddyInPlace ? "" : activeItem} collapsed={effectiveSidebarMode === "collapsed"} onCollapse={() => {
                 setSidebarMode(effectiveSidebarMode === "collapsed" ? "expanded" : "collapsed");
               }} onItemClick={handleItemClick} onNavigate={handleNavigate} onSearch={openCommandPalette} onProjectSwitch={handleProjectSwitch} onManageProjects={onManageProjects} onAddProject={onAddProject} plugins={sidebarPlugins} />}</div>
             <main
               className={isMobile ? `relative min-h-0 flex-1 orbit-phone-main${activeItem === "tasks" || activeItem === "work" ? " is-workspace" : ""} ${activeItem === "tasks" || activeItem === "work" || activeItem === "new" ? "overflow-hidden" : "overflow-y-auto"}` : `fixed inset-y-0 right-0 bg-[var(--color-bg)] transition-[left] duration-200 ease-in-out ${isFullWidthPage && !isDashboardPage ? "overflow-hidden" : "overflow-y-auto"}`}
               style={isMobile ? undefined : {
-                left: effectiveSidebarMode === "collapsed" || laptopFolded ? "0px" : "var(--orbit-sidebar-width, 256px)",
+                left: pageFillsWindow || laptopFolded ? "0px" : "var(--orbit-sidebar-width, 256px)",
                 top: `calc(${orbitHeaderVisible ? (hasMacTrafficLights ? "54px" : "var(--orbit-header-height, 40px)") : "0px"} + env(safe-area-inset-top))`,
                 // A full-bleed iOS window: stay clear of iPhone Duo's column and the home indicator.
                 right: "env(safe-area-inset-right)",

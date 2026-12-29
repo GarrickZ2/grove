@@ -33,6 +33,10 @@ pub struct NavigatePayload {
     task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chat_id: Option<String>,
+    /// The paired machine the ids are of; None for this one, whichever the
+    /// window shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine_id: Option<String>,
 }
 
 struct PendingEntry {
@@ -108,6 +112,7 @@ pub fn tray_open_main(app: AppHandle) -> Result<(), String> {
         project_id: None,
         task_id: None,
         chat_id: None,
+        machine_id: None,
     };
     let _ = app.emit_to("main", "tray:navigate", &payload);
     record_navigate(payload);
@@ -124,6 +129,7 @@ pub fn tray_open_settings(app: AppHandle) -> Result<(), String> {
         project_id: None,
         task_id: None,
         chat_id: None,
+        machine_id: None,
     };
     let _ = app.emit_to("main", "tray:navigate", &payload);
     record_navigate(payload);
@@ -138,6 +144,7 @@ pub fn tray_open_task(
     project_id: String,
     task_id: String,
     chat_id: Option<String>,
+    machine_id: Option<String>,
 ) -> Result<(), String> {
     surface_main(&app)?;
     let payload = NavigatePayload {
@@ -145,6 +152,7 @@ pub fn tray_open_task(
         project_id: Some(project_id),
         task_id: Some(task_id),
         chat_id,
+        machine_id,
     };
     let _ = app.emit_to("main", "tray:navigate", &payload);
     record_navigate(payload);

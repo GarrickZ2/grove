@@ -93,6 +93,7 @@ pub fn notify_banner(
     is_permission: bool,
     approve_opt: Option<String>,
     deny_opt: Option<String>,
+    machine_id: Option<String>,
 ) {
     crate::hooks::send_banner(
         &title,
@@ -103,6 +104,7 @@ pub fn notify_banner(
         is_permission,
         approve_opt.as_deref(),
         deny_opt.as_deref(),
+        machine_id.as_deref(),
     );
 }
 
@@ -837,7 +839,7 @@ pub async fn execute(port: u16, remote_url: Option<String>) {
             )
             .title("Grove")
             .inner_size(1440.0, 900.0)
-            .min_inner_size(380.0, 600.0)
+            .min_inner_size(600.0, 600.0)
             .center()
             // Hidden while the launch window plays; `launch_reveal` fades it in.
             .visible(false)
@@ -946,9 +948,26 @@ pub async fn execute(port: u16, remote_url: Option<String>) {
                 // and Quit Grove keep working — then append our View submenu.
                 let menu = Menu::default(app.handle())?;
                 menu.append(&view)?;
+                // In the app menu, right below About, as on any Mac app.
+                #[cfg(target_os = "macos")]
+                if let Some(tauri::menu::MenuItemKind::Submenu(app_menu)) =
+                    menu.items()?.into_iter().next()
+                {
+                    let preferences = MenuItemBuilder::with_id("preferences", "Preferences…")
+                        .accelerator("Cmd+,")
+                        .build(app)?;
+                    let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
+                    app_menu.insert_items(&[&preferences, &separator], 2)?;
+                }
                 app.set_menu(menu)?;
                 app.on_menu_event(move |app, event| {
                     use tauri::Manager;
+                    if event.id().as_ref() == "preferences" {
+                        if let Err(e) = crate::tray::tray_open_settings(app.clone()) {
+                            eprintln!("[Grove] failed to open Settings: {}", e);
+                        }
+                        return;
+                    }
                     let Some(window) = app.get_webview_window("main") else {
                         return;
                     };
@@ -1123,7 +1142,8 @@ fn handle_grove_deep_link(app: &tauri::AppHandle, url_str: &str) {
     let chat_id = query.get("chatId").cloned().filter(|s| !s.is_empty());
 
     if parsed_url.host_str() == Some("open-task") {
-        if let Err(e) = crate::tray::tray_open_task(app.clone(), project_id, task_id, chat_id) {
+        if let Err(e) = crate::tray::tray_open_task(app.clone(), project_id, task_id, chat_id, None)
+        {
             eprintln!("[DeepLink] Open task navigation failed: {}", e);
         }
     } else if parsed_url.host_str() == Some("resolve-permission") {

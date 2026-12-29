@@ -15,7 +15,7 @@
         "title": "Grove",
         "width": 1200,
         "height": 800,
-        "minWidth": 380,
+        "minWidth": 600,
         "minHeight": 600,
         "center": true,
         "resizable": true,
