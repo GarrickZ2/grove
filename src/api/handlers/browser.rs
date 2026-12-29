@@ -1,6 +1,6 @@
 //! The Browser panel: live view of a Task's browser and the user's controls.
 //!
-//! The driver's stream only accepts local origins, so the panel always goes
+//! The driver's stream only accepts its own origin, so the panel always goes
 //! through this proxy. That also keeps it behind Grove's auth, which is what
 //! lets a phone connected through Remote watch and use the page.
 
@@ -12,6 +12,7 @@ use axum::Json;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::handshake::client::Request;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message as DriverMessage;
 
@@ -61,13 +62,20 @@ pub async fn stream(
     Ok(ws.on_upgrade(move |socket| proxy(socket, port)))
 }
 
+/// The driver refuses an Origin that differs from its own address, port included.
+fn driver_request(port: u16) -> Option<Request> {
+    let mut request = format!("ws://127.0.0.1:{port}")
+        .into_client_request()
+        .ok()?;
+    let origin = HeaderValue::from_str(&format!("http://127.0.0.1:{port}")).ok()?;
+    request.headers_mut().insert("Origin", origin);
+    Some(request)
+}
+
 async fn proxy(socket: WebSocket, port: u16) {
-    let Ok(mut request) = format!("ws://127.0.0.1:{port}").into_client_request() else {
+    let Some(request) = driver_request(port) else {
         return;
     };
-    request
-        .headers_mut()
-        .insert("Origin", HeaderValue::from_static("http://localhost"));
     let Ok((driver, _)) = tokio_tungstenite::connect_async(request).await else {
         return;
     };
@@ -91,5 +99,18 @@ async fn proxy(socket: WebSocket, port: u16) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_driver_is_reached_from_its_own_origin() {
+        let request = driver_request(54845).unwrap();
+        let origin = request.headers()["Origin"].to_str().unwrap();
+        let host = request.headers()["Host"].to_str().unwrap();
+        assert_eq!(origin, format!("http://{host}"));
     }
 }
