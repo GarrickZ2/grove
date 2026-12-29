@@ -24,6 +24,20 @@ struct DbState {
 
 static DB: Mutex<Option<DbState>> = Mutex::new(None);
 
+/// The connection this thread uses. Tests that name their own folder have one
+/// apart from the rest: otherwise a thread without a folder, such as a worker
+/// or a test that takes no `test_lock()`, would close the database under them.
+fn slot() -> &'static Mutex<Option<DbState>> {
+    #[cfg(test)]
+    {
+        static ELSEWHERE: Mutex<Option<DbState>> = Mutex::new(None);
+        if super::grove_dir_override().is_none() {
+            return &ELSEWHERE;
+        }
+    }
+    &DB
+}
+
 /// Process-wide lock for tests that touch the database or HOME env var.
 ///
 /// Grove keeps a single global DB connection (`DB` above) whose target path is
@@ -69,7 +83,7 @@ pub fn connection() -> DbGuard {
 /// If `grove_dir()` changed since last call (e.g. test overriding HOME),
 /// the connection is transparently re-opened at the new path.
 pub fn try_connection() -> Result<DbGuard> {
-    let mut guard = DB
+    let mut guard = slot()
         .lock()
         .map_err(|_| GroveError::storage("Database connection lock is poisoned"))?;
     let expected = grove_dir().join("grove.db");
@@ -3406,6 +3420,29 @@ mod tests {
                 Some("buddy".into())
             )
         );
+    }
+
+    /// Reopening runs the migrations again, so a stray thread that closed a
+    /// test's database would also rewrite its rows.
+    #[test]
+    fn a_thread_without_a_folder_leaves_a_tests_database_open() {
+        let _lock = super::test_lock().blocking_lock();
+        let temp = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(temp.path().to_path_buf()));
+        super::connection()
+            .execute_batch("CREATE TEMP TABLE still_open (id INTEGER)")
+            .unwrap();
+        let stray = std::thread::spawn(|| {
+            drop(super::connection());
+            crate::storage::grove_dir()
+        });
+        let elsewhere = stray.join().unwrap();
+        assert!(elsewhere.starts_with(std::env::temp_dir()), "{elsewhere:?}");
+        // A temporary table is gone once its connection is closed.
+        super::connection()
+            .execute("INSERT INTO still_open VALUES (1)", [])
+            .unwrap();
+        crate::storage::set_grove_dir_override(None);
     }
 
     #[test]

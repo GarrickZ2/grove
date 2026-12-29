@@ -153,7 +153,8 @@ jobs:
           name: grove-extension-dist
           path: grove-extension/dist
       - run: cargo clippy --features gui -- -D warnings
-      - run: cargo test
+      # All of it, so that one failure doesn't hide the next.
+      - run: cargo test --no-fail-fast
 
   build:
     name: Build (${{ matrix.cache-key }})

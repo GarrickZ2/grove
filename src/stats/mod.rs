@@ -1097,8 +1097,8 @@ mod tests {
             .iter()
             .map(|a| (a.agent.as_str(), a.cost, a.unpriced.input))
             .collect();
-        assert!(agents.contains(&("claude", 0.25, 0)));
-        assert!(agents.contains(&("traex", 0.0, 900)));
+        assert!(agents.contains(&("claude", 0.25, 0)), "{agents:?}");
+        assert!(agents.contains(&("traex", 0.0, 900)), "{agents:?}");
 
         let model_unpriced: u64 = period.models.iter().map(|m| m.unpriced.input).sum();
         let top_unpriced: u64 = period.top.iter().map(|t| t.unpriced.input).sum();

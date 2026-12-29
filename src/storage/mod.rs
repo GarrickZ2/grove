@@ -63,15 +63,22 @@ pub fn grove_dir() -> PathBuf {
     if let Some(path) = GROVE_DIR_OVERRIDE.with(|o| o.borrow().clone()) {
         return path;
     }
-    // `dirs` ignores HOME on Windows, so tests that isolate storage through it
-    // would otherwise run against the developer's real ~/.grove.
-    #[cfg(all(test, windows))]
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".grove");
+    #[cfg(test)]
+    let home = test_home();
+    #[cfg(not(test))]
+    let home = dirs::home_dir().expect("Cannot find home directory");
+    home.join(".grove")
+}
+
+/// Tests never touch the developer's real ~/.grove: the temporary HOME a test
+/// set (which `dirs` ignores on Windows), or one folder for the whole run.
+#[cfg(test)]
+fn test_home() -> PathBuf {
+    let temp = std::env::temp_dir();
+    match std::env::var_os("HOME").map(PathBuf::from) {
+        Some(home) if home.starts_with(&temp) => home,
+        _ => temp.join(format!("grove-tests-{}", std::process::id())),
     }
-    dirs::home_dir()
-        .expect("Cannot find home directory")
-        .join(".grove")
 }
 
 /// 确保 worktree 目录存在: ~/.grove/worktrees/{project}/

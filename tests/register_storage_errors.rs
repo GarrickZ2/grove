@@ -1,3 +1,7 @@
+//! Runs the real binary with a HOME of its own. Windows takes the home folder
+//! from the system, not from HOME, so there it would write the user's ~/.grove.
+#![cfg(unix)]
+
 use std::path::Path;
 use std::process::{Command, Output};
 
