@@ -5,6 +5,8 @@ pub mod agent_graph_mcp;
 pub mod agent_models;
 pub mod agent_usage;
 pub mod ai;
+pub mod ai_check;
+pub mod ai_soniox;
 pub mod ai_stream;
 pub mod approvals;
 pub mod apps;

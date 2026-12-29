@@ -44,6 +44,7 @@
   html .oc-ring,
   html .oc-orb { width: 40px; height: 40px; }
   html .oc-tool svg { width: 19px; height: 19px; }
+  html .oc-ring svg { width: 24px; height: 24px; }
   html .oc-setup-chip { height: 36px; }
   html .oc-tools { flex: none; }
   html .oc-who { min-width: 0; flex: 1; justify-content: flex-end; }

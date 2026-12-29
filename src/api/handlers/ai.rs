@@ -4,8 +4,9 @@ use crate::api::device_auth::RevocableWebSocketUpgrade as WebSocketUpgrade;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Multipart, Path, Query};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::storage::ai;
@@ -22,10 +23,8 @@ pub struct ProviderDto {
     pub base_url: String,
     /// Masked API key for display (e.g. "sk-****abcd")
     pub api_key: String,
-    pub model: String,
     pub status: String,
     pub supports_speaking: bool,
-    pub supports_live_transcription: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -40,7 +39,6 @@ pub struct CreateProviderRequest {
     pub provider_type: String,
     pub base_url: String,
     pub api_key: String,
-    pub model: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -50,7 +48,6 @@ pub struct UpdateProviderRequest {
     pub provider_type: Option<String>,
     pub base_url: Option<String>,
     pub api_key: Option<String>,
-    pub model: Option<String>,
     pub status: Option<String>,
 }
 
@@ -72,10 +69,8 @@ fn provider_to_dto(p: &ai::ProviderProfile) -> ProviderDto {
         provider_type: p.provider_type.clone(),
         base_url: p.base_url.clone(),
         api_key: mask_api_key(&p.api_key),
-        model: p.model.clone(),
         status: p.status.clone(),
         supports_speaking: crate::speech::supports_provider(p),
-        supports_live_transcription: super::ai_stream::supports_live_transcription(p),
     }
 }
 
@@ -100,8 +95,9 @@ pub async fn create_provider(
         provider_type: req.provider_type,
         base_url: req.base_url,
         api_key: req.api_key,
-        model: req.model,
+        model: String::new(),
         status: "draft".to_string(),
+        check: None,
     };
 
     let dto = provider_to_dto(&profile);
@@ -124,19 +120,7 @@ pub async fn update_provider(
         .find(|p| p.id == id)
         .ok_or(StatusCode::NOT_FOUND)?;
 
-    let capability_source_changed = req
-        .provider_type
-        .as_ref()
-        .is_some_and(|value| value != &profile.provider_type)
-        || req
-            .base_url
-            .as_ref()
-            .is_some_and(|value| value != &profile.base_url)
-        || req
-            .api_key
-            .as_ref()
-            .is_some_and(|value| value != &profile.api_key);
-
+    let before = profile.clone();
     if let Some(name) = req.name {
         profile.name = name;
     }
@@ -149,16 +133,18 @@ pub async fn update_provider(
     if let Some(api_key) = req.api_key {
         profile.api_key = api_key;
     }
-    if let Some(model) = req.model {
-        profile.model = model;
-    }
     if let Some(status) = req.status {
         profile.status = status;
+    }
+    let changed = connection_changed(profile, &before);
+    if changed {
+        profile.status = "draft".to_string();
     }
 
     let dto = provider_to_dto(profile);
     ai::save_providers(&data).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if capability_source_changed {
+    if changed {
+        ai::clear_models(&id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         ai::clear_provider_capability_schema(&id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
 
@@ -179,81 +165,240 @@ pub async fn delete_provider(Path(id): Path<String>) -> Result<StatusCode, Statu
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// POST /api/v1/ai/providers/{id}/verify
-///
-/// Test provider connectivity by calling the models endpoint.
 #[derive(Debug, Serialize)]
 pub struct VerifyResponse {
     pub status: String,
     pub message: String,
 }
 
-pub async fn verify_provider(Path(id): Path<String>) -> Result<Json<VerifyResponse>, StatusCode> {
-    let mut data = ai::load_providers();
-    let profile = data
-        .providers
-        .iter_mut()
-        .find(|p| p.id == id)
-        .ok_or(StatusCode::NOT_FOUND)?;
+/// How many models are tested at once: a test speaks in real time, and
+/// providers limit how much one key may do.
+const TESTS_AT_ONCE: usize = 4;
 
-    // Blocking HTTP call — run off the async runtime. Speaking providers use
-    // their adapter because authentication and discovery endpoints differ
-    // from the OpenAI-compatible provider contract.
-    let profile_snapshot = profile.clone();
-    let (status, message, discovered_schema) = tokio::task::spawn_blocking(move || {
-        if profile_snapshot
-            .provider_type
-            .eq_ignore_ascii_case("ElevenLabs")
-        {
-            return match crate::speech::verify_provider(&profile_snapshot) {
-                Ok(()) => match crate::speech::discover_provider_schema(&profile_snapshot) {
-                    Ok(schema) => (
-                        "verified".to_string(),
-                        "Connection successful; models refreshed".to_string(),
-                        Some(schema),
-                    ),
-                    Err(error) => ("failed".to_string(), error, None),
-                },
-                Err(error) => ("failed".to_string(), error, None),
-            };
-        }
-        let url = format!("{}/models", profile_snapshot.base_url.trim_end_matches('/'));
-        let result = ureq::get(&url)
-            .set(
-                "Authorization",
-                &format!("Bearer {}", profile_snapshot.api_key),
-            )
-            .timeout(std::time::Duration::from_secs(10))
-            .call();
-        match result {
-            Ok(resp) if resp.status() == 200 => (
-                "verified".to_string(),
-                "Connection successful".to_string(),
-                None,
-            ),
-            Ok(resp) => (
-                "failed".to_string(),
-                format!("HTTP {}", resp.status()),
-                None,
-            ),
-            Err(e) => (
-                "failed".to_string(),
-                format!("Connection failed: {}", e),
-                None,
-            ),
-        }
+/// POST /api/v1/ai/providers/{id}/verify
+///
+/// Test the key, read what the provider offers, and find out which of its
+/// speech models work and how (`ai_check`).
+pub async fn verify_provider(Path(id): Path<String>) -> Result<Json<VerifyResponse>, StatusCode> {
+    let provider = ai::get_provider(&id).ok_or(StatusCode::NOT_FOUND)?;
+    // On its own task, so leaving the page doesn't stop it halfway.
+    tokio::spawn(verify(provider))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map(Json)
+}
+
+async fn verify(tested: ai::ProviderProfile) -> Result<VerifyResponse, StatusCode> {
+    let broken = |_| StatusCode::INTERNAL_SERVER_ERROR;
+    let snapshot = tested.clone();
+    let connected = tokio::task::spawn_blocking(move || {
+        let schema = if super::ai_stream::is_elevenlabs(&snapshot) {
+            crate::speech::verify_provider(&snapshot)?;
+            Some(crate::speech::discover_provider_schema(&snapshot)?)
+        } else {
+            None
+        };
+        Ok::<_, String>((schema, super::ai_check::list_models(&snapshot)?))
     })
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    profile.status = status.clone();
-    ai::save_providers(&data).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if let Some(schema) = discovered_schema {
-        ai::save_provider_capability_schema(&id, &schema)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if !still_current(&tested) {
+        return Ok(VerifyResponse {
+            status: "draft".to_string(),
+            message: "The provider changed during the test. Test it again.".to_string(),
+        });
+    }
+    let (schema, models) = match connected {
+        Ok(found) => found,
+        Err(message) => {
+            set_status(&tested.id, "failed").map_err(broken)?;
+            return Ok(VerifyResponse {
+                status: "failed".to_string(),
+                message,
+            });
+        }
+    };
+    set_status(&tested.id, "verified").map_err(broken)?;
+    ai::save_model_list(&tested.id, &models).map_err(broken)?;
+    if let Some(schema) = schema {
+        ai::save_provider_capability_schema(&tested.id, &schema).map_err(broken)?;
     }
 
-    Ok(Json(VerifyResponse { status, message }))
+    // Speech models are few and the test clip is short; text models are tested
+    // when one is chosen.
+    let tested = &tested;
+    futures::stream::iter(models.into_iter().filter(|model| model.speech))
+        .for_each_concurrent(TESTS_AT_ONCE, |model| async move {
+            let _ = test_model(tested, &model.id, ModelUse::Speech).await;
+        })
+        .await;
+    Ok(VerifyResponse {
+        status: "verified".to_string(),
+        message: "Connection successful".to_string(),
+    })
+}
+
+fn set_status(id: &str, status: &str) -> crate::error::Result<()> {
+    let mut data = ai::load_providers();
+    if let Some(provider) = data.providers.iter_mut().find(|p| p.id == id) {
+        provider.status = status.to_string();
+    }
+    ai::save_providers(&data)
+}
+
+/// Whether what a test found no longer describes this provider.
+fn connection_changed(now: &ai::ProviderProfile, before: &ai::ProviderProfile) -> bool {
+    now.provider_type != before.provider_type
+        || now.base_url != before.base_url
+        || now.api_key != before.api_key
+}
+
+fn still_current(tested: &ai::ProviderProfile) -> bool {
+    ai::get_provider(&tested.id).is_some_and(|now| !connection_changed(&now, tested))
+}
+
+// ─── Models ─────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelUse {
+    Speech,
+    Text,
+}
+
+/// Test one model and record the result. The error is why it doesn't work.
+async fn test_model(
+    provider: &ai::ProviderProfile,
+    model: &str,
+    model_use: ModelUse,
+) -> Result<(), String> {
+    let speech = match model_use {
+        ModelUse::Speech => Some(super::ai_check::test_speech(provider, model).await),
+        ModelUse::Text => None,
+    };
+    let text = match model_use {
+        ModelUse::Speech => None,
+        ModelUse::Text => Some(super::ai_check::test_text(provider, model).await),
+    };
+    let error = match (&speech, &text) {
+        (Some(Err(e)), _) | (_, Some(Err(e))) => Some(e.clone()),
+        _ => None,
+    };
+    // Too many requests says nothing about the model.
+    let busy = error.as_ref().is_some_and(|e| e.starts_with("HTTP 429"));
+    if !busy && still_current(provider) {
+        ai::update_model_check(&provider.id, model, |check| {
+            if let Some(speech) = speech {
+                check.speech_error = speech.as_ref().err().cloned();
+                (check.streaming, check.one_shot) = speech.unwrap_or_default();
+            }
+            if let Some(text) = text {
+                check.text = text.is_ok();
+                check.text_error = text.err();
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    }
+    error.map_or(Ok(()), Err)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ModelsQuery {
+    /// Ask the providers again first. Lists cost nothing; no model is tested.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ModelsResponse {
+    pub models: Vec<ai::ProviderModel>,
+}
+
+/// GET /api/v1/ai/models — every provider's models and what is known of them.
+pub async fn list_models(Query(query): Query<ModelsQuery>) -> Json<ModelsResponse> {
+    if query.refresh {
+        let lists = ai::load_providers().providers.into_iter().map(|provider| {
+            tokio::task::spawn_blocking(move || {
+                // One that can't be reached keeps the list it had.
+                if let Ok(models) = super::ai_check::list_models(&provider) {
+                    if !models.is_empty() && still_current(&provider) {
+                        let _ = ai::save_model_list(&provider.id, &models);
+                    }
+                }
+            })
+        });
+        futures::future::join_all(lists).await;
+    }
+    Json(ModelsResponse {
+        models: ai::load_models(),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestModelRequest {
+    pub provider_id: String,
+    pub model: String,
+    #[serde(rename = "use")]
+    pub model_use: ModelUse,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TestModelResponse {
+    /// Why the model doesn't work; null when it does.
+    pub error: Option<String>,
+}
+
+/// POST /api/v1/ai/models/test
+pub async fn test_provider_model(
+    Json(req): Json<TestModelRequest>,
+) -> Result<Json<TestModelResponse>, StatusCode> {
+    let model = req.model.trim();
+    if model.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let provider = ai::get_provider(&req.provider_id).ok_or(StatusCode::NOT_FOUND)?;
+    let error = test_model(&provider, model, req.model_use).await.err();
+    Ok(Json(TestModelResponse { error }))
+}
+
+/// A provider with the model a feature chose and what is known of that model.
+fn chosen(provider: &str, model: &str) -> Option<ai::ProviderProfile> {
+    let providers = ai::load_providers().providers;
+    let mut found = providers
+        .iter()
+        .find(|p| p.id == provider)
+        .or_else(|| providers.iter().find(|p| p.name == provider))?
+        .clone();
+    // Settings from when a provider had one model name none.
+    if !model.trim().is_empty() {
+        found.model = model.trim().to_string();
+    }
+    found.check = ai::load_models()
+        .into_iter()
+        .find(|known| known.provider_id == found.id && known.id == found.model)
+        .and_then(|known| known.check);
+    Some(found)
+}
+
+pub(crate) fn speech_choice(global: &ai::AudioSettingsGlobal) -> Option<ai::ProviderProfile> {
+    let mut model = global.transcribe_model.as_str();
+    if model.is_empty() && is_elevenlabs_provider(&global.transcribe_provider) {
+        // Its stored model is a voice; speech always went to this one.
+        model = "scribe_v2";
+    }
+    let mut found = chosen(&global.transcribe_provider, model)?;
+    found.check = found.check.filter(ai::ModelCheck::speech_tested);
+    Some(found)
+}
+
+fn is_elevenlabs_provider(key: &str) -> bool {
+    chosen(key, "").is_some_and(|provider| super::ai_stream::is_elevenlabs(&provider))
+}
+
+pub(crate) fn revision_choice(global: &ai::AudioSettingsGlobal) -> Option<ai::ProviderProfile> {
+    chosen(&global.revise_provider, &global.revise_model)
 }
 
 // ─── Agent Voice / Speaking Profile Handlers ───────────────────────────────
@@ -498,6 +643,8 @@ async fn handle_agent_voice_runtime_ws(socket: WebSocket) {
 pub struct AudioSettingsResponse {
     pub enabled: bool,
     pub transcribe_provider: String,
+    pub transcribe_model: String,
+    pub transcribe_mode: ai::TranscribeMode,
     pub preferred_languages: Vec<String>,
     pub toggle_shortcut: String,
     pub push_to_talk_key: String,
@@ -507,6 +654,7 @@ pub struct AudioSettingsResponse {
     pub min_duration: u32,
     pub revise_enabled: bool,
     pub revise_provider: String,
+    pub revise_model: String,
     pub revise_prompt_global: String,
     pub preferred_terms_global: Vec<String>,
     pub preferred_terms_project: Vec<String>,
@@ -514,7 +662,7 @@ pub struct AudioSettingsResponse {
     pub forbidden_terms_project: Vec<String>,
     pub replacements_global: Vec<ReplacementRuleDto>,
     pub replacements_project: Vec<ReplacementRuleDto>,
-    /// Whether the chosen speech provider shows text while the user talks.
+    /// Whether voice input shows text before the user stops talking.
     pub live_transcription: bool,
 }
 
@@ -535,6 +683,10 @@ pub struct AudioQuery {
 pub struct SaveAudioGlobalRequest {
     pub enabled: bool,
     pub transcribe_provider: String,
+    #[serde(default)]
+    pub transcribe_model: String,
+    #[serde(default)]
+    pub transcribe_mode: ai::TranscribeMode,
     pub preferred_languages: Vec<String>,
     pub toggle_shortcut: String,
     pub push_to_talk_key: String,
@@ -544,6 +696,8 @@ pub struct SaveAudioGlobalRequest {
     pub min_duration: u32,
     pub revise_enabled: bool,
     pub revise_provider: String,
+    #[serde(default)]
+    pub revise_model: String,
     pub revise_prompt_global: String,
     pub preferred_terms_global: Vec<String>,
     pub forbidden_terms_global: Vec<String>,
@@ -568,11 +722,19 @@ pub struct SaveAudioProjectRequest {
 /// GET /api/v1/ai/audio?project_id=xxx
 pub async fn get_audio(Query(query): Query<AudioQuery>) -> Json<AudioSettingsResponse> {
     let global = ai::load_audio_global();
-    let live_transcription = ai::load_providers()
-        .providers
-        .iter()
-        .find(|p| p.id == global.transcribe_provider || p.name == global.transcribe_provider)
-        .is_some_and(super::ai_stream::supports_live_transcription);
+    let speech = speech_choice(&global);
+    let live_transcription = speech.as_ref().is_some_and(|p| {
+        super::ai_stream::supports_live_transcription(p)
+            && (global.transcribe_mode == ai::TranscribeMode::Streaming
+                || one_shot_model(p).is_err())
+    });
+    let revision = revision_choice(&global);
+    // By id and with its model, however old the settings are.
+    let named = |choice: Option<ai::ProviderProfile>| {
+        choice.map_or_else(Default::default, |p| (p.id, p.model))
+    };
+    let (transcribe_provider, transcribe_model) = named(speech);
+    let (revise_provider, revise_model) = named(revision);
 
     let (project_preferred, project_forbidden, project_replacements) =
         if let Some(ref project_id) = query.project_id {
@@ -588,7 +750,9 @@ pub async fn get_audio(Query(query): Query<AudioQuery>) -> Json<AudioSettingsRes
 
     Json(AudioSettingsResponse {
         enabled: global.enabled,
-        transcribe_provider: global.transcribe_provider,
+        transcribe_provider,
+        transcribe_model,
+        transcribe_mode: global.transcribe_mode,
         preferred_languages: global.preferred_languages,
         toggle_shortcut: global.toggle_shortcut,
         push_to_talk_key: global.push_to_talk_key,
@@ -596,7 +760,8 @@ pub async fn get_audio(Query(query): Query<AudioQuery>) -> Json<AudioSettingsRes
         max_duration: global.max_duration,
         min_duration: global.min_duration,
         revise_enabled: global.revise_enabled,
-        revise_provider: global.revise_provider,
+        revise_provider,
+        revise_model,
         revise_prompt_global: global.revise_prompt,
         preferred_terms_global: global.preferred_terms,
         preferred_terms_project: project_preferred,
@@ -628,6 +793,8 @@ pub async fn save_audio_global(
     let data = ai::AudioSettingsGlobal {
         enabled: req.enabled,
         transcribe_provider: req.transcribe_provider,
+        transcribe_model: req.transcribe_model,
+        transcribe_mode: req.transcribe_mode,
         preferred_languages: req.preferred_languages,
         toggle_shortcut: req.toggle_shortcut,
         push_to_talk_key: req.push_to_talk_key,
@@ -636,6 +803,7 @@ pub async fn save_audio_global(
         min_duration: req.min_duration,
         revise_enabled: req.revise_enabled,
         revise_provider: req.revise_provider,
+        revise_model: req.revise_model,
         revise_prompt: req.revise_prompt_global,
         preferred_terms: req.preferred_terms_global,
         forbidden_terms: req.forbidden_terms_global,
@@ -698,17 +866,31 @@ pub struct TranscribeResponse {
 /// Accepts multipart form:
 /// - `audio`: audio file (webm/wav/mp3)
 /// - `project_id` (optional): project ID for project-scoped settings
-pub async fn transcribe(mut multipart: Multipart) -> Result<Json<TranscribeResponse>, StatusCode> {
+pub async fn transcribe(multipart: Multipart) -> Result<Json<TranscribeResponse>, Response> {
+    transcribe_recording(multipart)
+        .await
+        .map_err(|(status, message)| match message {
+            Some(message) => {
+                (status, Json(serde_json::json!({ "error": message }))).into_response()
+            }
+            None => status.into_response(),
+        })
+}
+
+/// Why a recording wasn't transcribed, in the provider's words where it gave any.
+type TranscribeFailure = (StatusCode, Option<String>);
+
+async fn transcribe_recording(
+    mut multipart: Multipart,
+) -> Result<Json<TranscribeResponse>, TranscribeFailure> {
+    let bad_request = || (StatusCode::BAD_REQUEST, None);
+    let broken = || (StatusCode::INTERNAL_SERVER_ERROR, None);
     let mut audio_data: Option<Vec<u8>> = None;
     let mut audio_ext = "webm".to_string();
     let mut project_id: Option<String> = None;
 
     // Parse multipart fields
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|_| StatusCode::BAD_REQUEST)?
-    {
+    while let Some(field) = multipart.next_field().await.map_err(|_| bad_request())? {
         let name = field.name().unwrap_or("").to_string();
         match name.as_str() {
             "audio" => {
@@ -722,77 +904,59 @@ pub async fn transcribe(mut multipart: Multipart) -> Result<Json<TranscribeRespo
                         }
                     }
                 }
-                audio_data = Some(
-                    field
-                        .bytes()
-                        .await
-                        .map_err(|_| StatusCode::BAD_REQUEST)?
-                        .to_vec(),
-                );
+                audio_data = Some(field.bytes().await.map_err(|_| bad_request())?.to_vec());
             }
             "project_id" => {
-                project_id = Some(field.text().await.map_err(|_| StatusCode::BAD_REQUEST)?);
+                project_id = Some(field.text().await.map_err(|_| bad_request())?);
             }
             _ => {}
         }
     }
 
-    let audio_data = audio_data.ok_or(StatusCode::BAD_REQUEST)?;
+    let audio_data = audio_data.ok_or_else(bad_request)?;
 
     // #8: Reject audio files > 25 MB (matches OpenAI Whisper limit)
     const MAX_AUDIO_SIZE: usize = 25 * 1024 * 1024;
     if audio_data.len() > MAX_AUDIO_SIZE {
-        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, None));
     }
 
     // Load settings
     let global = ai::load_audio_global();
     let project_settings = project_id.as_deref().map(ai::load_audio_project);
-    let providers = ai::load_providers();
-
-    // #10: Helper — find provider by ID first, fall back to name
-    let find_provider = |key: &str| -> Option<&ai::ProviderProfile> {
-        providers
-            .providers
-            .iter()
-            .find(|p| p.id == key)
-            .or_else(|| providers.providers.iter().find(|p| p.name == key))
-    };
 
     // ── Step 1: Transcribe ──────────────────────────────────────────────────
 
-    let transcribe_provider = find_provider(&global.transcribe_provider).ok_or_else(|| {
-        eprintln!(
-            "[transcribe] Provider not found: {}",
-            global.transcribe_provider
-        );
-        StatusCode::BAD_REQUEST
+    let t_provider = speech_choice(&global).ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            Some("Choose a speech model in Settings.".to_string()),
+        )
     })?;
-
-    let t_provider = transcribe_provider.clone();
-    let t_language = global.preferred_languages.first().cloned();
+    let t_model = one_shot_model(&t_provider).map_err(|e| (StatusCode::BAD_REQUEST, Some(e)))?;
+    let t_hints = super::ai_stream::hints(&global, project_settings.as_ref());
 
     let raw_transcript = tokio::task::spawn_blocking(move || {
-        transcribe_once(
-            &t_provider,
-            &audio_data,
-            &format!("recording.{}", audio_ext),
-            t_language.as_deref(),
-        )
+        let recording = Recording {
+            audio: &audio_data,
+            filename: &format!("recording.{}", audio_ext),
+        };
+        transcribe_with(&t_provider, &t_model, &recording, &t_hints)
     })
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|_| broken())?
     .map_err(|e| {
         eprintln!("[transcribe] Transcription API error: {}", e);
-        StatusCode::BAD_GATEWAY
+        (
+            StatusCode::BAD_GATEWAY,
+            Some(super::ai_check::provider_message(&e)),
+        )
     })?;
 
     // ── Step 2: Revise (optional) ───────────────────────────────────────────
 
     let revised = if global.revise_enabled {
-        let revise_provider = find_provider(&global.revise_provider);
-
-        if let Some(provider) = revise_provider {
+        if let Some(provider) = revision_choice(&global) {
             let system_prompt =
                 build_revision_prompt(&global, project_settings.as_ref(), &raw_transcript);
             let r_base_url = provider.base_url.clone();
@@ -810,7 +974,7 @@ pub async fn transcribe(mut multipart: Multipart) -> Result<Json<TranscribeRespo
                 )
             })
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|_| broken())?
             {
                 Ok(text) => Some(text),
                 Err(e) => {
@@ -834,22 +998,55 @@ pub async fn transcribe(mut multipart: Multipart) -> Result<Json<TranscribeRespo
     }))
 }
 
+/// The model a finished recording goes to, or why there is none.
+pub(crate) fn one_shot_model(provider: &ai::ProviderProfile) -> Result<String, String> {
+    match &provider.check {
+        Some(check) => check.one_shot.clone().ok_or_else(|| {
+            let model = match &check.streaming {
+                Some(streaming) => streaming.model.as_str(),
+                None => provider.model.as_str(),
+            };
+            format!("{model} doesn't take recordings. Choose another speech model in Settings.")
+        }),
+        None if provider.model.trim().is_empty() => {
+            Err("Choose a speech model in Settings.".to_string())
+        }
+        None => Ok(super::ai_check::pair(provider, provider.model.trim()).1),
+    }
+}
+
+pub(crate) struct Recording<'a> {
+    pub audio: &'a [u8],
+    pub filename: &'a str,
+}
+
 /// Transcribe one recording with the provider's own API.
-pub(crate) fn transcribe_once(
+pub(crate) fn transcribe_with(
     provider: &ai::ProviderProfile,
-    audio_data: &[u8],
-    filename: &str,
-    language: Option<&str>,
+    model: &str,
+    recording: &Recording,
+    hints: &super::ai_stream::Hints,
 ) -> Result<String, String> {
-    if provider.provider_type.eq_ignore_ascii_case("elevenlabs") {
-        return call_elevenlabs_transcription(provider, audio_data, filename, language);
+    let language = hints.languages.first().map(String::as_str);
+    if super::ai_soniox::is_soniox(provider) {
+        return super::ai_soniox::transcribe(
+            provider,
+            model,
+            recording.audio,
+            recording.filename,
+            &hints.languages,
+            &hints.terms,
+        );
+    }
+    if super::ai_stream::is_elevenlabs(provider) {
+        return call_elevenlabs_transcription(provider, model, recording, language);
     }
     call_transcription_api(
         &provider.base_url,
         &provider.api_key,
-        &provider.model,
-        audio_data,
-        filename,
+        model,
+        recording.audio,
+        recording.filename,
         language,
     )
 }
@@ -857,8 +1054,8 @@ pub(crate) fn transcribe_once(
 /// ElevenLabs Scribe: `POST /v1/speech-to-text`.
 fn call_elevenlabs_transcription(
     provider: &ai::ProviderProfile,
-    audio_data: &[u8],
-    filename: &str,
+    model: &str,
+    recording: &Recording,
     language: Option<&str>,
 ) -> Result<String, String> {
     let url = format!(
@@ -867,8 +1064,14 @@ fn call_elevenlabs_transcription(
     );
     let boundary = format!("----GroveBoundary{}", uuid::Uuid::new_v4().simple());
     let mut body = Vec::new();
-    append_multipart_file(&mut body, &boundary, "file", filename, audio_data);
-    append_multipart_text(&mut body, &boundary, "model_id", "scribe_v2");
+    append_multipart_file(
+        &mut body,
+        &boundary,
+        "file",
+        recording.filename,
+        recording.audio,
+    );
+    append_multipart_text(&mut body, &boundary, "model_id", model);
     if let Some(lang) = language {
         append_multipart_text(
             &mut body,
@@ -909,7 +1112,7 @@ fn call_elevenlabs_transcription(
 }
 
 /// Call an OpenAI-compatible /audio/transcriptions endpoint
-pub(crate) fn call_transcription_api(
+fn call_transcription_api(
     base_url: &str,
     api_key: &str,
     model: &str,
@@ -936,8 +1139,8 @@ pub(crate) fn call_transcription_api(
         append_multipart_text(&mut body, &boundary, "language", &iso);
     }
 
-    // Response format
-    append_multipart_text(&mut body, &boundary, "response_format", "text");
+    // Every provider of this API answers JSON; OpenRouter refuses plain text.
+    append_multipart_text(&mut body, &boundary, "response_format", "json");
 
     // Closing boundary
     body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
@@ -953,9 +1156,11 @@ pub(crate) fn call_transcription_api(
 
     match response {
         Ok(resp) => resp
-            .into_string()
-            .map(|s| s.trim().to_string())
-            .map_err(|e| format!("Failed to read response: {}", e)),
+            .into_json::<serde_json::Value>()
+            .map_err(|e| format!("Failed to read response: {}", e))?["text"]
+            .as_str()
+            .map(|text| text.trim().to_string())
+            .ok_or_else(|| "The provider returned no text".to_string()),
         Err(ureq::Error::Status(status, resp)) => {
             let body_text = resp
                 .into_string()
@@ -985,7 +1190,7 @@ pub(crate) fn call_revision_api(
         transcript
     );
 
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "model": model,
         "messages": [
             { "role": "system", "content": system_prompt },
@@ -993,13 +1198,28 @@ pub(crate) fn call_revision_api(
         ],
         "temperature": 0.3
     });
-
-    let response = ureq::post(&url)
-        .set("Authorization", &format!("Bearer {}", api_key))
-        .set("Content-Type", "application/json")
-        .timeout(std::time::Duration::from_secs(30))
-        .send_string(&body.to_string())
-        .map_err(|e| format!("HTTP error: {}", e))?;
+    let ask = |body: &serde_json::Value| {
+        ureq::post(&url)
+            .set("Authorization", &format!("Bearer {}", api_key))
+            .set("Content-Type", "application/json")
+            .timeout(std::time::Duration::from_secs(30))
+            .send_string(&body.to_string())
+            .map_err(|e| match e {
+                ureq::Error::Status(status, response) => format!(
+                    "HTTP {status}: {url} — body: {}",
+                    response.into_string().unwrap_or_default()
+                ),
+                e => format!("HTTP error: {e}"),
+            })
+    };
+    let response = match ask(&body) {
+        // Reasoning models only take their own temperature.
+        Err(e) if e.starts_with("HTTP 400") && e.contains("temperature") => {
+            body.as_object_mut().map(|body| body.remove("temperature"));
+            ask(&body)?
+        }
+        answer => answer?,
+    };
 
     let resp_body: serde_json::Value = response
         .into_json()
@@ -1223,7 +1443,7 @@ fn append_multipart_text(body: &mut Vec<u8>, boundary: &str, name: &str, value: 
     body.extend_from_slice(b"\r\n");
 }
 
-fn append_multipart_file(
+pub(crate) fn append_multipart_file(
     body: &mut Vec<u8>,
     boundary: &str,
     name: &str,

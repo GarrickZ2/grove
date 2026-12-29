@@ -50,6 +50,12 @@
 /* Small pills */
 .ost-v-badge{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;white-space:nowrap;color:var(--o-muted);background:var(--o-selected)}
 .ost-v-badge.is-accent{color:var(--o-accent);background:var(--o-accent-soft)}
+.oui-row-title:has(>.ost-v-badge){flex-wrap:wrap}
+.ost-v-badge.is-warn{color:var(--o-warn);background:color-mix(in oklab,var(--o-warn) 12%,transparent)}
+.ost-v-filter{display:flex;flex-shrink:0;flex-wrap:wrap;gap:4px;padding:6px 8px;border-bottom:1px solid var(--color-border);max-height:96px;overflow-y:auto}
+.ost-v-filter button{height:24px;padding:0 9px;border-radius:12px;font-size:12px;color:var(--color-text-muted)}
+.ost-v-filter button:hover{color:var(--color-text)}
+.ost-v-filter button[aria-pressed="true"]{background:color-mix(in srgb,var(--color-text) 10%,transparent);color:var(--color-text);font-weight:500}
 .ost-v-id{font-family:var(--o-font-mono);font-size:11px;color:var(--o-muted)}
 .ost-v-step{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:600;color:var(--o-muted);background:var(--o-selected)}
 .ost-v-arrow{display:inline-block;margin:0 6px;color:var(--o-muted)}
@@ -84,10 +90,24 @@
 /* Footer actions */
 /* Floating save bar: sticks to the bottom of the pane, only while saveable. */
 
+/* AI providers: a provider's models open under its row */
+.ost-v-models .oui-row{min-height:40px;padding-left:58px}
+.oui-row:has(>.oui-row-control>.ost-v-models-toggle){flex-wrap:wrap;row-gap:4px}
+.oui-row:has(>.oui-row-control>.ost-v-models-toggle)>.oui-row-copy{flex:1 1 200px}
+.oui-row:has(>.oui-row-control>.ost-v-models-toggle)>.oui-row-control{margin-left:auto}
+.ost-v-models-toggle svg{transition:transform 180ms var(--o-ease-toggle,ease)}
+.ost-v-models-toggle[aria-expanded="true"] svg{transform:rotate(90deg)}
+@media (prefers-reduced-motion:reduce){.ost-v-models-toggle svg{transition:none}}
+
 /* AI providers: inline edit form */
 .ost-v-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+.ost-v-form-label .ost-v-badge{margin-left:6px}
 .ost-v-form :is(label,.ost-v-form-label){display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px;font-weight:500;color:var(--o-muted)}
 .ost-v-form .oui-field{width:100%;box-sizing:border-box}
+/* A picker beside a text field: the same box. */
+.ost-v-form .ost-v-select{height:30px;padding-block:0;border-radius:var(--o-radius);background:var(--o-bg);font-size:12.5px}
+.ost-v-form .ost-v-select:not(:hover,.ring-1){border-color:var(--o-border)}
+@media (pointer:coarse){.ost-v-form .ost-v-select{height:40px;font-size:16px}}
 .ost-v-form .is-wide{grid-column:1/-1}
 .ost-v-form-actions{display:flex;align-items:center;gap:8px;margin-top:14px}
 .ost-v-status{--oui-status:var(--o-warn)}

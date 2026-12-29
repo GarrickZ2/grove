@@ -10,7 +10,7 @@
 .orbit-new__composer { z-index: 1; }
 .orbit-new__input { field-sizing: content; }
 /* The composer is contentEditable (for @-mention chips), so its placeholder is drawn here. */
-.orbit-new__input[data-empty]::before { content: attr(data-placeholder); display: block; height: 0; color: var(--color-text-muted); pointer-events: none; }
+.orbit-new__input[data-empty]:not([data-dictating])::before { content: attr(data-placeholder); display: block; height: 0; color: var(--color-text-muted); pointer-events: none; }
 /* Recessed tray under the composer, like a drawer pulled out from beneath it. */
 .orbit-new__context { display: flex; align-items: center; gap: 2px; margin: -18px 20px 0; padding: 22px 10px 6px; border-radius: 0 0 18px 18px; background: color-mix(in oklab, var(--color-text) 4%, var(--color-bg)); transition: opacity .2s ease; }
 .orbit-new__chip { display: inline-flex; max-width: 260px; height: 28px; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-muted); font-size: 12.5px; cursor: pointer; }
@@ -45,7 +45,11 @@
 /* Phone: the tray sits at the screen's bottom, so its pickers open upward, anchored to the
    whole tray (not the chip) so they never run off the right edge. */
 .orbit-new.is-phone .orbit-new__context { position: relative; }
-.orbit-new.is-phone .orbit-new__tray-picker { position: static; }
+.orbit-new.is-phone .orbit-new__tray-picker { position: static; min-width: 0; }
+.orbit-new.is-phone .orbit-new__chip { max-width: 100%; }
+/* Beside long names "Local" still reads. */
+.orbit-new.is-phone .orbit-new__tray-picker:last-child { min-width: 94px; }
+.orbit-new.is-phone .orbit-new__chip svg { flex: none; }
 .orbit-new.is-phone .orbit-new__context .picker-menu { right: 0; left: 0; width: auto; max-width: none; max-height: min(320px, 55dvh); }
 
 /* First-run starter prompts (Onboarding board): fill the composer, never send. */
@@ -127,7 +131,10 @@ html.grove-keyboard-open .orbit-new.is-phone.is-laptop .orbit-new__stack { grid-
 html.grove-keyboard-open .orbit-new.is-phone.is-laptop .orbit-new__title { align-self: start; margin-top: 24px; }
 
 /* Touch: the tray under the composer is the same glass as the composer. */
-.orbit-new.is-phone .orbit-new__context { background: var(--glass-fill); box-shadow: var(--glass-rim); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
+/* The glass is a layer of its own: on the tray it would keep the menus, which open upward, under the composer. */
+.orbit-new.is-phone .orbit-new__context { background: none; }
+.orbit-new.is-phone .orbit-new__context::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--glass-fill); box-shadow: var(--glass-rim); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); pointer-events: none; }
+.orbit-new.is-phone .orbit-new__chip { position: relative; }
 
 /* In a Task's workspace, in the Agent's place: the New page on the workspace's own ground. */
 .orbit-new-slot { position: relative; flex: 1; width: 100%; min-width: 0; height: 100%; min-height: 0; background: var(--color-bg); }

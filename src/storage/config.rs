@@ -475,6 +475,15 @@ impl Default for BrowserControlConfig {
     }
 }
 
+/// How voice input is transcribed where the provider can do both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscribeMode {
+    #[default]
+    Streaming,
+    OneShot,
+}
+
 /// Global Audio Config
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioConfig {
@@ -482,6 +491,10 @@ pub struct AudioConfig {
     pub enabled: bool,
     #[serde(default)]
     pub transcribe_provider: String,
+    #[serde(default)]
+    pub transcribe_model: String,
+    #[serde(default)]
+    pub transcribe_mode: TranscribeMode,
     #[serde(default)]
     pub preferred_languages: Vec<String>,
     #[serde(default)]
@@ -498,6 +511,8 @@ pub struct AudioConfig {
     pub revise_enabled: bool,
     #[serde(default)]
     pub revise_provider: String,
+    #[serde(default)]
+    pub revise_model: String,
     #[serde(default)]
     pub revise_prompt_global: String,
 }
@@ -516,6 +531,8 @@ impl Default for AudioConfig {
         Self {
             enabled: false,
             transcribe_provider: String::new(),
+            transcribe_model: String::new(),
+            transcribe_mode: TranscribeMode::default(),
             preferred_languages: Vec::new(),
             toggle_shortcut: String::new(),
             push_to_talk_key: String::new(),
@@ -524,6 +541,7 @@ impl Default for AudioConfig {
             min_duration: default_min_duration(),
             revise_enabled: false,
             revise_provider: String::new(),
+            revise_model: String::new(),
             revise_prompt_global: String::new(),
         }
     }

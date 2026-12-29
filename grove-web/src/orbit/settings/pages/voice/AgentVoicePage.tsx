@@ -1,14 +1,15 @@
 import { useState, type ReactNode } from "react";
 import { Headphones, Loader2, Pause, Pencil, Play, Plus, Trash2, Volume2 } from "lucide-react";
 import { getSpeakingProviderSchema, listSpeakingVoices, previewSpeakingProfile } from "../../../../api";
-import { Combobox, type ComboboxOption } from "../../../../components/ui";
 import { VoiceIdentityIcon } from "../../../../components/AI/components/VoiceIdentityIcon";
-import { MetaPill, RichModelPicker, RichVoicePicker } from "../../../../components/AI/components/SpeakingPickers";
+import { MetaPill, RichVoicePicker } from "../../../../components/AI/components/SpeakingPickers";
 import { useProviderProfiles, useSpeakingProfiles, type SpeakingProfilesState } from "../../../../components/AI/useAISettingsData";
 import { SPOKEN_LIMITS, useSpeakingProfileEditor, voiceMeta, type SpeakingProfileEditor } from "../../../../components/AI/useSpeakingProfileEditor";
 import type { ProviderProfile, SpeakingProfile, SpeakingProfileConfig, SpeakingProviderField, SpeakingVoice } from "../../../../components/AI/types";
 import { Block, Button, Group, Lead, Row, Toggle } from "../../../ui";
 import { LoadingGroup, Notice } from "./VoiceControls";
+import { ModelPicker, type ModelRow } from "./ModelPicker";
+import { useVoiceModels } from "./useVoiceModels";
 import { openProviders } from "./voiceFormat";
 import { ConfirmDialog } from "../../../../components/Dialogs/ConfirmDialog";
 import "./voice.css";
@@ -44,6 +45,7 @@ function SpeakingProfiles({ speaking, providers }: { speaking: SpeakingProfilesS
     onGetProviderSchema: getSpeakingProviderSchema,
     onPreview: previewSpeakingProfile,
   });
+  const models = useVoiceModels(editor.speakingProviders);
   const [editing, setEditing] = useState<Editing>(null);
   const hasProvider = editor.speakingProviders.length > 0;
 
@@ -76,7 +78,7 @@ function SpeakingProfiles({ speaking, providers }: { speaking: SpeakingProfilesS
         </Row>
       ) : null}
 
-      {editing === "new" ? <ProfileForm editor={editor} onClose={() => setEditing(null)} /> : null}
+      {editing === "new" ? <ProfileForm editor={editor} models={models} onClose={() => setEditing(null)} /> : null}
 
       {speaking.profiles.map((profile) => (
         <ProfileRow
@@ -86,7 +88,7 @@ function SpeakingProfiles({ speaking, providers }: { speaking: SpeakingProfilesS
           locked={editing !== null && editingId !== profile.id}
           onEdit={() => open({ id: profile.id })}
         >
-          {editingId === profile.id ? <ProfileForm editor={editor} onClose={() => setEditing(null)} /> : null}
+          {editingId === profile.id ? <ProfileForm editor={editor} models={models} onClose={() => setEditing(null)} /> : null}
         </ProfileRow>
       ))}
     </Group>
@@ -120,14 +122,8 @@ function ProfileRow({ profile, editing, locked, onEdit, children }: {
   );
 }
 
-function ProfileForm({ editor, onClose }: { editor: SpeakingProfileEditor; onClose: () => void }) {
+function ProfileForm({ editor, models, onClose }: { editor: SpeakingProfileEditor; models: ModelRow[]; onClose: () => void }) {
   const { draft, catalog, providerConnected, activeVoice, playingVoiceId } = editor;
-  const providerOptions: ComboboxOption[] = editor.speakingProviders.map((item) => ({
-    id: item.id,
-    value: item.id,
-    label: item.name,
-    description: item.status === "verified" ? "Connected" : "Connection required",
-  }));
   const messages = [editor.error, ...editor.providerIssueMessages].filter((message): message is string => Boolean(message));
   const save = async () => {
     if (await editor.saveProfile()) onClose();
@@ -136,6 +132,7 @@ function ProfileForm({ editor, onClose }: { editor: SpeakingProfileEditor; onClo
     if (await editor.confirmDeleteProfile()) onClose();
   };
 
+  const owner = editor.speakingProviders.find((provider) => provider.id === draft.providerId);
   return (
     <Block>
       {messages.map((message) => <Notice key={message}>{message}</Notice>)}
@@ -159,19 +156,17 @@ function ProfileForm({ editor, onClose }: { editor: SpeakingProfileEditor; onClo
               onChange={(event) => editor.setName(event.target.value)}
             />
           </label>
-          {editor.speakingProviders.length > 1 ? (
-            <div className="ost-v-form-label">
-              Provider
-              <Combobox
-                options={providerOptions}
-                value={draft.providerId}
-                onChange={editor.selectProvider}
-                placeholder="Select provider"
-                allowCustom={false}
-                size="compact"
-              />
-            </div>
-          ) : null}
+          <div className="ost-v-form-label">
+            <span>Model{owner && editor.speakingProviders.length > 1 ? <span className="ost-v-badge">{owner.name}</span> : null}</span>
+            <ModelPicker
+              providers={editor.speakingProviders}
+              rows={models}
+              providerId={draft.providerId}
+              model={editor.currentModel}
+              onChange={editor.selectModel}
+              wide
+            />
+          </div>
           <div className="ost-v-form-label">
             {editor.voiceField?.label ?? "Voice"}
             <RichVoicePicker
@@ -193,17 +188,6 @@ function ProfileForm({ editor, onClose }: { editor: SpeakingProfileEditor; onClo
               onChange={editor.selectVoice}
             />
           </div>
-          {editor.modelField ? (
-            <div className="ost-v-form-label">
-              {editor.modelField.label}
-              <RichModelPicker
-                options={editor.modelField.options ?? []}
-                value={editor.currentModel}
-                disabled={!providerConnected}
-                onChange={editor.selectModel}
-              />
-            </div>
-          ) : null}
         </div>
       </div>
       <div className="ost-v-fields">

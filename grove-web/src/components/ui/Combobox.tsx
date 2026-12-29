@@ -36,6 +36,10 @@ interface ComboboxProps {
   triggerClassName?: string;
   /** A muted line under the options, e.g. why some couldn't be loaded. */
   notice?: string;
+  /** Shown between the search field and the options, e.g. filters. */
+  header?: ReactNode;
+  /** The chosen option, for when the options shown don't include it. */
+  selected?: ComboboxOption;
 }
 
 interface DropdownPosition {
@@ -70,6 +74,8 @@ export function Combobox({
   dropdownMaxHeight = 240,
   triggerClassName = "",
   notice,
+  header,
+  selected,
 }: ComboboxProps) {
   const [isOpen, setIsOpen] = useState(false);
   // Initialize custom mode from initial props (lazy state initializer)
@@ -84,7 +90,7 @@ export function Combobox({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Check if current value matches any option
-  const selectedOption = options.find((opt) => opt.value === value);
+  const selectedOption = options.find((opt) => opt.value === value) ?? selected;
   const isCustomValue = value && !selectedOption;
 
   // Calculate dropdown position (fixed positioning, viewport-relative)
@@ -240,6 +246,7 @@ export function Combobox({
               </div>
             </div>
           )}
+          {header}
           <div
             className="min-h-0 flex-1 overflow-y-auto py-1"
             onScroll={(event) => {

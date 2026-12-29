@@ -37,6 +37,9 @@ import { shortAgo } from "../../orbit/ui/format";
 import { useNow } from "../../orbit/ui/useNow";
 import { BlitzContext } from "../../orbit/blitz/blitzContext";
 import { useBlitzMode } from "../../orbit/blitz/blitzMode";
+import { useMachinesInStep } from "../../orbit/blitz/blitzStore";
+import { useOptionalConfig } from "../../context/ConfigContext";
+import { isIosClient } from "../../utils/platform";
 import { OrbitComposer, OrbitSendOrb } from "../Tasks/TaskView/composer/OrbitComposer";
 import { CallOrb } from "../Tasks/TaskView/call/CallBar";
 import { CallConnect } from "../Tasks/TaskView/call/CallConnect";
@@ -269,11 +272,14 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
     noteSwitch();
     onNavigate(page, data);
   };
-  // Blitz works on every machine at once, so a new Session can start on any of them. Choosing one takes
+  // A new Session can start on any machine, in Blitz or not, on a phone or not. Choosing one takes
   // the window there: the Projects, Tasks, Agents and settings offered here are then that machine's own.
   const blitz = useContext(BlitzContext);
   const blitzOn = useBlitzMode();
-  const machines = blitzOn && !phone ? (blitz?.machines ?? []).filter((machine) => machine.status === "this" || machine.status === "online") : [];
+  const multiMachine = useOptionalConfig()?.config?.web?.multi_machine === true || isIosClient;
+  // Read ahead, so that machine's own last Project is the one offered. Blitz does it itself.
+  useMachinesInStep(multiMachine && !blitzOn);
+  const machines = blitzOn || multiMachine ? (blitz?.machines ?? []).filter((machine) => machine.status === "this" || machine.status === "online") : [];
   const [goingTo, setGoingTo] = useState<string | null>(null);
   const machine = machines.find((item) => (goingTo ? item.id === goingTo : item.status === "this"));
   // Files added while the other machine answers go along too.
@@ -622,7 +628,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
             ))}
           </ul>
         )}
-        <div className="orbit-new__stack" style={handoffOffset !== null ? { transform: `translateY(${handoffOffset}px)` } : undefined}>
+        <div className="orbit-new__stack chatbox-cq-root" style={handoffOffset !== null ? { transform: `translateY(${handoffOffset}px)` } : undefined}>
             <OrbitComposer
               shellRef={composerRef}
               className="chatbox-bubble orbit-new__composer"
@@ -642,6 +648,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
                 </button>
               ) : <OrbitSetupChip agentLabel={agentLabel || (acpAvailabilityLoaded ? "Choose agent" : "Loading\u2026")} agentIcon={agentIcon} fields={setupFields} toggles={setupToggles} emptyNote={agent && !snapshot ? `${agent.name} hasn't connected yet, so it starts with its defaults.` : undefined} sheet={phone} />}
               usage={<OrbitUsageRing contextUsage={null} quota={agentQuota} quotaRefreshing={quotaRefreshing} onRefreshQuota={refreshAgentQuota} hasCompactCommand={false} onCompact={noop} sheet={phone} />}
+              dictate={{ scope: "new", target: () => inputRef.current?.element ?? null, disabled: sending }}
               orb={callEnabled && !text.trim() && attachments.length === 0
                 ? <CallOrb disabled={!canCall} onStart={() => startCall()} />
                 : <OrbitSendOrb action={text.trim() || attachments.length > 0 ? "send" : "idle"} disabled={!canSend} busy={sending} onSend={() => void send()} sendTitle="Send (Enter)" />}
@@ -659,6 +666,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
                 icon={<Monitor size={14} strokeWidth={1.7} />}
                 label={machine?.name ?? "Choose machine"}
                 searchPlaceholder="Search machines"
+                opensUp={phone}
                 items={machines.map((item) => ({ id: item.id, label: item.name, icon: <Monitor size={14} strokeWidth={1.7} /> }))}
                 selectedId={machine?.id}
                 onSelect={(id) => void chooseMachine(id)}

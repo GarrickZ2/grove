@@ -185,6 +185,7 @@
 /* Setup chip */
 .oc-setup, .oc-ring-root { position: relative; display: inline-flex; min-width: 0; }
 .oc-setup { flex: 0 1 auto; }
+.oc-ring-root { flex: none; }
 .oc-setup-chip { display: inline-flex; min-width: 0; max-width: 360px; height: 30px; align-items: center; gap: 7px; padding: 0 9px 0 5px; border: 0; border-radius: 999px; background: var(--oc-fill); box-shadow: inset 0 0 0 1px var(--oc-line); color: var(--color-text); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; transition: background-color 150ms; }
 .oc-setup-chip:hover, .oc-setup-chip.is-open { background: var(--oc-fill2); }
 .oc-setup-ag { display: inline-flex; width: 20px; height: 20px; flex: none; align-items: center; justify-content: center; border-radius: 999px; background: color-mix(in oklab, var(--color-highlight) 14%, transparent); color: var(--color-highlight); }
@@ -247,7 +248,8 @@
 :is(.oc-sub-badge, .oc-sub-meter)[data-tone="danger"] { --oc-tone: var(--color-error, #dc2626); }
 
 /* Usage ring */
-.oc-ring { display: inline-flex; width: 30px; height: 30px; flex: none; align-items: center; justify-content: center; border: 0; border-radius: 999px; background: none; cursor: pointer; }
+/* The same round control as its neighbours: the setup chip's ground, the orb's size. */
+.oc-ring, .oc-mic { display: inline-flex; width: 30px; height: 30px; flex: none; align-items: center; justify-content: center; border: 0; border-radius: 999px; background: var(--oc-fill); box-shadow: inset 0 0 0 1px var(--oc-line); cursor: pointer; }
 .oc-ring:hover, .oc-ring.is-open { background: var(--oc-fill2); }
 .oc-ring svg { width: 19px; height: 19px; transform: rotate(-90deg); }
 .oc-ring-track { fill: none; stroke: var(--oc-fill2); stroke-width: 2.6; }
@@ -257,6 +259,17 @@
 .oc-ring-stop-a { stop-color: var(--oc-green); }
 .oc-ring-stop-b { stop-color: var(--oc-cyan); }
 .oc-ring-pop { width: 340px; gap: 8px; }
+
+/* Voice input: the composer's bar while it listens. */
+/* Words heard stand in the input before its own state knows of them. */
+.oc-body:has([data-dictating]) :is(.oc-placeholder, [data-prompt-suggestion]) { display: none; }
+.oc-dictation .oc-bar { gap: 10px; }
+.oc-dictation .oc-tool { background: var(--oc-fill2); color: var(--color-text); }
+.oc-dictation-time { flex: none; color: var(--oc-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.oc-dictation-error { min-width: 0; flex: 1; color: var(--oc-rose); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.oc-wave { display: flex; height: 24px; min-width: 0; flex: 1; align-items: center; justify-content: flex-end; gap: 3px; overflow: hidden; }
+.oc-wave i { width: 3px; flex: none; border-radius: 2px; background: var(--color-text); transition: height 90ms linear; }
+.oc-wave.is-still { opacity: .35; }
 
 /* The orb: send, queue, stop, save — one flat button that morphs. Ink like
    the sign-in page's primary button, so it inverts in dark themes. */
@@ -280,8 +293,10 @@
 /* Typography inside reused Workbench pieces. */
 .oc-tray .text-sm { font-size: 12.5px; }
 
+/* What the composer measures itself by; every page with one wraps it in this. */
+.chatbox-cq-root { container: chatbox / inline-size; }
 /* Narrow chat column: the setup chip gives way first. */
-@container chatbox (max-width: 560px) {
+@container chatbox (max-width: 640px) {
   .oc-tools { flex: 1 0 auto; }
   .oc-who { flex: 0 1 auto; min-width: 0; }
   .oc-setup-chip { overflow: hidden; }
@@ -476,13 +491,16 @@ button.oc-plan-uri { display: block; max-width: 100%; text-align: left; }
 .oc-shell.is-phone .oc-bar { gap: 2px; padding: 0 4px 4px; }
 .oc-shell.is-phone .oc-tool { width: 44px; height: 44px; }
 .oc-shell.is-phone .oc-tool svg { width: 19px; height: 19px; }
-.oc-shell.is-phone .oc-who { min-width: 0; flex: 0 1 auto; gap: 2px; }
+.oc-shell.is-phone .oc-who { min-width: 0; flex: 0 1 auto; gap: 6px; }
 .oc-shell.is-phone .oc-setup { min-width: 0; }
 .oc-shell.is-phone .oc-setup-chip { height: 40px; min-width: 0; padding: 0 10px 0 6px; font-size: 13px; }
 .oc-shell.is-phone .oc-setup-name, .oc-shell.is-phone .oc-setup-name + .oc-setup-dot { display: none; }
 .oc-shell.is-phone .oc-setup-ag { width: 24px; height: 24px; }
 .oc-shell.is-phone .oc-setup-dim { max-width: 28vw; }
-.oc-shell.is-phone .oc-ring { width: 44px; height: 44px; }
+.oc-shell.is-phone :is(.oc-ring, .oc-mic) { width: 40px; height: 40px; }
+.oc-shell.is-phone .oc-ring svg { width: 24px; height: 24px; }
+.oc-shell.is-phone .oc-dictation .oc-bar { gap: 10px; }
+.oc-shell.is-phone .oc-dictation .oc-tool { width: 40px; height: 40px; margin: 2px; }
 .oc-shell.is-phone .oc-orb { width: 40px; height: 40px; margin: 2px; }
 .oc-shell.is-phone .oc-orb-ic svg { width: 17px; height: 17px; }
 .oc-shell.is-phone .oc-orb-ic.is-stop svg { width: 12px; height: 12px; }

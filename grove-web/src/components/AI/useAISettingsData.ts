@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  listModels,
   listProviders,
+  testModel,
   createProvider,
   updateProvider as apiUpdateProvider,
   deleteProvider as apiDeleteProvider,
@@ -14,11 +16,13 @@ import {
   deleteSpeakingProfile,
 } from "../../api";
 import { formatProviderError } from "../../utils/providerErrors";
-import type { AudioSettings, ProviderProfile, SpeakingProfile } from "./types";
+import type { AudioSettings, ModelUse, ProviderModel, ProviderProfile, SpeakingProfile } from "./types";
 
 export const defaultAudioSettings: AudioSettings = {
   enabled: false,
   transcribeProvider: "",
+  transcribeModel: "",
+  transcribeMode: "streaming",
   preferredLanguages: [],
   toggleShortcut: "",
   pushToTalkKey: "",
@@ -27,6 +31,7 @@ export const defaultAudioSettings: AudioSettings = {
   minDuration: 2,
   reviseEnabled: false,
   reviseProvider: "",
+  reviseModel: "",
   revisePromptGlobal: "",
   preferredTermsGlobal: [],
   preferredTermsProject: [],
@@ -38,16 +43,6 @@ export const defaultAudioSettings: AudioSettings = {
 
 const PROVIDERS_LOAD_FALLBACK = "Provider profiles could not be loaded.";
 const SPEAKING_LOAD_FALLBACK = "Speaking Profiles could not be loaded.";
-
-/** Language-model features (revision) can't run on ElevenLabs profiles. */
-export function textCapableProviders(providers: ProviderProfile[]): ProviderProfile[] {
-  return providers.filter((provider) => provider.type.toLowerCase() !== "elevenlabs");
-}
-
-/** Providers that can turn speech into text: OpenAI-compatible ones and ElevenLabs (Scribe). */
-export function transcriptionProviders(providers: ProviderProfile[]): ProviderProfile[] {
-  return providers;
-}
 
 export interface ProviderProfilesState {
   providers: ProviderProfile[];
@@ -112,13 +107,53 @@ export function useProviderProfiles(): ProviderProfilesState {
 
   const verify = useCallback(async (id: string) => {
     const result = await apiVerifyProvider(id);
-    setProviders((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, status: result.status as ProviderProfile["status"] } : p)),
-    );
+    setProviders(await listProviders());
+    window.dispatchEvent(new Event("grove:providers-changed"));
     return result;
   }, []);
 
   return { providers, loading, loadError, retry, create, update, remove, verify };
+}
+
+export interface ProviderModelsState {
+  models: ProviderModel[];
+  loading: boolean;
+  /** Resolves to why the model doesn't work, or null when it does. */
+  test: (providerId: string, model: string, use: ModelUse) => Promise<string | null>;
+}
+
+/** Every provider's models: what is known at once, then what the providers list now. */
+export function useProviderModels(): ProviderModelsState {
+  const [models, setModels] = useState<ProviderModel[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let live = true;
+    const load = (refresh: boolean) => listModels(refresh)
+      .then((next) => { if (live) setModels(next); })
+      .catch(() => undefined);
+    void load(false).then(() => {
+      if (!live) return;
+      setLoading(false);
+      void load(true);
+    });
+    const reload = () => void load(false);
+    window.addEventListener("grove:providers-changed", reload);
+    return () => {
+      live = false;
+      window.removeEventListener("grove:providers-changed", reload);
+    };
+  }, []);
+
+  const test = useCallback(async (providerId: string, model: string, use: ModelUse) => {
+    const error = await testModel(providerId, model, use);
+    setModels(await listModels());
+    // Voice input may stream now, or no longer.
+    window.dispatchEvent(new Event("grove:audio-settings-changed"));
+    return error;
+  }, []);
+
+  return { models, loading, test };
 }
 
 export interface AudioSettingsState {

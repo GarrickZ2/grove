@@ -199,7 +199,9 @@ const STATUS_HINTS: Record<number, string> = {
 
 export function formatTranscribeError(err: unknown): string {
   if (!err || typeof err !== "object") return "Transcription failed";
-  const e = err as { status?: number; message?: string };
+  const e = err as { status?: number; message?: string; data?: { error?: unknown } };
+  // The provider's own words say more than the status.
+  if (typeof e.data?.error === "string" && e.data.error) return e.data.error;
   const parts: string[] = [];
   if (typeof e.status === "number") {
     const hint = STATUS_HINTS[e.status];

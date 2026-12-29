@@ -1,6 +1,8 @@
-import { memo, type DragEventHandler, type MouseEvent, type PointerEventHandler, type ReactNode, type Ref } from "react";
+import { memo, useEffect, useId, type DragEventHandler, type MouseEvent, type PointerEventHandler, type ReactNode, type Ref } from "react";
 import { ArrowUp, BookOpen, Check, ChevronsUp, Database, ExternalLink, KeyRound, ListChecks, Loader2, MessageSquarePlus, ShieldCheck, Square, Timer, X } from "lucide-react";
 import { useEscapeScope } from "../../../../keyboard/useEscapeScope";
+import { dictation, useDictating } from "../../../AI/dictation";
+import { DictationBar, DictationButton } from "./Dictation";
 import { SubagentAvatar } from "../SubagentAvatar";
 import type { PlanEntry } from "../planEntries";
 import { currentPlanStep, hasComposerStatus, type AskKind, type ComposerStatus, type OrbAction, type OrbitTray } from "./composerStatus";
@@ -33,6 +35,8 @@ interface OrbitComposerProps {
   setup?: ReactNode;
   usage?: ReactNode;
   orb: ReactNode;
+  /** Voice input into this composer. `scope` is what it belongs to: another one ends the recording. */
+  dictate?: { scope: string; target: () => HTMLElement | null; disabled?: boolean };
   /** A call is on: this stands in for the input and its tools. */
   call?: ReactNode;
   /** One line above the input (a call that couldn't start). */
@@ -54,7 +58,12 @@ function keepFocus(event: MouseEvent<HTMLDivElement>) {
  * live pieces it's given (status bar, setup chip, usage ring, orb) are
  * memoized on their own so a streamed chunk re-renders none of them.
  */
-export function OrbitComposer({ shellRef, className = "", running, phone = false, dragging = false, onDragOver, onDragLeave, onDrop, statusBar, tray, ask, sessionApproval, children, tools, hint, setup, usage, orb, call, notice }: OrbitComposerProps) {
+export function OrbitComposer({ shellRef, className = "", running, phone = false, dragging = false, onDragOver, onDragLeave, onDrop, statusBar, tray, ask, sessionApproval, children, tools, hint, setup, usage, orb, dictate, call, notice }: OrbitComposerProps) {
+  const owner = `${useId()}${dictate?.scope ?? ""}`;
+  const dictating = useDictating(owner);
+  useEffect(() => {
+    if (dictating) return () => dictation.cancel();
+  }, [dictating, owner]);
   return (
     <div
       ref={shellRef}
@@ -74,7 +83,8 @@ export function OrbitComposer({ shellRef, className = "", running, phone = false
       {/* The input stays mounted under a call so its draft survives. */}
       {call}
       <div className="oc-body" hidden={!!call}>{children}</div>
-      <div className="oc-bar" hidden={!!call}>
+      {dictating && !call && <DictationBar />}
+      <div className="oc-bar" hidden={!!call || dictating}>
         <div className="oc-tools">
           {tools}
           {hint && <span className="oc-hint" aria-live="polite">{hint}</span>}
@@ -82,6 +92,7 @@ export function OrbitComposer({ shellRef, className = "", running, phone = false
         <div className="oc-who">
           {setup}
           {usage}
+          {dictate && <DictationButton owner={owner} target={dictate.target} disabled={dictate.disabled} />}
           {orb}
         </div>
       </div>

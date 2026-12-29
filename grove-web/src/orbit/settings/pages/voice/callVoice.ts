@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CallVoice } from "../../../../api/call";
+import type { CallVoice, CallVoiceModel } from "../../../../api/call";
 
 /** A language's name in the user's own language, else the one ElevenLabs gives. */
 export function languageName(code: string, fallback = code): string {
@@ -39,17 +39,33 @@ export function useVoicePreview() {
   return { playing, toggle };
 }
 
-
-/** The voice models an Agent may use: ElevenLabs takes only Flash or Turbo,
- *  v2 for English and v2.5 for every other language. Flash first. */
-export function agentModels(language: string): [string, string] {
-  return !language || language === "en"
-    ? ["eleven_flash_v2", "eleven_turbo_v2"]
-    : ["eleven_flash_v2_5", "eleven_turbo_v2_5"];
+/** The voice models an Agent may use. Flash and Turbo come first: v2 for
+ *  English and v2.5 for every other language. Mirrors `agent_tts_model` on the
+ *  server. */
+export function agentModels(language: string): string[] {
+  return [
+    ...(!language || language === "en" ? ["eleven_flash_v2", "eleven_turbo_v2"] : ["eleven_flash_v2_5", "eleven_turbo_v2_5"]),
+    "eleven_v4_turbo",
+    "eleven_v4",
+    "eleven_v3_conversational",
+    "eleven_multilingual_v2",
+  ];
 }
 
-/** `wanted` when the language allows it, else the same kind in the version it needs. */
-export function agentModel(language: string, wanted: string): string {
+const base = (code: string) => code.toLowerCase().split("-")[0];
+
+/** The account's models an Agent can speak this language with. */
+export function usableModels(language: string, models: CallVoiceModel[]): CallVoiceModel[] {
   const allowed = agentModels(language);
-  return allowed.includes(wanted) ? wanted : wanted.includes("turbo") ? allowed[1] : allowed[0];
+  return models
+    .filter((model) => allowed.includes(model.model_id)
+      && (!language || !model.languages.length || model.languages.some((item) => base(item.code) === base(language))))
+    .sort((a, b) => allowed.indexOf(a.model_id) - allowed.indexOf(b.model_id));
+}
+
+/** `wanted` when it can speak the language, else the same kind in the version it needs, else one that can. */
+export function agentModel(language: string, wanted: string, models: CallVoiceModel[]): string {
+  const usable = usableModels(language, models).map((model) => model.model_id);
+  const sameKind = agentModels(language)[wanted.includes("flash") || !wanted.includes("turbo") ? 0 : 1];
+  return usable.includes(wanted) ? wanted : usable.includes(sameKind) ? sameKind : usable[0] ?? sameKind;
 }

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::Result;
+pub use crate::storage::config::TranscribeMode;
 
 // ─── Provider Profile ───────────────────────────────────────────────────────
 
@@ -19,8 +20,76 @@ pub struct ProviderProfile {
     pub provider_type: String,
     pub base_url: String,
     pub api_key: String,
+    /// The model a feature chose. As stored: the one from when a provider had only one.
     pub model: String,
     pub status: String, // "verified" | "draft" | "failed"
+    /// What a test of `model` found. Only set once a feature chose a model.
+    #[serde(skip)]
+    pub check: Option<ModelCheck>,
+}
+
+/// What a model turned out to do when it was tested.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelCheck {
+    /// Text arrives before the user stops.
+    pub streaming: Option<StreamingCheck>,
+    /// The model that takes a finished recording.
+    pub one_shot: Option<String>,
+    /// Why it transcribes neither way.
+    pub speech_error: Option<String>,
+    /// Answers text, so it can revise a transcript.
+    pub text: bool,
+    /// Why it doesn't.
+    pub text_error: Option<String>,
+}
+
+impl ModelCheck {
+    pub fn speech_tested(&self) -> bool {
+        self.streaming.is_some() || self.one_shot.is_some() || self.speech_error.is_some()
+    }
+}
+
+/// A model as its provider lists it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelInfo {
+    pub id: String,
+    /// Worth testing for speech to text.
+    pub speech: bool,
+    /// Worth offering where text is written.
+    pub text: bool,
+    /// The day the provider shuts it down, where it says so.
+    pub retires: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderModel {
+    pub provider_id: String,
+    pub id: String,
+    /// None for a model typed by hand.
+    pub info: Option<ModelInfo>,
+    pub check: Option<ModelCheck>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamingCheck {
+    pub model: String,
+    pub style: StreamingStyle,
+    /// The provider leaves it to Grove to say where a turn ends.
+    #[serde(default)]
+    pub client_commit: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamingStyle {
+    /// Words appear while they are spoken.
+    Live,
+    /// Each sentence appears after a pause.
+    Sentence,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -46,6 +115,7 @@ pub fn load_providers() -> ProvidersData {
             api_key: row.get(4)?,
             model: row.get(5)?,
             status: row.get(6)?,
+            check: None,
         })
     }) {
         Ok(r) => r,
@@ -243,6 +313,92 @@ pub fn clear_provider_capability_schema(provider_id: &str) -> Result<()> {
     Ok(())
 }
 
+// ─── Models ─────────────────────────────────────────────────────────────────
+
+pub fn load_models() -> Vec<ProviderModel> {
+    let conn = crate::storage::database::connection();
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT provider_id, model_id, info, model_check FROM ai_models
+         ORDER BY provider_id, model_id",
+    ) else {
+        return Vec::new();
+    };
+    let rows = stmt.query_map([], |row| {
+        let read = |index| row.get::<_, Option<String>>(index);
+        Ok(ProviderModel {
+            provider_id: row.get(0)?,
+            id: row.get(1)?,
+            info: read(2)?.and_then(|json| serde_json::from_str(&json).ok()),
+            check: read(3)?.and_then(|json| serde_json::from_str(&json).ok()),
+        })
+    });
+    match rows {
+        Ok(rows) => rows.filter_map(|row| row.ok()).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Replace what a provider offers. Tests are kept; models it no longer lists go.
+pub fn save_model_list(provider_id: &str, models: &[ModelInfo]) -> Result<()> {
+    let conn = crate::storage::database::connection();
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE ai_models SET info = '' WHERE provider_id = ?1 AND info IS NOT NULL",
+        params![provider_id],
+    )?;
+    for model in models {
+        tx.execute(
+            "INSERT INTO ai_models (provider_id, model_id, info) VALUES (?1, ?2, ?3)
+             ON CONFLICT(provider_id, model_id) DO UPDATE SET info = excluded.info",
+            params![provider_id, model.id, serde_json::to_string(model)?],
+        )?;
+    }
+    tx.execute(
+        "DELETE FROM ai_models WHERE provider_id = ?1 AND info = ''",
+        params![provider_id],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Record what a test found, on top of what earlier ones did.
+pub fn update_model_check(
+    provider_id: &str,
+    model: &str,
+    change: impl FnOnce(&mut ModelCheck),
+) -> Result<()> {
+    let conn = crate::storage::database::connection();
+    let tx = conn.unchecked_transaction()?;
+    let mut check: ModelCheck = tx
+        .query_row(
+            "SELECT model_check FROM ai_models WHERE provider_id = ?1 AND model_id = ?2",
+            params![provider_id, model],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default();
+    change(&mut check);
+    tx.execute(
+        "INSERT INTO ai_models (provider_id, model_id, model_check) VALUES (?1, ?2, ?3)
+         ON CONFLICT(provider_id, model_id) DO UPDATE SET model_check = excluded.model_check",
+        params![provider_id, model, serde_json::to_string(&check)?],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Another key or address: nothing known about its models holds any more.
+pub fn clear_models(provider_id: &str) -> Result<()> {
+    let conn = crate::storage::database::connection();
+    conn.execute(
+        "DELETE FROM ai_models WHERE provider_id = ?1",
+        params![provider_id],
+    )?;
+    Ok(())
+}
+
 // ─── Audio Settings ─────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -258,6 +414,10 @@ pub struct AudioSettingsGlobal {
     pub enabled: bool,
     #[serde(default)]
     pub transcribe_provider: String,
+    #[serde(default)]
+    pub transcribe_model: String,
+    #[serde(default)]
+    pub transcribe_mode: TranscribeMode,
     #[serde(default)]
     pub preferred_languages: Vec<String>,
     /// Combo key shortcut for toggle mode (e.g. "Cmd+Shift+.")
@@ -279,6 +439,8 @@ pub struct AudioSettingsGlobal {
     pub revise_enabled: bool,
     #[serde(default)]
     pub revise_provider: String,
+    #[serde(default)]
+    pub revise_model: String,
     #[serde(default)]
     pub revise_prompt: String,
     #[serde(default)]
@@ -306,6 +468,8 @@ impl Default for AudioSettingsGlobal {
         Self {
             enabled: false,
             transcribe_provider: String::new(),
+            transcribe_model: String::new(),
+            transcribe_mode: TranscribeMode::default(),
             preferred_languages: Vec::new(),
             toggle_shortcut: String::new(),
             push_to_talk_key: String::new(),
@@ -314,6 +478,7 @@ impl Default for AudioSettingsGlobal {
             min_duration: default_min_duration(),
             revise_enabled: false,
             revise_provider: String::new(),
+            revise_model: String::new(),
             revise_prompt: String::new(),
             preferred_terms: Vec::new(),
             forbidden_terms: Vec::new(),
@@ -372,6 +537,8 @@ pub fn load_audio_global() -> AudioSettingsGlobal {
     AudioSettingsGlobal {
         enabled: config.audio.enabled,
         transcribe_provider: config.audio.transcribe_provider.clone(),
+        transcribe_model: config.audio.transcribe_model.clone(),
+        transcribe_mode: config.audio.transcribe_mode,
         preferred_languages: config.audio.preferred_languages.clone(),
         toggle_shortcut: config.audio.toggle_shortcut.clone(),
         push_to_talk_key: config.audio.push_to_talk_key.clone(),
@@ -380,6 +547,7 @@ pub fn load_audio_global() -> AudioSettingsGlobal {
         min_duration: config.audio.min_duration,
         revise_enabled: config.audio.revise_enabled,
         revise_provider: config.audio.revise_provider.clone(),
+        revise_model: config.audio.revise_model.clone(),
         revise_prompt: config.audio.revise_prompt_global.clone(),
         preferred_terms,
         forbidden_terms,
@@ -394,12 +562,15 @@ pub fn save_audio_global(data: &AudioSettingsGlobal) -> Result<()> {
     let mut config = crate::storage::config::edit_config()?;
     config.audio.enabled = data.enabled;
     config.audio.transcribe_provider = data.transcribe_provider.clone();
+    config.audio.transcribe_model = data.transcribe_model.clone();
+    config.audio.transcribe_mode = data.transcribe_mode;
     config.audio.toggle_shortcut = data.toggle_shortcut.clone();
     config.audio.push_to_talk_key = data.push_to_talk_key.clone();
     config.audio.max_duration = data.max_duration;
     config.audio.min_duration = data.min_duration;
     config.audio.revise_enabled = data.revise_enabled;
     config.audio.revise_provider = data.revise_provider.clone();
+    config.audio.revise_model = data.revise_model.clone();
     config.audio.revise_prompt_global = data.revise_prompt.clone();
     config.audio.preferred_languages = data.preferred_languages.clone();
     config.audio.ptt_activation_delay_ms = data.ptt_activation_delay_ms;
@@ -540,6 +711,7 @@ mod tests {
             api_key: "secret".to_string(),
             model: "eleven_multilingual_v2".to_string(),
             status: "verified".to_string(),
+            check: None,
         };
         save_providers(&ProvidersData {
             providers: vec![provider.clone()],
@@ -551,6 +723,25 @@ mod tests {
         });
         save_provider_capability_schema(&provider.id, &capability_schema)
             .expect("save provider capabilities");
+        let listed = |id: &str| ModelInfo {
+            id: id.to_string(),
+            speech: true,
+            ..Default::default()
+        };
+        save_model_list("eleven", &[listed("old"), listed("new")]).expect("save list");
+        update_model_check("eleven", "new", |check| check.text = true).expect("save check");
+        update_model_check("eleven", "typed", |check| {
+            check.one_shot = Some("typed".to_string())
+        })
+        .expect("save typed model");
+        // A new list drops what is gone, and keeps tests and models typed by hand.
+        save_model_list("eleven", &[listed("new")]).expect("save list");
+        let models = load_models();
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["new", "typed"]
+        );
+        assert!(models[0].check.as_ref().is_some_and(|check| check.text));
         let profile = SpeakingProfile {
             id: "profile".to_string(),
             name: "Narrator".to_string(),
@@ -583,6 +774,7 @@ mod tests {
             .expect("load deleted profile")
             .is_none());
         assert!(load_provider_capability_schema("eleven").is_none());
+        assert!(load_models().is_empty());
 
         crate::storage::set_grove_dir_override(None);
     }

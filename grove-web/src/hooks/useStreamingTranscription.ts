@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { appendHmacToUrl } from '../api/client';
+import { openMicrophone } from './microphone';
 import { transcribeStreamWsUrl, type StreamServerMsg } from '../api/ai';
 
 export type StreamStatus = 'idle' | 'recording' | 'finishing' | 'error';
@@ -169,7 +170,7 @@ export function useStreamingTranscription(options: Options = {}): StreamingTrans
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await openMicrophone();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Microphone access denied';
       setError(msg);
@@ -182,6 +183,8 @@ export function useStreamingTranscription(options: Options = {}): StreamingTrans
     try {
       const ctx = new AudioContext();
       audioCtxRef.current = ctx;
+      // Safari starts it suspended once the permission prompt outlasts the tap.
+      void ctx.resume();
       await ctx.audioWorklet.addModule('/pcm-worklet.js');
 
       const source = ctx.createMediaStreamSource(stream);

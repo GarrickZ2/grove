@@ -1,9 +1,3 @@
-/* Container query root for the chatbox input area */
-.chatbox-cq-root {
-  container-type: inline-size;
-  container-name: chatbox;
-}
-
 /* The conversation minimap lives in the gutter outside the centered message
    column. Once the pane is too narrow to provide that gutter, remove the
    auxiliary rail instead of letting it overlap Markdown list markers and

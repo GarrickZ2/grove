@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { openMicrophone, recordingType } from "./microphone";
 
 export type RecorderStatus = "idle" | "recording" | "error";
 
@@ -107,7 +108,7 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): AudioRecor
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await openMicrophone();
     } catch (err) {
       cleanup();
       const msg = err instanceof Error ? err.message : "Microphone access denied";
@@ -122,11 +123,12 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): AudioRecor
     // recorder.start doesn't leak the stream + audioCtx (and silently
     // skip setStatus("error")). Whole pipeline lives or dies together.
     let recorder: MediaRecorder;
-    const supportsOpus = MediaRecorder.isTypeSupported("audio/webm;codecs=opus");
-    const mimeType = supportsOpus ? "audio/webm;codecs=opus" : "audio/webm";
+    const mimeType = recordingType();
     try {
       const audioCtx = new AudioContext();
       audioCtxRef.current = audioCtx;
+      // Safari starts it suspended once the permission prompt outlasts the tap.
+      void audioCtx.resume();
       const source = audioCtx.createMediaStreamSource(stream);
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 128;

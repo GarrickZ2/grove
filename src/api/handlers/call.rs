@@ -74,6 +74,26 @@ fn selected_agent(call: &config::CallConfig, provider: &ProviderProfile) -> Opti
         .then(|| call.agent_id.clone())
 }
 
+/// The Agent a request names, else the picked one. The page names the one it
+/// shows, so settings never land on another Agent picked in the meantime.
+fn named_agent(
+    agent_id: &str,
+    call: &config::CallConfig,
+    provider: &ProviderProfile,
+) -> Option<String> {
+    if agent_id.is_empty() {
+        selected_agent(call, provider)
+    } else {
+        is_agent_id(agent_id).then(|| agent_id.to_string())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CallAgentQuery {
+    #[serde(default)]
+    pub agent_id: String,
+}
+
 fn settings_dto(call: &config::CallConfig) -> CallSettingsDto {
     let provider = call_provider(&call.provider_id);
     CallSettingsDto {
@@ -433,7 +453,12 @@ fn list_call_voices(
             .filter_map(account_voice)
             .filter(wanted)
             .collect(),
-        total: value.get("total_count").and_then(Value::as_i64),
+        // ElevenLabs counts all of the account's voices, not the filtered ones.
+        total: [&query.language, &query.gender, &query.age, &query.use_case]
+            .iter()
+            .all(|filter| filter.is_empty())
+            .then(|| value.get("total_count").and_then(Value::as_i64))
+            .flatten(),
         next: value
             .get("next_page_token")
             .and_then(Value::as_str)
@@ -827,10 +852,12 @@ fn agent_not_picked() -> (StatusCode, Json<Value>) {
 }
 
 /// The picked Agent's settings, read from ElevenLabs as they are now.
-pub async fn get_agent() -> ApiResult<CallAgentDto> {
+pub async fn get_agent(
+    axum::extract::Query(query): axum::extract::Query<CallAgentQuery>,
+) -> ApiResult<CallAgentDto> {
     let call = config::load_config().call;
     let provider = call_provider(&call.provider_id).ok_or_else(no_voice_service)?;
-    let agent_id = selected_agent(&call, &provider).ok_or_else(agent_not_picked)?;
+    let agent_id = named_agent(&query.agent_id, &call, &provider).ok_or_else(agent_not_picked)?;
     let read = tokio::task::spawn_blocking(move || {
         if let Err(e) = upgrade_agent(&provider, &agent_id) {
             eprintln!("[call] Couldn't upgrade the call agent: {}", e.message());
@@ -1045,16 +1072,18 @@ fn create_tool(provider: &ProviderProfile, tool: &Value) -> Result<String, Strin
 pub async fn sync_agent(Json(req): Json<CallAgentDto>) -> ApiResult<CallAgentDto> {
     let call = config::load_config().call;
     let provider = call_provider(&call.provider_id).ok_or_else(no_voice_service)?;
-    let agent_id = selected_agent(&call, &provider).ok_or_else(agent_not_picked)?;
+    let agent_id = named_agent(&req.agent_id, &call, &provider).ok_or_else(agent_not_picked)?;
     let written = tokio::task::spawn_blocking(move || -> Result<CallAgentDto, Upstream> {
         let agent = request(&provider, "GET", &format!("convai/agents/{agent_id}"), None)?;
         let tool_ids = tool_ids_with_grove_tools(&provider, &agent).map_err(Upstream::Other)?;
         let voice_id = account_voice_id(&provider, &req.voice).map_err(Upstream::Other)?;
+        let mut patch = agent_patch(&req, &voice_id, &tool_ids);
+        follow_model_change(&agent, &mut patch);
         request(
             &provider,
             "PATCH",
             &format!("convai/agents/{agent_id}"),
-            Some(&agent_patch(&req, &voice_id, &tool_ids)),
+            Some(&patch),
         )?;
         read_agent(&provider, &agent_id)
     })
@@ -1123,6 +1152,15 @@ fn account_voice_id(provider: &ProviderProfile, voice: &CallVoice) -> Result<Str
         .and_then(Value::as_str)
         .unwrap_or(&voice.voice_id)
         .to_string())
+}
+
+/// A new voice model brings its expressive mode; the same one keeps what the
+/// Agent has.
+fn follow_model_change(agent: &Value, patch: &mut Value) {
+    let tts = &mut patch["conversation_config"]["tts"];
+    if agent["conversation_config"]["tts"]["model_id"] != tts["model_id"] {
+        tts["expressive_mode"] = json!(is_expressive(tts["model_id"].as_str().unwrap_or_default()));
+    }
 }
 
 fn agent_patch(agent: &CallAgentDto, voice_id: &str, tool_ids: &[String]) -> Value {
@@ -1224,8 +1262,8 @@ fn make_agent(provider: &ProviderProfile, name: &str, language: &str) -> Result<
 
 /// A new Agent: Grove's prompt and tools, the user's language, and
 /// ElevenLabs' own defaults for everything else (its language model included).
-/// The voice models an Agent may use: ElevenLabs takes only Flash or Turbo,
-/// v2 for English and v2.5 for every other language.
+/// The Flash and Turbo an Agent may use: v2 for English and v2.5 for every
+/// other language.
 pub fn agent_tts_models(language: &str) -> [&'static str; 2] {
     if language.is_empty() || language.eq_ignore_ascii_case("en") {
         ["eleven_flash_v2", "eleven_turbo_v2"]
@@ -1234,12 +1272,27 @@ pub fn agent_tts_models(language: &str) -> [&'static str; 2] {
     }
 }
 
+/// The other voice models an Agent may use, whatever its language.
+const AGENT_TTS_MODELS_ANY_LANGUAGE: [&str; 4] = [
+    "eleven_v4_turbo",
+    "eleven_v4",
+    "eleven_v3_conversational",
+    "eleven_multilingual_v2",
+];
+
+/// Models that act out audio tags. ElevenLabs' dashboard turns expressive mode
+/// on when one is picked; through the API it stays off unless asked for.
+fn is_expressive(model: &str) -> bool {
+    matches!(model, "eleven_v4_turbo" | "eleven_v3_conversational")
+}
+
 /// `wanted` when the language allows it, else the same kind (Flash or Turbo)
 /// in the version the language needs.
 fn agent_tts_model(language: &str, wanted: &str) -> &'static str {
     let allowed = agent_tts_models(language);
     allowed
         .into_iter()
+        .chain(AGENT_TTS_MODELS_ANY_LANGUAGE)
         .find(|model| *model == wanted)
         .unwrap_or(if wanted.contains("turbo") {
             allowed[1]
@@ -1706,13 +1759,28 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_voice_model_sets_expressive_mode() {
+        let tts = |model: &str| json!({ "conversation_config": { "tts": { "model_id": model } } });
+        let after = |from: &str, to: &str| {
+            let mut patch = tts(to);
+            follow_model_change(&tts(from), &mut patch);
+            patch["conversation_config"]["tts"]["expressive_mode"].clone()
+        };
+        assert_eq!(after("eleven_flash_v2", "eleven_v4_turbo"), true);
+        assert_eq!(after("eleven_v4_turbo", "eleven_flash_v2"), false);
+        assert!(after("eleven_v4_turbo", "eleven_v4_turbo").is_null());
+    }
+
+    #[test]
     fn agents_get_a_voice_model_elevenlabs_takes_for_their_language() {
         assert_eq!(agent_tts_model("en", "eleven_turbo_v2"), "eleven_turbo_v2");
         assert_eq!(
             agent_tts_model("en", "eleven_flash_v2_5"),
             "eleven_flash_v2"
         );
-        assert_eq!(agent_tts_model("en", "eleven_v4"), "eleven_flash_v2");
+        assert_eq!(agent_tts_model("en", "eleven_v4"), "eleven_v4");
+        assert_eq!(agent_tts_model("zh", "eleven_v4_turbo"), "eleven_v4_turbo");
+        assert_eq!(agent_tts_model("en", "eleven_v3"), "eleven_flash_v2");
         assert_eq!(
             agent_tts_model("zh", "eleven_flash_v2"),
             "eleven_flash_v2_5"
@@ -1865,6 +1933,7 @@ mod tests {
             api_key: "k".into(),
             model: String::new(),
             status: "verified".into(),
+            check: None,
         };
         assert_eq!(
             api_url(&provider, "convai/tools"),

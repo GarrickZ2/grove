@@ -158,7 +158,7 @@ function Library({ current, language, languages, models, onClose, onPick }: Omit
           <SearchField className="ost-vl-search" value={search} onChange={setSearch} label="Search voices" autoFocus />
           <Button variant="ghost" iconOnly aria-label="Close" onClick={onClose}><X /></Button>
         </header>
-        <div className="ost-vl-count">{loading ? " " : failed ? failed : `${total ?? voices.length} voices`}</div>
+        <div className="ost-vl-count">{loading ? " " : failed ? failed : `${total ?? voices.length} ${(total ?? voices.length) === 1 ? "voice" : "voices"}`}</div>
         <div className="ost-vl-list" role="listbox" aria-label="Voices">
           {loading && voices.length === 0
             ? Array.from({ length: 8 }, (_, index) => <div key={index} className="ost-vl-row is-skel"><span className="oui-skel" /></div>)

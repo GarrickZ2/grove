@@ -1,30 +1,28 @@
 import { useEffect, useState } from "react";
-import { KeyRound, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronRight, KeyRound, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { getCallSettings } from "../../../../api/call";
 import { Combobox } from "../../../../components/ui";
 import { ConfirmDialog } from "../../../../components/Dialogs/ConfirmDialog";
 
-import { useAudioSettings, useProviderProfiles } from "../../../../components/AI/useAISettingsData";
+import { useAudioSettings, useProviderModels, useProviderProfiles, useSpeakingProfiles } from "../../../../components/AI/useAISettingsData";
 import {
   CUSTOM_BASE_URL_TYPE,
-  modelBelongsToFeatureProfile,
   providerStatusLabel,
   providerTypeOptions,
   useProviderEditor,
   type ProviderEditor,
 } from "../../../../components/AI/useProviderEditor";
-import type { ProviderProfile } from "../../../../components/AI/types";
+import { modelsFor, speechLabels } from "../../../../components/AI/modelCheck";
+import type { ProviderModel, ProviderProfile } from "../../../../components/AI/types";
 import { Block, Button, Group, Lead, Row } from "../../../ui";
 import { LoadingGroup, Notice, ProviderLogo } from "./VoiceControls";
+import { useVoiceModels, type VoiceModel } from "./useVoiceModels";
 import "./voice.css";
 
-function modelSummary(provider: ProviderProfile) {
-  return modelBelongsToFeatureProfile(provider.type) ? null : provider.model || "Default model";
-}
-
-/** Which voice features run on each provider. */
+/** Which voice features run on each provider, named as their settings pages. */
 function useProviderUses(): Map<string, string[]> {
   const audio = useAudioSettings(null);
+  const speaking = useSpeakingProfiles();
   const [callProvider, setCallProvider] = useState("");
   useEffect(() => {
     let live = true;
@@ -43,11 +41,14 @@ function useProviderUses(): Map<string, string[]> {
     if (audio.settings.reviseEnabled) add(audio.settings.reviseProvider, "Revision");
   }
   add(callProvider, "Call");
+  for (const profile of speaking.profiles) add(profile.providerId, "Agent voice");
   return uses;
 }
 
 export function AIProvidersPage() {
   const profiles = useProviderProfiles();
+  const { models } = useProviderModels();
+  const voices = useVoiceModels(profiles.providers);
   const uses = useProviderUses();
   const editor = useProviderEditor({
     providers: profiles.providers,
@@ -81,11 +82,20 @@ export function AIProvidersPage() {
         <Row
           leading={<Lead><KeyRound /></Lead>}
           title="No provider profiles yet"
-          description="Connect Grove with OpenAI, Groq, ElevenLabs, or any OpenAI-compatible API."
+          description="Connect Grove with OpenAI, Groq, ElevenLabs, Soniox, or any OpenAI-compatible API."
         >
           <Button variant="primary" onClick={editor.startCreate}>Create profile</Button>
         </Row>
-      ) : editor.rows.map((provider) => <ProviderRow key={provider.id} provider={provider} uses={uses.get(provider.id) ?? []} editor={editor} />)}
+      ) : editor.rows.map((provider) => (
+        <ProviderRow
+          key={provider.id}
+          provider={provider}
+          models={models.filter((model) => model.providerId === provider.id)}
+          voices={provider.status === "verified" ? voices.filter((model) => model.providerId === provider.id) : []}
+          uses={uses.get(provider.id) ?? []}
+          editor={editor}
+        />
+      ))}
       <ConfirmDialog
         isOpen={Boolean(editor.pendingRemoveId)}
         title={`Delete ${profiles.providers.find((provider) => provider.id === editor.pendingRemoveId)?.name || "provider"}?`}
@@ -99,7 +109,38 @@ export function AIProvidersPage() {
   );
 }
 
-function ProviderRow({ provider, uses, editor }: { provider: ProviderProfile; uses: string[]; editor: ProviderEditor }) {
+/** What Grove can use of a provider: its models, by what they are for. */
+function ProviderModels({ models, voices }: { models: ProviderModel[]; voices: VoiceModel[] }) {
+  const speech = modelsFor(models, "speech");
+  const text = modelsFor(models, "text");
+  return (
+    <div className="ost-v-scroll ost-v-models">
+      {speech.map((model) => (
+        <Row key={`speech-${model.id}`} title={model.id} mono description={model.state === "fails" ? model.check?.speechError : model.info?.retires ? `Shuts down ${model.info.retires}` : undefined}>
+          <span className="ost-v-badge">Speech to text</span>
+          {model.state === "works"
+            ? speechLabels(model.check).map((label) => <span key={label} className="ost-v-badge is-accent">{label}</span>)
+            : <span className="ost-v-badge is-warn">{model.state === "fails" ? "Failed" : "Not tested"}</span>}
+        </Row>
+      ))}
+      {voices.map((model) => (
+        <Row key={`voice-${model.id}`} title={model.id} mono>
+          <span className="ost-v-badge">Text to speech</span>
+        </Row>
+      ))}
+      {text.map((model) => (
+        <Row key={`text-${model.id}`} title={model.id} mono description={model.state === "fails" ? model.check?.textError : model.info?.retires ? `Shuts down ${model.info.retires}` : undefined}>
+          <span className="ost-v-badge">Text</span>
+          {model.state === "fails" && <span className="ost-v-badge is-warn">Failed</span>}
+        </Row>
+      ))}
+    </div>
+  );
+}
+
+function ProviderRow({ provider, models, voices, uses, editor }: { provider: ProviderProfile; models: ProviderModel[]; voices: VoiceModel[]; uses: string[]; editor: ProviderEditor }) {
+  const [listed, setListed] = useState(false);
+  const count = new Set([...modelsFor(models, "speech"), ...modelsFor(models, "text"), ...voices].map((model) => model.id)).size;
   const editing = editor.editingId === provider.id;
   const current = editing && editor.editingDraft ? editor.editingDraft : provider;
   const verifying = editor.verifyingId === provider.id;
@@ -109,21 +150,21 @@ function ProviderRow({ provider, uses, editor }: { provider: ProviderProfile; us
     <>
       <Row
         leading={<Lead><ProviderLogo type={current.type} /></Lead>}
-        title={(
-          <>
-            <span className="ost-truncate">{provider.name || current.type}</span>
-            {uses.map((use) => <span key={use} className="ost-v-badge">{use}</span>)}
-          </>
-        )}
-        description={[current.type, modelSummary(current)].filter(Boolean).join(" · ")}
+        title={<span className="ost-truncate">{provider.name || current.type}</span>}
+        description={[current.type, uses.length ? `Used by ${uses.join(", ")}` : ""].filter(Boolean).join(" · ")}
       >
-        <span className={`oui-status ost-v-status is-${current.status}`}><i />{providerStatusLabel(current.status)}</span>
-        {!editing && current.status !== "verified" ? (
+        <span className={`oui-status ost-v-status is-${current.status}`}><i />{verifying ? "Testing…" : providerStatusLabel(current.status)}</span>
+        {!editing && count > 0 ? (
+          <Button variant="ghost" className="ost-v-models-toggle" aria-expanded={listed} onClick={() => setListed(!listed)}>
+            {count === 1 ? "1 model" : `${count} models`}<ChevronRight />
+          </Button>
+        ) : null}
+        {!editing ? (
           <Button
             variant="ghost"
             iconOnly
-            title="Test connection"
-            aria-label={`Test connection for ${provider.name || current.type}`}
+            title="Test"
+            aria-label={`Test ${provider.name || current.type}`}
             disabled={verifying}
             onClick={() => void editor.verify(provider.id)}
           >
@@ -144,6 +185,7 @@ function ProviderRow({ provider, uses, editor }: { provider: ProviderProfile; us
         ) : null}
       </Row>
       {verificationError ? <Notice>{verificationError}</Notice> : null}
+      {listed && !editing && count > 0 ? <ProviderModels models={models} voices={voices} /> : null}
       {editing ? <ProviderForm provider={current} editor={editor} /> : null}
     </>
   );
@@ -171,9 +213,10 @@ function ProviderForm({ provider, editor }: { provider: ProviderProfile; editor:
             onChange={(value) => changeField("type", value)}
             allowCustom={false}
             size="compact"
+            triggerClassName="ost-v-select"
           />
         </div>
-        <label className={!modelBelongsToFeatureProfile(provider.type) || provider.type === CUSTOM_BASE_URL_TYPE ? undefined : "is-wide"}>
+        <label className={provider.type === CUSTOM_BASE_URL_TYPE ? undefined : "is-wide"}>
           API key
           <input
             className="oui-field"
@@ -184,12 +227,6 @@ function ProviderForm({ provider, editor }: { provider: ProviderProfile; editor:
             onChange={(event) => changeField("apiKey", event.target.value)}
           />
         </label>
-        {!modelBelongsToFeatureProfile(provider.type) ? (
-          <label>
-            Model
-            <input className="oui-field" value={provider.model} onChange={(event) => changeField("model", event.target.value)} />
-          </label>
-        ) : null}
         {provider.type === CUSTOM_BASE_URL_TYPE ? (
           <label>
             Base URL

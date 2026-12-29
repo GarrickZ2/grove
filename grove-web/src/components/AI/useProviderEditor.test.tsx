@@ -10,7 +10,6 @@ const openai: ProviderProfile = {
   type: "OpenAI",
   baseUrl: "https://api.openai.com/v1",
   apiKey: "",
-  model: "gpt-4o-mini",
   status: "verified",
 };
 
@@ -70,13 +69,16 @@ describe("useProviderEditor", () => {
     await act(async () => editor.save());
     expect(options.onCreate).toHaveBeenCalledWith(expect.objectContaining({ apiKey: "sk-new", type: "OpenAI" }));
     expect(editor.editingId).toBeNull();
+    // Its models are listed and tested right away.
+    expect(options.onVerify).toHaveBeenCalledWith("p2");
   });
 
   it("keeps the stored key when an edit leaves it empty", async () => {
     act(() => editor.startEdit(openai));
-    act(() => editor.changeField("model", "gpt-4.1"));
+    act(() => editor.changeField("name", "Work"));
     await act(async () => editor.save());
     expect(options.onUpdate).toHaveBeenCalledWith("p1", expect.not.objectContaining({ apiKey: expect.anything() }));
+    expect(options.onVerify).not.toHaveBeenCalled();
   });
 
   it("saves a pending key before verifying and reports a failed connection", async () => {

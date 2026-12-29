@@ -111,12 +111,12 @@ export async function listCallAgents(): Promise<CallAgentSummary[]> {
   return (await apiClient.get<{ agents: CallAgentSummary[] }>('/api/v1/call/agents')).agents;
 }
 
-/** The picked Agent as it is in ElevenLabs now. */
-export function getCallAgent(): Promise<CallAgent> {
-  return apiClient.get<CallAgent>('/api/v1/call/agent');
+/** An Agent as it is in ElevenLabs now. */
+export function getCallAgent(agentId: string): Promise<CallAgent> {
+  return apiClient.get<CallAgent>(`/api/v1/call/agent?agent_id=${encodeURIComponent(agentId)}`);
 }
 
-/** Writes the settings to the picked Agent; returns it as ElevenLabs then has it. */
+/** Writes the settings to the Agent they name; returns it as ElevenLabs then has it. */
 export function syncCallAgent(agent: CallAgent): Promise<CallAgent> {
   return apiClient.put<CallAgent, CallAgent>('/api/v1/call/agent', agent);
 }

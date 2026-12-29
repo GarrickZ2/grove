@@ -1,11 +1,14 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ChevronRight, Mic, Plus, Trash2 } from "lucide-react";
 import { useProject } from "../../../../context";
-import { textCapableProviders, transcriptionProviders, useAudioSettings, useProviderProfiles } from "../../../../components/AI/useAISettingsData";
+import { useAudioSettings, useProviderModels, useProviderProfiles, type ProviderModelsState } from "../../../../components/AI/useAISettingsData";
 import { AUDIO_LIMITS, useAudioSettingsEditor, type AudioSettingsEditor } from "../../../../components/AI/useAudioSettingsEditor";
+import { streamingLabel, streamsWith } from "../../../../components/AI/modelCheck";
 import type { AudioSettings, ProviderProfile } from "../../../../components/AI/types";
 import { Block, Button, Group, Row, SearchField, Segmented, Toggle } from "../../../ui";
-import { LanguageChips, LoadingGroup, NumberInput, ProviderSelect, TriggerRecorder } from "./VoiceControls";
+import { LanguageChips, LoadingGroup, NumberInput, SpeechTags, TriggerRecorder } from "./VoiceControls";
+import { ModelPicker } from "./ModelPicker";
+import { useModelChoice } from "./useModelChoice";
 import { useVoiceInputTest, waveformHeights } from "./useVoiceInputTest";
 import { openProviders } from "./voiceFormat";
 import "./voice.css";
@@ -16,31 +19,48 @@ export function VoiceInputPage() {
   const { selectedProject } = useProject();
   const projectId = selectedProject?.id ?? null;
   const { providers, loading: providersLoading } = useProviderProfiles();
+  const models = useProviderModels();
   const audio = useAudioSettings(projectId);
-  if (providersLoading || audio.loading) return <LoadingGroup label="Loading voice input settings" />;
+  if (providersLoading || models.loading || audio.loading) return <LoadingGroup label="Loading voice input settings" />;
   return (
     <VoiceInputSettings
       settings={audio.settings}
-      speechProviders={transcriptionProviders(providers)}
-      textProviders={textCapableProviders(providers)}
+      providers={providers}
+      models={models}
       onSave={audio.save}
       projectId={projectId}
     />
   );
 }
 
-function VoiceInputSettings({ settings, speechProviders, textProviders, onSave, projectId }: {
+function VoiceInputSettings({ settings, providers, models: { models, test }, onSave, projectId }: {
   settings: AudioSettings;
-  speechProviders: ProviderProfile[];
-  textProviders: ProviderProfile[];
+  providers: ProviderProfile[];
+  models: ProviderModelsState;
   onSave: (next: AudioSettings) => void;
   projectId: string | null;
 }) {
   const editor = useAudioSettingsEditor(settings, onSave);
-  const { audio, patchAudio, toggleTranscription, toggleRevision, prompt } = editor;
+  const { audio, patchAudio, patchAudioFields, toggleTranscription, toggleRevision, prompt } = editor;
   const on = audio.enabled;
-  const speechProvider = speechProviders.find((provider) => provider.id === audio.transcribeProvider) ?? null;
-  const live = speechProvider?.supportsLiveTranscription === true;
+  const speech = useModelChoice({
+    use: "speech",
+    models,
+    onTest: test,
+    onChange: (transcribeProvider, transcribeModel) => patchAudioFields({ transcribeProvider, transcribeModel }),
+  });
+  const revision = useModelChoice({
+    use: "text",
+    models,
+    onTest: test,
+    onChange: (reviseProvider, reviseModel) => patchAudioFields({ reviseProvider, reviseModel }),
+  });
+  const speechProvider = audio.transcribeModel ? providers.find((provider) => provider.id === audio.transcribeProvider) : undefined;
+  const speechModel = models.find((model) => model.providerId === audio.transcribeProvider && model.id === audio.transcribeModel);
+  const check = speechModel?.check ?? null;
+  const live = speechProvider ? streamsWith(speechProvider.type, check, audio.transcribeMode) : false;
+  // ElevenLabs and Soniox run a model under another name per mode.
+  const runs = (live ? check?.streaming?.model : check?.oneShot) ?? "";
 
   return (
     <>
@@ -51,19 +71,45 @@ function VoiceInputSettings({ settings, speechProviders, textProviders, onSave, 
         {on ? (
           <>
             <Row
-              title="Speech provider"
-              description={speechProvider ? (live ? "Text appears while you talk." : "Text appears when you stop.") : undefined}
+              title={<>Speech model<SpeechTags model={speechModel} /></>}
+              description={speechProvider ? [speechProvider.name, runs === audio.transcribeModel ? "" : runs].filter(Boolean).join(" · ") : undefined}
             >
-              {speechProviders.length ? (
-                <ProviderSelect
-                  providers={speechProviders}
-                  value={audio.transcribeProvider}
-                  onChange={(value) => patchAudio("transcribeProvider", value)}
+              {providers.length ? (
+                <ModelPicker
+                  providers={providers}
+                  rows={speech.rows}
+                  providerId={audio.transcribeProvider}
+                  model={audio.transcribeModel}
+                  onChange={speech.choose}
+                  disabled={Boolean(speech.testing)}
+                  typed
+                  clearable
                 />
               ) : (
                 <Button onClick={openProviders}><Plus />Add provider</Button>
               )}
             </Row>
+            {speech.notice}
+            {speech.testing ? (
+              <Row title={speech.testing.model}><span className="oui-status">Testing…</span></Row>
+            ) : speechProvider && !(check?.streaming || check?.oneShot) ? (
+              <Row title="Model not tested">
+                <Button onClick={() => speech.choose(audio.transcribeProvider, audio.transcribeModel)}>Test</Button>
+              </Row>
+            ) : null}
+            {check?.streaming && check.oneShot ? (
+              <Row title="Transcription">
+                <Segmented
+                  ariaLabel="Transcription"
+                  value={audio.transcribeMode}
+                  options={[
+                    { value: "streaming", label: streamingLabel(check) },
+                    { value: "one_shot", label: "One-shot" },
+                  ]}
+                  onChange={(value) => patchAudio("transcribeMode", value)}
+                />
+              </Row>
+            ) : null}
             <LanguageChips
               value={audio.preferredLanguages}
               onToggle={editor.togglePreferredLanguage}
@@ -82,13 +128,20 @@ function VoiceInputSettings({ settings, speechProviders, textProviders, onSave, 
             </Row>
             {audio.reviseEnabled ? (
               <>
-                <Row title="Language model">
-                  <ProviderSelect
-                    providers={textProviders}
-                    value={audio.reviseProvider}
-                    onChange={(value) => patchAudio("reviseProvider", value)}
+                <Row title="Language model" description={audio.reviseModel ? providers.find((provider) => provider.id === audio.reviseProvider)?.name : undefined}>
+                  <ModelPicker
+                    providers={providers}
+                    rows={revision.rows}
+                    providerId={audio.reviseProvider}
+                    model={audio.reviseModel}
+                    onChange={revision.choose}
+                    disabled={Boolean(revision.testing)}
+                    typed
+                    clearable
                   />
                 </Row>
+                {revision.notice}
+                {revision.testing ? <Row title={revision.testing.model}><span className="oui-status">Testing…</span></Row> : null}
                 <Block>
                   <span className="oui-row-title">Instruction</span>
                   <textarea

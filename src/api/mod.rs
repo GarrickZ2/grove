@@ -66,6 +66,11 @@ pub fn create_api_router() -> Router {
         )
         .route("/machines/self", get(handlers::machines::this))
         .route("/machines/link", get(handlers::machines::link))
+        .route("/machines/notifications", get(handlers::hooks::inbox))
+        .route(
+            "/machines/notifications/remove",
+            post(handlers::hooks::remove_from_inbox),
+        )
         .route(
             "/machines/{id}",
             patch(handlers::machines::update).delete(handlers::machines::remove),
@@ -1137,6 +1142,7 @@ pub fn create_api_router() -> Router {
             "/hooks",
             get(handlers::hooks::list_all_hooks).delete(handlers::hooks::clear_all_hooks),
         )
+        .route("/hooks/remove", post(handlers::hooks::remove_hooks))
         .route("/hooks/preview", post(handlers::hooks::preview_sound))
         .route("/hooks/test", post(handlers::hooks::send_test_notification))
         .route(
@@ -1189,6 +1195,8 @@ pub fn create_api_router() -> Router {
             "/ai/providers",
             get(handlers::ai::list_providers).post(handlers::ai::create_provider),
         )
+        .route("/ai/models", get(handlers::ai::list_models))
+        .route("/ai/models/test", post(handlers::ai::test_provider_model))
         .route(
             "/ai/providers/{id}",
             put(handlers::ai::update_provider).delete(handlers::ai::delete_provider),
@@ -1953,9 +1961,29 @@ pub fn create_proxy_router(remote: String) -> Router {
     });
     proxy_router(target.clone()).merge(
         Router::new()
+            .route("/api/v1/gui/open-task", post(open_task_here))
             .route("/api/v1/machines/{id}/via/{*rest}", any(via_proxy_handler))
             .with_state(target),
     )
+}
+
+/// A banner this window drew was clicked. The window to open the Task in is
+/// here, not where the server is.
+async fn open_task_here(
+    state: State<Arc<ProxyTarget>>,
+    request: axum::extract::Request,
+) -> axum::response::Response {
+    #[cfg(feature = "gui")]
+    if crate::cli::gui::TAURI_APP.get().is_some() {
+        use axum::response::IntoResponse;
+        return match axum::extract::Query::try_from_uri(request.uri()) {
+            Ok(query) => handlers::hooks::handle_gui_open_task(query)
+                .await
+                .into_response(),
+            Err(rejection) => rejection.into_response(),
+        };
+    }
+    http_proxy_handler(state, request).await
 }
 
 /// Proxied paths carry both HTTP and every WebSocket route.

@@ -5,7 +5,7 @@ import { useDropdown } from "../../../hooks/useDropdown";
 import { Button } from "../../ui/Button";
 import { VoiceIdentityIcon } from "./VoiceIdentityIcon";
 import { voiceMeta, voiceTypeFilters, type VoiceTypeFilter } from "../useSpeakingProfileEditor";
-import type { SpeakingProviderField, SpeakingVoice } from "../types";
+import type { SpeakingVoice } from "../types";
 
 /* Voice and model pickers for Speaking Profiles, shared by the Workbench
    AgentVoicePanel and Orbit's Agent voice page. */
@@ -61,29 +61,6 @@ export function RichVoicePicker({ voices, value, disabled, loading, search, onOp
       </div>
       <div className="relative z-20 flex shrink-0 items-center justify-between border-t border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2.5"><span className="text-[11px] text-[var(--color-text-muted)]">{totalCount === undefined ? `${voices.length} available` : `${totalCount} available voices`}</span>{hasMore && <Button variant="secondary" size="sm" onClick={onLoadMore} disabled={loading}>{loading ? "Loading" : "Find more voices"}</Button>}</div>
     </div>, document.body)}
-  </div>;
-}
-
-export function RichModelPicker({ options, value, disabled, onChange }: { options: NonNullable<SpeakingProviderField["options"]>; value: string; disabled: boolean; onChange: (value: string) => void }) {
-  const { containerRef, dropdownRef, isOpen, position, setIsOpen, triggerRef } = useDropdown();
-  const selected = options.find((option) => option.value === value);
-  const dropdownWidth = typeof window === "undefined" || !position ? 560 : Math.min(Math.max(position.width, 560), window.innerWidth - 32);
-  const dropdownLeft = typeof window === "undefined" || !position ? 16 : Math.max(16, Math.min(position.left, window.innerWidth - dropdownWidth - 16));
-  const triggerTop = position ? position.top - 62 : 0;
-  const desiredHeight = Math.min(420, options.length * 108 + 16);
-  const spaceBelow = typeof window === "undefined" || !position ? desiredHeight : window.innerHeight - position.top - 12;
-  const spaceAbove = position ? triggerTop - 12 : 0;
-  const placeAbove = Boolean(position && spaceBelow < Math.min(240, desiredHeight) && spaceAbove > spaceBelow);
-  const dropdownMaxHeight = typeof window === "undefined" ? desiredHeight : Math.min(desiredHeight, Math.max(180, placeAbove ? spaceAbove : spaceBelow));
-  const dropdownTop = position ? (placeAbove ? Math.max(12, triggerTop - dropdownMaxHeight - 6) : position.top) : 12;
-  return <div ref={containerRef}>
-    <button ref={triggerRef} type="button" disabled={disabled} onClick={() => setIsOpen((open) => !open)} className={`flex h-14 w-full items-center justify-between gap-3 rounded-xl border px-3.5 text-left transition-colors ${disabled ? "cursor-not-allowed border-[var(--color-border)] bg-[var(--color-bg-secondary)]/60 opacity-60" : isOpen ? "border-[var(--color-highlight)] bg-[var(--color-highlight)]/5 ring-2 ring-[var(--color-highlight)]/10" : "border-[var(--color-border)] bg-[var(--color-bg)] hover:border-[var(--color-text-muted)]"}`}>
-      <span className="min-w-0"><span className="flex min-w-0 items-center gap-2"><span className="truncate text-sm font-semibold text-[var(--color-text)]">{selected?.label ?? "Choose a model"}</span>{selected?.badge && <MetaPill>{selected.badge}</MetaPill>}</span>{selected?.description && <span className="mt-0.5 block truncate text-[11px] text-[var(--color-text-muted)]">{selected.description}</span>}</span><ChevronDown className={`h-4 w-4 shrink-0 text-[var(--color-text-muted)] transition-transform ${isOpen ? "rotate-180" : ""}`} />
-    </button>
-    {isOpen && position && createPortal(<div ref={dropdownRef} role="dialog" aria-label="Choose a model" style={{ position: "fixed", top: dropdownTop, left: dropdownLeft, width: dropdownWidth, maxHeight: dropdownMaxHeight, zIndex: 9999 }} className="overflow-y-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-2 shadow-[0_24px_70px_rgba(15,23,42,0.22)]">{options.map((option) => {
-      const isSelected = option.value === value;
-      return <button key={option.value} type="button" onClick={() => { onChange(option.value); setIsOpen(false); }} className={`mb-1 flex w-full items-start justify-between gap-4 rounded-xl border px-4 py-3.5 text-left transition-colors last:mb-0 ${isSelected ? "border-[var(--color-highlight)]/35 bg-[var(--color-highlight)]/7" : "border-transparent hover:border-[var(--color-border)] hover:bg-[var(--color-bg-secondary)]"}`}><span className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-[var(--color-text)]">{option.label}</span>{option.badge && <MetaPill>{option.badge}</MetaPill>}</span>{option.description && <span className="mt-1.5 block text-xs leading-5 text-[var(--color-text-muted)]">{option.description}</span>}{option.metadata && option.metadata.length > 0 && <span className="mt-2 flex flex-wrap gap-1.5">{option.metadata.slice(0, 3).map((item) => <MetaPill key={item}>{item}</MetaPill>)}{option.metadata.length > 3 && <MetaPill>+{option.metadata.length - 3} more</MetaPill>}</span>}</span><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--color-border)]">{isSelected && <Check className="h-3.5 w-3.5 text-[var(--color-highlight)]" />}</span></button>;
-    })}</div>, document.body)}
   </div>;
 }
 

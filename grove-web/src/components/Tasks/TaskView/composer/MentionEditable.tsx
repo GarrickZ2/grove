@@ -4,7 +4,7 @@ import { useTheme } from "../../../../context";
 import { nextMentionIndex } from "../../../../utils/fileMention";
 import { useProjectMentions } from "../useProjectMentions";
 import { createMentionChip, filterComposerMentions, getPromptFromEditable, mentionCategorySelectors, mentionStartIndex, parseMentionQuery } from "../composerMentions";
-import { COMPOSER_CHIP_SELECTOR, isComposerChip } from "../composerChip";
+import { COMPOSER_CHIP_SELECTOR, isComposerChip, removeComposerChip } from "../composerChip";
 import type { MentionSources } from "./useMentionSources";
 import { readPastedContent } from "./pastedContent";
 
@@ -269,7 +269,8 @@ export const MentionEditable = forwardRef<MentionEditableHandle, MentionEditable
           const target = event.target as HTMLElement;
           if (!target.closest("[data-chip-close]")) return;
           event.preventDefault();
-          target.closest(COMPOSER_CHIP_SELECTOR)?.remove();
+          const chip = target.closest(COMPOSER_CHIP_SELECTOR);
+          if (chip) removeComposerChip(chip);
           emit();
         }}
       />

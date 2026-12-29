@@ -125,7 +125,7 @@ import {
 import { messageSender, type MessageSender } from "./messageSender";
 import { MessageSenderLine } from "./MessageSenderLine";
 import { UserMessageBody } from "./UserMessageBody";
-import { COMPOSER_CHIP_SELECTOR, createAttachmentChip, createCommandChip, isComposerChip } from "./composerChip";
+import { COMPOSER_CHIP_SELECTOR, createAttachmentChip, createCommandChip, insertChipAtCaret, isComposerChip, removeComposerChip } from "./composerChip";
 import { updateView } from "../../../utils/viewReporter";
 import { buildReviewCommentMessage, buildReviewCommentsMessage, isReviewCommentBatch, publishActiveChatAgent } from "./reviewCommentPrompt";
 import { composerPresenceUpdate } from "./composerPresence";
@@ -7624,23 +7624,7 @@ export function TaskChat({
     (label: string) => {
       const el = editableRef.current;
       if (!el) return;
-      const chip = createAttachmentChip(label);
-
-      // Insert at cursor or append at end
-      el.focus();
-      const sel = window.getSelection();
-      if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
-        const range = sel.getRangeAt(0);
-        range.deleteContents();
-        range.insertNode(chip);
-        // Move cursor after chip
-        range.setStartAfter(chip);
-        range.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(range);
-      } else {
-        el.appendChild(chip);
-      }
+      insertChipAtCaret(el, createAttachmentChip(label));
       // Trigger content check
       setHasContent(true);
     },
@@ -9537,7 +9521,7 @@ export function TaskChat({
         e.preventDefault();
         const chip = target.closest(COMPOSER_CHIP_SELECTOR);
         if (chip) {
-          chip.remove();
+          removeComposerChip(chip);
           checkContent();
         }
       }
@@ -12491,6 +12475,7 @@ export function TaskChat({
                   hint={isPhoneLayout ? null : orbitComposerHint}
                   setup={<OrbitSetupChip agentLabel={agentLabel} agentIconType={AgentIcon} fields={orbitSetup.fields} toggles={orbitSetup.toggles} disabled={!isConnected} sheet={isPhoneLayout} />}
                   usage={<OrbitUsageRing contextUsage={contextUsage} quota={agentQuota} quotaRefreshing={quotaRefreshing} onRefreshQuota={refreshAgentQuota} hasCompactCommand={hasCompactCommand} onCompact={handleCompact} sheet={isPhoneLayout} />}
+                  dictate={activePermissionMessage || isRemoteSession ? undefined : { scope: activeChatId ?? "", target: () => editableRef.current, disabled: isSavingPendingEdit }}
                   orb={callEnabled && orbitOrbAction === "idle" && !isReadOnlyHistory && !activePermissionMessage
                     ? <CallOrb disabled={!isConnected || !activeChatId} onStart={() => void agentCall.start()} />
                     : <OrbitSendOrb action={orbitOrbAction} steer={steers} disabled={orbitOrbDisabled} busy={orbitOrbBusy} onSend={handleSendButtonClick} onStop={handleStopAgent} onSendNow={handleSendNow} onPointerDown={handleSendButtonPointerDown} />}
@@ -13225,17 +13210,17 @@ const MessageItem = memo(function MessageItem({
                     )}
                   </div>
                 ) : att.type === "audio" ? (
-                  <div key={i} className="group/aud relative mb-2 max-w-full">
+                  <div key={i} className="mb-2 flex max-w-full items-center gap-2">
                     <audio
                       controls
                       src={`data:${att.mimeType};base64,${att.data}`}
-                      className="max-w-full"
+                      className="min-w-0 max-w-full"
                     />
                     {att.label && (
                       <button
                         type="button"
                         onClick={() => onInsertReference?.(att.label)}
-                        className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/aud:opacity-100 hover:!bg-[var(--color-highlight)] hover:!text-white cursor-pointer select-none"
+                        className="shrink-0 cursor-pointer select-none rounded-md border border-[var(--color-border)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text)]"
                         title={`Insert reference to ${att.label}`}
                       >
                         {att.label}

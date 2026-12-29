@@ -25,7 +25,8 @@
 .ost-vc-hero-reload:disabled{opacity:.5;cursor:default}
 
 /* Switching between the account's Agents */
-.ost-vc-agents{width:280px;padding:5px}
+/* Solid: it opens over other controls. */
+.oui-pop.ost-vc-agents{width:280px;padding:5px;background:var(--o-bg);-webkit-backdrop-filter:none;backdrop-filter:none}
 .ost-vc-agents-list{max-height:280px;overflow-y:auto}
 .ost-vc-agents-empty{padding:10px}
 .ost-vc-agents-empty .oui-skel{display:block;width:60%;height:12px}
@@ -148,6 +149,12 @@
   .ost-vl-row{grid-template-columns:30px minmax(0,1fr) 16px}
   .ost-vl-langcol,.ost-vl-use,.ost-vl-users{display:none}
   .ost-vc-hero{flex-wrap:wrap}
+  /* The name and its line keep a readable width; the picker drops below them. */
+  .ost-vc-hero-main{flex-basis:min(260px,calc(100% - 72px))}
 }
 /* The agent menu opens out of the card when no agent can be shown. */
 .oui-group:has(.ost-vc-agents){overflow:visible}
+@media (max-width:480px){
+  .ost-vc-hero-actions{width:100%}
+  .ost-vc-hero-actions>.oui-pop-anchor,.ost-vc-hero-actions>.oui-pop-anchor>.oui-btn{width:100%}
+}

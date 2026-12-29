@@ -2,7 +2,8 @@ import { useState, type ReactNode } from "react";
 import { Check, KeyRound, Plus, X } from "lucide-react";
 import { Combobox } from "../../../../components/ui";
 import { voiceLanguageOptions } from "../../../../components/AI/utils";
-import type { ProviderProfile } from "../../../../components/AI/types";
+import { speechLabels } from "../../../../components/AI/modelCheck";
+import type { ProviderModel, ProviderProfile } from "../../../../components/AI/types";
 import type { RecordingTarget } from "../../../../components/AI/useAudioSettingsEditor";
 import { Block, Button, keycapParts } from "../../../ui";
 import { pttKeycaps } from "./voiceFormat";
@@ -15,6 +16,7 @@ const PROVIDER_LOGOS: Record<string, { file: string; mono: boolean }> = {
   together: { file: "together-color.svg", mono: false },
   fireworks: { file: "fireworks-color.svg", mono: false },
   elevenlabs: { file: "elevenlabs.svg", mono: true },
+  soniox: { file: "soniox.svg", mono: true },
 };
 
 export function ProviderLogo({ type }: { type: string }) {
@@ -28,6 +30,16 @@ export function ProviderLogo({ type }: { type: string }) {
       alt=""
       style={logo.mono ? { filter: "var(--agent-monochrome-icon-filter)" } : undefined}
     />
+  );
+}
+
+/** How the model transcribes, and the day it is shut down. */
+export function SpeechTags({ model }: { model: ProviderModel | undefined }) {
+  return (
+    <>
+      {speechLabels(model?.check).map((label) => <span key={label} className="ost-v-badge is-accent">{label}</span>)}
+      {model?.info?.retires ? <span className="ost-v-badge is-warn">Shuts down {model.info.retires}</span> : null}
+    </>
   );
 }
 
@@ -49,7 +61,6 @@ export function ProviderSelect({ providers, value, onChange, disabled = false, c
       id: provider.id,
       value: provider.id,
       label: provider.name,
-      description: provider.model || undefined,
       icon: <span className="ost-v-optlogo"><ProviderLogo type={provider.type} /></span>,
     })),
   ];

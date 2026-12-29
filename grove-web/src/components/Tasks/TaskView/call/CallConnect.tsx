@@ -46,7 +46,7 @@ export const CallConnect = memo(function CallConnect({ error, onRetry, onDismiss
     setWorking(true);
     setProblem(null);
     try {
-      const provider = await createProvider({ name: "ElevenLabs", type: "ElevenLabs", baseUrl: "https://api.elevenlabs.io", apiKey, model: "" });
+      const provider = await createProvider({ name: "ElevenLabs", type: "ElevenLabs", baseUrl: "https://api.elevenlabs.io", apiKey });
       const verified = await verifyProvider(provider.id).catch((cause: { message?: string }) => ({ status: "failed", message: cause?.message ?? "Connection failed" }));
       if (verified.status !== "verified") {
         await deleteProvider(provider.id).catch(() => undefined);

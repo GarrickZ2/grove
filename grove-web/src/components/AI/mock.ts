@@ -14,5 +14,6 @@ export const providerPresets = [
   { id: "together", label: "Together", baseUrl: "https://api.together.xyz/v1" },
   { id: "fireworks", label: "Fireworks", baseUrl: "https://api.fireworks.ai/inference/v1" },
   { id: "elevenlabs", label: "ElevenLabs", baseUrl: "https://api.elevenlabs.io" },
+  { id: "soniox", label: "Soniox", baseUrl: "https://api.soniox.com" },
   { id: "custom", label: "Custom Base URL", baseUrl: "" },
 ] as const;

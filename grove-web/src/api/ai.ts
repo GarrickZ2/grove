@@ -1,7 +1,7 @@
 // AI Settings API (providers + audio)
 
 import { apiClient, getApiHost } from './client';
-import type { AudioSettings, ProviderProfile, SpeakingProfile, SpeakingProviderSchema, SpeakingVoicePage, SpeakingVoiceQuery } from '../components/AI/types';
+import type { AudioSettings, ModelUse, ProviderModel, ProviderProfile, SpeakingProfile, SpeakingProviderSchema, SpeakingVoicePage, SpeakingVoiceQuery } from '../components/AI/types';
 
 // ─── Provider Types ─────────────────────────────────────────────────────────
 
@@ -11,10 +11,8 @@ export interface ProviderResponse {
   type: string;
   base_url: string;
   api_key: string; // masked
-  model: string;
   status: string;
   supports_speaking?: boolean;
-  supports_live_transcription?: boolean;
 }
 
 interface ProvidersListResponse {
@@ -26,7 +24,6 @@ interface CreateProviderRequest {
   type: string;
   base_url: string;
   api_key: string;
-  model: string;
 }
 
 interface UpdateProviderRequest {
@@ -34,7 +31,6 @@ interface UpdateProviderRequest {
   type?: string;
   base_url?: string;
   api_key?: string;
-  model?: string;
   status?: string;
 }
 
@@ -58,7 +54,6 @@ export async function createProvider(
     type: data.type,
     base_url: data.baseUrl,
     api_key: data.apiKey,
-    model: data.model,
   };
   const resp = await apiClient.post<CreateProviderRequest, ProviderResponse>(
     '/api/v1/ai/providers',
@@ -76,7 +71,6 @@ export async function updateProvider(
   if (data.type !== undefined) req.type = data.type;
   if (data.baseUrl !== undefined) req.base_url = data.baseUrl;
   if (data.apiKey !== undefined) req.api_key = data.apiKey;
-  if (data.model !== undefined) req.model = data.model;
   if (data.status !== undefined) req.status = data.status;
 
   const resp = await apiClient.put<UpdateProviderRequest, ProviderResponse>(
@@ -97,6 +91,21 @@ export async function verifyProvider(id: string): Promise<VerifyResponse> {
   );
 }
 
+/** Every provider's models. `refresh` asks the providers again; it tests nothing. */
+export async function listModels(refresh = false): Promise<ProviderModel[]> {
+  const response = await apiClient.get<{ models: ProviderModel[] }>(`/api/v1/ai/models${refresh ? '?refresh=true' : ''}`);
+  return response.models;
+}
+
+/** Resolves to why the model doesn't work, or null when it does. */
+export async function testModel(providerId: string, model: string, use: ModelUse): Promise<string | null> {
+  const response = await apiClient.post<{ providerId: string; model: string; use: ModelUse }, { error: string | null }>(
+    '/api/v1/ai/models/test',
+    { providerId, model, use },
+  );
+  return response.error;
+}
+
 function serverToProvider(s: ProviderResponse): ProviderProfile {
   return {
     id: s.id,
@@ -104,12 +113,10 @@ function serverToProvider(s: ProviderResponse): ProviderProfile {
     type: s.type,
     baseUrl: s.base_url,
     apiKey: s.api_key,
-    model: s.model,
     status: s.status as ProviderProfile['status'],
     // Compatibility with a backend process that predates capability
     // advertisement. New provider types remain server-driven.
     supportsSpeaking: s.supports_speaking ?? s.type.toLowerCase() === 'elevenlabs',
-    supportsLiveTranscription: s.supports_live_transcription ?? false,
   };
 }
 
@@ -212,6 +219,8 @@ export async function saveAudioGlobal(settings: AudioSettings): Promise<void> {
   const body = {
     enabled: settings.enabled,
     transcribeProvider: settings.transcribeProvider,
+    transcribeModel: settings.transcribeModel,
+    transcribeMode: settings.transcribeMode,
     preferredLanguages: settings.preferredLanguages,
     toggleShortcut: settings.toggleShortcut,
     pushToTalkKey: settings.pushToTalkKey,
@@ -220,6 +229,7 @@ export async function saveAudioGlobal(settings: AudioSettings): Promise<void> {
     minDuration: settings.minDuration,
     reviseEnabled: settings.reviseEnabled,
     reviseProvider: settings.reviseProvider,
+    reviseModel: settings.reviseModel,
     revisePromptGlobal: settings.revisePromptGlobal,
     preferredTermsGlobal: settings.preferredTermsGlobal,
     forbiddenTermsGlobal: settings.forbiddenTermsGlobal,
@@ -254,7 +264,7 @@ export async function transcribeAudio(
   signal?: AbortSignal,
 ): Promise<TranscribeResult> {
   const formData = new FormData();
-  formData.append('audio', audioBlob, 'recording.webm');
+  formData.append('audio', audioBlob, audioBlob.type.startsWith('audio/mp4') ? 'recording.mp4' : 'recording.webm');
   if (projectId) {
     formData.append('project_id', projectId);
   }

@@ -80,6 +80,10 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
     patchAudioState((prev) => ({ ...prev, [key]: value }));
   }, [patchAudioState]);
 
+  const patchAudioFields = useCallback((patch: Partial<AudioSettings>) => {
+    patchAudioState((prev) => ({ ...prev, ...patch }));
+  }, [patchAudioState]);
+
   // Mirror PTT key changes into the keymap_overrides table so the binding is
   // visible / editable from Settings → Keyboard Shortcuts. Empty key clears
   // the override. The keymap dispatcher isn't the active path for PTT (the
@@ -259,6 +263,7 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
   return {
     audio,
     patchAudio,
+    patchAudioFields,
     toggleTranscription,
     toggleRevision,
     togglePreferredLanguage,

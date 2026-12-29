@@ -19,6 +19,7 @@
 span.message-chip[contenteditable="false"] { user-select: none; }
 button.message-chip { cursor: pointer; }
 button.message-chip:hover { background: color-mix(in srgb, var(--color-text) 10%, transparent); }
+.message-chip-content { display: contents; }
 .message-chip img, .message-chip svg { display: block; flex-shrink: 0; }
 .message-chip-verb { opacity: .65; }
 .message-chip-label { min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }

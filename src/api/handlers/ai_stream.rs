@@ -6,12 +6,14 @@
 //! it arrives:
 //!
 //! - **ElevenLabs** — Scribe Realtime (`/v1/speech-to-text/realtime`).
-//! - **OpenAI** — Realtime transcription (`/v1/realtime?intent=transcription`).
+//! - **OpenAI's protocol** — Realtime transcription (`{base}/realtime?intent=transcription`).
+//! - **Soniox** — its own socket (`ai_soniox`).
 //!
-//! Other providers have no realtime API; the client records and transcribes
-//! once instead (`POST /ai/transcribe`). On `flush` (the user stopped talking)
-//! the last segment is committed, the full text is assembled, revised once if
-//! revision is on, and sent as `Done`.
+//! Whether a provider's model can do this is what its test found (`ai_check`),
+//! never a guess from its name; the others record and transcribe once instead
+//! (`POST /ai/transcribe`). On `flush` (the user stopped talking) the last
+//! segment is committed, the full text is assembled, revised once if revision
+//! is on, and sent as `Done`.
 
 use std::time::Duration;
 
@@ -25,29 +27,21 @@ use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message as UpMessage;
 
-use super::ai::{build_revision_prompt, call_revision_api, language_to_iso};
+use super::ai::{
+    build_revision_prompt, call_revision_api, language_to_iso, revision_choice, speech_choice,
+};
+use super::ai_soniox;
 use crate::api::device_auth::RevocableWebSocketUpgrade as WebSocketUpgrade;
 use crate::storage::ai::{self, ProviderProfile};
 
 /// The worklet resamples to this before sending.
-const CLIENT_RATE: u32 = 16_000;
+pub(crate) const CLIENT_RATE: u32 = 16_000;
 /// OpenAI's realtime transcription takes 24 kHz PCM16.
 const OPENAI_RATE: u32 = 24_000;
 /// Audio is forwarded upstream in ~100 ms pieces.
-const SEND_CHUNK_SAMPLES: usize = (CLIENT_RATE as usize) / 10;
+pub(crate) const SEND_CHUNK_SAMPLES: usize = (CLIENT_RATE as usize) / 10;
 /// After `flush`, how long to wait for the provider's last segment.
-const FLUSH_GRACE: Duration = Duration::from_secs(5);
-/// OpenAI models that stream deltas only for turns the client commits.
-const OPENAI_CLIENT_COMMIT_MODELS: &[&str] = &["gpt-live-transcribe", "gpt-realtime-whisper"];
-const OPENAI_REALTIME_MODELS: &[&str] = &[
-    "gpt-live-transcribe",
-    "gpt-realtime-whisper",
-    "gpt-4o-transcribe",
-    "gpt-4o-mini-transcribe",
-    "whisper-1",
-];
-const OPENAI_DEFAULT_MODEL: &str = "gpt-4o-mini-transcribe";
-
+pub(crate) const FLUSH_GRACE: Duration = Duration::from_secs(5);
 // ─── Wire messages (browser ⇄ Grove) ────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
@@ -86,42 +80,57 @@ pub struct StreamQuery {
 
 // ─── Which providers can do it ──────────────────────────────────────────────
 
-enum Live {
-    ElevenLabs,
+pub(crate) enum Live {
+    ElevenLabs { model: String },
     OpenAi { model: String, client_commit: bool },
+    Soniox { model: String },
 }
 
-fn is_elevenlabs(provider: &ProviderProfile) -> bool {
+pub(crate) fn is_elevenlabs(provider: &ProviderProfile) -> bool {
     provider.provider_type.eq_ignore_ascii_case("elevenlabs")
 }
 
-fn is_openai(provider: &ProviderProfile) -> bool {
-    provider.provider_type.eq_ignore_ascii_case("openai")
-        && provider.base_url.contains("api.openai.com")
+impl Live {
+    pub(crate) fn new(provider: &ProviderProfile, model: &str, client_commit: bool) -> Self {
+        let model = model.to_string();
+        if is_elevenlabs(provider) {
+            Live::ElevenLabs { model }
+        } else if ai_soniox::is_soniox(provider) {
+            Live::Soniox { model }
+        } else {
+            Live::OpenAi {
+                model,
+                client_commit,
+            }
+        }
+    }
 }
 
 fn live_kind(provider: &ProviderProfile) -> Option<Live> {
-    if is_elevenlabs(provider) {
-        return Some(Live::ElevenLabs);
+    match &provider.check {
+        Some(check) => check
+            .streaming
+            .as_ref()
+            .map(|found| Live::new(provider, &found.model, found.client_commit)),
+        // These stream with every model they have; elsewhere only a test can tell.
+        None if is_elevenlabs(provider) || ai_soniox::is_soniox(provider) => {
+            let (live, _) = super::ai_check::pair(provider, &provider.model);
+            Some(Live::new(provider, &live, false))
+        }
+        None => None,
     }
-    if is_openai(provider) {
-        let model = if OPENAI_REALTIME_MODELS.contains(&provider.model.as_str()) {
-            provider.model.clone()
-        } else {
-            OPENAI_DEFAULT_MODEL.to_string()
-        };
-        let client_commit = OPENAI_CLIENT_COMMIT_MODELS.contains(&model.as_str());
-        return Some(Live::OpenAi {
-            model,
-            client_commit,
-        });
-    }
-    None
 }
 
-/// Whether text can appear while the user is still talking.
+/// Whether text can appear before the user stops talking.
 pub fn supports_live_transcription(provider: &ProviderProfile) -> bool {
     live_kind(provider).is_some()
+}
+
+/// What the user told Grove to expect.
+#[derive(Default)]
+pub(crate) struct Hints {
+    pub languages: Vec<String>,
+    pub terms: Vec<String>,
 }
 
 // ─── Upgrade handler ────────────────────────────────────────────────────────
@@ -147,34 +156,29 @@ async fn fail(socket: &mut WebSocket, message: impl Into<String>) {
     let _ = socket.send(Message::Close(None)).await;
 }
 
-/// Turn an `https://host/...` base URL into `wss://host`.
-fn ws_origin(base_url: &str, fallback: &str) -> String {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .unwrap_or(fallback);
-    let host = rest
-        .split('/')
-        .next()
-        .filter(|h| !h.is_empty())
-        .unwrap_or(fallback);
-    format!("wss://{host}")
+/// `https://host/path` → `wss://host/path` (`http` → `ws`, for a server on this machine).
+fn ws_base(base_url: &str) -> String {
+    let base = base_url.trim().trim_end_matches('/');
+    match base.strip_prefix("http://") {
+        Some(rest) => format!("ws://{rest}"),
+        None => format!("wss://{}", base.strip_prefix("https://").unwrap_or(base)),
+    }
 }
 
-type Upstream =
+pub(crate) type Upstream =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn connect(
+pub(crate) async fn connect(
     provider: &ProviderProfile,
     live: &Live,
-    language: Option<&str>,
+    hints: &Hints,
 ) -> Result<Upstream, String> {
+    let language = hints.languages.first();
     let (url, header, value) = match live {
-        Live::ElevenLabs => {
+        Live::ElevenLabs { model } => {
             let mut url = format!(
-                "{}/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_16000&commit_strategy=vad",
-                ws_origin(&provider.base_url, "api.elevenlabs.io")
+                "{}/v1/speech-to-text/realtime?model_id={model}&audio_format=pcm_16000&commit_strategy=vad",
+                ws_base(&provider.base_url)
             );
             if let Some(lang) = language {
                 url.push_str(&format!("&language_code={}", language_to_iso(lang)));
@@ -183,9 +187,14 @@ async fn connect(
         }
         Live::OpenAi { .. } => (
             format!(
-                "{}/v1/realtime?intent=transcription",
-                ws_origin(&provider.base_url, "api.openai.com")
+                "{}/realtime?intent=transcription",
+                ws_base(&provider.base_url)
             ),
+            "Authorization",
+            format!("Bearer {}", provider.api_key),
+        ),
+        Live::Soniox { .. } => (
+            ai_soniox::live_url(provider),
             "Authorization",
             format!("Bearer {}", provider.api_key),
         ),
@@ -207,34 +216,44 @@ async fn connect(
     .map_err(|_| "The speech provider didn't answer".to_string())?
     .map_err(|e| format!("Couldn't reach the speech provider: {e}"))?;
 
-    if let Live::OpenAi {
-        model,
-        client_commit,
-    } = live
-    {
-        let mut transcription = json!({ "model": model });
-        if let Some(lang) = language {
-            transcription["language"] = json!(language_to_iso(lang));
+    let start = match live {
+        Live::ElevenLabs { .. } => None,
+        Live::Soniox { model } => Some(ai_soniox::live_config(
+            model,
+            CLIENT_RATE,
+            &hints.languages,
+            &hints.terms,
+        )),
+        Live::OpenAi {
+            model,
+            client_commit,
+        } => {
+            let mut transcription = json!({ "model": model });
+            if let Some(lang) = language {
+                transcription["language"] = json!(language_to_iso(lang));
+            }
+            let turn_detection = if *client_commit {
+                Value::Null
+            } else {
+                json!({ "type": "server_vad", "silence_duration_ms": 600 })
+            };
+            Some(json!({
+                "type": "session.update",
+                "session": {
+                    "type": "transcription",
+                    "audio": { "input": {
+                        "format": { "type": "audio/pcm", "rate": OPENAI_RATE },
+                        "noise_reduction": { "type": "near_field" },
+                        "transcription": transcription,
+                        "turn_detection": turn_detection,
+                    }},
+                },
+            }))
         }
-        let turn_detection = if *client_commit {
-            Value::Null
-        } else {
-            json!({ "type": "server_vad", "silence_duration_ms": 600 })
-        };
-        let update = json!({
-            "type": "session.update",
-            "session": {
-                "type": "transcription",
-                "audio": { "input": {
-                    "format": { "type": "audio/pcm", "rate": OPENAI_RATE },
-                    "noise_reduction": { "type": "near_field" },
-                    "transcription": transcription,
-                    "turn_detection": turn_detection,
-                }},
-            },
-        });
+    };
+    if let Some(start) = start {
         socket
-            .send(UpMessage::Text(update.to_string().into()))
+            .send(UpMessage::Text(start.to_string().into()))
             .await
             .map_err(|e| format!("Couldn't start transcription: {e}"))?;
     }
@@ -312,12 +331,78 @@ impl Transcript {
 }
 
 /// What a provider message means for the session.
-enum Event {
+pub(crate) enum Event {
     Changed,
     /// The provider answered the final commit (with text or with nothing to commit).
     FlushSettled,
     Failed(String),
     Ignore,
+}
+
+/// One session's text so far, read from the provider's messages.
+#[derive(Default)]
+pub(crate) struct Listener {
+    transcript: Transcript,
+    segment: u64,
+    /// Soniox: the words that will not change any more.
+    heard: String,
+    /// Why the provider gave a segment up, for when nothing else was heard.
+    failure: Option<String>,
+}
+
+impl Listener {
+    pub(crate) fn read(&mut self, live: &Live, value: &Value) -> Event {
+        match live {
+            Live::ElevenLabs { .. } => {
+                read_elevenlabs(value, &mut self.transcript, &mut self.segment)
+            }
+            Live::OpenAi { .. } => {
+                if value["type"] == "conversation.item.input_audio_transcription.failed" {
+                    self.failure = Some(
+                        value["error"]["message"]
+                            .as_str()
+                            .unwrap_or("The speech provider couldn't transcribe this")
+                            .to_string(),
+                    );
+                }
+                read_openai(value, &mut self.transcript)
+            }
+            Live::Soniox { .. } => self.read_soniox(value),
+        }
+    }
+
+    fn read_soniox(&mut self, value: &Value) -> Event {
+        if value.get("error_code").is_some() {
+            return Event::Failed(
+                value["error_message"]
+                    .as_str()
+                    .unwrap_or("The speech provider stopped")
+                    .to_string(),
+            );
+        }
+        let open = ai_soniox::read_tokens(value, &mut self.heard);
+        let finished = value["finished"].as_bool() == Some(true);
+        // One segment for the whole session: Soniox spaces its words itself.
+        self.transcript
+            .set("soniox", &format!("{}{open}", self.heard), finished);
+        if finished {
+            Event::FlushSettled
+        } else {
+            Event::Changed
+        }
+    }
+
+    pub(crate) fn settled(&self) -> bool {
+        self.transcript.all_settled()
+    }
+
+    pub(crate) fn text(&self) -> String {
+        self.transcript.full()
+    }
+
+    pub(crate) fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
 }
 
 fn read_elevenlabs(value: &Value, transcript: &mut Transcript, segment: &mut u64) -> Event {
@@ -390,28 +475,20 @@ fn read_openai(value: &Value, transcript: &mut Transcript) -> Event {
 async fn handle_stream(mut socket: WebSocket, params: StreamQuery) {
     let global = ai::load_audio_global();
     let project = params.project_id.as_deref().map(ai::load_audio_project);
-    let providers = ai::load_providers();
-    let Some(provider) = providers
-        .providers
-        .iter()
-        .find(|p| p.id == global.transcribe_provider)
-        .or_else(|| {
-            providers
-                .providers
-                .iter()
-                .find(|p| p.name == global.transcribe_provider)
-        })
-        .cloned()
-    else {
-        fail(&mut socket, "Transcription provider not configured").await;
+    let Some(provider) = speech_choice(&global) else {
+        fail(&mut socket, "Choose a speech model in Settings.").await;
         return;
     };
     let Some(live) = live_kind(&provider) else {
-        fail(&mut socket, "This provider can't transcribe while you talk").await;
+        fail(
+            &mut socket,
+            "This model can't transcribe while you talk. Choose another one in Settings.",
+        )
+        .await;
         return;
     };
-    let language = global.preferred_languages.first().cloned();
-    let upstream = match connect(&provider, &live, language.as_deref()).await {
+    let hints = hints(&global, project.as_ref());
+    let upstream = match connect(&provider, &live, &hints).await {
         Ok(upstream) => upstream,
         Err(message) => {
             fail(&mut socket, message).await;
@@ -424,11 +501,11 @@ async fn handle_stream(mut socket: WebSocket, params: StreamQuery) {
         return;
     }
 
-    let mut transcript = Transcript::default();
-    let mut segment = 0u64;
+    let mut listener = Listener::default();
     let mut outgoing: Vec<f32> = Vec::new();
     let mut flushing = false;
     let mut flush_settled = false;
+    let mut failure: Option<String> = None;
     let deadline = tokio::time::sleep(Duration::from_secs(60 * 60));
     tokio::pin!(deadline);
 
@@ -451,19 +528,7 @@ async fn handle_stream(mut socket: WebSocket, params: StreamQuery) {
                         }
                         flushing = true;
                         let chunk = std::mem::take(&mut outgoing);
-                        let mut ok = true;
-                        match &live {
-                            Live::ElevenLabs => {
-                                ok = up_tx.send(audio_message(&live, &chunk, true)).await.is_ok();
-                            }
-                            Live::OpenAi { .. } => {
-                                if !chunk.is_empty() {
-                                    ok = up_tx.send(audio_message(&live, &chunk, false)).await.is_ok();
-                                }
-                                let commit = json!({ "type": "input_audio_buffer.commit" });
-                                ok = ok && up_tx.send(UpMessage::Text(commit.to_string().into())).await.is_ok();
-                            }
-                        }
+                        let ok = send_end(&mut up_tx, &live, &chunk).await;
                         if !ok {
                             flush_settled = true;
                         }
@@ -485,13 +550,10 @@ async fn handle_stream(mut socket: WebSocket, params: StreamQuery) {
                         return;
                     }
                 };
-                let event = match live {
-                    Live::ElevenLabs => read_elevenlabs(&value, &mut transcript, &mut segment),
-                    Live::OpenAi { .. } => read_openai(&value, &mut transcript),
-                };
+                let event = listener.read(&live, &value);
                 match event {
                     Event::Changed => {
-                        if socket.send(encode(&transcript.update())).await.is_err() {
+                        if socket.send(encode(&listener.transcript.update())).await.is_err() {
                             return;
                         }
                     }
@@ -499,12 +561,13 @@ async fn handle_stream(mut socket: WebSocket, params: StreamQuery) {
                         if flushing {
                             flush_settled = true;
                         }
-                        if socket.send(encode(&transcript.update())).await.is_err() {
+                        if socket.send(encode(&listener.transcript.update())).await.is_err() {
                             return;
                         }
                     }
                     Event::Failed(message) => {
                         if flushing {
+                            failure = Some(message);
                             break;
                         }
                         fail(&mut socket, message).await;
@@ -512,7 +575,7 @@ async fn handle_stream(mut socket: WebSocket, params: StreamQuery) {
                     }
                     Event::Ignore => {}
                 }
-                if flushing && flush_settled && transcript.all_settled() {
+                if flushing && flush_settled && listener.settled() {
                     break;
                 }
             },
@@ -521,13 +584,31 @@ async fn handle_stream(mut socket: WebSocket, params: StreamQuery) {
     }
 
     let _ = up_tx.send(UpMessage::Close(None)).await;
-    let full = transcript.full();
+    let full = listener.text();
+    if full.is_empty() {
+        if let Some(message) = failure.or_else(|| listener.failure.take()) {
+            fail(&mut socket, message).await;
+            return;
+        }
+    }
     let revised = revise(&global, project.as_ref(), &full).await;
     let _ = socket
         .send(encode(&ServerMsg::Done { full, revised }))
         .await;
     // An explicit Close keeps the browser from reporting an abnormal 1006.
     let _ = socket.send(Message::Close(None)).await;
+}
+
+pub(crate) fn hints(
+    global: &ai::AudioSettingsGlobal,
+    project: Option<&ai::AudioSettingsProject>,
+) -> Hints {
+    let mut terms = global.preferred_terms.clone();
+    terms.extend(project.into_iter().flat_map(|p| p.preferred_terms.clone()));
+    Hints {
+        languages: global.preferred_languages.clone(),
+        terms,
+    }
 }
 
 /// Run the revision pass once over the full text, if enabled & configured.
@@ -539,17 +620,7 @@ async fn revise(
     if !global.revise_enabled || full.is_empty() {
         return None;
     }
-    let providers = ai::load_providers();
-    let provider = providers
-        .providers
-        .iter()
-        .find(|p| p.id == global.revise_provider)
-        .or_else(|| {
-            providers
-                .providers
-                .iter()
-                .find(|p| p.name == global.revise_provider)
-        })?;
+    let provider = revision_choice(global)?;
     let system_prompt = build_revision_prompt(global, project, full);
     let base_url = provider.base_url.clone();
     let api_key = provider.api_key.clone();
@@ -565,10 +636,30 @@ async fn revise(
 
 // ─── Audio helpers ──────────────────────────────────────────────────────────
 
-fn audio_message(live: &Live, pcm: &[f32], commit: bool) -> UpMessage {
+/// Send the last audio and tell the provider the user stopped.
+pub(crate) async fn send_end<S>(up: &mut S, live: &Live, rest: &[f32]) -> bool
+where
+    S: futures::Sink<UpMessage> + Unpin,
+{
+    if matches!(live, Live::ElevenLabs { .. }) {
+        return up.send(audio_message(live, rest, true)).await.is_ok();
+    }
+    if !rest.is_empty() && up.send(audio_message(live, rest, false)).await.is_err() {
+        return false;
+    }
+    let end = match live {
+        // An empty text frame ends a Soniox stream.
+        Live::Soniox { .. } => String::new(),
+        _ => json!({ "type": "input_audio_buffer.commit" }).to_string(),
+    };
+    up.send(UpMessage::Text(end.into())).await.is_ok()
+}
+
+pub(crate) fn audio_message(live: &Live, pcm: &[f32], commit: bool) -> UpMessage {
     let b64 = base64::engine::general_purpose::STANDARD;
     let text = match live {
-        Live::ElevenLabs => json!({
+        Live::Soniox { .. } => return UpMessage::Binary(pcm16_bytes(pcm).into()),
+        Live::ElevenLabs { .. } => json!({
             "message_type": "input_audio_chunk",
             "audio_base_64": b64.encode(pcm16_bytes(pcm)),
             "commit": commit,
@@ -625,65 +716,74 @@ fn resample(pcm: &[f32], from: u32, to: u32) -> Vec<f32> {
 mod tests {
     use super::*;
 
-    fn provider(kind: &str, base_url: &str, model: &str) -> ProviderProfile {
+    fn provider(kind: &str, check: Option<ai::ModelCheck>) -> ProviderProfile {
         ProviderProfile {
             id: "p".into(),
             name: "p".into(),
             provider_type: kind.into(),
-            base_url: base_url.into(),
+            base_url: "https://api.openai.com/v1".into(),
             api_key: "k".into(),
-            model: model.into(),
+            model: "whisper-1".into(),
             status: "verified".into(),
+            check,
         }
     }
 
     #[test]
-    fn only_providers_with_a_realtime_api_stream() {
-        assert!(supports_live_transcription(&provider(
-            "ElevenLabs",
-            "https://api.elevenlabs.io",
-            ""
-        )));
-        assert!(supports_live_transcription(&provider(
-            "OpenAI",
-            "https://api.openai.com/v1",
-            "whisper-1"
-        )));
-        assert!(!supports_live_transcription(&provider(
-            "Groq",
-            "https://api.groq.com/openai/v1",
-            "whisper-large-v3"
-        )));
-        assert!(!supports_live_transcription(&provider(
-            "OpenAI",
-            "https://proxy.example.com/v1",
-            "whisper-1"
-        )));
-    }
-
-    #[test]
-    fn openai_picks_a_realtime_model() {
-        let Some(Live::OpenAi {
-            model,
-            client_commit,
-        }) = live_kind(&provider("OpenAI", "https://api.openai.com/v1", "gpt-4o"))
-        else {
-            panic!("expected OpenAI");
+    fn only_a_test_says_a_model_streams() {
+        let found = ai::ModelCheck {
+            streaming: Some(ai::StreamingCheck {
+                model: "any-name".into(),
+                style: ai::StreamingStyle::Live,
+                client_commit: true,
+            }),
+            ..Default::default()
         };
-        assert_eq!(model, OPENAI_DEFAULT_MODEL);
-        assert!(!client_commit);
+        // The tested model is the one used, whatever it is called.
+        assert!(matches!(
+            live_kind(&provider("Custom Base URL", Some(found))),
+            Some(Live::OpenAi { model, client_commit: true }) if model == "any-name"
+        ));
+        assert!(live_kind(&provider("OpenAI", None)).is_none());
+        assert!(live_kind(&provider("OpenAI", Some(ai::ModelCheck::default()))).is_none());
+        let mut eleven = provider("ElevenLabs", None);
+        eleven.model = "scribe_v3".into();
+        assert!(matches!(
+            live_kind(&eleven),
+            Some(Live::ElevenLabs { model }) if model == "scribe_v3_live"
+        ));
+        assert!(live_kind(&provider("ElevenLabs", Some(ai::ModelCheck::default()))).is_none());
     }
 
     #[test]
-    fn ws_origin_keeps_the_host_only() {
-        assert_eq!(
-            ws_origin("https://api.openai.com/v1", "x"),
-            "wss://api.openai.com"
+    fn soniox_text_keeps_its_own_spacing() {
+        let live = Live::Soniox { model: "m".into() };
+        let mut listener = Listener::default();
+        listener.read(
+            &live,
+            &json!({"tokens":[{"text":"你好","is_final":true},{"text":"，世","is_final":false}]}),
         );
-        assert_eq!(
-            ws_origin("https://api.eu.residency.elevenlabs.io/", "x"),
-            "wss://api.eu.residency.elevenlabs.io"
+        assert_eq!(listener.text(), "你好，世");
+        assert!(!listener.settled());
+        listener.read(
+            &live,
+            &json!({"tokens":[{"text":"，世界","is_final":true}],"finished":true}),
         );
+        assert_eq!(listener.text(), "你好，世界");
+        assert!(listener.settled());
+        assert!(matches!(
+            listener.read(&live, &json!({"error_code":401,"error_message":"bad key"})),
+            Event::Failed(message) if message == "bad key"
+        ));
+    }
+
+    #[test]
+    fn ws_base_keeps_the_path() {
+        assert_eq!(
+            ws_base("https://api.openai.com/v1/"),
+            "wss://api.openai.com/v1"
+        );
+        assert_eq!(ws_base("http://127.0.0.1:9/v1"), "ws://127.0.0.1:9/v1");
     }
 
     #[test]

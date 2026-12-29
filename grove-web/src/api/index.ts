@@ -165,6 +165,8 @@ export type { AgentUsage, UsageWindow, ExtraInfo, UsageLink } from './agentUsage
 
 export {
   listProviders,
+  listModels,
+  testModel,
   createProvider,
   updateProvider,
   deleteProvider,

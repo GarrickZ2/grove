@@ -271,14 +271,6 @@ export function useSpeakingProfileEditor({ profiles, providers, loadError, onCre
     setDraft((current) => ({ ...current, name }));
   };
 
-  const selectProvider = (providerId: string) => {
-    setVoiceSearch("");
-    setVoiceType("all");
-    setVoicePickerOpened(false);
-    setSelectedVoice(null);
-    setDraft((current) => ({ ...current, providerId, config: {} }));
-  };
-
   const patchConfig = (key: string, value: string | number | boolean) => setDraft((current) => ({ ...current, config: { ...current.config, [key]: value } }));
 
   const setLimit = (key: keyof typeof SPOKEN_LIMITS, value: number) => setDraft((current) => ({ ...current, [key]: value }));
@@ -295,7 +287,18 @@ export function useSpeakingProfileEditor({ profiles, providers, loadError, onCre
     }));
   };
 
-  const selectModel = (value: string) => patchConfig(modelField?.key ?? "modelId", value);
+  const selectModel = (providerId: string, value: string) => {
+    if (providerId === draft.providerId) {
+      patchConfig(modelField?.key ?? "modelId", value);
+      return;
+    }
+    // Voices belong to an account, so another provider's model starts without one.
+    setVoiceSearch("");
+    setVoiceType("all");
+    setVoicePickerOpened(false);
+    setSelectedVoice(null);
+    setDraft((current) => ({ ...current, providerId, config: { modelId: value } }));
+  };
 
   const saveProfile = async () => {
     const missingRequired = schema?.fields.some((field) => field.required && isMissingRequiredValue(draft.config[field.key]));
@@ -372,7 +375,7 @@ export function useSpeakingProfileEditor({ profiles, providers, loadError, onCre
   const resolvedVoice = selectedVoice ?? localVoice;
   const availableVoices = resolvedVoice && !voices.some((voice) => voice.voiceId === resolvedVoice.voiceId) ? [resolvedVoice, ...voices] : voices;
   const activeVoice = availableVoices.find((voice) => voice.voiceId === selectedVoiceId) ?? resolvedVoice;
-  const currentModel = modelField ? String(draft.config[modelField.key] ?? modelField.defaultValue) : "";
+  const currentModel = String(draft.config[modelField?.key ?? "modelId"] ?? modelField?.defaultValue ?? "");
   const selectedModel = modelField?.options?.find((option) => option.value === currentModel);
   const visibleTuningFields = tuningFields.filter((field) => !selectedModel?.disabledFieldKeys?.includes(field.key));
   const draftSignature = profileSignature(draft, schema);
@@ -387,7 +390,6 @@ export function useSpeakingProfileEditor({ profiles, providers, loadError, onCre
     startCreate,
     draft,
     setName,
-    selectProvider,
     patchConfig,
     setLimit,
     provider,

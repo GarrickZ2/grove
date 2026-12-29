@@ -4,14 +4,14 @@ import {
   createCallAgent, getCallAgent, listCallAgents, listCallLlms, listCallVoiceModels, syncCallAgent,
   type CallAgent, type CallAgentSummary, type CallLlm, type CallVoice, type CallVoiceModel,
 } from "../../../../api/call";
-import { useCallSettings } from "../../../../hooks/useCallSettings";
+import { callSettingsSaved, useCallSettings } from "../../../../hooks/useCallSettings";
 import { Combobox } from "../../../../components/ui";
 import { useProviderProfiles } from "../../../../components/AI/useAISettingsData";
 import type { ProviderProfile } from "../../../../components/AI/types";
 import { Block, Button, Group, Row, Toggle, usePopover } from "../../../ui";
 import { LoadingGroup, Notice, ProviderSelect } from "./VoiceControls";
 import { CallVoiceLibrary } from "./CallVoiceLibrary";
-import { agentModel, agentModels, languageName, useVoicePreview, voiceTags } from "./callVoice";
+import { agentModel, agentModels, languageName, usableModels, useVoicePreview, voiceTags } from "./callVoice";
 import { ConfirmDialog } from "../../../../components/Dialogs/ConfirmDialog";
 import { openProviders } from "./voiceFormat";
 import "./voice.css";
@@ -107,7 +107,7 @@ function AgentEditor({ agentId, onPick }: { agentId: string; onPick: (agentId: s
     if (!agentId) return;
     unsynced.delete(agentId);
     setLoaded({ state: "loading" });
-    getCallAgent()
+    getCallAgent(agentId)
       .then((agent) => { setLoaded({ state: "ready", agent: asStored(agent) }); setDraft(agent); setSyncError(null); })
       .catch((cause) => {
         const code = errorCode(cause);
@@ -118,7 +118,8 @@ function AgentEditor({ agentId, onPick }: { agentId: string; onPick: (agentId: s
   useEffect(() => {
     if (!agentId) return;
     let live = true;
-    getCallAgent()
+    callSettingsSaved()
+      .then(() => getCallAgent(agentId))
       .then((agent) => { if (live) { setLoaded({ state: "ready", agent: asStored(agent) }); setDraft(unsynced.get(agent.agent_id) ?? agent); } })
       .catch((cause) => {
         if (!live) return;
@@ -130,9 +131,9 @@ function AgentEditor({ agentId, onPick }: { agentId: string; onPick: (agentId: s
 
   useEffect(() => {
     let live = true;
-    listCallAgents().then((list) => { if (live) setAgents(list); }).catch(() => { if (live) setAgents([]); });
-    listCallVoiceModels().then((list) => { if (live) setModels(list); }).catch(() => { if (live) setModels([]); });
-    listCallLlms().then((list) => { if (live) setLlms(list); }).catch(() => { if (live) setLlms([]); });
+    callSettingsSaved().then(listCallAgents).then((list) => { if (live) setAgents(list); }).catch(() => { if (live) setAgents([]); });
+    callSettingsSaved().then(listCallVoiceModels).then((list) => { if (live) setModels(list); }).catch(() => { if (live) setModels([]); });
+    callSettingsSaved().then(listCallLlms).then((list) => { if (live) setLlms(list); }).catch(() => { if (live) setLlms([]); });
     return () => { live = false; };
   }, []);
 
@@ -347,10 +348,7 @@ function VoiceGroup({ draft, models, onChange }: { draft: CallAgent; models: Cal
     const list = [...seen.values()].sort((a, b) => languageName(a.code, a.name).localeCompare(languageName(b.code, b.name)));
     return list.some((language) => language.code === draft.language) || !draft.language ? list : [...list, { code: draft.language, name: draft.language }];
   }, [models, draft.language]);
-  const allowed = agentModels(draft.language);
-  const modelOptions = (models ?? [])
-    .filter((item) => allowed.includes(item.model_id))
-    .sort((a, b) => allowed.indexOf(a.model_id) - allowed.indexOf(b.model_id))
+  const modelOptions = usableModels(draft.language, models ?? [])
     .map((item) => ({ id: item.model_id, value: item.model_id, label: item.name, description: item.model_id }));
   if (draft.tts_model && !modelOptions.some((option) => option.value === draft.tts_model)) {
     modelOptions.push({ id: draft.tts_model, value: draft.tts_model, label: draft.tts_model, description: "" });
@@ -394,7 +392,7 @@ function VoiceGroup({ draft, models, onChange }: { draft: CallAgent; models: Cal
           <Combobox
             options={languages.map((language) => ({ id: language.code, value: language.code, label: languageName(language.code, language.name), description: language.code }))}
             value={draft.language}
-            onChange={(language) => onChange({ language, tts_model: agentModel(language, draft.tts_model) })}
+            onChange={(language) => onChange({ language, tts_model: agentModel(language, draft.tts_model, models ?? []) })}
             allowCustom={false}
             size="compact"
             searchable
@@ -419,7 +417,7 @@ function VoiceGroup({ draft, models, onChange }: { draft: CallAgent; models: Cal
           // A voice that doesn't speak the Agent's language brings its own.
           const speaks = new Set([picked.language, ...picked.languages, ...picked.verified.map((item) => item.language)].filter(Boolean));
           const language = picked.language && !speaks.has(draft.language) && languages.some((item) => item.code === picked.language) ? picked.language : draft.language;
-          onChange({ voice: picked, language, tts_model: agentModel(language, draft.tts_model) });
+          onChange({ voice: picked, language, tts_model: agentModel(language, draft.tts_model, models ?? []) });
           setLibrary(false);
         }}
       />

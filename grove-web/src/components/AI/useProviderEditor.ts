@@ -9,11 +9,6 @@ export function providerStatusLabel(status: ProviderStatus) {
   return "Draft";
 }
 
-/** ElevenLabs picks its model per Speaking Profile, not per provider. */
-export function modelBelongsToFeatureProfile(providerType: string) {
-  return providerType.toLowerCase() === "elevenlabs";
-}
-
 export const CUSTOM_BASE_URL_TYPE = "Custom Base URL";
 
 export const providerTypeOptions = providerPresets.map((item) => ({
@@ -29,7 +24,6 @@ function createDraftProfile(): ProviderProfile {
     type: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
     apiKey: "",
-    model: "",
     status: "draft",
     supportsSpeaking: false,
   };
@@ -47,7 +41,7 @@ export function applyProviderField(current: ProviderProfile, field: keyof Provid
       status: "draft",
     };
   }
-  const shouldResetStatus = field === "apiKey" || field === "model" || field === "baseUrl";
+  const shouldResetStatus = field === "apiKey" || field === "baseUrl";
   return { ...current, [field]: value, status: shouldResetStatus ? "draft" : current.status };
 }
 
@@ -99,14 +93,14 @@ export function useProviderEditor({ providers, onCreate, onUpdate, onDelete, onV
       return;
     }
     setSaving(true);
+    let saved: ProviderProfile | null = null;
     try {
       if (isCreating) {
-        await onCreate({
+        saved = await onCreate({
           name: editingDraft.name,
           type: editingDraft.type,
           baseUrl: editingDraft.baseUrl,
           apiKey: editingDraft.apiKey,
-          model: editingDraft.model,
         });
       } else {
         // Only send fields that have values; skip empty apiKey (means no change)
@@ -114,13 +108,12 @@ export function useProviderEditor({ providers, onCreate, onUpdate, onDelete, onV
           name: editingDraft.name,
           type: editingDraft.type,
           baseUrl: editingDraft.baseUrl,
-          model: editingDraft.model,
           status: editingDraft.status,
         };
         if (editingDraft.apiKey) {
           patch.apiKey = editingDraft.apiKey;
         }
-        await onUpdate(editingDraft.id, patch);
+        saved = await onUpdate(editingDraft.id, patch);
       }
       setEditingId(null);
       setEditingDraft(null);
@@ -129,6 +122,8 @@ export function useProviderEditor({ providers, onCreate, onUpdate, onDelete, onV
       setOperationError(e instanceof Error ? e.message : "Failed to save provider");
     }
     setSaving(false);
+    // Its models can be chosen once they are known and tested.
+    if (saved?.status === "draft") await verify(saved.id, null);
   };
 
   const cancel = () => {
@@ -157,12 +152,11 @@ export function useProviderEditor({ providers, onCreate, onUpdate, onDelete, onV
     }
   };
 
-  const verify = async (providerId: string) => {
+  const verify = async (providerId: string, draft = editingDraft) => {
     if (verifyingId) return;
 
     setVerifyingId(providerId);
     setVerificationError(null);
-    const draft = editingDraft;
     const draftIsTarget = draft !== null && draft.id === providerId;
     const pendingApiKey = draftIsTarget && draft.apiKey ? draft.apiKey : null;
     let result: { status: string; message: string } | null = null;

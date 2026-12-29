@@ -43,7 +43,7 @@ describe("UserMessageBody", () => {
   const looks = (el: Element) => [...el.querySelectorAll(".message-chip")].map((chip) => {
     const copy = chip.cloneNode(true) as Element;
     copy.querySelector("[data-chip-close]")?.remove();
-    return copy.innerHTML;
+    return (copy.querySelector(".message-chip-content") ?? copy).innerHTML;
   });
 
   it("draws the same chips in the composer, the sent message and a prompt loaded back", () => {

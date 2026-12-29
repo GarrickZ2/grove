@@ -15,6 +15,7 @@ import { useAudioRecorder } from "../../hooks/useAudioRecorder";
 import { useStreamingTranscription } from "../../hooks/useStreamingTranscription";
 import { getAudioSettings, saveAudioGlobal, transcribeAudio } from "../../api";
 import { formatTranscribeError, matchesShortcut, matchesPTTKey } from "./utils";
+import { connectDictation, insertIntoEditable, publishDictation, startLiveText, type LiveText } from "./dictation";
 import { RecordingIndicator } from "./RecordingIndicator";
 import type { AudioSettings } from "./types";
 import { useCommand, useContextKey, userKeymapStore, persistOverride } from "../../keyboard";
@@ -40,21 +41,6 @@ function insertTextIntoInput(el: HTMLInputElement | HTMLTextAreaElement, text: s
   el.selectionStart = el.selectionEnd = start + text.length;
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.focus();
-}
-
-/** Insert text into a contenteditable element using Selection/Range API */
-function insertTextIntoContentEditable(el: HTMLElement, text: string) {
-  el.focus();
-  const selection = window.getSelection();
-  if (!selection) return;
-  const range = selection.rangeCount > 0 ? selection.getRangeAt(0) : document.createRange();
-  range.deleteContents();
-  const textNode = document.createTextNode(text);
-  range.insertNode(textNode);
-  range.setStartAfter(textNode);
-  range.collapse(true);
-  selection.removeAllRanges();
-  selection.addRange(range);
 }
 
 /** Hard floor for the PTT hold delay. Settings below this are clamped to
@@ -93,6 +79,9 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
    *  RecordingIndicator needs it during render. */
   const [pttWarmDelay, setPttWarmDelay] = useState(0);
 
+  /** The composer whose microphone button started this; it shows the recording itself. */
+  const [dictating, setDictating] = useState<{ owner: string; phase: "starting" | "recording" | "finishing" | "cancelled" } | null>(null);
+
   const recorder = useAudioRecorder({
     minDuration: settings?.minDuration ?? 2,
     maxDuration: settings?.maxDuration ?? 60,
@@ -113,17 +102,30 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
   const isStreamingRef = useRef(isStreaming);
   useEffect(() => { isStreamingRef.current = isStreaming; });
 
+  /** The words standing in the composer while it listens to a streaming model. */
+  const liveTextRef = useRef<LiveText | null>(null);
+  /** This recording's text is in; a late update must not start it again. */
+  const settledRef = useRef(false);
+  const settleLiveText = useCallback((text?: string) => {
+    const live = liveTextRef.current;
+    liveTextRef.current = null;
+    settledRef.current = true;
+    live?.commit(text);
+    return !!live;
+  }, []);
+
   // Insert the final transcript into the previously focused element (+ clipboard).
   const insertFinalText = useCallback((text: string) => {
     if (!text) return;
-    try { void navigator.clipboard.writeText(text); } catch { /* ignore */ }
     const el = activeElementRef.current;
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    if (settleLiveText(text)) return;
     if (el && (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)) {
       insertTextIntoInput(el, text);
     } else if (el && (el as HTMLElement).isContentEditable) {
-      insertTextIntoContentEditable(el as HTMLElement, text);
+      insertIntoEditable(el as HTMLElement, text);
     }
-  }, []);
+  }, [settleLiveText]);
 
   const streaming = useStreamingTranscription({
     projectId: projectId ?? undefined,
@@ -135,10 +137,9 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
 
   // Route start / status to the active mode. (doStop/doCancel are defined
   // below, after handleRecordingComplete which they depend on.)
-  const doStart = useCallback(() => {
-    if (isStreamingRef.current) { void streamingRef.current.start(); }
-    else { recorderRef.current.start(); }
-  }, []);
+  const doStart = useCallback(() => (
+    isStreamingRef.current ? streamingRef.current.start() : recorderRef.current.start()
+  ), []);
   const curStatus = useCallback((): string => (
     isStreamingRef.current ? streamingRef.current.status : recorderRef.current.status
   ), []);
@@ -171,8 +172,10 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
 
   useEffect(() => {
     const handler = () => fetchSettings();
-    window.addEventListener("grove:audio-settings-changed", handler);
-    return () => window.removeEventListener("grove:audio-settings-changed", handler);
+    // A provider's test decides whether voice input streams.
+    const events = ["grove:audio-settings-changed", "grove:providers-changed"];
+    events.forEach((name) => window.addEventListener(name, handler));
+    return () => events.forEach((name) => window.removeEventListener(name, handler));
   }, [fetchSettings]);
 
   // Reverse sync: when the user edits `audio.ptt.start` in Settings →
@@ -294,7 +297,7 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
     }
     const blob = await recorderRef.current.stop();
     if (blob) {
-      handleRecordingComplete(blob);
+      await handleRecordingComplete(blob);
     }
   }, [handleRecordingComplete, insertFinalText]);
 
@@ -312,7 +315,7 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
     if (status !== "idle" && status !== "error") return;
     captureActiveElement();
     setErrorMessage(null);
-    doStart();
+    void doStart();
   }, [captureActiveElement, curStatus, doStart]);
 
   const stopRecording = useCallback(() => {
@@ -321,11 +324,11 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
 
   const cancelRecording = useCallback(() => {
     if (isStreamingRef.current) streamingRef.current.cancel();
-    else recorder.cancel();
+    else recorderRef.current.cancel();
     abortRef.current?.abort();
     setTranscribing(false);
     setErrorMessage(null);
-  }, [recorder]);
+  }, []);
 
   useCommand("audio.ptt.start", startRecording, [startRecording]);
   useCommand("audio.ptt.stop", stopRecording, [stopRecording]);
@@ -415,7 +418,7 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
           // pill goes away as soon as the user retries, even if the 4s timer
           // hasn't fired yet for some reason.
           setErrorMessage(null);
-          doStart();
+          void doStart();
         } else if (status === "recording") {
           handleToggleStop();
         }
@@ -460,7 +463,7 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
               pttWarmIntervalRef.current = null;
             }
             if (pttActiveRef.current) {
-              doStart();
+              void doStart();
             }
           }, warmDelay);
         }
@@ -494,7 +497,40 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
     };
   }, [handleToggleStop, handlePTTStop, captureActiveElement, doStart, curStatus]);
 
-  if (!settings?.enabled) return null;
+  // ── From a composer's microphone button ─────────────────────────────────
+  const dictationTurn = useRef(0);
+  const cancelDictation = useCallback(() => {
+    dictationTurn.current += 1;
+    setDictating((current) => current && { ...current, phase: "cancelled" });
+    cancelRecording();
+  }, [cancelRecording]);
+  const startDictation = useCallback(async (owner: string, target: HTMLElement) => {
+    const status = curStatus();
+    if (!settingsRef.current?.enabled || pttActiveRef.current || (status !== "idle" && status !== "error")) return;
+    const turn = ++dictationTurn.current;
+    activeElementRef.current = target;
+    settledRef.current = false;
+    setErrorMessage(null);
+    setDictating({ owner, phase: "starting" });
+    await doStart();
+    // Cancelled while the browser asked for the microphone, which then opened.
+    if (turn !== dictationTurn.current) cancelRecording();
+    else setDictating({ owner, phase: "recording" });
+  }, [cancelRecording, curStatus, doStart]);
+  const finishDictation = useCallback(async () => {
+    const turn = dictationTurn.current;
+    setDictating((current) => current && { ...current, phase: "finishing" });
+    await handleToggleStop();
+    if (turn !== dictationTurn.current) return;
+    // No final text came: keep what was heard.
+    settleLiveText();
+    setDictating((current) => current && { ...current, phase: "recording" });
+  }, [handleToggleStop, settleLiveText]);
+  useEffect(() => connectDictation({
+    start: (owner, target) => void startDictation(owner, target),
+    finish: () => void finishDictation(),
+    cancel: cancelDictation,
+  }), [startDictation, finishDictation, cancelDictation]);
 
   // Derive combined status for the indicator (routes to the active mode).
   let indicatorStatus: IndicatorStatus;
@@ -519,6 +555,38 @@ export function GlobalAudioRecorder({ projectId }: GlobalAudioRecorderProps) {
     errorMessage ?? (isStreaming ? streaming.error : recorder.error);
   const indicatorElapsed = isStreaming ? streaming.elapsed : recorder.elapsed;
   const indicatorFrequency = isStreaming ? streaming.frequencyData : recorder.frequencyData;
+
+
+  // Over once the recorder is idle again: the text is in, or nothing came of it.
+  if (dictating && indicatorStatus === "idle" && dictating.phase !== "starting" && dictating.phase !== "finishing") setDictating(null);
+  const dictationOwner = dictating && dictating.phase !== "cancelled" ? dictating.owner : null;
+  const settingsReady = settings ? settings.enabled && !!settings.transcribeModel : null;
+  const heard = isStreaming ? [...streaming.finalizedSentences, streaming.currentText].filter(Boolean).join(" ") : "";
+  const dictationFailed = indicatorStatus === "error";
+  useEffect(() => {
+    if (!dictationOwner) {
+      liveTextRef.current?.remove();
+      liveTextRef.current = null;
+    } else if (dictationFailed) {
+      settleLiveText();
+    } else if (heard && !settledRef.current) {
+      liveTextRef.current ??= startLiveText(activeElementRef.current as HTMLElement);
+      liveTextRef.current.update(heard);
+    }
+  }, [dictationOwner, dictationFailed, heard, settleLiveText]);
+  useEffect(() => () => liveTextRef.current?.remove(), []);
+  useEffect(() => {
+    publishDictation({
+      ready: settingsReady,
+      owner: dictationOwner,
+      status: indicatorStatus !== "idle" ? indicatorStatus : dictating?.phase === "finishing" ? "processing" : dictating?.phase === "starting" ? "starting" : "idle",
+      elapsed: indicatorElapsed,
+      levels: dictationOwner ? indicatorFrequency : null,
+      error: indicatorErrorMessage,
+    });
+  }, [settingsReady, dictationOwner, indicatorStatus, dictating?.phase, indicatorElapsed, indicatorFrequency, heard, indicatorErrorMessage]);
+
+  if (!settings?.enabled || dictating) return null;
 
   return (
     <RecordingIndicator

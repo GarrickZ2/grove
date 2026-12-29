@@ -819,6 +819,7 @@ mod tests {
             api_key: "key".into(),
             model: String::new(),
             status: "draft".into(),
+            check: None,
         };
         assert_eq!(
             ElevenLabsAdapter::api_url(&provider, "voices"),
@@ -857,6 +858,7 @@ mod tests {
             api_key: "test-key".into(),
             model: String::new(),
             status: "draft".into(),
+            check: None,
         };
         let schema = provider_schema(&provider).expect("schema");
         assert_eq!(schema["providerType"], "elevenlabs");
@@ -890,6 +892,7 @@ mod tests {
             api_key: "restricted-key".into(),
             model: String::new(),
             status: "verified".into(),
+            check: None,
         };
 
         let schema = provider_schema(&provider).expect("fallback schema");
@@ -994,6 +997,7 @@ mod tests {
                 api_key: "test-key".into(),
                 model: String::new(),
                 status: "verified".into(),
+                check: None,
             }],
         })
         .expect("save provider");
