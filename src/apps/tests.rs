@@ -100,15 +100,17 @@ impl Fixture {
         source: &str,
         function: &str,
         args: Value,
-        folders: &[(String, PathBuf)],
+        folders: &[store::OpenFolder],
     ) -> host::Outcome {
         let scope = host::Scope {
             manifest: &self.manifest,
             source,
             db: &self.db,
             files: &self.temp.path().join("files"),
-            folders,
-            hosts: &[],
+            reach: &store::Reachable {
+                folders: folders.to_vec(),
+                hosts: Vec::new(),
+            },
             caller: &host::Caller::owner(),
             elevated: false,
         };
@@ -234,7 +236,11 @@ fn folders_and_hosts_need_the_user() {
     let docs = app.temp.path().join("docs");
     std::fs::create_dir(&docs).unwrap();
     std::fs::write(docs.join("a.txt"), "hello").unwrap();
-    let folders = [("docs".to_string(), docs)];
+    let folders = [store::OpenFolder {
+        name: "docs".into(),
+        path: docs.clone(),
+        level: manifest::Level::Read,
+    }];
     assert_eq!(
         app.run_with(read, "t", json!({}), &folders).result,
         Some(json!("hello"))
@@ -414,6 +420,7 @@ fn as_role(role: &str, id: &str) -> host::Caller {
         role: role.into(),
         limits: Some(limits),
         hidden: Default::default(),
+        metered: false,
     }
 }
 
@@ -427,8 +434,7 @@ fn a_role_is_held_to_its_limits_unless_the_function_is_elevated() {
             source: &source,
             db: &app.db,
             files: &app.temp.path().join("files"),
-            folders: &[],
-            hosts: &[],
+            reach: &store::Reachable::default(),
             caller,
             elevated,
         };
@@ -452,8 +458,7 @@ fn a_role_is_held_to_its_limits_unless_the_function_is_elevated() {
             source: "//native elevated",
             db: &app.db,
             files: app.temp.path(),
-            folders: &[],
-            hosts: &[],
+            reach: &store::Reachable::default(),
             caller: &stranger,
             elevated,
         };
@@ -491,8 +496,7 @@ fn files_from_before_sharing_stay_with_the_owner() {
             source: &source,
             db: &app.db,
             files: &files,
-            folders: &[],
-            hosts: &[],
+            reach: &store::Reachable::default(),
             caller: &guest,
             elevated: false,
         };
@@ -527,6 +531,56 @@ fn files_from_before_sharing_stay_with_the_owner() {
 
 /// Everything a link does, over HTTP, as a visitor's browser would.
 #[cfg(target_os = "macos")]
+#[test]
+fn an_app_without_roles_can_be_released_and_taken_down() {
+    let _lock = crate::storage::database::test_lock().blocking_lock();
+    let temp = tempfile::tempdir().unwrap();
+    crate::storage::set_grove_dir_override(Some(temp.path().join("grove")));
+    let by = store::By {
+        id: "chat".into(),
+        session: None,
+    };
+    let app = create("Notes", "", &by).unwrap();
+    let id = app.id.as_str();
+    let write = |file: &str, text: &str| std::fs::write(source_dir(id).join(file), text).unwrap();
+    write(
+        "app.json",
+        r#"{"name":"Notes","tables":{"notes":{"fields":{"text":"string"}}}}"#,
+    );
+    write(
+        "server/index.js",
+        "export default {
+            add: (ctx, text) => ctx.db.table('notes').insert({ text }),
+            list: (ctx) => ctx.db.table('notes').all().map((row) => row.text),
+        }",
+    );
+    sync(id).unwrap();
+    let sharing = status(id).sharing;
+    assert!(sharing.standard_roles);
+    let names: Vec<_> = sharing.roles.iter().map(|role| role.name.clone()).collect();
+    assert_eq!(names, ["reader", "writer"]);
+    assert!(call_as(id, "writer", "add", &json!("x")).is_ok());
+    assert!(call_as(id, "reader", "add", &json!("y")).is_err());
+
+    let version = status(id).version.unwrap();
+    release(id, &version, &names, &Reveal::default()).unwrap();
+    let link = share::create_link(id, "reader", None, None).unwrap();
+    assert!(share::find(&link.token).is_ok());
+    // From disk, as after a restart, the released version offers them too.
+    LIVE.lock().unwrap().clear();
+    assert!(released(id).unwrap().0.manifest.standard_roles);
+    write("web/index.html", "<!doctype html><p>changed</p>");
+    sync(id).unwrap();
+    assert!(status(id).sharing.unreleased);
+
+    share::stop(id).unwrap();
+    assert!(status(id).sharing.released_at.is_none());
+    assert!(share::find(&link.token).is_err());
+    let version = status(id).version.unwrap();
+    release(id, &version, &names, &Reveal::default()).unwrap();
+    crate::storage::set_grove_dir_override(None);
+}
+
 #[test]
 fn a_shared_app_from_release_to_stop() {
     let _lock = crate::storage::database::test_lock().blocking_lock();
@@ -749,6 +803,7 @@ fn a_shared_app_from_release_to_stop() {
         let shown = Reveal {
             tables: vec!["signups".into()],
             files: true,
+            ..Reveal::default()
         };
         release(id, &version(), &roles, &shown).unwrap();
         let all = (200, json!(["Me", "Ann", "Bob"]));
@@ -767,12 +822,13 @@ fn a_shared_app_from_release_to_stop() {
         // Too much of it, then the end of it.
         let mut last = 200;
         for _ in 0..70 {
-            last = call(&ann, "mine").await.0;
+            last = call(&ann, "join").await.0;
             if last == 429 {
                 break;
             }
         }
         assert_eq!(last, 429);
+        assert_eq!(call(&ann, "mine").await.0, 200, "reading goes on");
         share::stop(id).unwrap();
         assert_eq!(call(&ann, "mine").await.0, 410);
         assert_eq!(
@@ -789,11 +845,129 @@ fn a_shared_app_from_release_to_stop() {
     assert!(!share::any_open());
     assert_eq!(
         call(id, "total", &json!({}), "page"),
-        Ok(json!(3)),
-        "the data stays"
+        Ok(json!(62)),
+        "the data stays: the first three, and what Ann added before it was too much"
     );
     delete(id).unwrap();
     assert!(share::links(id).unwrap().is_empty());
+    crate::storage::set_grove_dir_override(None);
+}
+
+/// People reach the user's folders only as far as `app.json`, the user and
+/// their role all go.
+#[cfg(target_os = "macos")]
+#[test]
+fn folders_are_shared_as_the_user_agrees() {
+    let _lock = crate::storage::database::test_lock().blocking_lock();
+    let temp = tempfile::Builder::new().prefix("grove").tempdir().unwrap();
+    crate::storage::set_grove_dir_override(Some(temp.path().join("grove")));
+    let app = create("Films", "", &store::By::default()).unwrap();
+    let id = app.id.as_str();
+    for name in ["films", "notes", "own"] {
+        std::fs::create_dir(temp.path().join(name)).unwrap();
+        std::fs::write(temp.path().join(name).join("a.txt"), name).unwrap();
+    }
+    std::fs::write(temp.path().join("films/.env"), "key").unwrap();
+    let path = |name: &str| temp.path().join(name).to_string_lossy().into_owned();
+    let write = |films: &str| {
+        let manifest = json!({ "name": "Films", "access": {
+            "folders": {
+                "films": { "path": path(films), "share": "read" },
+                "notes": { "path": path("notes"), "write": true, "share": "write" },
+                "own": path("own"),
+            },
+            "network": [{ "host": "example.com", "share": true }, "own.example.com"],
+        } });
+        std::fs::write(source_dir(id).join("app.json"), manifest.to_string()).unwrap();
+        let code = "export default {
+            who: (ctx) => [ctx.user, ctx.access],
+            list: (ctx, { f }) => ctx.folders[f].list().map((e) => e.name),
+            read: (ctx, { f, p }) => ctx.folders[f].read(p),
+            put: (ctx, { f, p }) => ctx.folders[f].write(p, 'new'),
+            drop: (ctx, { f, p }) => ctx.folders[f].remove(p),
+        }";
+        std::fs::write(source_dir(id).join("server/index.js"), code).unwrap();
+        sync(id).unwrap();
+    };
+    write("films");
+    let version = || status(id).version.unwrap();
+    let roles = ["reader".to_string(), "writer".to_string()];
+    let offered = || store::offered(id, &super::version(id).unwrap().manifest);
+    assert_eq!(offered().len(), 3);
+    let share_all = || Reveal {
+        access: offered(),
+        ..Reveal::default()
+    };
+    release(id, &version(), &roles, &Reveal::default()).unwrap();
+    let person = |role: &str| {
+        let link = share::create_link(id, role, None, None).unwrap();
+        let link = share::find(&link.token).unwrap();
+        let key = share::join(&link, "Ann").unwrap();
+        share::authenticate(&link.token, &key).unwrap().1
+    };
+    let (reader, writer) = (person("reader"), person("writer"));
+    let ask = |who: &share::Visitor, name: &str, f: &str, p: &str| {
+        call_visitor(id, who, name, &json!({ "f": f, "p": p }))
+    };
+    // Released without them, as every release before this was.
+    assert!(ask(&reader, "read", "films", "a.txt").is_err());
+    let who = ask(&reader, "who", "", "").unwrap();
+    assert_eq!(who[1], json!({ "folders": {}, "network": [] }));
+
+    release(id, &version(), &roles, &share_all()).unwrap();
+    assert_eq!(status(id).sharing.access.len(), 3);
+    let who = ask(&reader, "who", "", "").unwrap();
+    assert_eq!(
+        (&who[0]["name"], &who[0]["role"], &who[0]["isOwner"]),
+        (&json!("Ann"), &json!("reader"), &json!(false))
+    );
+    assert_eq!(
+        who[1],
+        json!({ "folders": { "films": "read", "notes": "read" }, "network": ["example.com"] })
+    );
+    assert_eq!(ask(&reader, "read", "films", "a.txt"), Ok(json!("films")));
+    assert_eq!(ask(&reader, "list", "films", ""), Ok(json!(["a.txt"])));
+    assert!(ask(&reader, "read", "films", ".env").is_err());
+    assert!(ask(&writer, "read", "own", "a.txt").is_err());
+    assert!(ask(&reader, "put", "notes", "b.txt").is_err());
+    assert!(ask(&writer, "put", "films", "b.txt").is_err());
+    assert!(ask(&writer, "put", "notes", "b.txt").is_ok());
+    assert!(ask(&writer, "put", "notes", "../films/a.txt").is_err());
+    assert!(ask(&writer, "drop", "notes", "a.txt").is_ok());
+    assert!(!temp.path().join("notes/a.txt").exists());
+    let owner = call(id, "who", &json!({}), "page").unwrap();
+    assert_eq!(owner[0]["isOwner"], json!(true));
+    assert_eq!(owner[1]["folders"]["notes"], json!("write"));
+
+    // Turned off for the App is off for everyone.
+    let films = store::Answer {
+        kind: store::Kind::Folder,
+        name: "films".into(),
+        value: offered()[0].value.clone(),
+    };
+    store::decide(id, std::slice::from_ref(&films), false).unwrap();
+    assert!(ask(&reader, "read", "films", "a.txt").is_err());
+    store::decide(id, &[films], true).unwrap();
+    assert!(ask(&reader, "read", "films", "a.txt").is_ok());
+
+    // A new version that points elsewhere needs a new yes for that.
+    let before = offered();
+    write("own");
+    let stale = Reveal {
+        access: before.clone(),
+        ..Reveal::default()
+    };
+    assert!(release(id, &version(), &roles, &stale).is_err());
+    let rest = Reveal {
+        access: before[1..].to_vec(),
+        ..Reveal::default()
+    };
+    release(id, &version(), &roles, &rest).unwrap();
+    assert!(ask(&reader, "read", "films", "a.txt").is_err());
+    assert!(ask(&reader, "read", "notes", "b.txt").is_ok());
+    share::stop(id).unwrap();
+    assert!(ask(&reader, "read", "notes", "b.txt").is_err());
+    delete(id).unwrap();
     crate::storage::set_grove_dir_override(None);
 }
 

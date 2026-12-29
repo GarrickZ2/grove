@@ -11,9 +11,18 @@ export interface AppAccessItem {
   /** The folder's real path, the host, or how often: `5m`, `2h`, `1d`. */
   value: string;
   state: AccessState;
+  /** A folder the app may also change files in. */
+  write: boolean;
+  /** The most people it is shared with may do with it, by `app.json`; null for the user alone. */
+  share: AccessLevel | null;
   /** Why it can't be used, or what went wrong the last time. */
   problem?: string;
 }
+
+export type AccessLevel = "read" | "write";
+
+/** Something of the user's that people may use, exactly as the user saw it. */
+export interface SharedAccess { kind: AppAccessItem["kind"]; name: string; value: string; level: AccessLevel }
 
 export type Reach = "none" | "own" | "all";
 export interface Grant { read: Reach; write: Reach }
@@ -26,6 +35,8 @@ export interface AppRole {
   call: string[];
   tables: ({ name: string } & Grant)[];
   files: Grant;
+  /** Folders of the user's, up to what `app.json` shares. */
+  folders: Record<string, AccessLevel>;
 }
 
 export interface AppSharing {
@@ -39,10 +50,14 @@ export interface AppSharing {
   allowed: string[];
   /** What the version running now would offer. */
   roles: AppRole[];
+  /** Those are Grove's own: the app names none. */
+  standardRoles: boolean;
   /** Functions that see past the caller's role, and why. */
   elevated: { function: string; reason: string; roles: string[] }[];
   /** What the user has in it that people don't see unless the user shows it: rows by table, and files. */
   kept: { tables: [string, number][]; files: number };
+  /** Folders and hosts people may use since the last release. */
+  access: SharedAccess[];
   /** An Agent asked for a release; what it says about it. */
   requested: string | null;
 }
@@ -80,8 +95,8 @@ export const listApps = () => apiClient.get<GroveApp[]>("/api/v1/apps");
 export const getApp = (id: string) => apiClient.get<GroveApp>(appPath(id));
 export const deleteApp = (id: string) => apiClient.delete(appPath(id));
 
-/** What the user had in the app before and shows people now. */
-export interface AppReveal { tables: string[]; files: boolean }
+/** What of the user's own people get: what was in the app before, and folders and hosts outside it. */
+export interface AppReveal { tables: string[]; files: boolean; access: SharedAccess[] }
 /** Let people with these roles use the version the user looked at. */
 export const releaseApp = (id: string, version: string, roles: string[], reveal: AppReveal) =>
   apiClient.post<{ version: string; roles: string[]; reveal: AppReveal }, GroveApp>(`${appPath(id)}/release`, { version, roles, reveal });

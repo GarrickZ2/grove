@@ -444,6 +444,23 @@ pub async fn open(id: &str) -> Result<String> {
     Ok(format!("http://localhost:{port}"))
 }
 
+/// Where a window here may find paired machines: the origins [`open`] gives.
+/// Known from the file, so a port that opens after the page did counts too.
+pub(crate) fn window_origins() -> Vec<String> {
+    if !super::switchable() {
+        return Vec::new();
+    }
+    origins(&store::peers().unwrap_or_default())
+}
+
+fn origins(peers: &[store::Peer]) -> Vec<String> {
+    peers
+        .iter()
+        .filter_map(|peer| peer.proxy_port)
+        .map(|port| format!("http://localhost:{port}"))
+        .collect()
+}
+
 /// Pick up a machine's new credentials. A port that was open opens again, on
 /// the same number where it can, so a window on that machine keeps working.
 pub async fn reload(id: &str) {
@@ -577,6 +594,21 @@ mod tests {
         assert!(!guarded("/assets/index.js"));
         assert!(!guarded("/api/v1/plugin-assets/token/id/index.js"));
         assert!(!guarded("/api/v1/app-assets/token/id/index.html"));
+    }
+
+    #[test]
+    fn a_window_finds_machines_only_at_the_ports_they_have() {
+        let peer = |port: Option<u16>| -> store::Peer {
+            serde_json::from_value(json!({
+                "proxy_port": port,
+                "profile": { "id": "a", "name": "A", "description": "", "icon": "laptop" },
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            origins(&[peer(Some(4100)), peer(None)]),
+            ["http://localhost:4100"]
+        );
     }
 
     #[test]

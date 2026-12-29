@@ -1810,17 +1810,26 @@ pub fn create_router(
 }
 
 /// The page of an App may not lead its frame to another site: that would carry
-/// what it holds there. Only the page around the frame can forbid it.
+/// what it holds there. Only the page around the frame can forbid it. An App
+/// on a paired machine is framed from that machine's port here.
 async fn app_window_policy(request: Request, next: Next) -> impl IntoResponse {
     let window = request.uri().path().starts_with("/apps/");
     let mut response = next.run(request).await;
     if window {
-        response.headers_mut().insert(
-            header::CONTENT_SECURITY_POLICY,
-            header::HeaderValue::from_static("frame-src 'self'; frame-ancestors 'self'"),
-        );
+        let policy = window_policy(&crate::machines::proxy::window_origins());
+        response
+            .headers_mut()
+            .insert(header::CONTENT_SECURITY_POLICY, policy);
     }
     response
+}
+
+fn window_policy(machines: &[String]) -> header::HeaderValue {
+    let frames: String = machines.iter().map(|origin| format!(" {origin}")).collect();
+    header::HeaderValue::from_str(&format!("frame-src 'self'{frames}; frame-ancestors 'self'"))
+        .unwrap_or_else(|_| {
+            header::HeaderValue::from_static("frame-src 'self'; frame-ancestors 'self'")
+        })
 }
 
 /// Keep other sites from framing Grove (clickjacking). Grove frames only its
@@ -2794,6 +2803,18 @@ pub async fn start_server(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_app_window_frames_paired_machines_and_nothing_else() {
+        assert_eq!(
+            super::window_policy(&[]),
+            "frame-src 'self'; frame-ancestors 'self'"
+        );
+        assert_eq!(
+            super::window_policy(&["http://localhost:4100".into()]),
+            "frame-src 'self' http://localhost:4100; frame-ancestors 'self'"
+        );
+    }
+
     #[test]
     fn signing_a_websocket_url_replaces_the_signature_it_carried() {
         let authorization = super::RemoteAuthorization {

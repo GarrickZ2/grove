@@ -3,8 +3,9 @@ import { Share2, ShieldAlert } from "lucide-react";
 import { declineRelease, getAppCode, releaseApp, type AppAccessItem, type AppReveal, type AppSharing, type GroveApp } from "../../api/apps";
 import { DialogShell } from "../../components/ui/DialogShell";
 import { Button, DialogBody, DialogFoot, DialogHead, DialogPanel, Toggle } from "../ui";
-import { accessText } from "./accessText";
-import { roleLines, startingRoles } from "./shareText";
+import { accessText, sharedText } from "./accessText";
+import { askToShare } from "./openApp";
+import { canShare, roleLines, startingAccess, startingRoles } from "./shareText";
 import "../tokens.css";
 import "./app-share.css";
 
@@ -13,9 +14,9 @@ interface Release { version: string | null; sharing: AppSharing; access: AppAcce
 const messageOf = (error: unknown) => (error as { message?: string } | null)?.message || "Something went wrong. Try again.";
 
 /** The choice and the request, the same in a chat and on the App's page. */
-function useRelease(id: string, { version, sharing }: Release) {
+function useRelease(id: string, { version, sharing, access }: Release) {
   const [roles, setRoles] = useState(() => startingRoles(sharing));
-  const [reveal, setReveal] = useState<AppReveal>({ tables: [], files: false });
+  const [reveal, setReveal] = useState<AppReveal>(() => ({ tables: [], files: false, access: startingAccess(access, sharing) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attempt = async (work: () => Promise<unknown>) => {
@@ -54,6 +55,8 @@ function ReleaseReview({ id, release, state: { roles, toggle, reveal, setReveal 
   const { sharing } = release;
   // What it does in the background is the user's own copy, not the one people get.
   const access = release.access.filter((item) => item.kind !== "schedule");
+  const offered = access.filter(canShare);
+  const onlyYou = access.filter((item) => !canShare(item));
   const elevated = sharing.elevated.filter((item) => item.roles.some((role) => roles.includes(role)));
   const kept = sharing.kept.tables.map(([name, rows]) => ({
     key: `table:${name}`,
@@ -79,7 +82,7 @@ function ReleaseReview({ id, release, state: { roles, toggle, reveal, setReveal 
             <li key={role.name} className={`oarel-role${on ? "" : " is-off"}`}>
               <div>
                 <b>{role.label}</b>
-                {roleLines(role).map((line) => <span key={line.name} className="oarel-line"><i>{line.name}</i>{line.text}</span>)}
+                {roleLines(role, reveal.access).map((line) => <span key={line.name} className="oarel-line"><i>{line.name}</i>{line.text}</span>)}
                 <span className="oarel-line"><i>Actions</i>{role.call.length ? role.call.join(", ") : "None"}</span>
               </div>
               <Toggle checked={on} label={`Let in ${role.label}`} onChange={(next) => toggle(role.name, next)} />
@@ -104,10 +107,30 @@ function ReleaseReview({ id, release, state: { roles, toggle, reveal, setReveal 
           ))}
         </section>
       ) : null}
-      {access.length ? (
+      {offered.length ? (
+        <section className="oarel-part" aria-label="From this computer">
+          <b>From this computer</b>
+          {offered.map(({ share, ...item }) => {
+            const { kind, name, value } = item;
+            const rest = reveal.access.filter((other) => other.kind !== kind || other.name !== name);
+            const text = sharedText({ ...item, share }, share ?? "read");
+            return (
+              <div key={`${kind}:${name}`} className="oarel-kept">
+                <span className="oarel-line">{text}</span>
+                <Toggle
+                  checked={rest.length < reveal.access.length}
+                  label={text}
+                  onChange={(on) => setReveal({ ...reveal, access: on && share ? [...rest, { kind, name, value, level: share }] : rest })}
+                />
+              </div>
+            );
+          })}
+        </section>
+      ) : null}
+      {onlyYou.length ? (
         <section className="oarel-part" aria-label="Only for you">
           <b>Only for you</b>
-          {access.map((item) => <span key={`${item.kind}:${item.name}`} className="oarel-line">{accessText(item)}</span>)}
+          {onlyYou.map((item) => <span key={`${item.kind}:${item.name}`} className="oarel-line">{accessText(item)}</span>)}
         </section>
       ) : null}
       <button type="button" className="oarel-link" aria-expanded={code !== null} onClick={() => void showCode()}>{code === null ? "View code" : "Hide code"}</button>
@@ -116,7 +139,10 @@ function ReleaseReview({ id, release, state: { roles, toggle, reveal, setReveal 
   );
 }
 
-const titleOf = (name: string, { releasedAt }: AppSharing) => (releasedAt ? `Release the new version of ${name}?` : `Let other people use ${name}?`);
+/** People have this version already; only what they may use can change. */
+const isSettled = ({ releasedAt, unreleased }: AppSharing) => releasedAt !== null && !unreleased;
+
+const titleOf = (name: string, sharing: AppSharing) => isSettled(sharing) ? `Shared access to ${name}` : (sharing.releasedAt ? `Release the new version of ${name}?` : `Let other people use ${name}?`);
 
 /** On the App's page. */
 export function AppReleaseDialog({ app, onClose, onReleased }: { app: GroveApp; onClose: () => void; onReleased: () => void }) {
@@ -130,11 +156,12 @@ export function AppReleaseDialog({ app, onClose, onReleased }: { app: GroveApp; 
         <DialogHead title={titleOf(shown.name, shown.sharing)} />
         <DialogBody className="oui-dlg-scroll">
           <ReleaseReview id={shown.id} release={shown} state={state} />
+          {shown.sharing.standardRoles ? <button type="button" className="oarel-link oarel-agent" onClick={() => { onClose(); askToShare(shown); }}>Customize roles with an Agent</button> : null}
           {state.error ? <p className="oarel-error" role="alert">{state.error}</p> : null}
         </DialogBody>
         <DialogFoot>
           <Button variant="ghost" size="sm" disabled={state.busy} onClick={() => void (asked ? state.decline() : Promise.resolve(true)).then((done) => { if (done) onClose(); })}>{asked ? "Decline" : "Cancel"}</Button>
-          <Button variant="primary" size="sm" disabled={!state.ready} onClick={() => void state.release().then((done) => { if (done) onReleased(); })}>Release</Button>
+          <Button variant="primary" size="sm" disabled={!state.ready} onClick={() => void state.release().then((done) => { if (done) onReleased(); })}>{isSettled(shown.sharing) ? "Save" : "Release"}</Button>
         </DialogFoot>
       </DialogPanel>
     </DialogShell>

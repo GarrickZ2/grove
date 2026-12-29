@@ -1,9 +1,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { declineRelease, releaseApp, type AppSharing } from "../../api/apps";
+import { declineRelease, releaseApp, type AppAccessItem, type AppSharing } from "../../api/apps";
 import { AppReleaseCard } from "./AppRelease";
-import { grantText, startingRoles } from "./shareText";
+import { grantText, startingAccess, startingRoles } from "./shareText";
 
 vi.mock("../../api/apps", () => ({
   releaseApp: vi.fn(() => Promise.resolve({})),
@@ -13,14 +13,17 @@ vi.mock("../../api/apps", () => ({
 
 const none = { read: "none", write: "none" } as const;
 const sharing: AppSharing = {
-  unsupported: null, releasedAt: null, unreleased: false, allowed: [], requested: "Sign-ups are ready",
+  unsupported: null, releasedAt: null, unreleased: false, standardRoles: false, allowed: [], requested: "Sign-ups are ready",
   roles: [
-    { name: "guest", label: "Guest", call: ["signup"], tables: [{ name: "signups", read: "own", write: "own" }], files: none },
-    { name: "helper", label: "Helper", call: ["list"], tables: [{ name: "signups", read: "all", write: "none" }], files: none },
+    { name: "guest", label: "Guest", call: ["signup"], tables: [{ name: "signups", read: "own", write: "own" }], files: none, folders: { films: "read" } },
+    { name: "helper", label: "Helper", call: ["list"], tables: [{ name: "signups", read: "all", write: "none" }], files: none, folders: {} },
   ],
   elevated: [{ function: "signup", reason: "Counts everyone", roles: ["guest"] }],
   kept: { tables: [["signups", 3]], files: 0 },
+  access: [],
 };
+const films: AppAccessItem = { kind: "folder", name: "films", value: "/data/Films", state: "allowed", write: true, share: "read" };
+const access: AppAccessItem[] = [films, { ...films, name: "own", value: "/data/Own", share: null }];
 
 let host: HTMLDivElement;
 let root: Root;
@@ -31,7 +34,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  act(() => root.render(<AppReleaseCard id="a" name="Signup" release={{ version: "v1", sharing, access: [] }} onAnswered={answered} />));
+  act(() => root.render(<AppReleaseCard id="a" name="Signup" release={{ version: "v1", sharing, access }} onAnswered={answered} />));
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
@@ -45,14 +48,30 @@ it("releases the version shown, for the roles left on, and keeps the user's data
   await click("Let in Guest");
   expect(host.textContent).not.toContain("Counts everyone");
   await click("Release");
-  expect(releaseApp).toHaveBeenCalledWith("a", "v1", ["helper"], { tables: [], files: false });
+  expect(releaseApp).toHaveBeenCalledWith("a", "v1", ["helper"], { tables: [], files: false, access: [] });
   expect(answered).toHaveBeenCalled();
 });
 
 it("shows people the data the user turns on", async () => {
   await click("Show signups to them");
   await click("Release");
-  expect(releaseApp).toHaveBeenCalledWith("a", "v1", ["guest", "helper"], { tables: ["signups"], files: false });
+  expect(releaseApp).toHaveBeenCalledWith("a", "v1", ["guest", "helper"], { tables: ["signups"], files: false, access: [] });
+});
+
+it("shares a folder only when the user turns it on", async () => {
+  expect(host.querySelector("[aria-label='Only for you']")?.textContent).toContain("/data/Own");
+  await click("See all files in /data/Films");
+  await click("Release");
+  const given = [{ kind: "folder", name: "films", value: "/data/Films", level: "read" }];
+  expect(releaseApp).toHaveBeenCalledWith("a", "v1", ["guest", "helper"], { tables: [], files: false, access: given });
+});
+
+it("asks again for another folder or for more in it", () => {
+  const before = (value: string, level: "read" | "write") => ({ ...sharing, access: [{ kind: "folder" as const, name: "films", value, level }] });
+  expect(startingAccess(access, before("/data/Films", "read"))).toHaveLength(1);
+  expect(startingAccess(access, before("/data/Other", "read"))).toEqual([]);
+  expect(startingAccess([{ ...films, share: "write" }], before("/data/Films", "read"))).toEqual([]);
+  expect(startingAccess([{ ...films, state: "declined" }], before("/data/Films", "read"))).toEqual([]);
 });
 
 it("needs a role, and stays open with the reason when it is refused", async () => {

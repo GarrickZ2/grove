@@ -1,6 +1,6 @@
 //! Which Apps there are, who last changed them and what the user turned off.
 
-use super::manifest::Manifest;
+use super::manifest::{Host, Level, Manifest, Role};
 use super::{access, announce, Change};
 use crate::storage::database::try_connection;
 use rusqlite::{params, OptionalExtension, Row};
@@ -184,6 +184,10 @@ pub struct AccessItem {
     /// The folder's real path, the host, or how often the function runs.
     pub value: String,
     pub state: State,
+    /// A folder the App may also change files in.
+    pub write: bool,
+    /// The most people it is shared with may do with it, by `app.json`.
+    pub share: Option<Level>,
     /// Why it can't be used, or what went wrong the last time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -193,34 +197,46 @@ pub struct AccessItem {
 pub fn access(id: &str, manifest: &Manifest) -> Vec<AccessItem> {
     let off = turned_off(id).unwrap_or_default();
     let errors = schedule_errors(id).unwrap_or_default();
-    let folders = manifest.access.folders.iter().map(|(name, path)| {
-        let resolved = access::resolve_folder(path);
+    let folders = manifest.access.folders.iter().map(|(name, folder)| {
+        let resolved = access::resolve_folder(&folder.path).and_then(|real| {
+            if folder.write || folder.share.is_some() {
+                access::may_open_up(&real)?;
+            }
+            Ok(real)
+        });
         (
             Kind::Folder,
             name.clone(),
             resolved
                 .map(|path| path.to_string_lossy().into_owned())
-                .map_err(|error| (path.clone(), error)),
+                .map_err(|error| (folder.path.clone(), error)),
+            (folder.write, folder.share),
         )
     });
-    let hosts = manifest
-        .access
-        .network
-        .iter()
-        .map(|host| (Kind::Network, host.clone(), Ok(host.clone())));
-    let schedules = manifest
-        .schedules
-        .iter()
-        .map(|(function, every)| (Kind::Schedule, function.clone(), Ok(every.clone())));
+    let hosts = manifest.access.network.iter().map(|Host { host, share }| {
+        let share = share.then_some(Level::Read);
+        (
+            Kind::Network,
+            host.clone(),
+            Ok(host.clone()),
+            (false, share),
+        )
+    });
+    let schedules = manifest.schedules.iter().map(|(function, every)| {
+        let nobody = (false, None);
+        (Kind::Schedule, function.clone(), Ok(every.clone()), nobody)
+    });
     folders
         .chain(hosts)
         .chain(schedules)
-        .map(|(kind, name, value)| match value {
+        .map(|(kind, name, value, (write, share))| match value {
             Err((value, problem)) => AccessItem {
                 kind,
                 name,
                 value,
                 state: State::Unavailable,
+                write,
+                share,
                 problem: Some(problem),
             },
             Ok(value) => {
@@ -236,6 +252,8 @@ pub fn access(id: &str, manifest: &Manifest) -> Vec<AccessItem> {
                     name,
                     value,
                     state,
+                    write,
+                    share,
                     problem,
                 }
             }
@@ -309,21 +327,116 @@ pub fn finished(id: &str, function: &str, error: Option<&str>) -> Result<(), Str
     Ok(())
 }
 
-/// The folders and hosts code may use now.
-pub fn allowed(id: &str, manifest: &Manifest) -> (Vec<(String, PathBuf)>, Vec<String>) {
-    let mut folders = Vec::new();
-    let mut hosts = Vec::new();
-    if manifest.access.folders.is_empty() && manifest.access.network.is_empty() {
-        return (folders, hosts);
+/// The folders and hosts code may use in one call.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reachable {
+    pub folders: Vec<OpenFolder>,
+    pub hosts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenFolder {
+    /// The name code uses.
+    pub name: String,
+    pub path: PathBuf,
+    pub level: Level,
+}
+
+impl Reachable {
+    /// As the App hears it, to offer only what will work.
+    pub fn view(&self) -> serde_json::Value {
+        let folders: HashMap<&str, Level> = (self.folders.iter())
+            .map(|folder| (folder.name.as_str(), folder.level))
+            .collect();
+        serde_json::json!({ "folders": folders, "network": self.hosts })
     }
-    for item in access(id, manifest) {
-        match (item.state, item.kind) {
-            (State::Allowed, Kind::Folder) => folders.push((item.name, PathBuf::from(item.value))),
-            (State::Allowed, Kind::Network) => hosts.push(item.value),
-            _ => {}
+
+    fn of(items: Vec<AccessItem>, level: impl Fn(&AccessItem) -> Option<Level>) -> Self {
+        let mut reachable = Self::default();
+        for item in items {
+            if item.state != State::Allowed {
+                continue;
+            }
+            let Some(level) = level(&item) else { continue };
+            match item.kind {
+                Kind::Folder => reachable.folders.push(OpenFolder {
+                    name: item.name,
+                    path: PathBuf::from(item.value),
+                    level,
+                }),
+                Kind::Network => reachable.hosts.push(item.value),
+                Kind::Schedule => {}
+            }
         }
+        reachable
     }
-    (folders, hosts)
+}
+
+fn uses_nothing(manifest: &Manifest) -> bool {
+    manifest.access.folders.is_empty() && manifest.access.network.is_empty()
+}
+
+/// What code may use for the user.
+pub fn allowed(id: &str, manifest: &Manifest) -> Reachable {
+    if uses_nothing(manifest) {
+        return Reachable::default();
+    }
+    Reachable::of(access(id, manifest), |item| {
+        Some(if item.write {
+            Level::Write
+        } else {
+            Level::Read
+        })
+    })
+}
+
+/// Something of the user's that they let people use, exactly as they saw it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shared {
+    pub kind: Kind,
+    pub name: String,
+    pub value: String,
+    pub level: Level,
+}
+
+/// Everything `app.json` offers people, as if the user agreed to it all.
+pub fn offered(id: &str, manifest: &Manifest) -> Vec<Shared> {
+    (access(id, manifest).into_iter())
+        .filter(|item| item.state == State::Allowed)
+        .filter_map(|item| {
+            Some(Shared {
+                kind: item.kind,
+                name: item.name,
+                value: item.value,
+                level: item.share?,
+            })
+        })
+        .collect()
+}
+
+/// What code may use for someone with this role: what `app.json` offers, the
+/// user agreed to and has not turned off, and the role includes.
+pub fn allowed_for(
+    id: &str,
+    manifest: &Manifest,
+    role: &Role,
+    shared: &[Shared],
+) -> Result<Reachable, String> {
+    if uses_nothing(manifest) || shared.is_empty() {
+        return Ok(Reachable::default());
+    }
+    // Not knowing what the user turned off must not mean "nothing".
+    turned_off(id)?;
+    Ok(Reachable::of(access(id, manifest), |item| {
+        let agreed = shared.iter().find(|shared| {
+            shared.kind == item.kind && shared.name == item.name && shared.value == item.value
+        })?;
+        let most = item.share?.min(agreed.level);
+        match item.kind {
+            Kind::Folder => Some(role.folders.get(&item.name)?.min(&most).to_owned()),
+            _ => Some(most),
+        }
+    }))
 }
 
 #[derive(Debug, Clone, Deserialize)]

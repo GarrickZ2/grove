@@ -219,7 +219,7 @@ fn digest(dir: &Path) -> Result<String, String> {
 /// Read a version and load its code once in the sandbox.
 fn load(id: &str, live: &Live, version_dir: &Path, digest: String) -> Result<Version, String> {
     let read = |file: &str| std::fs::read_to_string(version_dir.join(file));
-    let manifest = manifest::parse(&read(manifest::FILE).map_err(|_| "app.json is missing")?)?;
+    let mut manifest = manifest::parse(&read(manifest::FILE).map_err(|_| "app.json is missing")?)?;
     if !version_dir.join("web/index.html").is_file() {
         return Err("web/index.html is missing".into());
     }
@@ -233,8 +233,7 @@ fn load(id: &str, live: &Live, version_dir: &Path, digest: String) -> Result<Ver
             source: &server,
             db: &db,
             files: &dir(id).join("files"),
-            folders: &[],
-            hosts: &[],
+            reach: &store::Reachable::default(),
             caller: &host::Caller::owner(),
             elevated: false,
         });
@@ -247,6 +246,7 @@ fn load(id: &str, live: &Live, version_dir: &Path, digest: String) -> Result<Ver
             .unwrap_or_default();
     }
     manifest::check_functions(&manifest, &functions)?;
+    manifest.fill_roles(&functions);
     let conn = db.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     data::migrate(&conn, &manifest)?;
     drop(conn);
@@ -403,6 +403,15 @@ pub fn release(id: &str, shown: &str, roles: &[String], reveal: &Reveal) -> Resu
     {
         return Err(format!("This app has no role `{unknown}`"));
     }
+    let offered = store::offered(id, &version.manifest);
+    if !reveal.access.iter().all(|shared| {
+        (offered.iter()).any(|offer| {
+            (offer.kind, &offer.name, &offer.value) == (shared.kind, &shared.name, &shared.value)
+                && shared.level <= offer.level
+        })
+    }) {
+        return Err("What the app can use changed while you were looking. Check it again.".into());
+    }
     // While the version before this one is still in place.
     let mut hidden = hidden_now(id, &version.manifest)?;
     hidden
@@ -416,15 +425,18 @@ pub fn release(id: &str, shown: &str, roles: &[String], reveal: &Reveal) -> Resu
         return Err("The app changed while you were looking. Check it again.".into());
     }
     replace_version(id, &next, &release_dir(id))?;
-    share::set_release(id, &version.digest, roles, &hidden)?;
+    share::set_release(id, &version.digest, roles, &hidden, &reveal.access)?;
     *live.release.lock().unwrap() = Some(version);
     announce(id, Change::Release);
     Ok(())
 }
 
-/// What the user had in the App from before and shows people from now on.
+/// What of the user's own people get from now on: what was in the App before,
+/// and folders and hosts outside it.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Reveal {
+    #[serde(default)]
+    access: Vec<store::Shared>,
     #[serde(default)]
     tables: Vec<String>,
     #[serde(default)]
@@ -551,9 +563,13 @@ pub struct Sharing {
     pub allowed: Vec<String>,
     /// What the version running now would offer.
     pub roles: Vec<RoleView>,
+    /// Those are Grove's own: the App names none.
+    pub standard_roles: bool,
     pub elevated: Vec<ElevatedView>,
     /// What the user has in the App that people don't see unless they say so.
     pub kept: Kept,
+    /// Folders and hosts of the user's that people may use since the release.
+    pub access: Vec<store::Shared>,
     /// An Agent asked for a release, with what it says about it.
     pub requested: Option<String>,
 }
@@ -595,6 +611,7 @@ pub struct RoleView {
     pub call: Vec<String>,
     pub tables: Vec<TableView>,
     pub files: Grant,
+    pub folders: std::collections::BTreeMap<String, manifest::Level>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -622,9 +639,8 @@ fn sharing(id: &str, version: Option<&Version>) -> Sharing {
     if let Some(version) = version {
         let manifest = &version.manifest;
         sharing.roles = manifest.roles.iter().map(role_view).collect();
-        if !manifest.roles.is_empty() {
-            sharing.kept = kept(id, manifest).unwrap_or_default();
-        }
+        sharing.standard_roles = manifest.standard_roles;
+        sharing.kept = kept(id, manifest).unwrap_or_default();
         sharing.elevated = manifest
             .functions
             .iter()
@@ -648,6 +664,7 @@ fn sharing(id: &str, version: Option<&Version>) -> Sharing {
     if let Some(release) = release {
         sharing.released_at = Some(release.released_at);
         sharing.allowed = release.roles;
+        sharing.access = release.shared;
     }
     sharing
 }
@@ -667,6 +684,7 @@ fn role_view((name, role): (&String, &manifest::Role)) -> RoleView {
             .filter(|table| table.grant.read != Reach::None)
             .collect(),
         files: role.files(),
+        folders: role.folders.clone(),
     }
 }
 
@@ -715,7 +733,7 @@ pub fn call(id: &str, function: &str, args: &Value, by: &'static str) -> Result<
         id,
         &version,
         &host::Caller::owner(),
-        allowed,
+        &allowed,
         (function, args),
         by,
     )?;
@@ -732,6 +750,7 @@ fn caller(manifest: &Manifest, role: &str, id: &str, name: &str) -> Option<host:
         role: role.to_string(),
         limits: Some(manifest.roles.get(role)?.clone()),
         hidden: host::Hidden::default(),
+        metered: false,
     })
 }
 
@@ -749,8 +768,11 @@ pub fn call_as(id: &str, role: &str, function: &str, args: &Value) -> Result<Val
     if !may_call(&caller, function) {
         return Err(format!("role `{role}` may not call `{function}`"));
     }
-    let nothing = (Vec::new(), Vec::new());
-    let outcome = run(id, &version, &caller, nothing, (function, args), "agent")?;
+    // As if the user agreed to share all that `app.json` offers.
+    let offered = store::offered(id, &version.manifest);
+    let role = caller.limits.as_ref().ok_or("no role")?;
+    let reach = store::allowed_for(id, &version.manifest, role, &offered)?;
+    let outcome = run(id, &version, &caller, &reach, (function, args), "agent")?;
     match outcome.error {
         Some(error) => Err(error),
         None => Ok(outcome.result.unwrap_or(Value::Null)),
@@ -758,7 +780,7 @@ pub fn call_as(id: &str, role: &str, function: &str, args: &Value) -> Result<Val
 }
 
 /// A call from someone the App is shared with: the released version, their
-/// role, and neither folders nor the network. They are told only what the App
+/// role, and the folders and hosts the user shares. They are told only what the App
 /// says to its users; the rest is in the logs. Blocking.
 pub fn call_visitor(
     id: &str,
@@ -774,12 +796,15 @@ pub fn call_visitor(
         .flatten()
         .ok_or("Your access to this app has changed. Ask its owner.")?;
     caller.hidden = release.hidden;
+    caller.metered = true;
     if !may_call(&caller, function) {
         return Err("You can't do this here".into());
     }
-    let nothing = (Vec::new(), Vec::new());
-    let outcome = run(id, &version, &caller, nothing, (function, args), "visitor")?;
+    let role = caller.limits.as_ref().ok_or("no role")?;
+    let reach = store::allowed_for(id, &version.manifest, role, &release.shared)?;
+    let outcome = run(id, &version, &caller, &reach, (function, args), "visitor")?;
     match outcome.error {
+        Some(error) if error.contains(visitors::SLOW) => Err(visitors::SLOW.into()),
         Some(error) if outcome.user_error => Err(error),
         Some(_) => Err("Something went wrong in this app".into()),
         None => Ok(outcome.result.unwrap_or(Value::Null)),
@@ -790,7 +815,7 @@ fn run(
     id: &str,
     version: &Version,
     caller: &host::Caller,
-    (folders, hosts): (Vec<(String, PathBuf)>, Vec<String>),
+    reach: &store::Reachable,
     (function, args): (&str, &Value),
     by: &'static str,
 ) -> Result<host::Outcome, String> {
@@ -808,8 +833,7 @@ fn run(
             source: &version.server,
             db: &db,
             files: &dir(id).join("files"),
-            folders: &folders,
-            hosts: &hosts,
+            reach,
             caller,
             elevated,
         },

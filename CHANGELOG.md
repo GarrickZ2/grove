@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New sessions on any machine** — With several machines, the New page chooses the machine outside Blitz and on a phone too.
 - **Video and audio files** — They play in the file preview and in Code Review.
 - **Preferences in the menu bar** — On macOS, the Grove menu has Preferences… (⌘,), which opens Settings.
+- **Folders and network for people you share an App with** — An App says in `app.json` which folders and hosts it can share, and you turn each on when you release it. All are off to start with. Change them later under More › Shared access.
+- **Apps can write to a folder** — When `app.json` asks for it. On macOS, files an App removes go to the Trash.
+- **Who is using an App** — Its functions learn whether the caller is you, and which folders and hosts the caller can use.
 
 ### Changed
 
@@ -32,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New** — It starts in the Task on screen.
 - **Refreshing Code Review** — What is shown stays in place, selection included, until the new version arrives. The file tree's button is beside the title.
 - **A smaller Grove** — The binary no longer carries the web app's source maps or its own symbols. The source maps are attached to each GitHub Release.
+- **Release and Share without an Agent** — An App can be released from its page, with Can view and Can edit when it names no roles. Release shows when there is something to release, Share once it is released, and Take down ends the sharing. An Agent is only needed for custom roles.
+- **More calls for visitors** — A visitor to an App can make 600 calls a minute instead of 60, of which 60 may change something.
 
 ### Fixed
 
@@ -44,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Audio for Agents without audio support** — It reaches them as a file instead of the message being refused.
 - **Attachments and mentions in the composer** — Their remove button works, and an attachment goes in at the caret.
 - **Files with non-English names** — They open and download with their own name.
+- **Blank Apps from a paired machine** — Opening an App that runs on another paired machine shows it again instead of an empty window.
 
 ## [0.17.2] - 2026-12-28
 

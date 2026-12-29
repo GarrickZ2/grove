@@ -1,4 +1,4 @@
-(host, user, folders, elevated) => {
+(host, user, folders, access, elevated) => {
   class UserError extends Error {
     constructor(message) { super(message); this.name = "UserError"; }
   }
@@ -27,6 +27,7 @@
   globalThis.console = { log, info: log, warn: log, error: log, debug: log };
   return {
     user,
+    access,
     UserError,
     log,
     db: database(),
@@ -40,6 +41,8 @@
     folders: Object.fromEntries(folders.map((folder) => [folder, {
       list: (path = "") => ask({ op: "folder.list", folder, path }),
       read: (path, options) => ask({ op: "folder.read", folder, path, base64: base64(options) }),
+      write: (path, content, options) => ask({ op: "folder.write", folder, path, content, base64: base64(options) }),
+      remove: (path) => ask({ op: "folder.remove", folder, path }),
     }])),
     fetch: (url, options) => {
       const reply = ask({ op: "fetch", url: String(url), options });

@@ -1,16 +1,18 @@
 //! The trusted side of a call: starts the sandboxed runner, answers what it
 //! asks for after checking it, and stops it when it goes over its limits.
 
-use super::manifest::{Grant, Manifest, Reach, Role};
+use super::manifest::{Grant, Level, Manifest, Reach, Role};
+use super::store::{OpenFolder, Reachable};
+use super::visitors::{within, SLOW};
 use super::{access, data, runner};
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const JS_MS: u64 = 2000;
@@ -24,6 +26,13 @@ const MEMORY_MAX: u64 = 160 << 20;
 const LINE_MAX: u64 = 16 << 20;
 const OPS_MAX: usize = 5000;
 const LOG_MAX: usize = 4000;
+/// What one visitor may do in a minute, apart from reading.
+const CHANGES_PER_MINUTE: u32 = 60;
+const FETCHES_PER_MINUTE: u32 = 120;
+/// The same for all visitors of an App: the requests come from the user's address.
+const APP_FETCHES_PER_MINUTE: u32 = 600;
+/// What all visitors of an App may write in the user's folders in a day.
+const FOLDER_BYTES_PER_DAY: u64 = 500 << 20;
 
 /// What the owner had when they shared the App and did not want seen.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -43,6 +52,8 @@ pub struct Caller {
     /// What the role may touch. The owner has none and may touch everything.
     pub limits: Option<Role>,
     pub hidden: Hidden,
+    /// Someone from outside, held to so much a minute.
+    pub metered: bool,
 }
 
 impl Caller {
@@ -53,7 +64,29 @@ impl Caller {
             role: "owner".into(),
             limits: None,
             hidden: Hidden::default(),
+            metered: false,
         }
+    }
+
+    fn may_change(&self, outcome: &Outcome) -> Result<(), String> {
+        // Once for each call, however much it changes.
+        if self.metered
+            && !outcome.changed
+            && !within(format!("change:{}", self.id), CHANGES_PER_MINUTE)
+        {
+            return Err(SLOW.into());
+        }
+        Ok(())
+    }
+
+    fn may_fetch(&self, files: &Path) -> Result<(), String> {
+        if self.metered
+            && !(within(format!("fetch:{}", self.id), FETCHES_PER_MINUTE)
+                && within(format!("fetch:{}", files.display()), APP_FETCHES_PER_MINUTE))
+        {
+            return Err(SLOW.into());
+        }
+        Ok(())
     }
 
     fn table(&self, name: &str) -> Grant {
@@ -110,10 +143,8 @@ pub struct Scope<'a> {
     pub source: &'a str,
     pub db: &'a Mutex<Connection>,
     pub files: &'a Path,
-    /// Folders the user allowed, by the name code uses.
-    pub folders: &'a [(String, PathBuf)],
-    /// Hosts the user allowed.
-    pub hosts: &'a [String],
+    /// Folders and hosts open to this caller.
+    pub reach: &'a Reachable,
     pub caller: &'a Caller,
     /// `app.json` lets this function past the caller's role.
     pub elevated: bool,
@@ -228,7 +259,13 @@ fn run(scope: &Scope, function: Option<&str>, args: &Value) -> Outcome {
         "function": function,
         "args": args,
         "ms": JS_MS,
-        "user": { "id": scope.caller.id, "name": scope.caller.name, "role": scope.caller.role },
+        "user": {
+            "id": scope.caller.id,
+            "name": scope.caller.name,
+            "role": scope.caller.role,
+            "isOwner": scope.caller.limits.is_none(),
+        },
+        "access": scope.reach.view(),
         "elevated": scope.elevated,
         "folders": scope.manifest.access.folders.keys().collect::<Vec<_>>(),
     });
@@ -409,6 +446,9 @@ fn answer<'a>(
                 grant,
                 hidden: kept.filter(|_| message["elevated"] != true).unwrap_or(0),
             };
+            if data::is_write(op) {
+                scope.caller.may_change(outcome)?;
+            }
             let result = data::run(&transaction.conn, scope.manifest, &who, message)?;
             if data::is_write(op) {
                 transaction.wrote = true;
@@ -448,6 +488,7 @@ fn answer<'a>(
                 "files.read" => access::read(&files(false)?, path, base64),
                 "files.write" => {
                     let root = files(true)?;
+                    scope.caller.may_change(outcome)?;
                     outcome.changed = true;
                     access::write(
                         scope.files,
@@ -461,35 +502,90 @@ fn answer<'a>(
                 }
                 "files.remove" => {
                     let root = files(true)?;
+                    scope.caller.may_change(outcome)?;
                     outcome.changed = true;
                     access::remove(&root, path)
                 }
                 "folder.list" | "folder.read" => {
                     let name = message["folder"].as_str().unwrap_or("");
-                    let (_, root) = scope
-                        .folders
-                        .iter()
-                        .find(|(allowed, _)| allowed == name)
-                        .ok_or_else(|| format!("the user has not allowed the folder `{name}`"))?;
-                    if op == "folder.list" {
-                        access::list(root, path)
-                    } else {
-                        access::read(root, path, base64)
+                    let root = &open_folder(scope, name)?.path;
+                    // People from outside don't learn of hidden files.
+                    let guest = scope.caller.limits.is_some();
+                    if guest {
+                        access::refuse_hidden(root, path)?;
                     }
+                    match (op, guest) {
+                        ("folder.list", true) => {
+                            access::list(root, path).map(access::without_hidden)
+                        }
+                        ("folder.list", false) => access::list(root, path),
+                        _ => access::read(root, path, base64),
+                    }
+                }
+                "folder.write" | "folder.remove" => {
+                    let name = message["folder"].as_str().unwrap_or("");
+                    let folder = open_folder(scope, name)?;
+                    if folder.level < Level::Write {
+                        return Err(format!("the folder `{name}` is read only here"));
+                    }
+                    scope.caller.may_change(outcome)?;
+                    if op == "folder.remove" {
+                        let removed = access::folder_remove(&folder.path, path)?;
+                        outcome.changed = true;
+                        return Ok(removed);
+                    }
+                    let content = message["content"]
+                        .as_str()
+                        .ok_or("content must be a string")?;
+                    let guest = scope.caller.limits.is_some();
+                    if guest {
+                        spend(scope.files, content.len() as u64)?;
+                    }
+                    access::folder_write(&folder.path, path, content, base64, guest)?;
+                    outcome.changed = true;
+                    Ok(json!(true))
                 }
                 "fetch" => {
                     let handle =
                         tokio::runtime::Handle::try_current().map_err(|error| error.to_string())?;
-                    let declared = &scope.manifest.access.network;
-                    access::host_allowed(message["url"].as_str().unwrap_or(""), declared)?;
-                    access::host_allowed(message["url"].as_str().unwrap_or(""), scope.hosts)
+                    let network = &scope.manifest.access.network;
+                    let declared: Vec<String> =
+                        network.iter().map(|host| host.host.clone()).collect();
+                    let hosts = &scope.reach.hosts;
+                    access::host_allowed(message["url"].as_str().unwrap_or(""), &declared)?;
+                    access::host_allowed(message["url"].as_str().unwrap_or(""), hosts)
                         .map_err(|_| "the user has not allowed this host".to_string())?;
-                    handle.block_on(access::fetch(message, scope.hosts))
+                    scope.caller.may_fetch(scope.files)?;
+                    handle.block_on(access::fetch(message, hosts))
                 }
                 other => Err(format!("unknown operation `{other}`")),
             }
         }
     }
+}
+
+fn open_folder<'a>(scope: &Scope<'a>, name: &str) -> Result<&'a OpenFolder, String> {
+    (scope.reach.folders.iter())
+        .find(|folder| folder.name == name)
+        .ok_or_else(|| format!("the user has not allowed the folder `{name}`"))
+}
+
+/// Count what visitors write in the user's folders, for the App with these files.
+fn spend(files: &Path, bytes: u64) -> Result<(), String> {
+    static SPENT: LazyLock<Mutex<HashMap<PathBuf, (Instant, u64)>>> =
+        LazyLock::new(Default::default);
+    let mut spent = SPENT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entry = (spent.entry(files.to_path_buf())).or_insert((Instant::now(), 0));
+    if entry.0.elapsed() > Duration::from_secs(24 * 60 * 60) {
+        *entry = (Instant::now(), 0);
+    }
+    if entry.1 + bytes > FOLDER_BYTES_PER_DAY {
+        return Err("people have added 500 MB to this app's folders today; try tomorrow".into());
+    }
+    entry.1 += bytes;
+    Ok(())
 }
 
 fn spawn() -> std::io::Result<Child> {

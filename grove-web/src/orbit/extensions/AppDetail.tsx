@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CircleStop, Download, ExternalLink, MonitorX, MoreHorizontal, Share2, Trash2 } from "lucide-react";
+import { CloudOff, Download, ExternalLink, MonitorX, MoreHorizontal, Rocket, Share2, SlidersHorizontal, Trash2 } from "lucide-react";
 import { decideAppAccess, deleteApp, stopSharingApp, type AppAccessItem, type GroveApp } from "../../api/apps";
 import { ConfirmDialog } from "../../components/Dialogs/ConfirmDialog";
 import { MarkdownRenderer } from "../../components/ui";
@@ -8,7 +8,7 @@ import { accessText } from "../apps/accessText";
 import { appInstalled, installApp, uninstallApp, updateInstalled } from "../apps/appInstall";
 import { AppReleaseDialog } from "../apps/AppRelease";
 import { AppSharePanel } from "../apps/AppShare";
-import { askToShare, openApp } from "../apps/openApp";
+import { openApp } from "../apps/openApp";
 import { Button, PopoverMenu, Toggle, usePopover } from "../ui";
 import { Alert, Foot, OkLine, Section } from "./detailParts";
 import { ExtIcon } from "./parts";
@@ -43,12 +43,9 @@ export function AppDetail({ app, onChanged }: { app: GroveApp; onChanged: () => 
 
   const { sharing } = app;
   const shared = sharing.releasedAt !== null;
-  const toRelease = !sharing.unsupported && app.version !== null && sharing.roles.length > 0 && (sharing.requested !== null || (shared && sharing.unreleased));
-  const onShare = () => {
-    if (shared) toggleSharing();
-    else if (sharing.roles.length) setReviewing(true);
-    else askToShare(app);
-  };
+  /** Nobody else has what it is now. */
+  const toRelease = !shared || sharing.unreleased;
+  const asked = !sharing.unsupported && app.version !== null && sharing.requested !== null;
   const install = (on: boolean) => void attempt(async () => {
     await (on ? installApp(app) : uninstallApp(app.id));
     setInstalled(on);
@@ -72,15 +69,14 @@ export function AppDetail({ app, onChanged }: { app: GroveApp; onChanged: () => 
             <Alert title={app.version ? "The latest change has an error. The version before it still runs." : "This app doesn’t run yet."} detail={app.error} />
           </div>
         ) : null}
-        {toRelease ? (
+        {asked || (shared && sharing.unreleased) ? (
           <div className="oex-dsec">
             <div className="oex-alert" role="status">
-              <Share2 aria-hidden="true" />
+              <Rocket aria-hidden="true" />
               <div>
-                <b>{shared ? "New version not released" : "Ready to share"}</b>
+                <b>{shared ? "New version not released" : "Ready to release"}</b>
                 <span>{sharing.requested || (shared ? "People you shared with still use the version before it." : "Nobody else can use it until you release it.")}</span>
               </div>
-              <Button variant="primary" size="sm" onClick={() => setReviewing(true)}>Release</Button>
             </div>
           </div>
         ) : null}
@@ -107,7 +103,8 @@ export function AppDetail({ app, onChanged }: { app: GroveApp; onChanged: () => 
         <PopoverMenu
           label="More"
           items={[
-            ...(shared ? [{ id: "stop", icon: CircleStop, title: "Stop sharing", description: "End every link; the data stays", onSelect: () => setConfirming("stop") }] : []),
+            ...(shared && !toRelease && !sharing.unsupported ? [{ id: "access", icon: SlidersHorizontal, title: "Shared access", description: "Roles, folders and network", onSelect: () => setReviewing(true) }] : []),
+            ...(shared ? [{ id: "stop", icon: CloudOff, title: "Take down", description: "End every link; the data stays", onSelect: () => setConfirming("stop") }] : []),
             ...(installed ? [{ id: "uninstall", icon: MonitorX, title: "Remove from this Mac", description: "Remove its icon from Applications", onSelect: () => install(false) }] : []),
             { id: "delete", icon: Trash2, title: "Delete", description: "Remove the app, its code and its data", onSelect: () => setConfirming("delete") },
           ]}
@@ -116,26 +113,32 @@ export function AppDetail({ app, onChanged }: { app: GroveApp; onChanged: () => 
           )}
         />
         {installed === false ? <Button variant="secondary" size="sm" onClick={() => install(true)}><Download />Install locally</Button> : null}
-        <span ref={shareRef} className="oui-pop-anchor">
+        {toRelease ? (
           <Button
             variant="secondary"
             size="sm"
-            disabled={sharing.unsupported !== null || (!shared && app.version === null)}
+            disabled={sharing.unsupported !== null || app.version === null}
             title={sharing.unsupported ?? undefined}
-            aria-expanded={shared ? linksOpen : undefined}
-            onClick={onShare}
+            onClick={() => setReviewing(true)}
           >
-            <Share2 />Share
+            <Rocket />Release
           </Button>
-          {shared && linksOpen ? <AppSharePanel app={app} /> : null}
-        </span>
+        ) : null}
+        {shared ? (
+          <span ref={shareRef} className="oui-pop-anchor">
+            <Button variant="secondary" size="sm" disabled={sharing.unsupported !== null} title={sharing.unsupported ?? undefined} aria-expanded={linksOpen} onClick={toggleSharing}>
+              <Share2 />Share
+            </Button>
+            {linksOpen ? <AppSharePanel app={app} /> : null}
+          </span>
+        ) : null}
         <Button variant="primary" size="sm" onClick={() => openApp(app)}><ExternalLink />Open</Button>
       </Foot>
       <ConfirmDialog
         isOpen={confirming === "stop"}
-        title={`Stop sharing ${app.name}?`}
+        title={`Take down ${app.name}?`}
         message="Every link ends and people lose access. What they added stays in the app."
-        confirmLabel="Stop sharing"
+        confirmLabel="Take down"
         onConfirm={() => { setConfirming(null); void attempt(() => stopSharingApp(app.id)); }}
         onCancel={() => setConfirming(null)}
       />

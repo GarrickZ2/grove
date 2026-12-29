@@ -39,6 +39,69 @@ pub fn resolve_folder(path: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
+/// Whether an App may write in this folder, or show it to other people. Not
+/// where settings, keys and programs live: a file there can run by itself or
+/// open other things.
+pub fn may_open_up(real: &Path) -> Result<(), String> {
+    const SYSTEM: &[&str] = &[
+        "/System",
+        "/Library",
+        "/Applications",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/opt",
+        "/etc",
+        "/private/etc",
+    ];
+    // Where cloud drives keep their folders.
+    const DRIVES: &[&str] = &["Library/Mobile Documents", "Library/CloudStorage"];
+    let home = dirs::home_dir().and_then(|home| home.canonical().ok());
+    let in_library = home.is_some_and(|home| {
+        real.starts_with(home.join("Library"))
+            && !DRIVES.iter().any(|drive| {
+                let drive = home.join(drive);
+                real.starts_with(&drive) && *real != drive
+            })
+    });
+    if in_library || is_hidden(real) || SYSTEM.iter().any(|root| real.starts_with(root)) {
+        return Err(format!(
+            "{} holds settings or programs; an app can't write there or share it",
+            real.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Whether some part of the path starts with a dot.
+fn is_hidden(path: &Path) -> bool {
+    path.components().any(
+        |part| matches!(part, Component::Normal(name) if name.to_string_lossy().starts_with('.')),
+    )
+}
+
+/// Hidden files, such as keys and git's own, are not for people an App is
+/// shared with, and not for an App to change. Neither by a link to one.
+pub fn refuse_hidden(root: &Path, relative: &str) -> Result<(), String> {
+    let root = root.canonical().unwrap_or_else(|_| root.to_path_buf());
+    let path = root.join(relative);
+    // The nearest thing that is there, for a file about to be made.
+    let there = path.ancestors().find_map(|path| path.canonical().ok());
+    let led = there.is_some_and(|there| there.strip_prefix(&root).is_ok_and(is_hidden));
+    if led || is_hidden(Path::new(relative)) {
+        return Err(format!("{relative} is hidden"));
+    }
+    Ok(())
+}
+
+/// Take hidden files and folders out of a list.
+pub fn without_hidden(mut entries: Value) -> Value {
+    if let Some(list) = entries.as_array_mut() {
+        list.retain(|entry| !entry["name"].as_str().unwrap_or(".").starts_with('.'));
+    }
+    entries
+}
+
 /// A path inside `root`, refusing anything that leaves it.
 fn inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let relative = Path::new(relative);
@@ -152,28 +215,125 @@ pub fn write(
     if relative.trim().is_empty() {
         return Err("a file name is required".into());
     }
-    let bytes = if base64 {
-        base64::engine::general_purpose::STANDARD
-            .decode(content)
-            .map_err(|_| "content is not valid base64".to_string())?
-    } else {
-        content.as_bytes().to_vec()
-    };
+    let bytes = decode(content, base64)?;
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
     if size_of(all) + bytes.len() as u64 > FILES_MAX {
         return Err("this app's files are full (500 MB)".into());
     }
+    let path = place(root, relative)?;
+    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    Ok(json!(true))
+}
+
+fn decode(content: &str, base64: bool) -> Result<Vec<u8>, String> {
+    if !base64 {
+        return Ok(content.as_bytes().to_vec());
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(content)
+        .map_err(|_| "content is not valid base64".to_string())
+}
+
+/// Where a file inside `root` goes, with the folders on the way made.
+fn place(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let path = inside(root, relative)?;
     let parent = path.parent().ok_or("a file name is required")?;
+    // A link on the way must not have folders made behind it.
+    let mut there = parent;
+    while !there.exists() {
+        there = there.parent().ok_or("a file name is required")?;
+    }
+    let real_root = root.canonical().map_err(|error| error.to_string())?;
+    let real_there = there.canonical().map_err(|error| error.to_string())?;
+    if !real_there.starts_with(&real_root) {
+        return Err("paths must stay inside the folder".into());
+    }
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     // The folder it lands in must still be inside, whatever links lie there.
-    let real_root = root.canonical().map_err(|error| error.to_string())?;
     let real_parent = parent.canonical().map_err(|error| error.to_string())?;
     if !real_parent.starts_with(&real_root) || path.is_symlink() {
         return Err("paths must stay inside the folder".into());
     }
-    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    Ok(path)
+}
+
+/// Write in a folder of the user's. `keep_old` puts a file it replaces in the
+/// Trash. Returns what was written, in bytes.
+pub fn folder_write(
+    root: &Path,
+    relative: &str,
+    content: &str,
+    base64: bool,
+    keep_old: bool,
+) -> Result<u64, String> {
+    refuse_hidden(root, relative)?;
+    if relative.trim().is_empty() {
+        return Err("a file name is required".into());
+    }
+    let bytes = decode(content, base64)?;
+    if bytes.len() as u64 > READ_MAX {
+        return Err(format!("{relative} is larger than 5 MB"));
+    }
+    if !root.is_dir() {
+        return Err("the folder no longer exists".into());
+    }
+    let path = place(root, relative)?;
+    if path.exists() {
+        if !path.is_file() {
+            return Err(format!("{relative} is not a file"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path)
+                .map_err(|error| error.to_string())?
+                .permissions()
+                .mode();
+            if mode & 0o111 != 0 {
+                return Err(format!("{relative} is a program; an app can't change it"));
+            }
+        }
+        if keep_old {
+            trash(&path)?;
+        }
+    }
+    std::fs::write(&path, &bytes).map_err(|error| error.to_string())?;
+    Ok(bytes.len() as u64)
+}
+
+/// Take a file out of a folder of the user's, into the Trash.
+pub fn folder_remove(root: &Path, relative: &str) -> Result<Value, String> {
+    refuse_hidden(root, relative)?;
+    let file = existing(root, relative)?;
+    if !file.is_file() {
+        return Err(format!("{relative} is not a file"));
+    }
+    trash(&file)?;
     Ok(json!(true))
+}
+
+#[cfg(target_os = "macos")]
+fn trash(file: &Path) -> Result<(), String> {
+    let trash = if cfg!(test) {
+        let trash = std::env::temp_dir().join("grove-test-trash");
+        std::fs::create_dir_all(&trash).map_err(|error| error.to_string())?;
+        trash
+    } else {
+        dirs::home_dir().ok_or("no Trash here")?.join(".Trash")
+    };
+    let name = file.file_stem().unwrap_or_default().to_string_lossy();
+    let end = file
+        .extension()
+        .map(|end| format!(".{}", end.to_string_lossy()))
+        .unwrap_or_default();
+    let now = chrono::Local::now().format("%Y-%m-%d %H.%M.%S%.6f");
+    std::fs::rename(file, trash.join(format!("{name} {now}{end}")))
+        .map_err(|error| format!("could not move it to the Trash: {error}"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn trash(file: &Path) -> Result<(), String> {
+    std::fs::remove_file(file).map_err(|error| error.to_string())
 }
 
 pub fn remove(root: &Path, relative: &str) -> Result<Value, String> {
@@ -284,6 +444,61 @@ mod tests {
                 std::fs::read_to_string(temp.path().join("secret")).unwrap(),
                 "x"
             );
+        }
+    }
+
+    #[test]
+    fn a_folder_of_the_users_is_written_with_care() {
+        let temp = tempfile::Builder::new().prefix("grove").tempdir().unwrap();
+        let root = temp.path().join("out");
+        assert!(folder_write(&root, "a.txt", "x", false, false).is_err());
+        std::fs::create_dir(&root).unwrap();
+        assert_eq!(folder_write(&root, "a/b.txt", "one", false, true), Ok(3));
+        assert_eq!(folder_write(&root, "a/b.txt", "four", false, true), Ok(4));
+        assert_eq!(read(&root, "a/b.txt", false), Ok(json!("four")));
+        for path in ["", "../x", ".git/hooks/x", "a/.env", "a"] {
+            assert!(
+                folder_write(&root, path, "x", false, false).is_err(),
+                "{path}"
+            );
+        }
+        let big = "x".repeat(READ_MAX as usize + 1);
+        assert!(folder_write(&root, "big", &big, false, false).is_err());
+        folder_remove(&root, "a/b.txt").unwrap();
+        assert!(!root.join("a/b.txt").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            let program = root.join("run.sh");
+            std::fs::write(&program, "x").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(folder_write(&root, "run.sh", "y", false, true).is_err());
+            symlink(temp.path(), root.join("up")).unwrap();
+            assert!(folder_write(&root, "up/new/x", "y", false, false).is_err());
+            assert!(!temp.path().join("new").exists());
+            std::fs::create_dir(root.join(".git")).unwrap();
+            symlink(root.join(".git"), root.join("git")).unwrap();
+            assert!(folder_write(&root, "git/config", "y", false, false).is_err());
+            assert!(refuse_hidden(&root, "git").is_err());
+        }
+        std::fs::write(root.join(".env"), "x").unwrap();
+        let seen = without_hidden(list(&root, "").unwrap());
+        assert!(seen
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["name"] != ".env"));
+    }
+
+    #[test]
+    fn settings_and_programs_are_not_opened_up() {
+        let home = dirs::home_dir().unwrap().canonical().unwrap();
+        for path in [".ssh", "Library/LaunchAgents", "x/.git", "Library"] {
+            assert!(may_open_up(&home.join(path)).is_err(), "{path}");
+        }
+        assert!(may_open_up(Path::new("/usr/local")).is_err());
+        for path in ["Movies/Films", "Library/Mobile Documents/x/Films"] {
+            assert!(may_open_up(&home.join(path)).is_ok(), "{path}");
         }
     }
 

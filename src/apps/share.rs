@@ -2,7 +2,7 @@
 //! opened them. Only the user releases, links, and removes people.
 
 use super::host::Hidden;
-use super::store::By;
+use super::store::{By, Shared};
 use super::{announce, Change};
 use crate::storage::database::try_connection;
 use crate::storage::shares::{clean_name, hash_key, parse_time, random_hex, random_token};
@@ -35,13 +35,15 @@ pub struct Release {
     pub released_at: String,
     /// What the user had before and keeps to themselves.
     pub hidden: Hidden,
+    /// Folders and hosts of the user's that they let people use.
+    pub shared: Vec<Shared>,
 }
 
 pub fn release(id: &str) -> Result<Option<Release>, String> {
     try_connection()
         .map_err(text)?
         .query_row(
-            "SELECT digest, roles, released_at, hidden FROM app_releases WHERE app_id = ?1",
+            "SELECT digest, roles, released_at, hidden, shared FROM app_releases WHERE app_id = ?1",
             [id],
             |row| {
                 Ok(Release {
@@ -56,6 +58,7 @@ pub fn release(id: &str) -> Result<Option<Release>, String> {
                             Box::new(error),
                         )
                     })?,
+                    shared: serde_json::from_str(&row.get::<_, String>(4)?).unwrap_or_default(),
                 })
             },
         )
@@ -68,12 +71,14 @@ pub(super) fn set_release(
     digest: &str,
     roles: &[String],
     hidden: &Hidden,
+    shared: &[Shared],
 ) -> Result<(), String> {
     let hidden = serde_json::to_string(hidden).map_err(text)?;
+    let shared = serde_json::to_string(shared).map_err(text)?;
     let conn = try_connection().map_err(text)?;
     conn.execute(
-        "INSERT OR REPLACE INTO app_releases (app_id, digest, roles, released_at, hidden) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![id, digest, serde_json::to_string(roles).unwrap_or_default(), now(), hidden],
+        "INSERT OR REPLACE INTO app_releases (app_id, digest, roles, released_at, hidden, shared) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![id, digest, serde_json::to_string(roles).unwrap_or_default(), now(), hidden, shared],
     )
     .map_err(text)?;
     conn.execute("DELETE FROM app_release_requests WHERE app_id = ?1", [id])

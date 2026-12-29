@@ -35,7 +35,7 @@ export function startApp(message: string): void {
   window.dispatchEvent(new CustomEvent("grove:navigate", { detail: { route: "new" } }));
 }
 
-/** Roles are the Agent's to write: a message that asks for them, for the user to finish. */
+/** Roles of its own are an Agent's to write: a message that asks for them, for the user to finish. */
 export function askToShare(app: GroveApp): void {
   startApp(`Get my Grove App “${app.name}” (grove://apps/${app.id}) ready to share: add roles for the people I send it to, try each one, then ask me to release it. They should be able to `);
 }

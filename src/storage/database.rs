@@ -1108,6 +1108,7 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
             digest      TEXT NOT NULL,
             roles       TEXT NOT NULL,
             hidden      TEXT NOT NULL DEFAULT '{}',
+            shared      TEXT NOT NULL DEFAULT '[]',
             released_at TEXT NOT NULL
         );
         -- An Agent asking the user to release what an App is now.
@@ -1157,6 +1158,8 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
     add_column_if_missing(conn, "buddy_delegations", "round_message_id", "TEXT")?;
     // The user's order of Projects; NULL until moved, and those come first (newest first).
     add_column_if_missing(conn, "projects", "sort_position", "INTEGER")?;
+    // Folders and hosts the user lets people use; none for releases before it.
+    add_column_if_missing(conn, "app_releases", "shared", "TEXT NOT NULL DEFAULT '[]'")?;
     // ALTER TABLE ADD COLUMN is not idempotent in SQLite, so we ignore errors
     let _ = conn.execute_batch(
         "ALTER TABLE projects ADD COLUMN project_type TEXT NOT NULL DEFAULT 'repo';",

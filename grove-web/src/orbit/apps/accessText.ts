@@ -1,4 +1,4 @@
-import type { AppAccessItem } from "../../api/apps";
+import type { AccessLevel, AppAccessItem } from "../../api/apps";
 import { shortenPath } from "../../utils/path";
 
 const UNITS: Record<string, string> = { m: "minute", h: "hour", d: "day" };
@@ -11,7 +11,14 @@ function everyText(value: string): string {
 }
 
 /** What an item lets the App do. */
-export function accessText({ kind, name, value }: AppAccessItem): string {
+export function accessText({ kind, name, value, write }: AppAccessItem): string {
   if (kind === "schedule") return `Run ${name} ${everyText(value)} in the background`;
-  return kind === "folder" ? `Read files in ${shortenPath(value)}` : `Connect to ${value}`;
+  if (kind === "network") return `Connect to ${value}`;
+  return `${write ? "Read, change and remove" : "Read"} files in ${shortenPath(value)}`;
+}
+
+/** What people get when the user shares an item. */
+export function sharedText({ kind, value }: AppAccessItem, level: AccessLevel): string {
+  if (kind === "network") return `Connect to ${value} from this computer`;
+  return `${level === "write" ? "See, change and remove" : "See"} all files in ${shortenPath(value)}`;
 }

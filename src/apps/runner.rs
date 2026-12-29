@@ -173,6 +173,7 @@ fn run(
             host,
             parse(&request["user"])?,
             parse(&request["folders"])?,
+            parse(&request["access"])?,
             request["elevated"] == true,
         ))
         .catch(ctx)

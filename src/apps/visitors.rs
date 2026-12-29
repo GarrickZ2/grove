@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
 const PORT: u16 = 3110;
-const CALLS_PER_MINUTE: u32 = 60;
+/// Reading. What changes something or uses the network has less in `host`.
+const CALLS_PER_MINUTE: u32 = 600;
+pub(super) const SLOW: &str = "Too many requests. Wait a minute and try again.";
 const JOINS_PER_MINUTE: u32 = 30;
 const ARGS_MAX: usize = 16 << 20;
 /// Calls and open pages at once, over all Apps: visitors must not be able to
@@ -173,7 +175,7 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// So many of one thing in each minute.
-fn within(key: String, max: u32) -> bool {
+pub(super) fn within(key: String, max: u32) -> bool {
     static SEEN: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
     let mut seen = SEEN.lock().unwrap();
     let minute = Duration::from_secs(60);
@@ -378,8 +380,7 @@ async fn call(Path(token): Path<String>, request: Request) -> Response {
     };
     let failed = |status, error: &str| answer(status, json!({ "error": error }));
     if !within(format!("call:{}", visitor.id), CALLS_PER_MINUTE) {
-        let slow = "Too many requests. Wait a minute and try again.";
-        return failed(StatusCode::TOO_MANY_REQUESTS, slow);
+        return failed(StatusCode::TOO_MANY_REQUESTS, SLOW);
     }
     let busy = "This app is busy. Try again in a moment.";
     let Ok(Ok(_place)) = tokio::time::timeout(Duration::from_secs(10), CALLS.acquire()).await
@@ -397,6 +398,7 @@ async fn call(Path(token): Path<String>, request: Request) -> Response {
     .await;
     match result {
         Ok(Ok(result)) => answer(StatusCode::OK, json!({ "result": result })),
+        Ok(Err(error)) if error == SLOW => failed(StatusCode::TOO_MANY_REQUESTS, SLOW),
         Ok(Err(error)) => failed(StatusCode::UNPROCESSABLE_ENTITY, &error),
         Err(_) => failed(
             StatusCode::INTERNAL_SERVER_ERROR,

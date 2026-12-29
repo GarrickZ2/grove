@@ -23,9 +23,13 @@ pub struct Manifest {
     /// Function → how often Grove calls it, such as `5m`, `2h` or `1d`.
     #[serde(default)]
     pub schedules: BTreeMap<String, String>,
-    /// Who the App can be shared with, by role name. Only sharing needs it.
+    /// Who the App can be shared with, by role name. Without any, Grove's own
+    /// two stand in: see [`Manifest::fill_roles`].
     #[serde(default)]
     pub roles: BTreeMap<String, Role>,
+    /// `app.json` names no roles, so these are Grove's own.
+    #[serde(skip)]
+    pub standard_roles: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -50,6 +54,18 @@ pub struct Role {
     /// The same for the App's files, one of the four.
     #[serde(default)]
     pub files: Option<String>,
+    /// Folder in `access` → `read` or `write`, up to what that folder shares.
+    #[serde(default)]
+    pub folders: BTreeMap<String, Level>,
+}
+
+/// What may be done in a folder of the user's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Read,
+    /// Reading included.
+    Write,
 }
 
 /// How much of a table or of the files someone may touch.
@@ -123,12 +139,93 @@ pub struct Table {
 /// What the App uses beyond its own data. The user can turn each off.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Access {
-    /// Name used in code → folder on this computer, read only.
+    /// Name used in code → folder on this computer.
     #[serde(default)]
-    pub folders: BTreeMap<String, String>,
+    pub folders: BTreeMap<String, Folder>,
     /// Hosts `ctx.fetch` may reach, over HTTPS.
     #[serde(default)]
-    pub network: Vec<String>,
+    pub network: Vec<Host>,
+}
+
+/// A folder: only its path when the user alone reads it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "FolderText")]
+pub struct Folder {
+    pub path: String,
+    /// The App may also add, change and remove files in it.
+    pub write: bool,
+    /// The most people the App is shared with may do in it, once the user
+    /// agrees at a release.
+    pub share: Option<Level>,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "a folder is a path, or { \"path\", \"write\": true, \"share\": \"read\" or \"write\" }"
+)]
+enum FolderText {
+    Path(String),
+    Full(FolderFields),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FolderFields {
+    path: String,
+    #[serde(default)]
+    write: bool,
+    #[serde(default)]
+    share: Option<Level>,
+}
+
+impl From<FolderText> for Folder {
+    fn from(text: FolderText) -> Self {
+        match text {
+            FolderText::Path(path) => Self {
+                path,
+                write: false,
+                share: None,
+            },
+            FolderText::Full(FolderFields { path, write, share }) => Self { path, write, share },
+        }
+    }
+}
+
+/// A host: only its name when functions reach it for the user alone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "HostText")]
+pub struct Host {
+    pub host: String,
+    /// Also for people the App is shared with, once the user agrees.
+    pub share: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "a host is a name, or { \"host\", \"share\": true }"
+)]
+enum HostText {
+    Name(String),
+    Full(HostFields),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostFields {
+    host: String,
+    #[serde(default)]
+    share: bool,
+}
+
+impl From<HostText> for Host {
+    fn from(text: HostText) -> Self {
+        match text {
+            HostText::Name(host) => Self { host, share: false },
+            HostText::Full(HostFields { host, share }) => Self { host, share },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,10 +317,15 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
             }
         }
     }
-    for name in manifest.access.folders.keys() {
+    for (name, folder) in &manifest.access.folders {
         if !is_name(name) {
             return Err(format!(
                 "app.json: `{name}` is not a valid folder name in `access.folders`"
+            ));
+        }
+        if folder.share == Some(Level::Write) && !folder.write {
+            return Err(format!(
+                "app.json: the folder `{name}` can't share writing without `\"write\": true`"
             ));
         }
     }
@@ -240,7 +342,7 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
         }
     }
     check_roles(&mut manifest)?;
-    for host in &mut manifest.access.network {
+    for Host { host, .. } in &mut manifest.access.network {
         *host = host.trim().to_ascii_lowercase();
         if !is_host(host) {
             return Err(format!(
@@ -248,8 +350,17 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
             ));
         }
     }
-    manifest.access.network.sort();
-    manifest.access.network.dedup();
+    let network = &mut manifest.access.network;
+    network.sort_by(|a, b| a.host.cmp(&b.host));
+    if let Some(twice) = network.windows(2).find(|two| two[0].host == two[1].host) {
+        if twice[0] != twice[1] {
+            return Err(format!(
+                "app.json: `{}` is in `access.network` twice",
+                twice[0].host
+            ));
+        }
+    }
+    network.dedup();
     Ok(manifest)
 }
 
@@ -348,6 +459,23 @@ fn check_roles(manifest: &mut Manifest) -> Result<(), String> {
                 ));
             }
         }
+        for (folder, level) in &role.folders {
+            let Some(def) = manifest.access.folders.get(folder) else {
+                return Err(format!(
+                    "app.json: role `{name}` names a folder `{folder}` that is not in `access.folders`"
+                ));
+            };
+            if def.share < Some(*level) {
+                let level = if *level == Level::Write {
+                    "write"
+                } else {
+                    "read"
+                };
+                return Err(format!(
+                    "app.json: role `{name}` needs `\"share\": \"{level}\"` on the folder `{folder}`"
+                ));
+            }
+        }
         if let Some(files) = &role.files {
             if files.contains(',') || Grant::parse(files).is_none() {
                 return Err(format!(
@@ -357,6 +485,49 @@ fn check_roles(manifest: &mut Manifest) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+impl Manifest {
+    /// Any App can be released: one that names no roles gets a role that only
+    /// sees and one that also changes. Seeing never includes a function that
+    /// reaches past its caller's role.
+    pub fn fill_roles(&mut self, functions: &[String]) {
+        if !self.roles.is_empty() {
+            return;
+        }
+        let role = |label: &str, grant: &str, most: Level, call: Vec<String>| Role {
+            label: label.into(),
+            call,
+            tables: self
+                .tables
+                .keys()
+                .map(|table| (table.clone(), grant.to_string()))
+                .collect(),
+            files: Some(grant.into()),
+            folders: (self.access.folders.iter())
+                .filter_map(|(name, folder)| Some((name.clone(), folder.share?.min(most))))
+                .collect(),
+        };
+        let elevated = |function: &String| {
+            self.functions
+                .get(function)
+                .is_some_and(|def| def.elevated.is_some())
+        };
+        let plain = functions.iter().filter(|f| !elevated(f)).cloned().collect();
+        // By name, so the one that only sees comes first.
+        let roles = BTreeMap::from([
+            (
+                "reader".into(),
+                role("Can view", "read:all", Level::Read, plain),
+            ),
+            (
+                "writer".into(),
+                role("Can edit", "write:all", Level::Write, functions.to_vec()),
+            ),
+        ]);
+        self.roles = roles;
+        self.standard_roles = true;
+    }
 }
 
 /// Every function `app.json` names must be in the code.
@@ -386,6 +557,83 @@ pub fn check_functions(manifest: &Manifest, functions: &[String]) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_and_hosts_say_what_they_allow() {
+        let app = |access: &str, roles: &str| {
+            parse(&format!(
+                r#"{{"name":"a","access":{access},"roles":{roles}}}"#
+            ))
+        };
+        let mut good = app(
+            r#"{"folders":{"in":"~/In","films":{"path":"~/Films","share":"read"},"out":{"path":"~/Out","write":true,"share":"write"}},
+                "network":["b.example.com",{"host":"A.example.com","share":true}]}"#,
+            "{}",
+        )
+        .unwrap();
+        let folders = &good.access.folders;
+        assert_eq!((folders["in"].write, folders["in"].share), (false, None));
+        assert_eq!(folders["films"].share, Some(Level::Read));
+        assert!(folders["out"].write);
+        assert_eq!(good.access.network[0].host, "a.example.com");
+        assert!(good.access.network[0].share && !good.access.network[1].share);
+        good.fill_roles(&[]);
+        let reader = &good.roles["reader"].folders;
+        assert_eq!(reader.len(), 2, "one that is not shared stays out");
+        assert!(reader.values().all(|level| *level == Level::Read));
+        assert_eq!(good.roles["writer"].folders["out"], Level::Write);
+        assert_eq!(good.roles["writer"].folders["films"], Level::Read);
+
+        let films = r#"{"folders":{"films":{"path":"~/Films","write":true,"share":"read"}}}"#;
+        assert!(app(films, r#"{"guest":{"folders":{"films":"read"}}}"#).is_ok());
+        for (access, roles, why) in [
+            (films, r#"{"guest":{"folders":{"films":"write"}}}"#, "share"),
+            (films, r#"{"guest":{"folders":{"x":"read"}}}"#, "not in"),
+            (
+                r#"{"folders":{"films":"~/Films"}}"#,
+                r#"{"guest":{"folders":{"films":"read"}}}"#,
+                "share",
+            ),
+            (
+                r#"{"folders":{"f":{"path":"~/F","share":"write"}}}"#,
+                "{}",
+                "without",
+            ),
+            (
+                r#"{"folders":{"f":{"path":"~/F","shared":true}}}"#,
+                "{}",
+                "a folder is a path",
+            ),
+            (
+                r#"{"network":["a.example.com",{"host":"a.example.com","share":true}]}"#,
+                "{}",
+                "twice",
+            ),
+        ] {
+            let error = app(access, roles).unwrap_err();
+            assert!(error.contains(why), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_app_without_roles_gets_two() {
+        let functions = ["list".to_string(), "total".to_string()];
+        let mut app = parse(
+            r#"{"name":"a","tables":{"t":{"fields":{}}},"functions":{"total":{"elevated":"Counts"}}}"#,
+        )
+        .unwrap();
+        app.fill_roles(&functions);
+        assert!(app.standard_roles);
+        assert_eq!(app.roles["reader"].call, ["list"]);
+        assert_eq!(app.roles["reader"].table("t").write, Reach::None);
+        assert_eq!(app.roles["reader"].files().write, Reach::None);
+        assert_eq!(app.roles["writer"].call, functions);
+        assert_eq!(app.roles["writer"].table("t"), Grant::ALL);
+
+        let mut own = parse(r#"{"name":"a","roles":{"guest":{}}}"#).unwrap();
+        own.fill_roles(&functions);
+        assert!(!own.standard_roles && own.roles.len() == 1);
+    }
 
     #[test]
     fn a_grant_reads_what_it_writes() {

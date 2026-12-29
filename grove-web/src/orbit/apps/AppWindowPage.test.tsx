@@ -12,7 +12,7 @@ vi.mock("../../context", () => ({ useTheme: () => ({ theme: { isLight: true } })
 const app: GroveApp = {
   id: "0123456789ab", name: "Receipts", description: "", createdAt: "", updatedAt: "", version: "v1", error: null,
   access: [], path: "/apps/0123456789ab", lastSession: null, changelog: null, icon: null,
-  sharing: { unsupported: null, releasedAt: null, unreleased: false, allowed: [], roles: [], elevated: [], kept: { tables: [], files: 0 }, requested: null },
+  sharing: { unsupported: null, releasedAt: null, unreleased: false, standardRoles: false, allowed: [], roles: [], elevated: [], kept: { tables: [], files: 0 }, access: [], requested: null },
 };
 let host: HTMLDivElement;
 let root: Root;

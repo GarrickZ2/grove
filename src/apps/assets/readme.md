@@ -24,7 +24,10 @@ source/
     "receipts": { "fields": { "shop": "string", "total": "number", "paid": "boolean", "tags": "json?", "note": "string?" } }
   },
   "access": {
-    "folders": { "inbox": "~/Documents/Receipts" },
+    "folders": {
+      "inbox": "~/Documents/Receipts",
+      "reports": { "path": "~/Documents/Reports", "write": true, "share": "read" }
+    },
     "network": ["api.frankfurter.dev"]
   },
   "schedules": { "refresh": "30m" }
@@ -35,7 +38,8 @@ source/
 - Field types: `string`, `integer`, `number`, `boolean`, `json`. A trailing `?` makes a field optional. Store times as an `integer` of milliseconds.
 - Every row also has `id` and `created_at` (milliseconds), filled in by Grove.
 - Adding tables and fields is applied at once. Make a field optional when rows already exist: old rows have `null` there. Removing one only hides it; its data stays.
-- `access` is optional: name only what the app needs. The user sees each folder and host on the app's page and can turn it off; using it then throws. Folders are read only, and the home folder or the disk as a whole is refused. Hosts are exact names over HTTPS.
+- `access` is optional: name only what the app needs. The user sees each folder and host on the app's page and can turn it off; using it then throws. The home folder or the disk as a whole is refused. Hosts are exact names over HTTPS.
+- A folder given as a path is read only and for the user alone. As an object it can say more: `"write": true` lets the app add, change and remove files, and `"share": "read"` or `"write"` is the most that people it is shared with may do. A host can be `{ "host": "api.example.com", "share": true }`. Hidden files, programs, and folders with settings or software can't be written or shared.
 - `schedules` is optional: functions Grove calls by itself, with `{}` as `args`, and how often: `5m`, `2h`, `1d` (1 minute to 30 days, at most 10 functions). See below.
 
 ## server/index.js
@@ -58,13 +62,14 @@ Each function takes `(ctx, args)` and returns something JSON can hold. It may be
 |---|---|
 | `ctx.db.table(name)` | `.all({ where, orderBy, desc, limit, offset })`, `.first(query)`, `.get(id)`, `.count({ where })`, `.insert(row)` → id, `.update(id, fields)`, `.remove(id)` |
 | `ctx.files` | The app's own files: `.list(path)`, `.read(path)`, `.write(path, text)`, `.remove(path)`. Pass `{ encoding: "base64" }` last to read or write binary |
-| `ctx.folders.<name>` | A folder in `access`: `.list(path)`, `.read(path, { encoding })` |
+| `ctx.folders.<name>` | A folder in `access`: `.list(path)`, `.read(path, { encoding })`, and with write access `.write(path, text, { encoding })`, `.remove(path)`. On a Mac a removed file goes to the Trash; elsewhere it is deleted |
 | `ctx.fetch(url, { method, headers, body, encoding })` | A host in `access`. Returns `{ status, ok, headers, text(), json() }`. Redirects are not followed |
-| `ctx.user` | `{ id, name, role }` of the caller, filled in by Grove. The user is `owner` |
+| `ctx.user` | `{ id, name, role, isOwner }` of the caller, filled in by Grove. The user is `owner`. A visitor's `id` stays the same each time they open their link; `name` is what they typed, not proof of who they are |
+| `ctx.access` | What this caller can use now: `{ folders: { reports: "read" }, network: ["api.example.com"] }`, a folder being `"read"` or `"write"`. Anything missing throws |
 | `ctx.log(...)` | Shows in `app_logs`; `console.log` does the same |
 | `ctx.UserError` | An error whose message is meant for the user |
 
-All of these return directly, with no `await` needed. `where` compares for equality only, and `all` returns at most 1000 rows; filter further in JavaScript. A list entry is `{ name, isFolder, size, modifiedAt }`. Read files, folders and the network before the first write to `ctx.db` in a call: other calls wait while one is writing.
+All of these return directly, with no `await` needed. `where` compares for equality only, and `all` returns at most 1000 rows; filter further in JavaScript. A list entry is `{ name, isFolder, size, modifiedAt }`. Use files, folders and the network before the first write to `ctx.db` in a call: other calls wait while one is writing.
 
 This is plain JavaScript (ES2023), not Node or a browser: no `require`, npm packages, timers, `process`, `Buffer` or `fetch` outside `ctx`. Bundle a library into the file if you need one.
 
@@ -98,7 +103,7 @@ Anything that must happen without the user goes in a function named in `schedule
 
 ## Sharing
 
-An app is for the user alone until they share it. Add this only when they want other people to use it.
+An app is for the user alone until they share it. They can release any app: without `roles`, people get `reader` (Can view: every function without `elevated`, all rows and files, read only) or `writer` (Can edit: every function, and may change everything). Add this only when they want other people to use it and those two don't fit.
 
 ```json
 {
@@ -120,9 +125,10 @@ An app is for the user alone until they share it. Add this only when they want o
 - `read:own`, `read:all`, `write:own`, `write:all`; writing includes reading the same rows. For a table, `"read:all, write:own"` combines two. `own` needs `"owned": true` on the table and means the rows that person added. `"files": "write:own"` gives each person a folder of their own.
 - Rows someone can't reach are left out of `all`, `first`, `get` and `count`, and `update` and `remove` return 0 for them.
 - `ctx.elevated.db` sees everything. Only functions with an `elevated` reason in `app.json` have it, and the user reads that reason. Return as little as you can from them: a count, not the rows.
-- Visitors get no `ctx.folders` and no `ctx.fetch`. If the app depends on them, tell the user, and copy what is needed into the app's own data.
+- Visitors reach a folder or host only when `access` has `share` for it and the user turns it on in the release; for a folder, a custom role also names it: `"folders": { "reports": "read" }`. `reader` gets up to `read`, `writer` up to what `share` says. Share the narrowest folder: visitors can reach everything in it except hidden files. A new path or more access has to be turned on again.
+- So any of them can be missing. Check `ctx.access` and return it with `ctx.user`, so the page leaves out what won't work instead of failing. Keep what belongs to one person, such as their progress, in an `owned` table, or everyone shares it.
 - Visitors see the message of a `ctx.UserError`. Any other error reads "Something went wrong in this app"; the details are in `app_logs`.
-- A visitor may call 60 times a minute. Don't poll: use `app.on("change")`.
+- In a minute a visitor may make 600 calls, 60 of which change something, and 120 requests with `ctx.fetch`. Don't poll: use `app.on("change")`.
 - The page is the same for everyone. Have a function return `ctx.user` to decide what to show; what is hidden in the page is not protected, only what a role can't call or reach is.
 - Rows and files the user had before sharing stay theirs unless they choose to show them when they release.
 

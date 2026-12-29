@@ -158,7 +158,7 @@ pub fn list() -> Vec<Tool> {
         .with_annotations(change()),
         Tool::new(
             "app_release",
-            "Ask the user to let other people use an app, or to give them its latest version. Only when the user wants it shared. app.json needs `roles` first; try each one with app_run. The user reviews it and then sends out links; nothing changes for anyone until then.",
+            "Ask the user to let other people use an app, or to give them its latest version. Only when the user wants it shared. Without `roles` in app.json there are two: `reader` sees everything, `writer` also changes it. Add your own when people need something else, and try each one with app_run. The user can also release it without you. The user reviews it and then sends out links; nothing changes for anyone until then.",
             schema_for_type::<ReleaseInput>(),
         )
         .with_annotations(add()),
@@ -345,9 +345,6 @@ pub async fn call(name: &str, by: By, args: Value) -> Result<Value, String> {
                 super::attribute(&app.id, &by);
                 super::sync(&app.id).map_err(|error| format!("The latest source does not load: {error}"))?;
                 let sharing = super::status(&app.id).sharing;
-                if sharing.roles.is_empty() {
-                    return Err("app.json has no `roles`. Add who the app is for and what they may do; app_read_me has the reference.".into());
-                }
                 if sharing.released_at.is_some() && !sharing.unreleased {
                     return Ok(json!({ "status": "People already have this version." }));
                 }

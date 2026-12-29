@@ -14,6 +14,7 @@
 .oarel-kept{display:flex;align-items:center;gap:12px;min-height:26px}
 .oarel-kept .oarel-line{flex:1;min-width:0}
 .oarel-link{align-self:flex-start;padding:0;border:0;background:none;font:inherit;color:var(--o-accent);cursor:pointer}
+.oarel-agent{margin-top:12px;font-size:12.5px;line-height:1.5}
 .oarel-link:hover{text-decoration:underline}
 .oarel-link:focus-visible{outline:2px solid var(--o-accent);outline-offset:2px}
 .oarel-code{margin:0;max-height:220px;overflow:auto;padding:10px 12px;border:1px solid var(--o-border);border-radius:var(--o-radius-md);background:var(--o-bg);font-family:var(--o-font-mono);font-size:11.5px;line-height:1.55}
