@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiClient } from '../../api/client';
+import { apiClient, clearSecretKey, setSecretKey } from '../../api/client';
 import { HTML_FILE_NAVIGATION_MESSAGE } from '../Review/htmlFileNavigation';
 import { getPreviewRenderer, resolveFullRenderer } from "../Review/previewRenderers";
 import {
@@ -27,6 +27,43 @@ describe("FullFilePreview", () => {
     expect(html).toContain("Download");
     expect(html).toContain("Open in default app");
     expect(getPreviewRenderer("out/dataset.zip", "diff")).toBeUndefined();
+  });
+
+  it("plays video and audio, and shows the info page when they can't be played", async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const show = (fileName: string, url: string) => act(async () => root.render(
+      <FullFilePreview fileName={fileName} content={url} onDownload={() => {}} />,
+    ));
+    try {
+      await show('版本1.mp4', '/api/v1/a?path=1');
+      expect(host.querySelector('video')?.getAttribute('src')).toBe('/api/v1/a?path=1');
+      await act(async () => host.querySelector('video')!.dispatchEvent(new Event('error')));
+      expect(host.querySelector('video')).toBeNull();
+      expect(host.textContent).toContain('Download');
+      await show('voice.mp3', '/api/v1/a?path=2');
+      expect(host.querySelector('audio')?.getAttribute('src')).toBe('/api/v1/a?path=2');
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("fetches media through the signed client when requests are signed", async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:clip', revokeObjectURL: () => {} }));
+    const getBlob = vi.spyOn(apiClient, 'getBlob').mockResolvedValue(new Blob());
+    setSecretKey('secret');
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<FullFilePreview fileName="clip.mp4" content="/api/v1/clip" />));
+      expect(getBlob).toHaveBeenCalledWith('/api/v1/clip', expect.any(AbortSignal));
+      expect(host.querySelector('video')?.getAttribute('src')).toBe('blob:clip');
+    } finally {
+      await act(async () => root.unmount());
+      clearSecretKey();
+    }
   });
 
   it("falls back to the info page when an unknown file turns out binary", () => {

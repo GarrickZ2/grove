@@ -112,9 +112,9 @@ interface DiffReviewPageProps {
 interface RefetchDiffOptions {
   fromRef?: string;
   toRef?: string;
-  keepSelection?: boolean;
   gen?: number;
-  silent?: boolean;
+  /** What is shown stays, selection included, until its replacement arrives. */
+  inPlace?: boolean;
 }
 
 function diffLoadErrorMessage(error: unknown): string {
@@ -156,10 +156,6 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
   }, [backend]);
   const [allFiles, setAllFiles] = useState<string[]>([]); // All git-tracked files for File Mode
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const selectedFileRef = useRef<string | null>(selectedFile);
-  useEffect(() => {
-    selectedFileRef.current = selectedFile;
-  }, [selectedFile]);
   // Cached header/version options (workspace + task ID). Memoized so we don't
   // re-read + re-parse localStorage on every render — the parsed value only
   // feeds useState lazy initializers below, so once-per-key is enough.
@@ -218,6 +214,12 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
   const [loadingFiles, setLoadingFiles] = useState<Set<string>>(new Set());
   const requestQueue = useRef<string[]>([]);
   const activeRequests = useRef<Set<string>>(new Set());
+  // Bumped by a refresh; content requested before that is dropped.
+  const fullFileGenRef = useRef(0);
+  const fullFileContentsRef = useRef(fullFileContents);
+  useEffect(() => {
+    fullFileContentsRef.current = fullFileContents;
+  }, [fullFileContents]);
   const MAX_CONCURRENT = 3;
 
   // currentFileIndex is derived below from activeFilePath
@@ -405,10 +407,25 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
   // The auto-load effect below keys off this so it re-fires even when
   // activeFilePath resolves to the same string as before the cache was cleared.
   const [diffCacheGen, setDiffCacheGen] = useState(0);
-  const clearFileDiffCache = useCallback(() => {
-    setFileDiffCache(new Map());
+  // Loaded diffs that a refresh put out of date: still shown, and loaded again.
+  const [staleDiffs, setStaleDiffs] = useState<ReadonlySet<string>>(() => new Set());
+  const staleDiffsRef = useRef<ReadonlySet<string>>(staleDiffs);
+  // Bumped with the above; a response requested before that is dropped.
+  const diffEpochRef = useRef(0);
+  const startDiffEpoch = useCallback((stale: ReadonlySet<string>) => {
+    diffEpochRef.current += 1;
+    loadingDiffsRef.current = new Set();
+    staleDiffsRef.current = stale;
+    setStaleDiffs(stale);
     setDiffCacheGen((g) => g + 1);
   }, []);
+  const clearFileDiffCache = useCallback(() => {
+    setFileDiffCache(new Map());
+    startDiffEpoch(new Set());
+  }, [startDiffEpoch]);
+  const outdateFileDiffs = useCallback(() => {
+    startDiffEpoch(new Set(fileDiffCacheRef.current.keys()));
+  }, [startDiffEpoch]);
   const failedFullFilesRef = useRef<Set<string>>(new Set());
   const [displayMode, setDisplayMode] = useState<'code' | 'split' | 'preview'>(() => {
     if (initialCachedOptions && (initialCachedOptions.displayMode === 'code' || initialCachedOptions.displayMode === 'split' || initialCachedOptions.displayMode === 'preview')) {
@@ -671,11 +688,13 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
     return baseFiles.map(f => {
       const cached = fileDiffCache.get(f.new_path);
       if (!cached) return f;
+      // The old lines with the new totals, until the new lines arrive.
+      if (staleDiffs.has(f.new_path) && typeof cached === 'object') return { ...f, hunks: cached.hunks };
       if (cached === 'unsupported') return { ...f, hunks: [], additions: 0, deletions: 0, is_unsupported: true };
       if (cached === 'error') return { ...f, hunks: [], additions: 0, deletions: 0, load_error: true };
       return { ...f, hunks: cached.hunks, additions: cached.additions, deletions: cached.deletions, change_type: cached.change_type, is_binary: cached.is_binary };
     });
-  }, [viewMode, baseFiles, fileDiffCache]);
+  }, [viewMode, baseFiles, fileDiffCache, staleDiffs]);
 
   // Use ref to access displayFiles in callbacks without dependency issues
   const displayFilesRef = useRef(displayFiles);
@@ -775,29 +794,30 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
   }, [displayFiles, navigateToFile, viewMode, focusMode, backend, taskPath, appendLazyFiles, scrollToFile]);
 
   // Load full file content with concurrency control
-  const loadFullFileContent = useCallback(async (filePath: string, forceReload = false) => {
-    if ((!forceReload && fullFileContents.has(filePath)) || loadingFiles.has(filePath) || failedFullFilesRef.current.has(filePath)) return;
-
-    if (forceReload) {
-      failedFullFilesRef.current.delete(filePath);
-    }
-
-    // Add to queue
-    requestQueue.current.push(filePath);
+  const queueFullFiles = useCallback((paths: string[]) => {
+    requestQueue.current.push(...paths);
 
     // Process queue
+    const generation = fullFileGenRef.current;
     const processQueue = async () => {
-      while (requestQueue.current.length > 0 && activeRequests.current.size < MAX_CONCURRENT) {
+      while (generation === fullFileGenRef.current && requestQueue.current.length > 0 && activeRequests.current.size < MAX_CONCURRENT) {
         const path = requestQueue.current.shift()!;
         activeRequests.current.add(path);
         setLoadingFiles(prev => new Set(prev).add(path));
 
         try {
           const content = await backend.fileContent(path);
+          if (generation !== fullFileGenRef.current) return;
           setFullFileContents(prev => new Map(prev).set(path, content));
         } catch (error) {
+          if (generation !== fullFileGenRef.current) return;
           console.error(`Failed to load ${path}:`, error);
           failedFullFilesRef.current.add(path);
+          setFullFileContents(prev => {
+            const next = new Map(prev);
+            next.delete(path);
+            return next;
+          });
         }
         setLoadingFiles(prev => {
           const next = new Set(prev);
@@ -810,7 +830,31 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
     };
 
     processQueue();
-  }, [backend, fullFileContents, loadingFiles]);
+  }, [backend]);
+  const loadFullFileContent = useCallback((filePath: string) => {
+    if (fullFileContents.has(filePath) || loadingFiles.has(filePath) || failedFullFilesRef.current.has(filePath)) return;
+    queueFullFiles([filePath]);
+  }, [queueFullFiles, fullFileContents, loadingFiles]);
+  // Files on the page keep their content until the new one arrives; the rest
+  // load again when they are next shown.
+  const reloadFullFiles = useCallback(() => {
+    const known = new Set([
+      ...fullFileContentsRef.current.keys(),
+      ...activeRequests.current,
+      ...requestQueue.current,
+      ...failedFullFilesRef.current,
+    ]);
+    const shown = viewMode === 'full'
+      ? [...known].filter((path) => document.getElementById(`diff-file-${encodeURIComponent(path)}`))
+      : [];
+    fullFileGenRef.current += 1;
+    requestQueue.current = [];
+    activeRequests.current.clear();
+    failedFullFilesRef.current = new Set();
+    setLoadingFiles(new Set());
+    setFullFileContents((prev) => new Map(shown.flatMap((path) => prev.has(path) ? [[path, prev.get(path)!]] : [])));
+    queueFullFiles(shown);
+  }, [viewMode, queueFullFiles]);
 
   // true after initial load completes — prevents double-fetch on mount
   const modeSwitchReadyRef = useRef(false);
@@ -854,21 +898,27 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
     setFocusMode(false);
   }, [focusMode, allFiles, backend]);
 
-  const loadFileDiff = useCallback(async (filePath: string, fromRef?: string, toRef?: string, forceReload = false) => {
-    if ((!forceReload && fileDiffCacheRef.current.has(filePath)) || loadingDiffsRef.current.has(filePath)) return;
+  const loadFileDiff = useCallback(async (filePath: string, fromRef?: string, toRef?: string, oldPath?: string) => {
+    const upToDate = fileDiffCacheRef.current.has(filePath) && !staleDiffsRef.current.has(filePath);
+    if (upToDate || loadingDiffsRef.current.has(filePath)) return;
+    const epoch = diffEpochRef.current;
+    let loaded: DiffFile | 'unsupported' | 'error';
     loadingDiffsRef.current = new Set(loadingDiffsRef.current).add(filePath);
-    let caught: unknown = null;
     try {
-      const result = await backend.fileDiff(filePath, fromRef, toRef, diffDataRef.current?.files.find(f => f.path === filePath)?.old_path ?? undefined);
-      setFileDiffCache(prev => new Map(prev).set(filePath, result));
+      loaded = await backend.fileDiff(filePath, fromRef, toRef, oldPath ?? diffDataRef.current?.files.find(f => f.path === filePath)?.old_path ?? undefined);
     } catch (e: unknown) {
-      caught = e;
+      const status = (e as { status?: number })?.status;
+      loaded = status === 400 || status === 415 || status === 422 ? 'unsupported' : 'error';
     }
-    if (caught !== null) {
-      const status = (caught as { status?: number })?.status;
-      const marker: 'unsupported' | 'error' =
-        status === 400 || status === 415 || status === 422 ? 'unsupported' : 'error';
-      setFileDiffCache(prev => new Map(prev).set(filePath, marker));
+    if (epoch !== diffEpochRef.current) return;
+    // The same diff keeps its object, so an unchanged file is not drawn again
+    // and its expanded lines stay open.
+    setFileDiffCache(prev => JSON.stringify(prev.get(filePath)) === JSON.stringify(loaded) ? prev : new Map(prev).set(filePath, loaded));
+    if (staleDiffsRef.current.has(filePath)) {
+      const stale = new Set(staleDiffsRef.current);
+      stale.delete(filePath);
+      staleDiffsRef.current = stale;
+      setStaleDiffs(stale);
     }
     {
       const next = new Set(loadingDiffsRef.current);
@@ -1042,16 +1092,15 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
 
   // Refetch diff for a given from/to ref pair
   // gen: if provided, discard response when fetchGenRef has advanced past this gen
-  const refetchDiff = useCallback(async ({ fromRef, toRef, keepSelection = false, gen, silent = false }: RefetchDiffOptions = {}) => {
+  const refetchDiff = useCallback(async ({ fromRef, toRef, gen, inPlace = false }: RefetchDiffOptions = {}) => {
     // If no external gen provided, claim a new one so version-change calls also cancel stale fetches
     if (gen === undefined) {
       gen = ++fetchGenRef.current;
     }
 
-    if (!silent) {
+    if (!inPlace) {
       setLoading(true);
       clearFileDiffCache();
-      loadingDiffsRef.current = new Set();
     }
 
     let data: Awaited<ReturnType<ReviewBackend["diffStats"]>> | null = null;
@@ -1064,7 +1113,7 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
     if (caught !== null) {
       if (fetchGenRef.current !== gen) return;
       setError(diffLoadErrorMessage(caught));
-      if (fetchGenRef.current === gen && !silent) setLoading(false);
+      if (fetchGenRef.current === gen && !inPlace) setLoading(false);
       return;
     }
     if (fetchGenRef.current !== gen) return; // stale — a newer fetch is running
@@ -1072,18 +1121,11 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
       setError(null);
       diffDataRef.current = data;
       setDiffData(data);
-      if (!keepSelection) {
-        setSelectedFile(null);
-      } else {
-        const selected = selectedFileRef.current;
-        const stillPresent = selected ? data.files.some((f) => f.path === selected) : false;
-        if (selected && stillPresent) {
-          loadFileDiff(selected, fromRef, toRef, silent);
-        }
-      }
+      if (inPlace) outdateFileDiffs();
+      else setSelectedFile(null);
     }
-    if (fetchGenRef.current === gen && !silent) setLoading(false);
-  }, [backend, loadFileDiff, clearFileDiffCache]);
+    if (fetchGenRef.current === gen && !inPlace) setLoading(false);
+  }, [backend, clearFileDiffCache, outdateFileDiffs]);
 
   useEffect(() => {
     if (!modeSwitchReadyRef.current) return;
@@ -1176,24 +1218,15 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
   }, [versions, fromVersion, refetchDiff]);
 
   const [refreshing, setRefreshing] = useState(false);
-  const doRefresh = useCallback(async (silent: boolean) => {
+  // What is on the page stays there, in place, until its new version arrives.
+  const doRefresh = useCallback(async (showProgress: boolean) => {
     // Claim a new fetch generation so the commits+versions write below doesn't
     // race against a concurrent refetch from another caller (manual click while
     // auto-refresh is in flight, etc.).
     const gen = ++fetchGenRef.current;
     staleRef.current = false;
-    if (!silent) {
-      setRefreshing(true);
-      requestQueue.current = [];
-      activeRequests.current.clear();
-      setLoadingFiles(new Set());
-      setFullFileContents(new Map());
-      clearFileDiffCache();
-      loadingDiffsRef.current = new Set();
-      lazyRootDirEntriesRef.current = [];
-    }
-
-    const selected = selectedFileRef.current;
+    if (showProgress) setRefreshing(true);
+    reloadFullFiles();
 
     const commentsPromise = backend.comments().then((result) => {
       if (fetchGenRef.current !== gen) return;
@@ -1234,15 +1267,13 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
           .catch(() => null);
 
         await Promise.all([
-          refetchDiff({ fromRef: fromOpt?.ref, toRef: toOpt?.ref, keepSelection: true, silent, gen }),
+          refetchDiff({ fromRef: fromOpt?.ref, toRef: toOpt?.ref, inPlace: true, gen }),
           commentsPromise,
           filesPromise,
         ]);
       } else if (focusMode) {
-        const fullContentPromise = selected ? loadFullFileContent(selected, true).catch(() => null) : Promise.resolve();
         await Promise.all([
           commentsPromise,
-          fullContentPromise,
           backend.dirEntries('').then((result) => {
             if (fetchGenRef.current !== gen) return;
             lazyRootDirEntriesRef.current = result.entries;
@@ -1250,10 +1281,8 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
           }).catch(() => null),
         ]);
       } else {
-        const fullContentPromise = selected ? loadFullFileContent(selected, true).catch(() => null) : Promise.resolve();
         await Promise.all([
           commentsPromise,
-          fullContentPromise,
           backend.taskFiles().then((result) => {
             if (fetchGenRef.current !== gen) return;
             setAllFiles(result.files);
@@ -1271,16 +1300,15 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
     if (caught !== null) {
       throw caught;
     }
-  }, [refetchDiff, backend, viewMode, focusMode, appendLazyFiles, loadFullFileContent, clearFileDiffCache]);
+  }, [refetchDiff, backend, viewMode, focusMode, appendLazyFiles, reloadFullFiles]);
 
-  // Two callers: the manual refresh button / hotkey-r path (loud, shows
-  // spinner) and the agent-turn-finished auto-refresh path (silent). Splitting
-  // them avoids the previous duck-typing of the click event vs an options object.
+  // Two callers: the manual refresh button / hotkey-r path (its icon spins)
+  // and the agent-turn-finished auto-refresh path (silent).
   const handleRefresh = useCallback(() => {
-    void doRefresh(false).catch(() => {});
+    void doRefresh(true).catch(() => {});
   }, [doRefresh]);
   const handleSilentRefresh = useCallback(() => {
-    void doRefresh(true).catch(() => {});
+    void doRefresh(false).catch(() => {});
   }, [doRefresh]);
 
   const previousChatBusyRef = useRef(!!isChatBusy);
@@ -1316,7 +1344,6 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
       setLoading(true);
       setError(null);
       clearFileDiffCache();
-      loadingDiffsRef.current = new Set();
       // Build per-mode promises BEFORE the try so the conditional
       // expressions don't sit inside a try/catch (React Compiler bails on
       // value blocks within try/catch).
@@ -1511,33 +1538,18 @@ export function DiffReviewPage({ projectId, taskId, embedded, navigateToFile, is
     const batchSize = 5;
     const files = diffData.files;
     let idx = 0;
+    const epoch = diffEpochRef.current;
     const loadBatch = () => {
+      if (epoch !== diffEpochRef.current) return;
       const batch = files.slice(idx, idx + batchSize);
       if (batch.length === 0) return;
       idx += batchSize;
-      Promise.all(batch.map(f => {
-        if (fileDiffCacheRef.current.has(f.path) || loadingDiffsRef.current.has(f.path)) return Promise.resolve();
-        loadingDiffsRef.current = new Set(loadingDiffsRef.current).add(f.path);
-        return backend.fileDiff(f.path, fromOpt?.ref, toOpt?.ref, f.old_path ?? undefined)
-          .then(result => {
-            setFileDiffCache(prev => new Map(prev).set(f.path, result));
-          })
-          .catch((e: unknown) => {
-            const status = (e as { status?: number })?.status;
-            const marker = status === 400 || status === 415 || status === 422 ? 'unsupported' : 'error';
-            setFileDiffCache(prev => new Map(prev).set(f.path, marker));
-          })
-          .finally(() => {
-            const next = new Set(loadingDiffsRef.current);
-            next.delete(f.path);
-            loadingDiffsRef.current = next;
-          });
-      })).then(() => {
+      Promise.all(batch.map(f => loadFileDiff(f.path, fromOpt?.ref, toOpt?.ref, f.old_path ?? undefined))).then(() => {
         loadBatch();
       });
     };
     loadBatch();
-  }, [viewMode, focusMode, diffData, backend, versions, fromVersion, toVersion]);
+  }, [viewMode, focusMode, diffData, loadFileDiff, versions, fromVersion, toVersion]);
 
 
   // ── Keyboard scopes & commands ─────────────────────────────────────────

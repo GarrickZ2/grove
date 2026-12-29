@@ -284,33 +284,6 @@ pub(crate) fn write_zip<W: Write + Seek>(items: &[ZipItem], out: W) -> std::io::
     writer.finish().map_err(to_io)
 }
 
-/// `Content-Disposition` for an archive name, with an ASCII fallback and an
-/// RFC 5987 UTF-8 form for non-ASCII names.
-pub(crate) fn attachment_disposition(name: &str) -> String {
-    let clean = studio_common::sanitize_filename_for_header(name);
-    let ascii: String = clean
-        .chars()
-        .map(|c| {
-            if c.is_ascii() && !c.is_ascii_control() {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let encoded: String = clean
-        .bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect();
-    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
-}
-
 fn archive_name(query: &ArtifactZipQuery, selection: &[String]) -> String {
     let requested = query
         .name
@@ -413,7 +386,7 @@ pub async fn download_artifacts_zip(
         .header(header::CONTENT_TYPE, "application/zip")
         .header(
             header::CONTENT_DISPOSITION,
-            attachment_disposition(&filename),
+            studio_common::content_disposition("attachment", &filename),
         )
         .header(header::CONTENT_LENGTH, length)
         .header(header::CACHE_CONTROL, "no-cache")
@@ -577,6 +550,7 @@ mod tests {
             archive_name(&q(None, Some("../x/My Pack")), &[]),
             "My Pack.zip"
         );
-        assert!(attachment_disposition("报告.zip").contains("filename*=UTF-8''%E6%8A%A5"));
+        assert!(studio_common::content_disposition("attachment", "报告.zip")
+            .contains("filename*=UTF-8''%E6%8A%A5"));
     }
 }

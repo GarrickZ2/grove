@@ -83,6 +83,12 @@ describe('Review in an Orbit panel', () => {
     expect(actions.querySelector('[aria-label="Refresh review"]')).not.toBeNull();
     expect(actions.querySelector('[aria-label="Next file"]')).not.toBeNull();
     expect(actions.querySelector('[aria-label="Show comments"]')).not.toBeNull();
+    // The tree's toggle stays by the title, above the tree, with or without a Project switcher.
+    expect(actions.querySelector('[aria-label="Hide file tree"]')).toBeNull();
+    const treeToggle = container.querySelector<HTMLButtonElement>('.oui-panel-title [aria-label="Hide file tree"]')!;
+    await act(async () => treeToggle.click());
+    expect(container.querySelector('.oui-panel-title [aria-label="Show file tree"]')).toBe(treeToggle);
+    await act(async () => treeToggle.click());
     expect(container.querySelector('.diff-page-header')).toBeNull();
     expect(container.querySelector('.diff-review-page.is-orbit')).not.toBeNull();
     expect(container.querySelector('.orv-bar')).toBeNull();

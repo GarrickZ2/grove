@@ -45,7 +45,7 @@ import "./panel-shell.css";
  *
  *   <PanelHeaderLeading>…</PanelHeaderLeading>
  *       A control that belongs with the title, right after it (the Project a
- *       panel is showing). At most one, 180px wide.
+ *       panel is showing). Keep its width fixed as its value changes.
  *
  *   <PanelHeaderActions><Button variant="ghost" size="sm" iconOnly …/></PanelHeaderActions>
  *       Extra header buttons, placed before ⋯. Keep them to one or two

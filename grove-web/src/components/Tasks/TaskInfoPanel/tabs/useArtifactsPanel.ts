@@ -347,7 +347,9 @@ export function useArtifactsPanel({ projectId, task, previewRequest, lastChatIdl
     if (!readable || file.is_dir) return;
     const previewType = getPreviewType(file.name);
     if (previewType === "image") {
-      const url = fileUrl(file);
+      // The file may have been rewritten under the same name: Refresh needs a
+      // new URL for the renderer to load it again.
+      const url = force ? `${fileUrl(file)}&v=${Date.now()}` : fileUrl(file);
       setPreviewFile({ file, content: url });
       lastGoodContentRef.current = url;
       setPreviewError(null);

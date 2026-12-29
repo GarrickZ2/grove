@@ -558,6 +558,7 @@ export function DiffFileView({
   const previewRawUrl = projectId && taskId
     ? `/api/v1/projects/${projectId}/tasks/${taskId}/file/raw?path=${encodeURIComponent(file.new_path)}`
     : undefined;
+  const isRawPreview = previewRenderer?.id === 'image' || previewRenderer?.id === 'media';
   const domSearchEnabled = searchOpen && !isIframePreview && !isVirtualizedMarkdown;
   const dom = useDomSearch(searchRootRef, domSearchEnabled ? searchQuery : '', domSearchEnabled);
   const [iframeTotal, setIframeTotal] = useState(0);
@@ -953,7 +954,7 @@ export function DiffFileView({
 
   // ---- File content for context expansion (declared early so gaps can reference it) ----
   const [fileLines, setFileLines] = useState<string[] | null>(null);
-  const fileLinesLoadingRef = useRef(false);
+  const fileLinesLoadingRef = useRef<DiffHunk[] | null>(null);
 
   // ---- Gap computation for context line expansion ----
   const gaps = useMemo(() => {
@@ -1011,6 +1012,15 @@ export function DiffFileView({
   }, [gaps]);
 
   const [expansions, setExpansions] = useState<Map<number, GapExpansion>>(new Map());
+  // A refresh brought a changed diff: the lines around it moved as well.
+  const [prevHunks, setPrevHunks] = useState(file.hunks);
+  if (file.hunks !== prevHunks) {
+    setPrevHunks(file.hunks);
+    if (prevHunks.length > 0) {
+      setFileLines(null);
+      setExpansions(new Map());
+    }
+  }
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [lightboxSvg, setLightboxSvg] = useState<string | null>(null);
 
@@ -1136,22 +1146,26 @@ export function DiffFileView({
   }, [isPreviewOpen, viewMode, file.is_binary, file.hunks, gapsByHunkIndex, expansions, fileLines]);
 
   const ensureFileLines = useCallback(() => {
-    if (fileLines || fileLinesLoadingRef.current) return;
-    fileLinesLoadingRef.current = true;
+    const hunks = file.hunks;
+    if (fileLines || fileLinesLoadingRef.current === hunks) return;
+    fileLinesLoadingRef.current = hunks;
+    const show = (lines: string[]) => {
+      if (fileLinesLoadingRef.current === hunks) setFileLines(lines);
+    };
     const read = readFile ?? (projectId && taskId ? (path: string) => getFileContent(projectId, taskId, path) : null);
     if (read) {
       read(file.new_path)
-        .then((content) => setFileLines(content.split('\n')))
+        .then((content) => show(content.split('\n')))
         .catch(() => {
           const maxLine = gaps.length > 0 ? Math.max(...gaps.map((g) => g.endLine)) : 0;
           const lines: string[] = [];
           for (let i = 0; i < maxLine; i++) {
             lines.push(`    // ... (expanded context line ${i + 1})`);
           }
-          setFileLines(lines);
+          show(lines);
         });
     }
-  }, [fileLines, projectId, taskId, readFile, file.new_path, gaps]);
+  }, [fileLines, projectId, taskId, readFile, file.new_path, file.hunks, gaps]);
 
   // Pre-load fileLines when file is expanded so trailing gap can be computed immediately
   useEffect(() => {
@@ -1558,7 +1572,7 @@ export function DiffFileView({
                     <p>This file is planned to be created but doesn't exist yet in the current branch.</p>
                   </div>
                 </div>
-              ) : previewRenderer?.id === 'image' && previewRawUrl ? (
+              ) : isRawPreview && previewRenderer && previewRawUrl ? (
                 <FullFilePreview
                   renderer={previewRenderer}
                   content={previewRawUrl}
@@ -1710,7 +1724,7 @@ export function DiffFileView({
                       The closed drawer has width:0 but no height limit — rendering heavy content
                       (e.g. MarkdownRenderer) would inflate the flex-row height of diff-file-body. */}
                   {isPreviewOpen && (
-                    previewRenderer && previewRenderer.id === 'image' && previewRawUrl ? (
+                    isRawPreview && previewRenderer && previewRawUrl ? (
                       <FullFilePreview
                         renderer={previewRenderer}
                         content={previewRawUrl}

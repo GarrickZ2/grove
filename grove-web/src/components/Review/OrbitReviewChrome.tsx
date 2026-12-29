@@ -24,9 +24,10 @@ import './orbit-review.css';
 /*
  * Orbit chrome for Code Review (inside the workspace PanelShell).
  *
- * Everything sits in ONE row, the PanelShell header: the Project beside the
- * title (PanelHeaderLeading), the controls on the right (PanelHeaderActions).
- *   Code Review [project]    [Base → Latest] [Changes | All files] [Unified | Split] [↑ ↓] [comments] [refresh]  ⋯
+ * Everything sits in ONE row, the PanelShell header: the file tree toggle
+ * (above the tree it opens) and the Project beside the title
+ * (PanelHeaderLeading), the controls on the right (PanelHeaderActions).
+ *   Code Review [tree] [project]    [Base → Latest] [Changes | All files] [Unified | Split] [↑ ↓] [comments] [refresh]  ⋯
  * As the panel narrows, the range arrow and Unified / Split go first, then
  * prev / next and the comments toggle fold into ⋯, then Changes / All files,
  * and the Project shrinks to its icon (see reviewHeaderDensity.ts).
@@ -115,6 +116,7 @@ export function OrbitReviewHeader(props: OrbitReviewHeaderProps) {
   const foldNav = density === 'narrow' || density === 'compact';
   const filesToggle = isGitRepo !== false && !onlyChanges;
   const foldFiles = density === 'compact' && filesToggle;
+  const treeLabel = sidebarVisible ? 'Hide file tree' : 'Show file tree';
   const commentsLabel = convSidebarVisible ? 'Hide comments' : 'Show comments';
 
   const menu = useMemo<PanelMenuItem[]>(() => [
@@ -128,7 +130,7 @@ export function OrbitReviewHeader(props: OrbitReviewHeaderProps) {
     { id: 'review-find', label: 'Find in review', icon: Search, shortcut: findKeys, onSelect: onOpenSearch },
     {
       id: 'review-tree',
-      label: sidebarVisible ? 'Hide file tree' : 'Show file tree',
+      label: treeLabel,
       icon: sidebarVisible ? PanelLeftClose : PanelLeftOpen,
       shortcut: treeKeys,
       onSelect: onToggleSidebar,
@@ -165,7 +167,7 @@ export function OrbitReviewHeader(props: OrbitReviewHeaderProps) {
     ] : []),
   ], [
     canSendAll, onSendAll,
-    findKeys, onOpenSearch, sidebarVisible, treeKeys, onToggleSidebar, focusMode, onToggleFocusMode,
+    findKeys, onOpenSearch, sidebarVisible, treeLabel, treeKeys, onToggleSidebar, focusMode, onToggleFocusMode,
     canPreview, displayMode, onSetDisplayMode, foldLayout, viewType, onSetViewType,
     foldFiles, viewMode, onSetViewMode, foldNav, prevKeys, nextKeys, canPrev, canNext, onPrev, onNext, commentsLabel, openComments, onToggleConvSidebar,
   ]);
@@ -173,20 +175,24 @@ export function OrbitReviewHeader(props: OrbitReviewHeaderProps) {
 
   return (
     <>
-      {leading ? <PanelHeaderLeading><span className={`orv-head-leading is-${density}`}>{leading}</span></PanelHeaderLeading> : null}
-      <PanelHeaderActions>
-        <span className={`orv-head is-${density}`}>
+      <PanelHeaderLeading>
+        <span className={`orv-head-leading is-${density}`}>
           <Button
             variant="ghost"
             size="sm"
             iconOnly
             aria-pressed={sidebarVisible}
-            aria-label={sidebarVisible ? 'Hide file tree' : 'Show file tree'}
-            title={treeKeys ? `${sidebarVisible ? 'Hide file tree' : 'Show file tree'} (${treeKeys})` : sidebarVisible ? 'Hide file tree' : 'Show file tree'}
+            aria-label={treeLabel}
+            title={treeKeys ? `${treeLabel} (${treeKeys})` : treeLabel}
             onClick={onToggleSidebar}
           >
             {sidebarVisible ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
           </Button>
+          {leading}
+        </span>
+      </PanelHeaderLeading>
+      <PanelHeaderActions>
+        <span className={`orv-head is-${density}`}>
           {rangeFrom && rangeTo ? (
             <span className="orv-range" role="group" aria-label="Compare versions">
               {rangeFrom}

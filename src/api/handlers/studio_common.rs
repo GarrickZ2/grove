@@ -166,6 +166,33 @@ pub fn sanitize_filename_for_header(name: &str) -> String {
         .collect()
 }
 
+/// `Content-Disposition` (`kind` is `inline` or `attachment`), with an ASCII fallback and an
+/// RFC 5987 UTF-8 form for non-ASCII names.
+pub(crate) fn content_disposition(kind: &str, name: &str) -> String {
+    let clean = sanitize_filename_for_header(name);
+    let ascii: String = clean
+        .chars()
+        .map(|c| {
+            if c.is_ascii() && !c.is_ascii_control() {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let encoded: String = clean
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+}
+
 /// Decode raw bytes to a String, trying UTF-8 first and falling back to GBK
 /// for CJK text files.
 pub fn decode_text_bytes(content: &[u8]) -> String {

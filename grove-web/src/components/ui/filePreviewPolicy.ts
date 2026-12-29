@@ -6,8 +6,8 @@ export function isVirtualizedMarkdownPreview(fileName: string, content: string):
 
 const FILE_INFO_TYPES: Record<string, string[]> = {
   archive: ["zip", "tar", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "jar", "war", "iso", "dmg", "pkg", "deb", "rpm", "apk", "ipa", "msi"],
-  audio: ["mp3", "wav", "flac", "aac", "ogg", "m4a"],
-  video: ["mp4", "mov", "avi", "mkv", "webm"],
+  audio: ["mp3", "wav", "flac", "aac", "ogg", "opus", "m4a"],
+  video: ["mp4", "m4v", "mov", "avi", "mkv", "webm"],
   font: ["ttf", "otf", "woff", "woff2", "eot"],
   other: [
     "exe", "dll", "so", "dylib", "class", "pyc", "wasm",

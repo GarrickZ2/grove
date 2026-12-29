@@ -231,7 +231,7 @@ fn download(content_type: &str, name: &str, body: axum::body::Body) -> Response 
             (header::CONTENT_TYPE, content_type.to_string()),
             (
                 header::CONTENT_DISPOSITION,
-                super::artifact_zip::attachment_disposition(name),
+                crate::api::handlers::studio_common::content_disposition("attachment", name),
             ),
             (header::CACHE_CONTROL, "no-store".to_string()),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),

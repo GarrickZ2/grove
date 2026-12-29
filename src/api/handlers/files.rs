@@ -264,16 +264,15 @@ pub(crate) async fn serve_canonical(
         .map_err(|_| error(StatusCode::NOT_FOUND, "Failed to read file metadata"))?
         .len();
     let mime = mime_guess::from_path(canonical).first_or_octet_stream();
-    let filename = studio_common::sanitize_filename_for_header(
-        &canonical
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "file".to_string()),
-    );
-    let disposition = match disposition {
-        Disposition::Inline => format!("inline; filename=\"{filename}\""),
-        Disposition::Attachment => format!("attachment; filename=\"{filename}\""),
+    let filename = canonical
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let kind = match disposition {
+        Disposition::Inline => "inline",
+        Disposition::Attachment => "attachment",
     };
+    let disposition = studio_common::content_disposition(kind, &filename);
 
     let requested_range = headers
         .get(header::RANGE)
@@ -403,6 +402,31 @@ mod tests {
 
         let error = resolve_file(&task, &[], "../private.txt").unwrap_err();
         assert_eq!(error.0, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn serves_ranges_of_files_with_non_ascii_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("版本1.mp4");
+        std::fs::write(&file, b"0123456789").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::RANGE, HeaderValue::from_static("bytes=2-4"));
+
+        for disposition in [Disposition::Inline, Disposition::Attachment] {
+            let response = serve_canonical(&file, &disposition, headers.clone())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(response.headers()[header::CONTENT_TYPE], "video/mp4");
+            let name = response.headers()[header::CONTENT_DISPOSITION]
+                .to_str()
+                .unwrap();
+            assert!(name.ends_with("filename*=UTF-8''%E7%89%88%E6%9C%AC1.mp4"));
+            let body = axum::body::to_bytes(response.into_body(), 100)
+                .await
+                .unwrap();
+            assert_eq!(&body[..], b"234");
+        }
     }
 
     #[test]

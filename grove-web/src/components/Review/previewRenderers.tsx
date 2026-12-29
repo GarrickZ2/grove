@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { FileInfoPreview } from "../ui/FileInfoPreview";
+import { MediaPreview } from "../ui/MediaPreview";
 import { fileInfoCategory, looksBinary } from "../ui/filePreviewPolicy";
 import { lazy, Suspense, useEffect, useRef, useMemo, useState, useId, type ReactNode, type ComponentProps } from 'react';
 import { MarkdownRenderer, MermaidBlock, D2Block } from '../ui/MarkdownRenderer';
@@ -781,6 +782,19 @@ export const fileInfoRenderer: PreviewRenderer = {
   supportsDiffSegments: false,
 };
 
+const mediaRenderer: PreviewRenderer = {
+  id: 'media',
+  label: 'Play media',
+  match: (path) => ['video', 'audio'].includes(fileInfoCategory(path)),
+  contentType: 'url',
+  layout: 'fill',
+  renderFull: (props) => (
+    <MediaPreview path={props.content} fileName={props.fileName ?? ''} fallback={fileInfoRenderer.renderFull(props)} />
+  ),
+  supportsComments: false,
+  supportsDiffSegments: false,
+};
+
 const sourceCodeRenderer: PreviewRenderer = {
   id: 'source',
   label: 'Preview source code',
@@ -803,6 +817,7 @@ const renderers: PreviewRenderer[] = [
   jsonlRenderer,
   xlsxRenderer,
   pdfRenderer,
+  mediaRenderer,
   fileInfoRenderer,
   sourceCodeRenderer,
 ];

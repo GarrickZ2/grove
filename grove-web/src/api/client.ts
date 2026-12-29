@@ -1,4 +1,5 @@
 import { waitForIosTransport } from '../ios/transport';
+import { isIosClient } from '../utils/platform';
 import { swapMachineView } from '../utils/machineView';
 import { invalidateAgentCatalog } from './agentCatalogChanges';
 // API client base configuration
@@ -54,6 +55,15 @@ export function getMachineName(): string | null {
  */
 export function machineUrl(path: string): string {
   return machineBase && path.startsWith('/') ? `${machineBase}${path}` : path;
+}
+
+/**
+ * The URL a media element may load itself, with as many range requests as it
+ * likes; null where requests must go through `apiClient`. A signature is good
+ * for one request only, so a signed URL can't be streamed.
+ */
+export function streamableFileUrl(path: string): string | null {
+  return machineBase || API_BASE_URL || isIosClient || getSigningKey() || getRadioToken() ? null : path;
 }
 
 const machineListeners = new Set<() => void>();

@@ -18,7 +18,7 @@
 /* ── The one header row (portalled into the PanelShell header, or the free
       layout's tab strip). Outside `.diff-review-page`, so scoped by `.orv-head`. */
 .orv-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.orv-head-leading { display: flex; align-items: center; width: 100%; min-width: 0; }
+.orv-head-leading { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .orv-head-group { display: inline-flex; align-items: center; gap: 1px; }
 .orv-range { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .orv-range-arrow { color: var(--o-muted); font-size: 12px; user-select: none; }
@@ -128,9 +128,9 @@
 .orv-version-pop .diff-version-footer { padding: 6px 9px 2px; border-top-color: var(--o-border); color: var(--o-muted); }
 
 /* Linked-project switcher, when the task links Projects */
-.orv-head-leading .review-project-switcher { flex: 1 1 auto; }
-.oui-panel-leading:has(.orv-head-leading.is-narrow) { width: 132px; }
-.oui-panel-leading:has(.orv-head-leading.is-compact) { width: auto; }
+.orv-head-leading .review-project-switcher { flex: 0 0 auto; width: 180px; }
+.orv-head-leading.is-narrow .review-project-switcher { width: 132px; }
+.orv-head-leading.is-compact .review-project-switcher { width: auto; }
 .orv-head-leading.is-compact .review-project-trigger { width: auto; }
 .orv-head-leading.is-compact .review-project-name { display: none; }
 /* Same field as the version selectors beside it: 28px, hairline border. */
