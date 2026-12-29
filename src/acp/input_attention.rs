@@ -65,6 +65,16 @@ impl AcpSessionHandle {
                 self.publish_input_attention(true);
             }
             AcpUpdate::ElicitationRequest { .. } | AcpUpdate::ElicitationResolved { .. } => {
+                if let (AcpUpdate::ElicitationResolved { .. }, Some(chat_id)) =
+                    (update, &self.chat_id)
+                {
+                    crate::hooks::settle(
+                        &self.project_key,
+                        &self.task_id,
+                        chat_id,
+                        crate::hooks::HookKind::ElicitationRequired,
+                    );
+                }
                 self.publish_input_attention(self.has_pending_input());
             }
             _ => {}

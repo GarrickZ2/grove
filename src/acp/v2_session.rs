@@ -8,6 +8,8 @@ use agent_client_protocol::{
 use futures::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 
+use crate::agent_graph::node_outcome::TurnEnd;
+
 use super::{acp, v2_permissions, v2_wire, AcpClientState, AcpCommand, AcpStartConfig};
 
 /// Establish a v2 connection with the same transport Grove uses for v1.
@@ -430,6 +432,7 @@ async fn drive(
         audio: prompt.is_some_and(|prompt| prompt.audio.is_some()),
         embedded_context: prompt.is_some_and(|prompt| prompt.embedded_context.is_some()),
     };
+    *state.handle.prompt_capabilities.write().unwrap() = prompt_capabilities.clone();
     let fork_capable = capabilities.fork.is_some();
     let delete_capable = capabilities.delete.is_some();
     state
@@ -678,6 +681,7 @@ async fn drive(
                             }
                         }
                         Err(error) => {
+                            state.handle.finish_turn(TurnEnd::Failed);
                             state.handle.emit(super::AcpUpdate::Busy { value: foreground.is_active() });
                             state.handle.emit(super::AcpUpdate::TurnInterrupted { start_ts: active.start, end_ts: chrono::Utc::now().timestamp(), usage: None });
                             let message = super::prompt_error_text(&state.handle, i32::from(error.code), error.data.as_ref(), error.to_string());
@@ -720,10 +724,10 @@ async fn drive(
                             state.handle.steer_queue();
                             continue;
                         }
-                        if let Err(message) = super::validate_prompt_content(&prompt_capabilities, &attachments) {
-                            state.handle.reject_prompt_before_start(message_ids, message, false);
-                            continue;
-                        }
+                        let agent_attachments = match state.handle.attachments_for_agent(&attachments) {
+                            Ok(attachments) => attachments,
+                            Err(message) => { state.handle.reject_prompt_before_start(message_ids, message, false); continue; }
+                        };
                         let is_retry = state.handle.take_middleware_dispatched_retry(&message_ids);
                         if !is_retry {
                             text = match crate::plugins::prompt_middleware::run(
@@ -750,7 +754,7 @@ async fn drive(
                             None => text.clone(),
                         };
                         let mut content = vec![v2::ContentBlock::Text(v2::TextContent::new(wire_text.clone()))];
-                        for attachment in &attachments {
+                        for attachment in &agent_attachments {
                             let raw = serde_json::to_value(super::to_acp_content_block(attachment)).map_err(acp::Error::into_internal_error)?;
                             content.push(serde_json::from_value(raw).map_err(acp::Error::into_internal_error)?);
                         }
@@ -1430,6 +1434,11 @@ fn finish_turn(state: &AcpClientState, config: &AcpStartConfig, turn: Turn) {
             eprintln!("[token_usage] insert failed: {error}");
         }
     }
+    state.handle.finish_turn(if failure.is_some() {
+        TurnEnd::Failed
+    } else {
+        TurnEnd::from_stop_reason(&reason)
+    });
     state.handle.emit(super::AcpUpdate::Busy { value: false });
     if let Some(message) = failure {
         state.handle.emit(super::AcpUpdate::TurnInterrupted {

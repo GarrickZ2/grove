@@ -16,6 +16,7 @@ mod notification_text;
 pub mod owner;
 pub(crate) use idle::ActivityGuard;
 mod plans;
+mod prompt_attachments;
 mod session_info;
 mod steering;
 pub use plans::PlanDocument;
@@ -133,6 +134,8 @@ pub struct AcpSessionHandle {
     shutdown_tx: tokio::sync::watch::Sender<bool>,
     /// Agent info stored after initialization: (session_id, name, version)
     pub agent_info: std::sync::RwLock<Option<(String, String, String)>>,
+    /// What the Agent takes in a prompt beyond text and file links.
+    prompt_capabilities: std::sync::RwLock<PromptCapabilitiesData>,
     /// Actual protocol of the currently ready connection; zero means unknown.
     pub protocol_version: std::sync::atomic::AtomicU8,
     readiness: tokio::sync::watch::Sender<SessionReadiness>,
@@ -254,7 +257,7 @@ pub struct AcpSessionHandle {
     last_plan: Mutex<Option<(u32, u32)>>,
     /// How the current/last turn ended and whether it delivered a graph
     /// reply. Drives the agent graph's settled `error` / `done` outcome
-    /// (see `agent_graph::node_outcome`). Reset on every `Busy { true }`.
+    /// (see `agent_graph::node_outcome`). Reset when a prompt starts.
     turn_record: Mutex<crate::agent_graph::node_outcome::TurnRecord>,
     /// Who is stopping this Session or editing its queue, set just before the
     /// command and read by the Radio event that command produces.
@@ -5539,6 +5542,20 @@ pub(crate) fn session_start_pending(key: &str) -> bool {
     STARTING_SESSIONS.lock().unwrap().contains(key)
 }
 
+/// The outcome a Session was left with when its last process ended.
+fn stored_turn_record(config: &AcpStartConfig) -> crate::agent_graph::node_outcome::TurnRecord {
+    config
+        .chat_id
+        .as_deref()
+        .and_then(|chat_id| {
+            crate::storage::tasks::load_chat_outcomes(&config.project_key, &config.task_id)
+                .ok()?
+                .remove(chat_id)
+        })
+        .map(|outcome| crate::agent_graph::node_outcome::TurnRecord::from_outcome(&outcome))
+        .unwrap_or_default()
+}
+
 pub async fn get_or_start_session(
     key: String,
     mut config: AcpStartConfig,
@@ -5642,6 +5659,7 @@ pub async fn get_or_start_session(
                     update_tx: update_tx.clone(),
                     cmd_tx,
                     shutdown_tx,
+                    prompt_capabilities: std::sync::RwLock::default(),
                     agent_info: std::sync::RwLock::new(None),
                     protocol_version: std::sync::atomic::AtomicU8::new(0),
                     readiness: tokio::sync::watch::channel(SessionReadiness::Starting).0,
@@ -5688,7 +5706,7 @@ pub async fn get_or_start_session(
                     prompt_notes: Mutex::new(Vec::new()),
                     last_user_prompt: Mutex::new(None),
                     last_plan: Mutex::new(None),
-                    turn_record: Mutex::new(Default::default()),
+                    turn_record: Mutex::new(stored_turn_record(&config)),
         pending_action: Mutex::new(None),
                     last_permission_info: Mutex::new(None),
                     active_tool_calls: Mutex::new(std::collections::HashSet::new()),
@@ -5732,6 +5750,7 @@ stop_requested: std::sync::atomic::AtomicBool::new(false),
                     project_key: String,
                     task_id: String,
                     chat_id: Option<String>,
+                    handle: Arc<AcpSessionHandle>,
                     finalized: bool,
                 }
                 impl Drop for EndGuard {
@@ -5761,7 +5780,7 @@ stop_requested: std::sync::atomic::AtomicBool::new(false),
                                     message: None,
                                     todo_completed: None,
                                     todo_total: None,
-                                    outcome: None,
+                                    outcome: self.handle.node_outcome_for("disconnected").map(str::to_string),
                                 });
                                 cleanup_socket_files(&self.project_key, &self.task_id, cid);
                             }
@@ -5773,6 +5792,7 @@ stop_requested: std::sync::atomic::AtomicBool::new(false),
                     project_key: config.project_key.clone(),
                     task_id: config.task_id.clone(),
                     chat_id: config.chat_id.clone(),
+                    handle: handle.clone(),
                     finalized: false,
                 };
 
@@ -5867,7 +5887,7 @@ stop_requested: std::sync::atomic::AtomicBool::new(false),
                         message: None,
                         todo_completed: None,
                         todo_total: None,
-                        outcome: None,
+                        outcome: handle.node_outcome_for("disconnected").map(str::to_string),
                     });
                     cleanup_socket_files(&session_project_key, &session_task_id, cid);
                 }
@@ -7807,6 +7827,7 @@ async fn drive_session(
             .embedded_context,
     };
 
+    *handle.prompt_capabilities.write().unwrap() = prompt_capabilities.clone();
     if let Ok(mut info) = handle.agent_info.write() {
         *info = Some((
             session_id.clone(),
@@ -7990,10 +8011,13 @@ async fn drive_session(
                 handle
                     .suppress_emit
                     .store(false, std::sync::atomic::Ordering::Relaxed);
-                if let Err(message) = validate_prompt_content(&prompt_capabilities, &attachments) {
-                    handle.reject_prompt_before_start(message_ids, message, false);
-                    continue;
-                }
+                let agent_attachments = match handle.attachments_for_agent(&attachments) {
+                    Ok(attachments) => attachments,
+                    Err(message) => {
+                        handle.reject_prompt_before_start(message_ids, message, false);
+                        continue;
+                    }
+                };
                 // 提前快照,便于 -32000 AuthRequired 时把这条 prompt 暂存起来
                 // 等 authenticate 成功后自动重试。sender/attachments 后续会被
                 // 移动进 emit / content_blocks,所以必须 clone。
@@ -8304,7 +8328,7 @@ async fn drive_session(
                 if !wire_text.is_empty() {
                     content_blocks.push(wire_text.into());
                 }
-                for block in &attachments {
+                for block in &agent_attachments {
                     content_blocks.push(to_acp_content_block(block));
                 }
 
@@ -8533,7 +8557,12 @@ async fn drive_session(
                         // below picks up the next queued message if any.
                         let summary = handle
                             .final_reply()
-                            .map(|reply| notification_text::reply(&reply, 80))
+                            .map(|reply| {
+                                notification_text::reply(
+                                    &crate::grove_meta::plain(&reply),
+                                    notification_text::REPLY_CHARS,
+                                )
+                            })
                             .filter(|summary| !summary.is_empty())
                             .unwrap_or_else(|| "Agent finished responding".to_string());
                         let quiet = handle.quiet_turn.load(std::sync::atomic::Ordering::Relaxed);
@@ -10010,9 +10039,33 @@ impl AcpSessionHandle {
         {
             self.record_graph_reply();
         }
-        if let Ok(mut record) = self.turn_record.lock() {
-            record.finish(end);
+        self.record_turn(|record| record.finish(end));
+    }
+
+    /// Change the turn record and store the outcome it now gives.
+    fn record_turn(&self, change: impl FnOnce(&mut crate::agent_graph::node_outcome::TurnRecord)) {
+        let record = {
+            let mut record = self.turn_record.lock().unwrap_or_else(|e| e.into_inner());
+            change(&mut record);
+            *record
+        };
+        let Some(chat_id) = self.chat_id.as_deref() else {
+            return;
+        };
+        let outcome = crate::agent_graph::node_outcome::node_outcome("idle", record, false);
+        if let Err(error) = crate::storage::tasks::set_chat_outcome(
+            &self.project_key,
+            &self.task_id,
+            chat_id,
+            outcome,
+        ) {
+            eprintln!("[ACP] Storing the outcome of {chat_id} failed: {error}");
         }
+    }
+
+    /// The turn the outcome came from is no longer in the conversation.
+    fn forget_outcome(&self) {
+        self.record_turn(|record| record.start());
     }
 
     /// 响应待处理的权限请求
@@ -10083,6 +10136,12 @@ impl AcpSessionHandle {
         // leave the orange "permission_required" state immediately.
         if let Some(ref chat_id) = self.chat_id {
             use crate::radio::{publish as broadcast_radio_event, RadioEvent};
+            crate::hooks::settle(
+                &self.project_key,
+                &self.task_id,
+                chat_id,
+                crate::hooks::HookKind::PermissionRequired,
+            );
             broadcast_radio_event(RadioEvent::ChatStatus {
                 project_id: self.project_key.clone(),
                 task_id: self.task_id.clone(),
@@ -10407,10 +10466,9 @@ impl AcpSessionHandle {
 
         // 跟踪 busy 状态，并通知 Radio 客户端
         if let AcpUpdate::Busy { value } = &update {
-            if *value {
-                if let Ok(mut record) = self.turn_record.lock() {
-                    record.start();
-                }
+            // Work an Agent goes on with by itself leaves the answer it gave.
+            if *value && self.active_turn_ids().is_some() {
+                self.record_turn(|record| record.start());
             }
             self.is_busy
                 .store(*value, std::sync::atomic::Ordering::Relaxed);
@@ -10534,6 +10592,8 @@ impl AcpSessionHandle {
                 };
                 let message = if status == "idle" {
                     self.final_reply()
+                        .map(|reply| crate::grove_meta::plain(&reply))
+                        .filter(|reply| !reply.is_empty())
                 } else {
                     None
                 };
@@ -12276,6 +12336,7 @@ pub fn new_handle_for_test(
         update_tx: update_tx.clone(),
         cmd_tx,
         shutdown_tx,
+        prompt_capabilities: std::sync::RwLock::default(),
         agent_info: std::sync::RwLock::new(Some((
             "session-test".into(),
             "claude".into(),

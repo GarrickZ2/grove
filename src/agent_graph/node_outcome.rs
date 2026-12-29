@@ -12,9 +12,9 @@
 //!   `end_turn`, and it owes no other reply. This is completion in the graph
 //!   sense: a delegated agent handed its result back to whoever asked.
 //!
-//! Both live on the in-memory session handle, so they reset when the session
-//! starts a new turn and disappear with the session (the node then reads as
-//! disconnected).
+//! The record lives on the session handle and is stored with the Session, so
+//! a finished agent still reads as finished after Grove stops its idle process
+//! or restarts. The next prompt clears it.
 
 /// How the most recent turn ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -56,6 +56,21 @@ pub struct TurnRecord {
 }
 
 impl TurnRecord {
+    /// The record that gives a stored outcome back.
+    pub fn from_outcome(outcome: &str) -> Self {
+        match outcome {
+            OUTCOME_DONE => Self {
+                replied: true,
+                end: TurnEnd::EndTurn,
+            },
+            OUTCOME_ERROR => Self {
+                replied: false,
+                end: TurnEnd::Failed,
+            },
+            _ => Self::default(),
+        }
+    }
+
     /// A new turn started: forget the previous outcome.
     pub fn start(&mut self) {
         *self = Self::default();
@@ -75,11 +90,12 @@ impl TurnRecord {
 pub const OUTCOME_ERROR: &str = "error";
 pub const OUTCOME_DONE: &str = "done";
 
-/// Derive the outcome shown for a node. Only an idle node has one: a busy or
-/// asking node is described by its live status alone. `owes_reply` is true
+/// Derive the outcome shown for a node. Only a node at rest has one, its
+/// process running or not: a busy or asking node is described by its live
+/// status alone. `owes_reply` is true
 /// when a graph message addressed to this node is still waiting for its reply.
 pub fn node_outcome(status: &str, record: TurnRecord, owes_reply: bool) -> Option<&'static str> {
-    if status != "idle" {
+    if !matches!(status, "idle" | "disconnected") {
         return None;
     }
     match record.end {
@@ -157,8 +173,18 @@ mod tests {
     }
 
     #[test]
-    fn only_idle_nodes_have_an_outcome() {
-        for status in ["busy", "permission_required", "connecting", "disconnected"] {
+    fn a_stored_outcome_reads_back() {
+        for outcome in [OUTCOME_DONE, OUTCOME_ERROR] {
+            let record = TurnRecord::from_outcome(outcome);
+            assert_eq!(node_outcome("disconnected", record, false), Some(outcome));
+            assert_eq!(node_outcome("idle", record, false), Some(outcome));
+        }
+        assert_eq!(TurnRecord::from_outcome(""), TurnRecord::default());
+    }
+
+    #[test]
+    fn a_node_at_work_has_no_outcome() {
+        for status in ["busy", "permission_required", "connecting"] {
             assert_eq!(
                 node_outcome(status, ended(TurnEnd::Failed, false), false),
                 None

@@ -950,6 +950,42 @@ pub fn archive_chat_session(project: &str, task_id: &str, chat_id: &str) -> Resu
     Ok(changed > 0)
 }
 
+/// Keep how a Session's last turn ended (`node_outcome`) past the life of its
+/// process. `None` is recorded too: it had a turn, with neither outcome.
+pub fn set_chat_outcome(
+    project: &str,
+    task_id: &str,
+    chat_id: &str,
+    outcome: Option<&str>,
+) -> Result<()> {
+    let conn = crate::storage::database::connection();
+    conn.execute(
+        "UPDATE session SET last_outcome = ?1
+         WHERE project = ?2 AND task_id = ?3 AND session_id = ?4",
+        params![outcome.unwrap_or_default(), project, task_id, chat_id],
+    )?;
+    Ok(())
+}
+
+/// session_id → recorded outcome (`""` for neither), for every Session of a
+/// Task that has one recorded.
+pub fn load_chat_outcomes(
+    project: &str,
+    task_id: &str,
+) -> Result<std::collections::HashMap<String, String>> {
+    let conn = crate::storage::database::connection();
+    let mut stmt = conn.prepare(
+        "SELECT session_id, last_outcome FROM session
+         WHERE project = ?1 AND task_id = ?2 AND last_outcome IS NOT NULL",
+    )?;
+    let rows = stmt
+        .query_map(params![project, task_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(rows)
+}
+
 /// Record that `parent_id`'s Agent spawned `chat_id`.
 pub fn set_chat_parent(project: &str, task_id: &str, chat_id: &str, parent_id: &str) -> Result<()> {
     let conn = crate::storage::database::connection();

@@ -206,7 +206,7 @@ pub fn latest_from_user(project: &str, task: &str, chat: &str) -> Result<Vec<Out
 }
 
 /// Studio Tasks read their files from `input/`; others keep them per Session.
-fn studio_input_dir(project: &str, task: &str) -> Option<PathBuf> {
+pub(crate) fn studio_input_dir(project: &str, task: &str) -> Option<PathBuf> {
     let project = workspace::load_project_by_hash(project).ok().flatten()?;
     (project.project_type == workspace::ProjectType::Studio).then(|| {
         workspace::studio_project_dir(&project.path)

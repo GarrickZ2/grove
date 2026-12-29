@@ -166,8 +166,12 @@ impl AcpSessionHandle {
         else {
             return Outcome::Declined;
         };
+        // Declined, it is sent as a normal prompt, which says what is wrong.
+        let Ok(attachments) = self.attachments_for_agent(&message.attachments) else {
+            return Outcome::Declined;
+        };
         let mut prompt = vec![acp::ContentBlock::Text(acp::TextContent::new(text))];
-        prompt.extend(message.attachments.iter().map(super::to_acp_content_block));
+        prompt.extend(attachments.iter().map(super::to_acp_content_block));
         let v2_connection = self.subagent_connection_v2.lock().unwrap().clone();
         if let Some(connection) = v2_connection {
             let Ok(prompt) = serde_json::to_value(prompt)
@@ -234,7 +238,8 @@ def log(kind, text):
     with open(sys.argv[1], 'a') as f: f.write(kind + ':' + text + '\n')
 for line in sys.stdin:
     req = json.loads(line); method = req.get('method'); ident = req.get('id'); params = req.get('params') or {}
-    text = params['prompt'][0]['text'] if params.get('prompt') else ''
+    prompt = params.get('prompt') or [{'text':''}]
+    text = prompt[0]['text'] + ''.join('+' + block['type'] for block in prompt[1:])
     if method == 'initialize':
         send({'jsonrpc':'2.0','id':ident,'result':{'protocolVersion':1,'agentInfo':{'name':'fixture','version':'1'},'authMethods':[],
               'agentCapabilities':{},'_meta':{'steering':{'supported':True}}}})
@@ -266,7 +271,8 @@ def log(kind, text):
 count = 0
 for line in sys.stdin:
     req = json.loads(line); method = req.get('method'); ident = req.get('id'); params = req.get('params') or {}
-    text = params['prompt'][0]['text'] if params.get('prompt') else ''
+    prompt = params.get('prompt') or [{'text':''}]
+    text = prompt[0]['text'] + ''.join('+' + block['type'] for block in prompt[1:])
     if method == 'initialize':
         send({'jsonrpc':'2.0','id':ident,'result':{'protocolVersion':2,'info':{'name':'fixture','version':'1'},
               'capabilities':{'session':{}},'_meta':{'steering':{'supported':True}}}})
@@ -451,6 +457,51 @@ for line in sys.stdin:
         )
         .await;
         handle.request_shutdown();
+    }
+
+    #[tokio::test]
+    async fn audio_reaches_an_agent_without_audio_support_as_a_file() {
+        let _lock = crate::storage::database::test_lock().lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        crate::storage::set_grove_dir_override(Some(dir.path().to_path_buf()));
+        let _reset = Reset;
+        let audio = vec![super::super::ContentBlockData::Audio {
+            data: "c291bmQ=".into(),
+            mime_type: "audio/mpeg".into(),
+            label: Some("Audio #1".into()),
+        }];
+        for version in [1, 2] {
+            let (handle, mut events, trace) = start(dir.path(), version).await;
+            handle
+                .send_prompt("hold".into(), audio.clone(), None, false, None)
+                .await
+                .unwrap();
+            wait_for_log(&trace, &["prompt:hold+resource_link"]).await;
+            // The chat still shows it as audio.
+            wait(&mut events, |event| {
+                matches!(event, AcpUpdate::UserMessage { attachments, .. } if matches!(attachments[..], [super::super::ContentBlockData::Audio { .. }]))
+            })
+            .await;
+
+            let messages = handle
+                .submit_queued_message(QueuedMessage::new(
+                    "finish".into(),
+                    audio.clone(),
+                    None,
+                    false,
+                    Some(handle.snapshot_config()),
+                ))
+                .await
+                .unwrap();
+            handle.emit(AcpUpdate::QueueUpdate { messages });
+            handle.steer_queue();
+            wait_for_log(
+                &trace,
+                &["prompt:hold+resource_link", "steer:finish+resource_link"],
+            )
+            .await;
+            handle.request_shutdown();
+        }
     }
 
     #[tokio::test]

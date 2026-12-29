@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 
 use crate::radio::PermissionSummary;
 
+/// Of a reply, for the inbox; a banner shows less.
+pub(super) const REPLY_CHARS: usize = 300;
 const DETAIL_CHARS: usize = 240;
 const VALUE_CHARS: usize = 80;
 /// Of what the chat shows of a call; a file's worth of arguments is no help.

@@ -200,10 +200,15 @@ describe("graphLayout", () => {
     expect(nodeDisplayStatus("idle", "error")).toBe("error");
     expect(nodeDisplayStatus("idle", "done")).toBe("done");
     expect(nodeDisplayStatus("idle", undefined)).toBe("idle");
-    // The live status wins while the agent works, asks or is offline.
+    // The live status wins while the agent works, asks or connects.
     expect(nodeDisplayStatus("busy", "error")).toBe("busy");
     expect(nodeDisplayStatus("permission_required", "done")).toBe("permission_required");
-    expect(nodeDisplayStatus("disconnected", "error")).toBe("disconnected");
+    expect(nodeDisplayStatus("connecting", "done")).toBe("connecting");
+    // Stopping its idle process does not undo what it finished.
+    expect(nodeDisplayStatus("disconnected", "done")).toBe("done");
+    expect(nodeDisplayStatus("disconnected", "error")).toBe("error");
+    expect(nodeDisplayStatus("disconnected", undefined)).toBe("disconnected");
+    expect(nodeDisplayStatus("disconnected", "done", true)).toBe("disconnected");
     // A message still waiting for its reply means it is not done; an error still shows.
     expect(nodeDisplayStatus("idle", "done", true)).toBe("idle");
     expect(nodeDisplayStatus("idle", "error", true)).toBe("error");

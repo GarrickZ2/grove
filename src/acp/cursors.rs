@@ -303,6 +303,7 @@ impl AcpSessionHandle {
         if let Ok(mut usage) = self.current_usage.lock() {
             *usage = None;
         }
+        self.forget_outcome();
         self.emit(AcpUpdate::SessionRewound { cursor_id, placed });
     }
 

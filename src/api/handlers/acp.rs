@@ -2666,7 +2666,11 @@ pub async fn update_chat(
             h.node_outcome().map(str::to_string),
         )
     } else {
-        ("disconnected".to_string(), None)
+        let outcome = tasks::load_chat_outcomes(&project_key, &task_id)
+            .ok()
+            .and_then(|mut outcomes| outcomes.remove(&chat_id))
+            .filter(|outcome| !outcome.is_empty());
+        ("disconnected".to_string(), outcome)
     };
 
     crate::radio::publish(crate::radio::RadioEvent::ChatStatus {
@@ -2872,6 +2876,9 @@ pub async fn fork_chat(
     };
     tasks::add_chat_session(&project_key, &task_id, new_chat.clone())
         .map_err(|e| AcpError::Internal(e.to_string()))?;
+
+    // The copied history holds the source's turns; the fork has had none.
+    let _ = tasks::set_chat_outcome(&project_key, &task_id, &new_chat.id, None);
 
     // 写入分叉点之前的历史(失败不致命 — 新 chat 从空历史起步,
     // 用户首次打开仍能通过 load_session 让 agent 端回放)

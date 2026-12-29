@@ -22,7 +22,7 @@ fn chat_dir(project: &str, task_id: &str, chat_id: &str) -> PathBuf {
         .join(chat_id)
 }
 
-fn attachments_dir(project: &str, task_id: &str, chat_id: &str) -> PathBuf {
+pub(crate) fn attachments_dir(project: &str, task_id: &str, chat_id: &str) -> PathBuf {
     chat_dir(project, task_id, chat_id).join("attachments")
 }
 

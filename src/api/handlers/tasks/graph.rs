@@ -3,12 +3,36 @@
 use axum::{extract::Path, http::StatusCode, Json};
 
 use crate::acp;
+use crate::agent_graph::node_outcome::{node_outcome, TurnEnd, TurnRecord, OUTCOME_DONE};
 use crate::agent_graph::user_ops;
 use crate::api::handlers::common;
 use crate::storage::skills;
 use crate::storage::{agent_graph as graph_db, database, tasks};
 
 use super::types::*;
+
+/// Whether the Session's history ends with a normal answer to a message from
+/// another Session. Anything less certain is no.
+fn answered_in_history(project_key: &str, task_id: &str, chat_id: &str) -> bool {
+    let history = crate::storage::chat_history::load_history(project_key, task_id, chat_id);
+    let mut ended = false;
+    for event in history.iter().rev() {
+        match event {
+            acp::AcpUpdate::Complete { stop_reason, .. } if !ended => {
+                if TurnEnd::from_stop_reason(stop_reason) != TurnEnd::EndTurn {
+                    return false;
+                }
+                ended = true;
+            }
+            acp::AcpUpdate::TurnInterrupted { .. } => return false,
+            acp::AcpUpdate::UserMessage { text, .. } => {
+                return ended && crate::grove_meta::is_session_message(text)
+            }
+            _ => {}
+        }
+    }
+    false
+}
 
 fn build_graph_response(project_key: &str, task_id: &str) -> Option<GraphResponse> {
     let chats = tasks::load_writable_chat_sessions(project_key, task_id).ok()?;
@@ -89,6 +113,7 @@ fn build_graph_response(project_key: &str, task_id: &str) -> Option<GraphRespons
 
     let parents = tasks::load_chat_parents(project_key, task_id).ok()?;
     let activity = tasks::load_chat_activity(project_key, task_id).ok()?;
+    let outcomes = tasks::load_chat_outcomes(project_key, task_id).ok()?;
 
     let mut nodes = Vec::with_capacity(chats.len());
     let mut node_status_map = std::collections::HashMap::new();
@@ -106,10 +131,23 @@ fn build_graph_response(project_key: &str, task_id: &str) -> Option<GraphRespons
             };
             (status, handle.turn_record())
         } else {
-            ("disconnected", Default::default())
+            let stored = outcomes.get(&chat.id).cloned().or_else(|| {
+                // Its last turn is older than the record; read it back once.
+                // Only a Session others message can have answered one.
+                edges
+                    .iter()
+                    .any(|edge| edge.to_session == chat.id)
+                    .then(|| {
+                        let outcome = answered_in_history(project_key, task_id, &chat.id)
+                            .then_some(OUTCOME_DONE);
+                        let _ = tasks::set_chat_outcome(project_key, task_id, &chat.id, outcome);
+                        outcome.unwrap_or_default().to_string()
+                    })
+            });
+            let record = stored.map(|outcome| TurnRecord::from_outcome(&outcome));
+            ("disconnected", record.unwrap_or_default())
         };
-        let outcome =
-            crate::agent_graph::node_outcome::node_outcome(status, turn_record, pending_in > 0);
+        let outcome = node_outcome(status, turn_record, pending_in > 0);
 
         node_status_map.insert(chat.id.clone(), status.to_string());
 
@@ -644,7 +682,6 @@ mod tests {
 
     #[test]
     fn graph_node_outcome_follows_the_last_turn() {
-        use crate::agent_graph::node_outcome::TurnEnd;
         with_temp_home(|project_id, task_id| {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let _rt = rt.enter();
@@ -702,6 +739,95 @@ mod tests {
             handle.finish_turn(TurnEnd::Failed);
             handle.emit(crate::acp::AcpUpdate::Busy { value: false });
             assert_eq!(outcome_of("chat-2").as_deref(), Some("error"));
+        });
+    }
+
+    #[test]
+    fn graph_node_outcome_outlives_its_process() {
+        with_temp_home(|project_id, task_id| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _rt = rt.enter();
+            let send = r#"<grove-meta>{"type":"grove_session_init"}</grove-meta>
+
+<grove-meta>{"type":"agent_inject_send"}</grove-meta>
+
+work"#;
+            let reply = r#"<grove-meta>{"type":"agent_inject_reply"}</grove-meta> ok"#;
+            for id in ["lead", "ran", "old", "cut", "asked", "led", "fork"] {
+                add_chat_session(
+                    project_id,
+                    task_id,
+                    ChatSession {
+                        id: id.to_string(),
+                        title: id.to_string(),
+                        agent: "claude".to_string(),
+                        acp_session_id: None,
+                        created_at: chrono::Utc::now(),
+                        duty: None,
+                    },
+                )
+                .unwrap();
+                if !["lead", "fork"].contains(&id) {
+                    graph_db::add_edge(&connection(), project_id, task_id, "lead", id, None)
+                        .unwrap();
+                }
+            }
+            let outcome_of = |chat: &str| {
+                let nodes = build_graph_response(project_id, task_id).unwrap().nodes;
+                let node = nodes.into_iter().find(|n| n.chat_id == chat).unwrap();
+                (node.status, node.outcome)
+            };
+            let stopped =
+                |outcome: Option<&str>| ("disconnected".to_string(), outcome.map(str::to_string));
+
+            // Histories from before outcomes were stored.
+            let history = |chat: &str, prompt: &str, stop_reason: &str| {
+                let events = [
+                    serde_json::json!({"type": "user_message", "text": prompt}),
+                    serde_json::json!({"type": "complete", "stop_reason": stop_reason}),
+                ]
+                .map(|event| serde_json::from_value(event).unwrap());
+                crate::storage::chat_history::write_history(project_id, task_id, chat, &events);
+            };
+            history("old", send, "EndTurn");
+            history("cut", send, "Cancelled");
+            history("asked", "a question from the user", "EndTurn");
+            history("led", reply, "EndTurn");
+            history("fork", send, "EndTurn");
+            assert_eq!(outcome_of("old"), stopped(Some("done")));
+            for chat in ["cut", "asked", "led", "fork"] {
+                assert_eq!(outcome_of(chat), stopped(None), "{chat}");
+            }
+
+            // One that ran keeps its outcome when its process ends.
+            let key = format!("{project_id}:{task_id}:ran");
+            for (end, outcome) in [
+                (TurnEnd::EndTurn, Some("done")),
+                (TurnEnd::Failed, Some("error")),
+                (TurnEnd::Stopped, None),
+            ] {
+                {
+                    let (handle, _rx, _guard) =
+                        acp::new_handle_for_test(&key, project_id, task_id, "ran");
+                    handle.emit(acp::AcpUpdate::PromptStarted {
+                        message_ids: vec!["m".to_string()],
+                    });
+                    handle.emit(acp::AcpUpdate::Busy { value: true });
+                    let stored = tasks::load_chat_outcomes(project_id, task_id).unwrap();
+                    assert_eq!(stored["ran"], "", "a new prompt clears it");
+                    handle.record_graph_reply();
+                    handle.finish_turn(end);
+                    // Work it goes on with by itself does not take it back.
+                    handle.emit(acp::AcpUpdate::PromptCompleted {
+                        message_ids: vec!["m".to_string()],
+                        stop_reason: "end_turn".to_string(),
+                    });
+                    handle.emit(acp::AcpUpdate::Busy { value: true });
+                    handle.emit(acp::AcpUpdate::Busy { value: false });
+                    assert_eq!(handle.node_outcome(), outcome);
+                }
+                assert_eq!(outcome_of("ran"), stopped(outcome));
+            }
         });
     }
 

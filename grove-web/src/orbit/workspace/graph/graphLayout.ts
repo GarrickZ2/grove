@@ -522,17 +522,17 @@ export interface StatusMeta {
   pulse: boolean;
 }
 
-/** What an agent node shows: its live status, or the settled outcome of its last turn once idle. */
+/** What an agent node shows: its live status, or the settled outcome of its last turn once at rest. */
 export type GraphNodeStatus = NodeStatus | NodeOutcome;
 
 /**
  * Status a node displays. The live status wins while the agent works, asks or
- * is offline; an idle agent shows its last turn's outcome. `done` also needs
+ * connects; at rest, its process running or not, it shows its last turn's outcome. `done` also needs
  * no message still waiting for its reply (`owesReply`), so a new ask that is
  * queued but not delivered yet does not read as finished.
  */
 export function nodeDisplayStatus(status: NodeStatus, outcome: NodeOutcome | undefined, owesReply = false): GraphNodeStatus {
-  if (status !== "idle" || !outcome) return status;
+  if ((status !== "idle" && status !== "disconnected") || !outcome) return status;
   if (outcome === "done" && owesReply) return status;
   return outcome;
 }
