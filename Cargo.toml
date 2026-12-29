@@ -1,6 +1,6 @@
 [package]
 name = "grove-rs"
-version = "0.17.2"
+version = "0.17.3"
 edition = "2021"
 description = "A Context Harness for every coding agent. Run agents in parallel, each in its own Git worktree, and steer them by capturing, organizing and injecting context."
 license = "MIT"
@@ -91,7 +91,7 @@ tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["ws", "multipart"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["cors", "fs", "compression-gzip"] }
-rust-embed = "8"
+rust-embed = { version = "8", features = ["include-exclude"] }
 mime_guess = "2"
 open = { version = "5", features = ["shellexecute-on-windows"] }
 
@@ -202,8 +202,9 @@ debug = "line-tables-only"
 [profile.dev.package.grove-rs]
 opt-level = 1
 
-# Profile used by `make flamegraph`: release optimizations + line-number
-# debuginfo so samply can symbolicate frames. Doesn't affect normal `cargo
-# build --release` (release ships from dist-workspace anyway).
+# Releases ship without symbols, which are about a fifth of the binary.
+# `make flamegraph` turns `strip` off, so samply can name the frames from the
+# line-number debuginfo.
 [profile.release]
 debug = "line-tables-only"
+strip = "symbols"

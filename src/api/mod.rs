@@ -39,9 +39,12 @@ use auth::ServerAuth;
 
 #[allow(clippy::disallowed_methods)] // In rust-embed's generated debug reader.
 mod embedded {
-    /// Embedded frontend assets (built from grove-web/dist)
+    /// Embedded frontend assets (built from grove-web/dist). A release leaves
+    /// out the source maps, which weigh more than everything else together;
+    /// they are attached to the GitHub Release instead.
     #[derive(rust_embed::Embed)]
     #[folder = "grove-web/dist"]
+    #[cfg_attr(not(debug_assertions), exclude = "*.map")]
     pub(crate) struct FrontendAssets;
 }
 pub(crate) use embedded::FrontendAssets;

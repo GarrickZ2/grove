@@ -128,7 +128,7 @@ flamegraph-install: ## Install samply (Rust flamegraph profiler) if missing
 .PHONY: flamegraph-build
 flamegraph-build: ## Build release binary with debuginfo for profiling (uses PERF=1 web build)
 	$(MAKE) PERF=1 web-build
-	RUSTFLAGS="-C force-frame-pointers=yes" cargo build --release --features gui,perf-monitor
+	CARGO_PROFILE_RELEASE_STRIP=none RUSTFLAGS="-C force-frame-pointers=yes" cargo build --release --features gui,perf-monitor
 
 .PHONY: flamegraph
 flamegraph: flamegraph-install flamegraph-build ## Profile grove gui — Ctrl+C stops, opens Firefox Profiler

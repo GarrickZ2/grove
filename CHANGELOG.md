@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.3] - 2026-12-29
+
+### Added
+
+- **Microphone in the composer** — Speak a message on the New page and in a Session, on phones too. The composer shows the recording and, with a streaming model, the words go into the input as they are heard.
+- **Speech models are tested** — Testing an AI provider sends a short recording to each of its speech models and shows what works: Streaming, By sentence or One-shot. A model that fails shows the provider's own message.
+- **Streaming or one-shot** — Where a speech model does both, choose which one voice input uses.
+- **Soniox** — A new speech provider, for streaming and one-shot.
+- **Notifications from every machine** — The inbox lists the notifications of all your paired machines, and desktop banners name the machine they are from. Opening one goes to its Session there. Filter by type or machine, group them, and clear one, a group or all.
+- **New sessions on any machine** — With several machines, the New page chooses the machine outside Blitz and on a phone too.
+- **Video and audio files** — They play in the file preview and in Code Review.
+- **Preferences in the menu bar** — On macOS, the Grove menu has Preferences… (⌘,), which opens Settings.
+
+### Changed
+
+- **Hiding the Agent** — The Agent can be hidden while any panel is open, the Terminal, Graph and Info included. What is left takes its place.
+- **Voice models for calls** — A call's Agent can also use Eleven v4 Turbo, v4, v3 Conversational and Multilingual v2, where the ElevenLabs account has them.
+- **Narrow windows** — The sidebar is put away when the window has no room for it, and opens over the page. The workspace shows as many panels as it has room for, down to one at a time, and brings the others back when it is wider. The desktop window can be made no narrower than 600 points.
+- **A provider's models** — AI providers lists each provider's models, what each is for, and the features that use the provider.
+- **Choose models, not providers** — An AI provider is now only a name, a key and an address. Voice input, revision and Agent voice list the models of all your providers in one place, with a search, a provider filter and the shutdown date where the provider gives one. The models you used before stay chosen.
+- **The model you chose** — Voice input always uses the model you chose. Grove no longer replaces it with another one for streaming. Test an OpenAI provider once to turn streaming on again.
+- **Notifications** — Each Session has its own, with its title. An answered request leaves the inbox by itself, whichever window or machine it was answered on.
+- **New** — It starts in the Task on screen.
+- **Refreshing Code Review** — What is shown stays in place, selection included, until the new version arrives. The file tree's button is beside the title.
+- **A smaller Grove** — The binary no longer carries the web app's source maps or its own symbols. The source maps are attached to each GitHub Release.
+
+### Fixed
+
+- **AI providers** — An ElevenLabs account lists its text-to-speech models beside the speech-to-text ones, and the pickers in the provider and Agent voice forms line up with the text fields.
+- **Switching the call Agent** — Settings › Call showed the previous Agent after a switch, and Sync could write its settings to the new one.
+- **Usage ring size** — The usage ring in the composer is as large as the buttons beside it.
+- **OpenRouter speech models** — Voice input works with the speech-to-text models on OpenRouter.
+- **Finished agents stay finished** — In the agent graph, an agent keeps its Done or Error after Grove stops its idle process or restarts, so the count and the ring show how much of the work is finished. Agents on ACP v2 show Done and Error too.
+- **Browser panel** — The panel shows the page again instead of switching between Connecting and Waiting for the page. The latest agent-browser had begun to refuse Grove's connection.
+- **Audio for Agents without audio support** — It reaches them as a file instead of the message being refused.
+- **Attachments and mentions in the composer** — Their remove button works, and an attachment goes in at the caret.
+- **Files with non-English names** — They open and download with their own name.
+
 ## [0.17.2] - 2026-12-28
 
 ### Added

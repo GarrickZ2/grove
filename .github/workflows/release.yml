@@ -77,9 +77,7 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            cache-key: macos-arm-gui
           - target: x86_64-apple-darwin
-            cache-key: macos-intel-gui
     env:
       TAG: ${{ needs.create-release.outputs.tag }}
       TARGET: ${{ matrix.target }}
@@ -103,7 +101,7 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.cache-key }}
+          key: macos-gui
           add-job-id-key: false
           save-if: false
       - name: Cache Tauri CLI binary
@@ -393,6 +391,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The binaries leave them out; they turn a stack trace from the web app
+      # back into source lines. Failing to attach them doesn't hold a release.
+      - name: Download frontend dist
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: grove-web/dist
+      - name: Upload the web source maps
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+        run: |
+          cd grove-web/dist
+          find . -name '*.map' | zip -q "$GITHUB_WORKSPACE/grove-web-sourcemaps-$TAG.zip" -@
+          gh release upload "$TAG" "$GITHUB_WORKSPACE/grove-web-sourcemaps-$TAG.zip" --clobber
       - name: Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

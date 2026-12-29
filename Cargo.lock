@@ -2852,7 +2852,7 @@ dependencies = [
 
 [[package]]
 name = "grove-rs"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -5928,6 +5928,7 @@ version = "8.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "915e33dccbe7deb2b8a342dc4c517503fe85e0230ddbae40a4fb0220493dad9b"
 dependencies = [
+ "globset",
  "sha2 0.11.3",
  "walkdir",
 ]
