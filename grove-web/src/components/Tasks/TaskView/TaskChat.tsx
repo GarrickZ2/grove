@@ -112,6 +112,9 @@ import { agentOptions } from "../../../data/agents";
 import { invalidateAgentCatalog } from "../../../api/agentCatalogChanges";
 import { createClientMessageId } from "../../../utils/clientMessageId";
 import { setOrbitFirstMessage, takeOrbitFirstMessage } from "../../Orbit/orbitFirstMessage";
+import { releaseUploads, uploadAttachments, type UploadTarget } from "./attachmentUploads";
+import { AttachmentUploadProgress } from "./AttachmentUploadProgress";
+import { deliverLater, dropFromOutbox, keepFailed, outboxEntry, subscribeOutbox } from "./chatOutbox";
 import { attachmentErrorMessage, attachmentLabel, prepareFileAttachment, readFileAsBase64, type Attachment } from "./chatAttachments";
 import { type ChatDropdownOption } from "./ChatConfigMenus";
 import {
@@ -254,7 +257,7 @@ import { listSketches, type SketchMeta } from "../../../api/sketches";
 import { resolveMemoryEntities, type MemoryEntityMetadata } from "../../../api/memory";
 import { perfMark } from "../../../perf/marks";
 import { useReportDebugId } from "../../../perf/debugIdsStore";
-import { getApiHost, appendHmacToUrl } from "../../../api/client";
+import { getApiBaseUrl, getApiHost, appendHmacToUrl } from "../../../api/client";
 import { useAgentQuota, useRadioEvents } from "../../../hooks";
 import { useModelAnnotations } from "../../../hooks/useModelAnnotations";
 import { applyModelAnnotations } from "./composer/modelAnnotations";
@@ -643,6 +646,8 @@ type PendingInput = {
   sentAt: number;
   submittedAt?: number;
   error?: string;
+  /** Its files went with the page: only Edit, to attach them again, is left. */
+  filesLost?: boolean;
 };
 
 type QueuedInput = {
@@ -666,6 +671,32 @@ type PendingQueueEdit = {
   importCount?: number;
   submitted?: { text: string; html: string; attachments: ServerEvent[] };
 };
+
+/** A file attached but never uploaded, and no longer held by the page. */
+function isLostFile(attachment: Attachment): boolean {
+  return attachment.type === "resource" && !attachment.uri && !attachment.pendingFile;
+}
+
+/** The image from its own data; the blob URL belongs to the Chat that made it. */
+function withoutBlobPreview(attachment: Attachment): Attachment {
+  return attachment.previewUrl?.startsWith("blob:")
+    ? { ...attachment, previewUrl: attachment.data ? `data:${attachment.mimeType};base64,${attachment.data}` : undefined }
+    : attachment;
+}
+
+/** A message read back from this tab's storage, as it stands now. */
+function restorePendingInput(input: PendingInput): PendingInput {
+  if (input.serverAccepted) return { ...input, status: input.status === "failed" ? "failed" : "accepted" };
+  const delivery = outboxEntry(input.id);
+  if (delivery?.state === "sending") {
+    return { ...input, status: "sending", dispatched: false, cancelled: false, sentAt: Date.now(), error: undefined };
+  }
+  if (delivery?.state === "delivered") return { ...input, status: "accepted", serverAccepted: true, error: undefined };
+  if (delivery) return { ...input, status: "failed", error: delivery.error ?? input.error };
+  return input.attachments.map(attachmentFromContent).some(isLostFile)
+    ? { ...input, status: "failed", filesLost: true, error: "The attached files were lost when the page reloaded. Attach them again." }
+    : { ...input, status: "failed", error: input.error ?? "Delivery was not confirmed before the page reloaded." };
+}
 
 function inputLocation(input: PendingInput): "timeline" | "queue" {
   return input.mode === "queue_message" ? "queue" : "timeline";
@@ -1258,6 +1289,7 @@ function reduceChatEventForCache(
       state.selectedModel = msg.model_id;
       break;
     case "usage_update":
+      if (msg.cost) state.messages = reduceHistoryMessages(state.messages, msg);
       state.contextUsage = {
         used: Number(msg.used) || 0,
         size: Number(msg.size) || 0,
@@ -2230,6 +2262,12 @@ function reduceHistoryMessages(
       const notice = sessionNoticeFromEvent(msg);
       return notice ? appendSessionNotice(messages, notice) : messages;
     }
+    case "usage_update":
+      // A cost closes a stretch of work. For one the Agent started without a
+      // prompt it is all an older transcript has to say so.
+      return msg.cost && messages.some((m) => m.type === "assistant" && !m.complete)
+        ? completeThinking(messages).map((m) => m.type === "assistant" && !m.complete ? { ...m, complete: true } : m)
+        : messages;
     case "message_chunk":
     case "message_content_chunk":
     case "thought_chunk":
@@ -2967,6 +3005,8 @@ export function TaskChat({
       // Keep the in-memory copy when browser storage is unavailable or full.
     }
   }, [projectId, taskId]);
+  // The server this Chat is on. The window may show another one by the time it closes.
+  const [apiBase] = useState(getApiBaseUrl);
   const updateLocalInputPlacements = useCallback((chatId: string, update: (items: LocalInputPlacement[]) => LocalInputPlacement[]) => {
     const previous = localInputPlacementsRef.current.get(chatId) ?? [];
     const next = update(previous);
@@ -2986,6 +3026,7 @@ export function TaskChat({
       });
       pendingAttachmentsRef.current.delete(removed.id);
       pendingAttemptsRef.current.delete(removed.id);
+      dropFromOutbox(removed.id);
     }
     if (next.length > 0) pendingInputsRef.current.set(chatId, next);
     else pendingInputsRef.current.delete(chatId);
@@ -3047,10 +3088,14 @@ export function TaskChat({
       pendingInputsRef.current = new Map(saved.map(([chatId, inputs]) => [
         chatId,
         inputs.filter((input) => input && typeof input.id === "string" && typeof input.text === "string")
-          .map((input) => input.serverAccepted
-            ? { ...input, status: input.status === "failed" ? "failed" as const : "accepted" as const }
-            : { ...input, status: "failed" as const, error: input.error ?? "Delivery was not confirmed before the page reloaded." }),
+          .map(restorePendingInput),
       ]));
+      for (const { id } of [...pendingInputsRef.current.values()].flat()) {
+        const delivery = outboxEntry(id);
+        if (!delivery) continue;
+        pendingAttachmentsRef.current.set(id, delivery.attachments);
+        if (delivery.state !== "sending") dropFromOutbox(id);
+      }
       localInputPlacementsRef.current = new Map<string, LocalInputPlacement[]>(
         (Array.isArray(stored) ? [] : stored.placements ?? []).map(([chatId, placements]) => {
           const ids = new Set((pendingInputsRef.current.get(chatId) ?? [])
@@ -3077,14 +3122,38 @@ export function TaskChat({
   useEffect(() => {
     const previews = pendingAttachmentsRef.current;
     const attempts = pendingAttemptsRef.current;
+    const pending = pendingInputsRef;
     return () => {
       attempts.clear();
+      // What has not reached the server yet is delivered without this Chat.
+      pending.current.forEach((inputs, chatId) => {
+        const target: UploadTarget = { projectId, taskId, chatId, at: apiBase };
+        for (const input of inputs) {
+          if (outboxEntry(input.id)?.state === "sending") continue;
+          const attachments = (previews.get(input.id) ?? input.attachments.map(attachmentFromContent)).map(withoutBlobPreview);
+          const message = { id: input.id, text: input.text, config: input.config, sentAt: input.submittedAt ?? input.sentAt, attachments };
+          if (input.status === "sending" && !input.serverAccepted) deliverLater(target, message, (ready) => ready.map(attachmentToContent));
+          else if (input.status === "failed" && previews.has(input.id)) keepFailed(target, message, input.error);
+        }
+      });
       previews.forEach((items) => items.forEach((attachment) => {
         if (attachment.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(attachment.previewUrl);
       }));
       previews.clear();
     };
-  }, []);
+  }, [projectId, taskId, apiBase]);
+  useEffect(() => subscribeOutbox((id) => {
+    const delivery = outboxEntry(id);
+    const chatId = [...pendingInputsRef.current].find(([, items]) => items.some((item) => item.id === id))?.[0];
+    if (!delivery || !chatId) return;
+    pendingAttachmentsRef.current.set(id, delivery.attachments);
+    updatePendingInputs(chatId, (items) => items.map((item) => item.id !== id || item.status !== "sending"
+      ? item
+      : delivery.state === "delivered"
+        ? { ...item, status: "accepted", serverAccepted: true, error: undefined }
+        : { ...item, status: "failed", dispatched: true, error: delivery.error }));
+    dropFromOutbox(id);
+  }), [updatePendingInputs]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       const now = Date.now();
@@ -5519,7 +5588,7 @@ export function TaskChat({
           }
         }
         updatePendingInputs(chatId, (items) => items.map((item) =>
-          item.status === "sending" && !item.serverAccepted
+          item.status === "sending" && !item.serverAccepted && outboxEntry(item.id)?.state !== "sending"
             ? { ...item, status: "failed", error: "Connection lost before delivery was confirmed." }
             : item,
         ));
@@ -5837,7 +5906,7 @@ export function TaskChat({
           runtime.needsResync = true;
         }
         updatePendingInputs(chatId, (items) => items.map((item) =>
-          item.status === "sending" && !item.serverAccepted
+          item.status === "sending" && !item.serverAccepted && outboxEntry(item.id)?.state !== "sending"
             ? { ...item, status: "failed", error: "Connection timed out before delivery was confirmed." }
             : item,
         ));
@@ -6946,6 +7015,7 @@ export function TaskChat({
         case "usage_update":
           // ACP v1 `usage_update` — context window pill data.
           // Agent decides cadence (typically once per turn). No debouncing.
+          if (msg.cost) setMessages((prev) => reduceHistoryMessages(prev, msg));
           setContextUsage({
             used: Number(msg.used) || 0,
             size: Number(msg.size) || 0,
@@ -7814,30 +7884,7 @@ export function TaskChat({
       const ws = wsMapRef.current.get(chatId);
       if (!ws || ws.readyState !== WebSocket.OPEN) throw new Error("Not connected. Retry when the connection is ready.");
       const original = pendingAttachmentsRef.current.get(id) ?? input.attachments.map(attachmentFromContent);
-      const resolved = await Promise.all(original.map(async (attachment) => {
-        if (!attachment.pendingFile) {
-          if (attachment.type === "resource" && !attachment.uri) {
-            throw new Error("This file is no longer available. Edit the message and attach it again.");
-          }
-          return attachment;
-        }
-        const file = attachment.pendingFile;
-        const data = await readFileAsBase64(file);
-        if (!attemptIsCurrent()) return attachment;
-        const result = await uploadChatAttachment(projectId, taskId, chatId, {
-          name: file.name,
-          mime_type: file.type || undefined,
-          data,
-        });
-        return {
-          ...attachment,
-          uri: result.uri,
-          name: result.name,
-          mimeType: result.mime_type ?? attachment.mimeType,
-          size: result.size,
-          pendingFile: undefined,
-        };
-      }));
+      const resolved = await uploadAttachments({ projectId, taskId, chatId, at: apiBase }, id, original);
       // Cancel, Edit, timeout, and a newer Retry all invalidate this attempt.
       if (!attemptIsCurrent()) return;
       if (wsMapRef.current.get(chatId) !== ws || ws.readyState !== WebSocket.OPEN) {
@@ -7876,10 +7923,10 @@ export function TaskChat({
     } catch (error) {
       if (!attemptIsCurrent()) return;
       updatePendingInputs(chatId, (items) => items.map((item) => item.id === id
-        ? { ...item, status: "failed", error: error instanceof Error ? error.message : String(error) }
+        ? { ...item, status: "failed", error: (error as { message?: string } | null)?.message || String(error) }
         : item));
     }
-  }, [projectId, taskId, sendAgentVoiceState, updatePendingInputs, updateLocalInputPlacements, pendingInputMode, getActiveChatId, openInputQueue, interruptTurn]);
+  }, [projectId, taskId, apiBase, sendAgentVoiceState, updatePendingInputs, updateLocalInputPlacements, pendingInputMode, getActiveChatId, openInputQueue, interruptTurn]);
 
   // Orbit first message: shown as a "sending" bubble as soon as its Session is
   // open (so it doesn't look lost while the Agent starts), dispatched on session_ready.
@@ -8220,7 +8267,7 @@ export function TaskChat({
     if (input.mode === "queue_message" && input.dispatched && ws?.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "dequeue_message", id: input.id }));
     }
-    const restored = pendingAttachmentsRef.current.get(input.id) ?? input.attachments.map(attachmentFromContent);
+    const restored = (pendingAttachmentsRef.current.get(input.id) ?? input.attachments.map(attachmentFromContent)).filter((attachment) => !isLostFile(attachment));
     // Transfer preview ownership before removing the bubble, so cleanup cannot
     // revoke images that have just been restored to the composer.
     pendingAttachmentsRef.current.delete(input.id);
@@ -8301,6 +8348,8 @@ export function TaskChat({
   const cancelPendingInput = useCallback((id: string) => {
     if (!activeChatId) return;
     pendingAttemptsRef.current.delete(id);
+    dropFromOutbox(id);
+    releaseUploads(activeChatId, pendingAttachmentsRef.current.get(id) ?? []);
     const input = pendingInputsRef.current.get(activeChatId)?.find((item) => item.id === id);
     const ws = wsMapRef.current.get(activeChatId);
     if (input?.mode === "queue_message" && input.dispatched && ws?.readyState === WebSocket.OPEN) {
@@ -8448,7 +8497,7 @@ export function TaskChat({
     saveChatDraft(chatId, draft.html);
     ws.send(JSON.stringify({ type: "pause_queue" }));
     const restored = localInputId
-      ? [...(pendingAttachmentsRef.current.get(localInputId) ?? (msg.attachments ?? []).map(attachmentFromContent))]
+      ? (pendingAttachmentsRef.current.get(localInputId) ?? (msg.attachments ?? []).map(attachmentFromContent)).filter((attachment) => !isLostFile(attachment))
       : (msg.attachments ?? []).map(attachmentFromContent);
     // Convert serialized content into new preview references. Editing must
     // not take ownership of previews still owned by the queued message.
@@ -10519,13 +10568,13 @@ export function TaskChat({
           label: "Cancel sending",
           icon: X,
           onClick: () => cancelPendingInput(input.id),
-        }] : [{
+        }] : [...(input.filesLost ? [] : [{
           id: "retry",
           label: "Retry",
           icon: RotateCw,
           onClick: () => retryPendingInput(input),
           disabled: !!editingPendingId,
-        }, {
+        }]), {
           id: "edit",
           label: "Edit",
           icon: Pencil,
@@ -10877,6 +10926,7 @@ export function TaskChat({
                               <>
                                   <PendingQueueAttachments
                                     attachments={msg.attachments ?? []}
+                                    messageId={msg.input?.id}
                                     onImageClick={setLightboxUrl}
                                   />
                                   <span
@@ -11363,7 +11413,7 @@ export function TaskChat({
           : msg.attachments?.every((attachment) => attachment.type === "image") && msg.attachments.length > 0
             ? `${msg.attachments.length} images`
             : `${msg.attachments?.length ?? 0} attachments`),
-        attachments: msg.attachments?.length ? <PendingQueueAttachments attachments={msg.attachments} onImageClick={setLightboxUrl} /> : undefined,
+        attachments: msg.attachments?.length ? <PendingQueueAttachments attachments={msg.attachments} messageId={msg.input?.id} onImageClick={setLightboxUrl} /> : undefined,
         actions: editingPendingId === msg.id ? (
           <>
             <span className="oc-row-badge">{isSavingPendingEdit ? "Saving…" : "Editing"}</span>
@@ -13249,6 +13299,7 @@ const MessageItem = memo(function MessageItem({
                               : ""}
                           </div>
                         )}
+                        <AttachmentUploadProgress messageId={message.clientMessageId} label={att.label} size={att.size} />
                       </div>
                     </button>
                     {att.label && (

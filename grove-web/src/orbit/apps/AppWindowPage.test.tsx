@@ -47,7 +47,7 @@ it("shows the app and nothing of Grove around it", async () => {
 
 it("runs the page without the origin of Grove", async () => {
   await show();
-  expect(frame()?.getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-downloads");
+  expect(frame()?.getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-downloads allow-same-site-none-cookies");
   expect(document.title).toBe("Receipts");
 });
 

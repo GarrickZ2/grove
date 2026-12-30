@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from "react-dom";
 import { File, Image, Mic, X } from "lucide-react";
 import { useDefineCommand, useKeyboardScope } from "../../../keyboard";
+import { AttachmentUploadProgress } from "./AttachmentUploadProgress";
+import { useUploadProgress } from "./attachmentUploads";
 import { openExternalUrl } from "../../../utils/openExternal";
 
 interface QueueAttachment {
@@ -12,6 +14,7 @@ interface QueueAttachment {
   label?: string;
   title?: string;
   uri?: string;
+  size?: number;
 }
 
 function attachmentName(attachment: QueueAttachment): string {
@@ -26,13 +29,14 @@ function imageSource(attachment: QueueAttachment): string | undefined {
     : undefined;
 }
 
-function AttachmentTile({ attachment, large = false }: { attachment: QueueAttachment; large?: boolean }) {
+function AttachmentTile({ attachment, messageId, large = false }: { attachment: QueueAttachment; messageId?: string; large?: boolean }) {
+  const progress = useUploadProgress(messageId, attachment.label ?? "");
   const source = imageSource(attachment);
   const [failedSource, setFailedSource] = useState<string>();
   const extension = attachmentName(attachment).split(".").at(-1);
   const fileType = extension && /^[a-z0-9]{1,4}$/i.test(extension) ? extension.toUpperCase() : "FILE";
   return (
-    <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-muted)] ${large ? "h-14 w-14" : "h-7 w-7"}`}>
+    <span className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-muted)] ${large ? "h-14 w-14" : "h-7 w-7"}`}>
       {source && source !== failedSource ? (
         <img src={source} alt={attachmentName(attachment)} className="h-full w-full object-cover" onError={() => setFailedSource(source)} />
       ) : attachment.type === "image" ? (
@@ -45,13 +49,20 @@ function AttachmentTile({ attachment, large = false }: { attachment: QueueAttach
           <span className="text-[7px] font-semibold leading-none">{fileType}</span>
         </span>
       )}
+      {typeof progress === "number" && !large && (
+        <span className="absolute inset-0 flex items-center justify-center bg-[var(--color-bg-tertiary)] text-[9px] font-semibold tabular-nums text-[var(--color-highlight)]">
+          {Math.round(progress * 100)}%
+        </span>
+      )}
     </span>
   );
 }
 
 /** Compact attachment identifiers, with previews portaled out of the queue's scroll container. */
-export function PendingQueueAttachments({ attachments, onImageClick }: {
+export function PendingQueueAttachments({ attachments, messageId, onImageClick }: {
   attachments: QueueAttachment[];
+  /** The message still being sent from here, whose files may be going out. */
+  messageId?: string;
   onImageClick: (url: string) => void;
 }) {
   const [overlay, setOverlay] = useState<{ mode: "hover" | "details"; index: number } | null>(null);
@@ -158,7 +169,7 @@ export function PendingQueueAttachments({ attachments, onImageClick }: {
             onBlur={dismissHover}
             onClick={(event) => source ? previewImage(source) : openDetails(event.currentTarget)}
           >
-            <AttachmentTile attachment={attachment} />
+            <AttachmentTile attachment={attachment} messageId={messageId} />
           </button>
         );
       })}
@@ -199,6 +210,7 @@ export function PendingQueueAttachments({ attachments, onImageClick }: {
                     <div className="min-w-0 flex-1 py-0.5">
                       <div className="break-words text-xs leading-4">{attachmentName(attachment)}</div>
                       <div className="mt-0.5 text-[10px] text-[var(--color-text-muted)]">{attachment.mime_type || (attachment.type === "image" ? "Image" : attachment.type === "audio" ? "Audio" : "File")}</div>
+                      <AttachmentUploadProgress messageId={messageId} label={attachment.label ?? ""} size={attachment.size} />
                       {source && <button type="button" onClick={() => previewImage(source)} className="mt-1 text-[11px] text-[var(--color-highlight)]">Preview</button>}
                       {attachment.type === "audio" && attachment.data && <audio controls preload="none" src={`data:${attachment.mime_type || "audio/wav"};base64,${attachment.data}`} className="mt-1 h-8 w-full" />}
                       {attachment.type !== "image" && attachment.type !== "audio" && attachment.uri && <button type="button" onClick={() => openExternalUrl(attachment.uri!)} className="mt-1 text-[11px] text-[var(--color-highlight)]">Open file</button>}

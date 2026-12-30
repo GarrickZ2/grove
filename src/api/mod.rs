@@ -1802,11 +1802,14 @@ pub fn create_router(
 
     let router =
         with_frontend(api_router, static_dir).layer(middleware::from_fn(app_window_policy));
-    if mobile {
+    let router = if mobile {
         router.layer(middleware::from_fn(frame_guard_middleware))
     } else {
         router.layer(cors)
-    }
+    };
+    router.layer(middleware::from_fn(
+        crate::apps::sign_in::files_with_cookies,
+    ))
 }
 
 /// The page of an App may not lead its frame to another site: that would carry

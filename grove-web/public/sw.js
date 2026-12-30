@@ -15,7 +15,7 @@
 // Nothing else is touched: /api/, sockets, plugin and design files, shares,
 // and every non-GET request go to the network as before.
 
-const VERSION = "v2";
+const VERSION = "v3";
 const PAGES = `grove-pages-${VERSION}`;
 const ASSETS = `grove-assets-${VERSION}`;
 const STATIC = `grove-static-${VERSION}`;
@@ -78,6 +78,8 @@ self.addEventListener("fetch", (event) => {
 // (radio.html, tray.html, …) are kept under their own name.
 function pageKey(url) {
   const p = url.pathname;
+  // The same page, with a policy of its own that Grove's must not be mixed up with.
+  if (p.startsWith("/apps/")) return "/apps/";
   return p.endsWith(".html") ? p : "/";
 }
 

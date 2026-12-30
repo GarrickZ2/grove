@@ -9,9 +9,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 type ApiResult<T> = Result<T, (StatusCode, Json<ApiError>)>;
@@ -398,7 +399,7 @@ fn files_path(token: &str, id: &str, base: &str) -> String {
 /// opaque origin, which WebKit never matches with `'self'`.
 pub(crate) fn page_policy(files: &str) -> String {
     format!(
-        "sandbox allow-scripts allow-forms allow-downloads; \
+        "sandbox allow-scripts allow-forms allow-downloads allow-same-site-none-cookies; \
          default-src {files} 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src data: blob:; \
          frame-src data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'; \
          frame-ancestors 'self'"
@@ -471,8 +472,10 @@ pub(crate) fn respond(kind: &str, bytes: Vec<u8>) -> Response {
     for (name, value) in [
         (header::CACHE_CONTROL, "no-store"),
         // The frame's origin is opaque, so even its own modules and fonts are
-        // cross-origin. Holding the token is what allows reading them.
-        (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        // cross-origin. Holding the token is what allows reading them. Its
+        // name is "null"; with cookies, "*" would not do.
+        (header::ACCESS_CONTROL_ALLOW_ORIGIN, "null"),
+        (header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ] {
@@ -481,15 +484,46 @@ pub(crate) fn respond(kind: &str, bytes: Vec<u8>) -> Response {
     response
 }
 
+/// What a page loads as another origin comes without cookies unless it asks for
+/// them. A sign-in page in front of Grove, such as Cloudflare Access, then
+/// answers instead, and the App stays blank. This covers what scripts add.
+const WITH_COOKIES: &str = r#"<script>for(const T of[HTMLScriptElement,HTMLLinkElement]){const p=Object.getOwnPropertyDescriptor(T.prototype,"crossOrigin");Object.defineProperty(T.prototype,"crossOrigin",{...p,set(v){p.set.call(this,v===null?v:"use-credentials")}})}</script>"#;
+
+/// The same for the `<script type="module">` and `<link crossorigin>` tags
+/// written in the page. Modules hand it on to what they import.
+fn with_cookies(html: &str) -> String {
+    static TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?is)<!--.*?-->|<(script|link)\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap()
+    });
+    static CROSS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\scrossorigin(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?"#).unwrap()
+    });
+    static MODULE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)\stype\s*=\s*["']?module\b"#).unwrap());
+    TAG.replace_all(html, |found: &regex::Captures| {
+        let tag = &found[0];
+        let Some(name) = found.get(1) else {
+            return tag.to_string();
+        };
+        if !CROSS.is_match(tag) && !MODULE.is_match(tag) {
+            return tag.to_string();
+        }
+        let rest = CROSS.replace_all(&tag[1 + name.len()..], "");
+        format!(r#"<{} crossorigin="use-credentials"{rest}"#, name.as_str())
+    })
+    .into_owned()
+}
+
 /// Make `import … from "grove-app"` work: an import map ahead of any script.
 fn with_client(html: &str, depth: usize) -> String {
+    let html = &with_cookies(html);
     let up = if depth == 0 {
         "./".to_string()
     } else {
         "../".repeat(depth)
     };
     let map = format!(
-        r#"<script type="importmap">{{"imports":{{"grove-app":"{up}__grove/app.js"}}}}</script>"#
+        r#"<script type="importmap">{{"imports":{{"grove-app":"{up}__grove/app.js"}}}}</script>{WITH_COOKIES}"#
     );
     // ASCII lowercase keeps byte positions.
     let lower = html.to_ascii_lowercase();
@@ -510,6 +544,33 @@ fn with_client(html: &str, depth: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_asks_for_its_own_files_with_cookies() {
+        for (from, to) in [
+            (
+                r#"<script type="module" src="./a.js"></script>"#,
+                r#"<script crossorigin="use-credentials" type="module" src="./a.js"></script>"#,
+            ),
+            (
+                r#"<SCRIPT src=a.js crossorigin="anonymous" type=module>"#,
+                r#"<SCRIPT crossorigin="use-credentials" src=a.js type=module>"#,
+            ),
+            (
+                r#"<link rel="stylesheet" crossorigin href="a>b.css">"#,
+                r#"<link crossorigin="use-credentials" rel="stylesheet" href="a>b.css">"#,
+            ),
+        ] {
+            assert_eq!(with_cookies(from), to);
+        }
+        for same in [
+            r#"<link rel="stylesheet" href="a.css">"#,
+            "<script>if (a < b) x = '<b>'</script>",
+            r#"<!-- <script type="module"> -->"#,
+        ] {
+            assert_eq!(with_cookies(same), same);
+        }
+    }
 
     #[test]
     fn the_client_is_mapped_before_the_page_can_load_anything() {

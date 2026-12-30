@@ -1,10 +1,11 @@
-import { act, useEffect } from "react";
+import { act, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createChat, getChatHistory, listChats, takeControl, type ChatSessionResponse } from "../../../api";
+import { createChat, getChatHistory, listChats, takeControl, uploadChatAttachment, type ChatSessionResponse } from "../../../api";
 import type { RadioEventCallbacks } from "../../../hooks/useRadioEvents";
 import type { BottomOriginTurnListHandle } from "./BottomOriginTurnList";
 import { TaskChat } from "./TaskChat";
+import { dropFromOutbox } from "./chatOutbox";
 import { parkedSessionKeys, resetSessionPool } from "./sessionPool";
 import { beginGroveFileDrag } from "../../../utils/groveFileDrag";
 
@@ -29,13 +30,14 @@ vi.mock("../../../api", () => ({
   createChat: vi.fn(),
   takeControl: vi.fn(),
   listArchivedChats: vi.fn(async () => []),
+  uploadChatAttachment: vi.fn(),
   getChatHistory: vi.fn(async () => ({ events: [], total: 0, session: null })),
   getConfig: vi.fn(async () => ({ layout: {} })),
   getTaskFiles: vi.fn(async () => ({ files: [] })),
   listSpeakingProfiles: vi.fn(async () => []),
   getMentionCandidates: vi.fn(async () => ({ outgoing: [] })),
 }));
-vi.mock("../../../api/client", () => ({ getApiHost: () => "localhost", appendHmacToUrl: async (url: string) => url }));
+vi.mock("../../../api/client", () => ({ getApiBaseUrl: () => "", apiHostAt: () => "localhost", getApiHost: () => "localhost", appendHmacToUrl: async (url: string) => url }));
 vi.mock("../../../api/extension", () => ({ getExtensionStatus: async () => false }));
 vi.mock("../../../context/ProjectContext", () => ({ useProject: () => mocks.project }));
 vi.mock("../../../context/ConfigContext", () => ({ useConfig: () => mocks.config }));
@@ -70,7 +72,7 @@ vi.mock("../../ui", () => ({
   Button: "button", ImageLightbox: () => null, MarkdownRenderer: () => null,
   VSCodeIcon: () => null, FileMentionDropdown: () => null,
   AgentPickerMenuItems: ({ onSelectId }: { onSelectId: (id: string) => void }) => <button type="button" onClick={() => onSelectId("codex")}>Pick agent</button>,
-  DropdownMenu: () => null,
+  DropdownMenu: ({ items }: { items: { id: string; label: ReactNode; onClick?: () => void }[] }) => <>{items.filter((item) => ["retry", "edit", "cancel"].includes(item.id)).map((item) => <button key={item.id} data-action={item.id} onClick={item.onClick} />)}</>,
 }));
 vi.mock("../TaskDetail/XTerminal", () => ({ XTerminal: () => null }));
 vi.mock("../../Dialogs/ConfirmDialog", () => ({
@@ -180,6 +182,91 @@ describe("TaskChat draft isolation during session completion", () => {
     Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  describe("a file still being uploaded when the Task is left", () => {
+    type Saved = Awaited<ReturnType<typeof uploadChatAttachment>>;
+    const saved: Saved = { type: "resource_link", uri: "file:///clip.mp4", name: "clip.mp4", mime_type: "video/mp4", size: 4 };
+    const progress = () => container.querySelector('[role="progressbar"]');
+    const action = (id: string) => container.querySelector<HTMLButtonElement>(`[data-action="${id}"]`);
+    let finish: (value: Saved) => void;
+    let report: (fraction: number) => void;
+
+    beforeEach(() => {
+      vi.mocked(uploadChatAttachment).mockReset().mockImplementation((_p, _t, _c, _payload, _at, options) => {
+        report = options!.onProgress!;
+        return new Promise((resolve) => { finish = resolve; });
+      });
+    });
+
+    async function sendFile() {
+      await render();
+      await openChat("A");
+      typeDraft("watch this");
+      const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(input, "files", { configurable: true, value: [new File(["clip"], "clip.mp4", { type: "video/mp4" })] });
+      await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(container.textContent).toContain("clip.mp4");
+      });
+      await act(async () => { container.querySelector<HTMLButtonElement>(".oc-orb.is-send")!.click(); });
+      await vi.waitFor(() => expect(uploadChatAttachment).toHaveBeenCalledTimes(1));
+    }
+
+    it("shows how far it has got, then is sent from the background", async () => {
+      await sendFile();
+      await act(async () => report(0.424));
+      expect(progress()?.getAttribute("aria-valuenow")).toBe("42");
+
+      act(() => root.unmount());
+      root = createRoot(container);
+      await render();
+      await openChat("A");
+      expect(progress()?.getAttribute("aria-valuenow")).toBe("42");
+      expect(container.textContent).not.toContain("Delivery was not confirmed");
+
+      await act(async () => finish(saved));
+      const sent = () => ChatSocket.instances.get("A")!.sent.map((data) => JSON.parse(data)).filter((data) => data.client_message_id);
+      await vi.waitFor(() => expect(sent()).toHaveLength(1));
+      expect(sent()[0]).toMatchObject({ text: "watch this", attachments: [{ uri: saved.uri }] });
+      expect(uploadChatAttachment).toHaveBeenCalledTimes(1);
+      await act(async () => ChatSocket.instances.get("A")!.receive({ type: "input_accepted", client_message_id: sent()[0].client_message_id }));
+      expect(progress()).toBeNull();
+      expect(action("cancel")).toBeNull();
+      expect(action("retry")).toBeNull();
+    });
+
+    it("asks for the file again after a page reload, without a Retry", async () => {
+      await sendFile();
+      act(() => root.unmount());
+      const { id } = JSON.parse(sessionStorage.getItem("grove:pending-inputs:project:task")!).pendingInputs[0][1][0];
+      dropFromOutbox(id);
+      root = createRoot(container);
+      await render();
+      await openChat("A");
+      expect(container.textContent).toContain("Attach them again.");
+      expect(action("retry")).toBeNull();
+      await act(async () => action("edit")!.click());
+      expect(editor().textContent).toContain("watch this");
+      expect(container.textContent).not.toContain("clip.mp4");
+    });
+  });
+
+  it("settles work the Agent went on with by itself once its cost is in", async () => {
+    await act(async () => root.render(<TaskChat projectId="project" taskId="task" orbitHeader />));
+    await openChat("A");
+    const socket = ChatSocket.instances.get("A")!;
+    await act(async () => {
+      socket.receive({ type: "user_message", text: "Research", client_message_id: "m" });
+      socket.receive({ type: "tool_call", id: "t1", title: "Terminal", kind: "execute", status: "completed", content: "", locations: [] });
+      socket.receive({ type: "complete", stop_reason: "EndTurn", start_ts: 100, end_ts: 160 });
+      socket.receive({ type: "tool_call", id: "t2", title: "Terminal", kind: "execute", status: "completed", content: "", locations: [] });
+      socket.receive({ type: "message_chunk", message_id: "late", text: "Done" });
+    });
+    expect(container.querySelector(".ocv-live")).not.toBeNull();
+    await act(async () => socket.receive({ type: "usage_update", used: 1, size: 2, cost: { amount: 1, currency: "USD" } }));
+    expect(container.querySelector(".ocv-live")).toBeNull();
   });
 
   it("shows which Grove has the session after the remote owner closes the socket", async () => {

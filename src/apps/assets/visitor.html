@@ -138,7 +138,7 @@ input:focus-visible,button:focus-visible{outline:2px solid #10b981;outline-offse
     version = next.version;
     const fresh = document.createElement("iframe");
     fresh.title = document.title;
-    fresh.setAttribute("sandbox", "allow-scripts allow-forms allow-downloads");
+    fresh.setAttribute("sandbox", "allow-scripts allow-forms allow-downloads allow-same-site-none-cookies");
     fresh.src = next.files + "index.html?v=" + next.version;
     fresh.addEventListener("load", () => fresh.focus());
     frame?.remove();

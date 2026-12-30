@@ -137,7 +137,7 @@ export function AppWindowPage({ id }: { id: string }) {
           ref={frameRef}
           className="oaw-frame"
           title={app.name}
-          sandbox="allow-scripts allow-forms allow-downloads"
+          sandbox="allow-scripts allow-forms allow-downloads allow-same-site-none-cookies"
           src={`${shown.files}index.html?v=${shown.version}`}
           onLoad={() => void onFrameLoad(shown.frame)}
         />

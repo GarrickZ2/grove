@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Folder, LoaderCircle, Square, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { SubagentAvatar } from "./SubagentAvatar";
 import { flattenSubagentMessages, subagentPreview, subagentStatus, type SubagentMessage } from "./subagents";
 import { useOrbitConversation } from "./conversation/OrbitConversationContext";
@@ -16,6 +16,12 @@ export function SubagentsPanel({ agents, selectedId, connected, onSelect, onClos
 }) {
   const selected = agents.find((agent) => agent.sessionId === selectedId);
   const running = agents.filter((agent) => subagentStatus(agent, connected) === "Running").length;
+  // Those at work come first; asking for input is work that is held up.
+  const isBusy = (agent: SubagentMessage) => ["Running", "Needs your input"].includes(subagentStatus(agent, connected));
+  const groups = [
+    { label: "Running", agents: agents.filter(isBusy) },
+    { label: "Idle", agents: agents.filter((agent) => !isBusy(agent)) },
+  ].filter((group) => group.agents.length > 0);
   const status = selected ? subagentStatus(selected, connected) : undefined;
   const request = selected && flattenSubagentMessages(selected.messages).find((message) => (message.type === "permission" || (message.type === "elicitation" && !message.snapshot.opened)) && !message.resolved);
   const canCancel = selected && onCancel && connected && selected.capabilities?.cancel != null && !["idle", "_completed", "_failed", "_cancelled"].includes(selected.state?.state ?? "");
@@ -40,8 +46,10 @@ export function SubagentsPanel({ agents, selectedId, connected, onSelect, onClos
             {selected.messages.length ? renderActivity(selected) : <p className="oc-tray-empty">Waiting for the first update…</p>}
           </div>
         ) : (
-          <ul className="oc-rows" aria-label="Subagents">
-            {agents.map((agent) => {
+          groups.map((group) => <Fragment key={group.label}>
+          <div className="oc-rows-label" aria-hidden="true">{group.label}<span>{group.agents.length}</span></div>
+          <ul className="oc-rows" aria-label={`${group.label} subagents`}>
+            {group.agents.map((agent) => {
               const state = subagentStatus(agent, connected);
               return (
                 <li key={agent.sessionId} className="oc-row is-link">
@@ -56,6 +64,7 @@ export function SubagentsPanel({ agents, selectedId, connected, onSelect, onClos
               );
             })}
           </ul>
+          </Fragment>)
         )}
       </div>
     );
@@ -81,8 +90,9 @@ export function SubagentsPanel({ agents, selectedId, connected, onSelect, onClos
           {selected.messages.length ? renderActivity(selected) : <p className="py-8 text-center text-xs text-[var(--color-text-muted)]">Waiting for the first update…</p>}
         </div>
       ) : (
-        <div className="space-y-0.5 p-1.5">
-          {agents.map((agent) => {
+        groups.map((group) => <div key={group.label} role="group" aria-label={`${group.label} subagents`} className="space-y-0.5 p-1.5">
+          <div className="px-2.5 pt-1 text-[10px] font-medium text-[var(--color-text-muted)]" aria-hidden="true">{group.label} {group.agents.length}</div>
+          {group.agents.map((agent) => {
             const state = subagentStatus(agent, connected);
             return <button key={agent.sessionId} type="button" onClick={() => onSelect(agent.sessionId)} className="group flex w-full items-center gap-3 rounded-xl px-2.5 py-3 text-left transition-colors hover:bg-[var(--color-bg)]">
               <div className="relative"><SubagentAvatar sessionId={agent.sessionId} size={34} />{state === "Running" && <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--color-bg-secondary)] bg-[var(--color-highlight)]" />}</div>
@@ -91,7 +101,7 @@ export function SubagentsPanel({ agents, selectedId, connected, onSelect, onClos
               <ChevronRight size={13} className="shrink-0 text-[var(--color-text-muted)] opacity-35 group-hover:opacity-80" />
             </button>;
           })}
-        </div>
+        </div>)
       )}
     </div>
   );

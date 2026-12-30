@@ -273,4 +273,16 @@ describe("subagent presentation", () => {
       expect(container.textContent).toBe("");
     } finally { act(() => root.unmount()); container.remove(); env.IS_REACT_ACT_ENVIRONMENT = previous; }
   });
+
+  it("lists the ones at work above the idle ones", () => {
+    const agent = (id: string, state: string) => ({ type: "subagent" as const, sessionId: id, title: id, messages: [], state: { state } }) as unknown as SubagentMessage;
+    const agents = [agent("idle-1", "idle"), agent("run-1", "running"), agent("done-1", "_completed"), agent("ask-1", "requires_action")];
+    const render = (list: SubagentMessage[]) => {
+      const host = document.createElement("div");
+      host.innerHTML = renderToStaticMarkup(<SubagentsPanel agents={list} connected onSelect={() => {}} onClose={() => {}} onOpenRequest={() => {}} renderActivity={() => null} />);
+      return [...host.querySelectorAll('[role="group"]')].map((group) => [group.getAttribute("aria-label"), ...[...group.querySelectorAll("button .font-medium")].map((name) => name.textContent)]);
+    };
+    expect(render(agents)).toEqual([["Running subagents", "run-1", "ask-1"], ["Idle subagents", "idle-1", "done-1"]]);
+    expect(render(agents.slice(0, 1))).toEqual([["Idle subagents", "idle-1"]]);
+  });
 });

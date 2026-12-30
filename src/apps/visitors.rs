@@ -141,6 +141,9 @@ pub fn router() -> Router {
             get(file),
         )
         .fallback(|| async { StatusCode::NOT_FOUND })
+        .layer(axum::middleware::from_fn(
+            super::sign_in::files_with_cookies,
+        ))
 }
 
 fn refuse(code: Refused) -> Response {

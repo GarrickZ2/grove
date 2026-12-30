@@ -4,7 +4,7 @@
 // (new, or a done row scheduled again) saves on Create.
 
 import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
-import { CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight, Clock4, GitBranch, Globe, Laptop, ListTodo, MessageSquare, Sparkle, Terminal, X, Zap } from "lucide-react";
+import { CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight, Clock4, GitBranch, Globe, Laptop, ListTodo, MessagesSquare, Sparkle, Terminal, X, Zap } from "lucide-react";
 import type { Automation, AutomationUpsert } from "../../api/automations";
 import type { Buddy } from "../../api/buddies";
 import type { SessionConfigOption } from "../../api/tasks";
@@ -333,7 +333,7 @@ function SessionChip({ form, edit, disabled }: { form: Form; edit: Edit; disable
   const label = existing ? chat?.title || (form.chatId ? "Existing session" : "Pick a session") : "New session each run";
   const canPickExisting = form.taskMode === "existing" && !!form.taskId;
   return (
-    <ChipPopover icon={<MessageSquare aria-hidden="true" />} label={label} title="Session" disabled={disabled} wide>
+    <ChipPopover icon={<MessagesSquare aria-hidden="true" />} label={label} title="Session" disabled={disabled} wide>
       {(close) => (
         <>
           <Segmented

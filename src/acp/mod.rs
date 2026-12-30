@@ -228,6 +228,8 @@ pub struct AcpSessionHandle {
     active_turn_message_ids: Mutex<Vec<String>>,
     /// The Buddy chose to keep the current turn from the user.
     quiet_turn: std::sync::atomic::AtomicBool,
+    /// Work Claude Code started without a prompt, see [`SelfTurn`].
+    self_turn: Mutex<SelfTurn>,
     /// Source ids of the most recent completed turns. This is used only for
     /// session-level lifecycle events such as SessionEnded. Request-like
     /// events use an ingress-time TurnOrigin instead of guessing from this
@@ -479,6 +481,20 @@ impl AcpCommand {
 pub struct SessionListPage {
     pub sessions: Vec<ListedSession>,
     pub next_cursor: Option<String>,
+}
+
+/// Over ACP v1 a turn is a prompt and its response. When background work ends
+/// after that, Claude Code goes on by itself: output with no prompt around it,
+/// and no response to end it. Its adapter closes each such stretch with a
+/// `usage_update` that carries the cost.
+#[derive(Default)]
+enum SelfTurn {
+    /// No prompt ran on this connection yet: output is a replayed transcript.
+    #[default]
+    Unavailable,
+    Ready,
+    /// Since when, in Unix seconds.
+    Running(i64),
 }
 
 pub type SessionConfigOptionData = acp::SessionConfigOption;
@@ -3573,6 +3589,14 @@ async fn handle_session_notification(
             .replay_user_messages
             .load(std::sync::atomic::Ordering::Relaxed),
     );
+    if matches!(
+        args.update,
+        acp::SessionUpdate::AgentMessageChunk(_)
+            | acp::SessionUpdate::AgentThoughtChunk(_)
+            | acp::SessionUpdate::ToolCall(_)
+    ) {
+        state.handle.note_output();
+    }
     match args.update {
         acp::SessionUpdate::CursorUpdate(update) => {
             state.handle.apply_cursor_update(&update, false)
@@ -4052,11 +4076,15 @@ async fn handle_session_notification(
             if let Ok(mut guard) = state.handle.current_usage.lock() {
                 *guard = Some(snapshot);
             }
+            let ends_self_turn = cost.is_some();
             state.handle.emit(AcpUpdate::UsageUpdate {
                 used: u.used,
                 size: u.size,
                 cost,
             });
+            if ends_self_turn {
+                state.handle.end_self_turn("EndTurn");
+            }
         }
         _ => {}
     }
@@ -5700,6 +5728,7 @@ pub async fn get_or_start_session(
                     is_busy: std::sync::atomic::AtomicBool::new(false),
                     active_turn_message_ids: Mutex::new(Vec::new()),
                     quiet_turn: std::sync::atomic::AtomicBool::new(false),
+                    self_turn: Mutex::default(),
                     recent_completed_turn_message_ids: Mutex::new(VecDeque::new()),
                     last_turn_reply: Mutex::new(String::new()),
                     turn_said: Mutex::new(Vec::new()),
@@ -8323,6 +8352,8 @@ async fn drive_session(
                     *buf = Some(text.clone());
                 }
                 handle.emit(AcpUpdate::Busy { value: true });
+                // Work going on without a prompt is part of this turn from here.
+                *handle.self_turn.lock().unwrap() = SelfTurn::Ready;
 
                 let mut content_blocks: Vec<acp::ContentBlock> = Vec::new();
                 if !wire_text.is_empty() {
@@ -8700,6 +8731,15 @@ async fn drive_session(
                 }
 
                 handle.drain_queue_if_ready();
+            }
+            AcpCommand::Cancel if handle.in_self_turn() => {
+                handle.cancel_current_turn_state();
+                let _ =
+                    conn.send_notification(acp::CancelNotification::new(session_id_arc.clone()));
+                handle
+                    .cancel_requested
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+                handle.end_self_turn("Cancelled");
             }
             AcpCommand::Cancel | AcpCommand::CancelPrompts(_) => {
                 // Agent 空闲时收到 Cancel,忽略
@@ -10028,6 +10068,60 @@ impl AcpSessionHandle {
         self.quiet_turn
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.emit(AcpUpdate::QuietTurn { reason });
+    }
+
+    fn in_self_turn(&self) -> bool {
+        matches!(*self.self_turn.lock().unwrap(), SelfTurn::Running(_))
+    }
+
+    /// The Agent is writing or using a tool. With no prompt running, Claude
+    /// Code went on by itself; other Agents give no sign of when that ends.
+    fn note_output(&self) {
+        if self.is_busy.load(std::sync::atomic::Ordering::Relaxed)
+            || !self
+                .agent_info
+                .read()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(_, name, _)| name == "@agentclientprotocol/claude-agent-acp")
+        {
+            return;
+        }
+        {
+            let mut turn = self.self_turn.lock().unwrap();
+            if !matches!(*turn, SelfTurn::Ready) {
+                return;
+            }
+            *turn = SelfTurn::Running(chrono::Utc::now().timestamp());
+        }
+        self.emit(AcpUpdate::Busy { value: true });
+    }
+
+    /// End the work Claude Code started by itself, if any is going on.
+    fn end_self_turn(&self, stop_reason: &str) {
+        let start_ts = {
+            let mut turn = self.self_turn.lock().unwrap();
+            let SelfTurn::Running(start_ts) = *turn else {
+                return;
+            };
+            *turn = SelfTurn::Ready;
+            start_ts
+        };
+        self.emit(AcpUpdate::Busy { value: false });
+        let cost = self
+            .current_usage
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|usage| usage.cost.clone());
+        self.emit(AcpUpdate::Complete {
+            stop_reason: stop_reason.to_string(),
+            usage: None,
+            start_ts: Some(start_ts),
+            end_ts: Some(chrono::Utc::now().timestamp()),
+            cost,
+        });
+        self.drain_queue_if_ready();
     }
 
     pub(crate) fn finish_turn(&self, end: crate::agent_graph::node_outcome::TurnEnd) {
@@ -12379,6 +12473,7 @@ pub fn new_handle_for_test(
         is_busy: std::sync::atomic::AtomicBool::new(false),
         active_turn_message_ids: Mutex::new(Vec::new()),
         quiet_turn: std::sync::atomic::AtomicBool::new(false),
+        self_turn: Mutex::default(),
         recent_completed_turn_message_ids: Mutex::new(VecDeque::new()),
         last_turn_reply: Mutex::new(String::new()),
         turn_said: Mutex::new(Vec::new()),
@@ -13508,6 +13603,54 @@ mod tests {
             }
         }
         assert!(!handle.input_times.lock().unwrap().contains_key("input-one"));
+    }
+
+    #[tokio::test]
+    async fn work_claude_starts_by_itself_is_a_turn_of_its_own() {
+        let task = format!("self-turn-{}", uuid::Uuid::new_v4());
+        let key = format!("self-turn-session-{}", uuid::Uuid::new_v4());
+        let (handle, mut updates, _guard) = new_handle_for_test(&key, "project", &task, "chat");
+        let busy = || handle.is_busy.load(std::sync::atomic::Ordering::Relaxed);
+        let name = |name: &str| {
+            *handle.agent_info.write().unwrap() = Some(("s".into(), name.into(), "1".into()));
+        };
+        name("@agentclientprotocol/claude-agent-acp");
+
+        // A transcript replayed before the first prompt is not work.
+        handle.note_output();
+        assert!(!busy());
+
+        *handle.self_turn.lock().unwrap() = SelfTurn::Ready;
+        // An Agent that gives no end to it is left alone.
+        name("@agentclientprotocol/codex-acp");
+        handle.note_output();
+        assert!(!busy());
+
+        name("@agentclientprotocol/claude-agent-acp");
+        handle.note_output();
+        handle.note_output();
+        assert!(busy() && handle.in_self_turn());
+        handle.end_self_turn("EndTurn");
+        handle.end_self_turn("EndTurn");
+        assert!(!busy() && !handle.in_self_turn());
+        let mut seen = Vec::new();
+        while let Ok(update) = updates.try_recv() {
+            match update {
+                AcpUpdate::Busy { value } => seen.push(if value { "busy" } else { "idle" }),
+                AcpUpdate::Complete { start_ts, .. } => {
+                    assert!(start_ts.is_some());
+                    seen.push("complete");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(seen, ["busy", "idle", "complete"]);
+
+        // Output within a prompt belongs to that prompt.
+        handle.emit(AcpUpdate::Busy { value: true });
+        handle.note_output();
+        handle.end_self_turn("EndTurn");
+        assert!(busy());
     }
 
     #[tokio::test]

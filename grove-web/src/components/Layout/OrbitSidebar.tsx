@@ -40,7 +40,7 @@ import { pluginPageEntries } from "../Plugins/pluginPages";
 import { SidebarResizer } from "./SidebarResizer";
 import { useMemoryNavStatus, type MemoryNavStatus } from "./useMemoryNavStatus";
 import { useShownNewSession } from "../Orbit/newSessionDrafts";
-import { buildSessionTree, descendantsOf, strongestIndicator, type SessionIndicator } from "./orbitSessionTree";
+import { buildSessionTree, descendantsOf, foldRoutines, strongestIndicator, type SessionIndicator } from "./orbitSessionTree";
 import { SessionMoreRow } from "./SessionMoreRow";
 import { pageRows, SESSIONS_FIRST, SESSIONS_STEP } from "./sessionPaging";
 import "./orbit-sidebar.css";
@@ -469,18 +469,51 @@ export function OrbitSidebar({ activeItem, variant, collapsed, onCollapse, onIte
     const key = `${projectId}:${taskId}`;
     const limit = sessionLimit[key] ?? SESSIONS_FIRST;
     // The open Session and any with something going on stay listed past the cut, along with the one that spawned them.
-    const mustShow = (chat: ChatSessionResponse) => [chat, ...descendantsOf(tree, chat.id)].some((c) => isChatSelected(taskId, c.id) || indicatorFor(taskId, c) !== null);
-    const shown = pageRows(tree.roots, limit, mustShow);
+    const withBelow = (chat: ChatSessionResponse) => [chat, ...descendantsOf(tree, chat.id)];
+    const holdsSelected = (chat: ChatSessionResponse) => withBelow(chat).some((c) => isChatSelected(taskId, c.id));
+    const isLive = (chat: ChatSessionResponse) => withBelow(chat).some((c) => ![null, "connecting"].includes(indicatorFor(taskId, c)));
+    const mustShow = (chat: ChatSessionResponse) => holdsSelected(chat) || withBelow(chat).some((c) => indicatorFor(taskId, c) !== null);
+    const moreRow = (listKey: string, rows: number, total: number, shownRows: number, nested: boolean) => (
+      <SessionMoreRow
+        hidden={total - shownRows}
+        extended={rows > SESSIONS_FIRST && total > SESSIONS_FIRST}
+        nested={nested}
+        onMore={() => setSessionLimit((previous) => ({ ...previous, [listKey]: rows + SESSIONS_STEP }))}
+        onLess={() => setSessionLimit((previous) => ({ ...previous, [listKey]: SESSIONS_FIRST }))}
+      />
+    );
+    // One row for all the runs of a Routine, as in Blitz: it opens the latest one.
+    const renderRoutine = ({ routine, runs }: { routine: { id: string; name: string }; runs: ChatSessionResponse[] }) => {
+      const runsKey = `${key}:routine:${routine.id}`;
+      const open = parentOpen[runsKey] ?? false;
+      const [latest] = runs;
+      const activeAt = Date.parse(latest.updated_at ?? latest.created_at);
+      const rows = sessionLimit[runsKey] ?? SESSIONS_FIRST;
+      const shownRuns = open ? pageRows(runs, rows, mustShow) : [];
+      const isLocal = taskId === "_local";
+      return (
+        <div key={runsKey} className="orbit-session-branch">
+          <div className={`orbit-session-row is-parent is-routine${!open && runs.some(holdsSelected) ? " is-selected" : ""}${isLocal ? " is-local" : ""}`}>
+            <button type="button" className="orbit-session-toggle" aria-expanded={open} aria-label={open ? `Hide runs of ${routine.name}` : `Show runs of ${routine.name}`} onClick={() => setParentOpen((previous) => ({ ...previous, [runsKey]: !open }))}><ChevronRight size={13} strokeWidth={1.8} className={open ? "is-open" : undefined} /></button>
+            <button type="button" title={routine.name} onClick={() => openChat(taskId, latest.id)} className={`orbit-row orbit-session${isLocal ? "" : " orbit-session-nested"}`}>
+              <span className="orbit-session-agent" title="Automation" aria-hidden="true"><Repeat size={13} strokeWidth={1.8} /></span>
+              <span className="orbit-truncate">{routine.name}</span>
+              {activeAt > 0 && <span className="orbit-session-age">{shortAgo(activeAt, now)}</span>}
+            </button>
+          </div>
+          {open && <div className="orbit-session-kids">
+            {shownRuns.map((chat) => renderNode(chat, 1))}
+            {moreRow(runsKey, rows, runs.length, shownRuns.length, false)}
+          </div>}
+        </div>
+      );
+    };
+    const entries = foldRoutines(tree.roots, isLive);
+    const shown = pageRows(entries, limit, (entry) => entry.kind === "session" ? mustShow(entry.session) : entry.runs.some(mustShow));
     return (
       <>
-        {shown.map((chat) => renderNode(chat, 0))}
-        <SessionMoreRow
-          hidden={tree.roots.length - shown.length}
-          extended={limit > SESSIONS_FIRST && tree.roots.length > SESSIONS_FIRST}
-          nested={taskId !== "_local"}
-          onMore={() => setSessionLimit((previous) => ({ ...previous, [key]: limit + SESSIONS_STEP }))}
-          onLess={() => setSessionLimit((previous) => ({ ...previous, [key]: SESSIONS_FIRST }))}
-        />
+        {shown.map((entry) => entry.kind === "session" ? renderNode(entry.session, 0) : renderRoutine(entry))}
+        {moreRow(key, limit, entries.length, shown.length, taskId !== "_local")}
       </>
     );
   };

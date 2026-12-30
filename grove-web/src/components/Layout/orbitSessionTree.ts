@@ -47,6 +47,42 @@ export function descendantsOf<T extends TreeSession>(tree: SessionTree<T>, id: s
   return out;
 }
 
+export interface RoutineSession extends TreeSession {
+  pinned?: boolean;
+  updated_at?: string;
+  created_at: string;
+  routine?: { id: string; name: string };
+}
+
+export type SessionEntry<T> =
+  | { kind: "session"; session: T }
+  /** The runs of one Routine, the latest first. */
+  | { kind: "routine"; routine: { id: string; name: string }; runs: T[] };
+
+/**
+ * One entry per Routine for the Sessions its runs created, where its first one
+ * is listed. Runs that are pinned, or have something going on, stay on their own.
+ */
+export function foldRoutines<T extends RoutineSession>(sessions: T[], isLive: (session: T) => boolean): SessionEntry<T>[] {
+  const activeAt = (session: T) => Date.parse(session.updated_at ?? session.created_at) || 0;
+  const routines = new Map<string, Extract<SessionEntry<T>, { kind: "routine" }>>();
+  const entries: SessionEntry<T>[] = [];
+  for (const session of sessions) {
+    const { routine } = session;
+    if (!routine || session.pinned || isLive(session)) {
+      entries.push({ kind: "session", session });
+      continue;
+    }
+    const known = routines.get(routine.id);
+    if (known) { known.runs.push(session); continue; }
+    const entry = { kind: "routine" as const, routine, runs: [session] };
+    routines.set(routine.id, entry);
+    entries.push(entry);
+  }
+  for (const entry of routines.values()) entry.runs.sort((a, b) => activeAt(b) - activeAt(a));
+  return entries;
+}
+
 export type SessionIndicator = "waiting" | "busy" | "connecting" | "completed" | null;
 
 const RANK: Record<Exclude<SessionIndicator, null>, number> = { waiting: 4, busy: 3, connecting: 2, completed: 1 };

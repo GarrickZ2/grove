@@ -126,7 +126,7 @@ input.oau-title-in:focus{background:var(--o-bg);box-shadow:0 0 0 1px var(--o-bor
 .oau-every{display:flex;align-items:center;gap:2px;height:32px;padding:0 4px 0 8px;font-size:13px;color:var(--o-text)}
 .oau-every>span:first-child{margin-right:4px}
 .oau-every>span:last-child{margin-left:4px;color:var(--o-muted)}
-.oau-every-n{width:24px;height:24px;padding:0;border:0;border-radius:6px;background:none;font:inherit;font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--o-muted);cursor:pointer}
+.oau-every-n{width:24px;height:24px;padding:0;border:0;border-radius:6px;background:none;font:inherit;font-size:12.5px;line-height:24px;font-variant-numeric:tabular-nums;color:var(--o-muted);cursor:pointer}
 .oau-every-n:hover{background:var(--o-hover);color:var(--o-text)}
 .oau-every-n.is-on{background:var(--o-text);color:var(--o-bg);font-weight:600}
 .oau-tok-menu{width:248px}

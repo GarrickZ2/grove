@@ -691,24 +691,44 @@ export class ApiClient {
   }
 
   /**
-   * POST multipart form data, reporting upload progress (0..1). Uses XHR,
-   * since fetch has no upload progress events. Falls back to `postFormData`
-   * (no progress) where XHR isn't available or the iOS app's transport is in
-   * play, so progress is purely additive.
+   * XHR reports upload progress; fetch does not. It is no use where it isn't
+   * available or the iOS app's transport is in play: there the upload goes
+   * through fetch, without progress.
    */
+  private canReportProgress(): boolean {
+    const iosTransport = (window as Window & { __GROVE_TRANSPORT_READY__?: boolean }).__GROVE_TRANSPORT_READY__ !== undefined;
+    return typeof XMLHttpRequest !== 'undefined' && !iosTransport;
+  }
+
+  /** POST JSON, reporting upload progress (0..1) where that is possible. */
+  async postWithProgress<T, R>(path: string, data: T, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<R> {
+    if (!this.canReportProgress()) return this.post<T, R>(path, data, signal);
+    return this.sendWithProgress<R>(path, await getSignedHeaders('POST', path, this.fixedBase), JSON.stringify(data), onProgress, signal);
+  }
+
+  /** POST multipart form data, reporting upload progress (0..1) where that is possible. */
   async postFormDataWithProgress<R>(
     path: string,
     formData: FormData,
     onProgress: (fraction: number) => void,
     signal?: AbortSignal,
   ): Promise<R> {
-    const iosTransport = (window as Window & { __GROVE_TRANSPORT_READY__?: boolean }).__GROVE_TRANSPORT_READY__ !== undefined;
-    if (typeof XMLHttpRequest === 'undefined' || iosTransport) {
+    if (!this.canReportProgress()) {
       const result = await this.postFormData<R>(path, formData, signal);
       onProgress(1);
       return result;
     }
-    const headers = await getAuthOnlyHeaders('POST', path, this.fixedBase);
+    return this.sendWithProgress<R>(path, await getAuthOnlyHeaders('POST', path, this.fixedBase), formData, onProgress, signal);
+  }
+
+  private async sendWithProgress<R>(
+    path: string,
+    headers: Record<string, string>,
+    body: XMLHttpRequestBodyInit,
+    onProgress: (fraction: number) => void,
+    signal?: AbortSignal,
+  ): Promise<R> {
+    signal?.throwIfAborted();
     const deviceId = headers['X-Device-Id'] ?? (headers['X-Signature'] ? null : getDeviceId());
     const masterKey = headers['X-Signature'] && !deviceId ? getSecretKey() : null;
     const xhr = new XMLHttpRequest();
@@ -731,7 +751,7 @@ export class ApiClient {
     signal?.addEventListener('abort', () => xhr.abort(), { once: true });
     xhr.open('POST', `${this.baseUrl}${path}`);
     for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
-    xhr.send(formData);
+    xhr.send(body);
     const result = await done;
     if (result.status < 200 || result.status >= 300) {
       const response = new Response(result.body, { status: result.status, statusText: result.statusText, headers: result.headers });

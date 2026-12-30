@@ -12,6 +12,7 @@ pub mod manifest;
 pub mod runner;
 mod schedule;
 pub mod share;
+pub(crate) mod sign_in;
 pub mod skill;
 pub mod store;
 pub mod tools;

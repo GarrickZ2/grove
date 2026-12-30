@@ -156,16 +156,6 @@ export function AddSourceDialog({ isOpen, editingSource, onClose, onSaved, initi
         <DialogPanel>
           <DialogHead title={isEditing ? "Edit source" : "Add source"} />
           <DialogBody>
-            <DialogField label="Name">
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => { setName(e.target.value); setIsNameAutoFilled(false); }}
-                placeholder="Auto-filled from URL"
-                disabled={isEditing}
-                className="oui-field"
-              />
-            </DialogField>
             <DialogField label="Type" as="div">
               <Segmented
                 value={sourceType}
@@ -180,6 +170,7 @@ export function AddSourceDialog({ isOpen, editingSource, onClose, onSaved, initi
                 <input
                   type="text"
                   aria-label={sourceType === "git" ? "Repository URL" : "Local path"}
+                  autoFocus={!isEditing}
                   value={url}
                   onChange={(e) => handleUrlChange(e.target.value)}
                   onBlur={handleUrlBlur}
@@ -193,6 +184,16 @@ export function AddSourceDialog({ isOpen, editingSource, onClose, onSaved, initi
                   </OrbitButton>
                 )}
               </span>
+            </DialogField>
+            <DialogField label="Name">
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => { setName(e.target.value); setIsNameAutoFilled(false); }}
+                placeholder={sourceType === "git" ? "Auto-filled from URL" : "Auto-filled from path"}
+                disabled={isEditing}
+                className="oui-field"
+              />
             </DialogField>
             <DialogField
               label={<>Subpath <span className="oui-dlg-optional">(optional)</span></>}

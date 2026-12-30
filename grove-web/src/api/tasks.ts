@@ -910,11 +910,12 @@ export async function uploadChatAttachment(
   chatId: string,
   payload: UploadChatAttachmentRequest,
   at?: string | null,
+  { onProgress, signal }: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {},
 ): Promise<UploadChatAttachmentResponse> {
-  return apiAt(at).post<UploadChatAttachmentRequest, UploadChatAttachmentResponse>(
-    `/api/v1/projects/${projectId}/tasks/${taskId}/chats/${chatId}/attachments`,
-    payload,
-  );
+  const path = `/api/v1/projects/${projectId}/tasks/${taskId}/chats/${chatId}/attachments`;
+  return onProgress
+    ? apiAt(at).postWithProgress<UploadChatAttachmentRequest, UploadChatAttachmentResponse>(path, payload, onProgress, signal)
+    : apiAt(at).post<UploadChatAttachmentRequest, UploadChatAttachmentResponse>(path, payload, signal);
 }
 
 // ============================================================================

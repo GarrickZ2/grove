@@ -261,6 +261,21 @@ describe("Orbit sidebar", () => {
     act(() => button("Show less")!.click());
     expect(rows()).toBe(5);
   });
+  it("folds the runs of an automation into one row that opens the latest", async () => {
+    const routine = { id: "r1", name: "Daily research" };
+    const run = (id: string, day: number, extra = {}) => ({ ...chat(id, `Run ${id}`), created_at: `2026-12-0${day}T00:00:00Z`, routine, ...extra });
+    vi.mocked(listChats).mockImplementation(async (_project, task) => task === "_local"
+      ? [chat("mine", "Mine"), run("r-old", 1), run("r-new", 3), run("r-pin", 2, { pinned: true }), run("r-ask", 2)] : []);
+    await act(async () => root.render(<OrbitSidebar activeItem="new" collapsed={false} onCollapse={vi.fn()} onItemClick={vi.fn()} onNavigate={navigate} onSearch={vi.fn()} onProjectSwitch={vi.fn()} onManageProjects={vi.fn()} onAddProject={vi.fn()} />));
+    act(() => radio.callbacks.onChatStatus?.("p1", "_local", "r-ask", "permission_required"));
+    const titles = () => [...container.querySelectorAll(".orbit-session .orbit-truncate")].map((row) => row.textContent);
+    // Pinned runs and those with something going on keep their own row.
+    expect(titles()).toEqual(["Mine", "Daily research", "Run r-pin", "Run r-ask"]);
+    act(() => container.querySelector<HTMLButtonElement>('.is-routine .orbit-session')!.click());
+    expect(navigate).toHaveBeenLastCalledWith("tasks", expect.objectContaining({ chatId: "r-new" }));
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Show runs of Daily research"]')!.click());
+    expect(titles()).toEqual(["Mine", "Daily research", "Run r-new", "Run r-old", "Run r-pin", "Run r-ask"]);
+  });
   it("fetches a folded task's sessions only once it is opened, and again after a change", async () => {
     await act(async () => root.render(<OrbitSidebar activeItem="new" collapsed={false} onCollapse={vi.fn()} onItemClick={vi.fn()} onNavigate={navigate} onSearch={vi.fn()} onProjectSwitch={vi.fn()} onManageProjects={vi.fn()} onAddProject={vi.fn()} />));
     const calls = () => vi.mocked(listChats).mock.calls.filter(([, task]) => task === "task-a").length;
