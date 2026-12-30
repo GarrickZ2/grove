@@ -130,7 +130,7 @@ export function canPreviewFile(fileName: string): boolean {
 interface FilePreviewDrawerProps {
   fileName: string;
   content: string;
-  /** Download URL for the source file. Required for binary previews (xlsx);
+  /** Download URL for the source file. Required for binary previews (xlsx, docx, pptx);
    *  for text/image previews the renderer either doesn't need it (text) or
    *  uses `content` directly (image/pdf iframes). */
   downloadUrl?: string;

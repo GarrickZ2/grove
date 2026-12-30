@@ -139,6 +139,7 @@ Terminal · Chat · Review · Editor · Stats · Git · Notes · Comments · Art
 - Syntax-highlighted file preview
 - Markdown preview mode
 - Image / SVG / Mermaid / D2 preview
+- Word (`.docx`) and PowerPoint (`.pptx`) preview
 
 ### 4.5 Terminal panel
 - xterm-based web terminal

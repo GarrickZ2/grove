@@ -27,6 +27,12 @@ const XlsxWorkbook = lazy(() =>
   import('./XlsxWorkbook').then((m) => ({ default: m.XlsxWorkbook })),
 );
 
+// docx-preview and pptx-renderer (with ECharts) — each only loaded when a file
+// of its kind is opened.
+const OfficePreview = lazy(() =>
+  import('./office/OfficePreview').then((m) => ({ default: m.OfficePreview })),
+);
+
 type TableKind = 'csv' | 'tsv' | 'jsonl';
 
 async function parseTable(content: string, kind: TableKind): Promise<DataTable> {
@@ -54,7 +60,7 @@ export interface RenderFullProps {
   fileName?: string;
   /** Download URL for the source file. Set when `contentType` is `'url'` or
    *  `'binary'`; the renderer can fetch it for anything that needs the raw
-   *  bytes (currently only the xlsx renderer does this). */
+   *  bytes (the xlsx, docx and pptx renderers do this). */
   downloadUrl?: string;
   onImageClick?: (url: string) => void;
   onSvgClick?: (svg: string) => void;
@@ -782,6 +788,38 @@ export const fileInfoRenderer: PreviewRenderer = {
   supportsDiffSegments: false,
 };
 
+const docxRenderer: PreviewRenderer = {
+  id: 'docx',
+  label: 'Preview Word document',
+  match: (path) => /\.docx$/i.test(path),
+  contentType: 'binary',
+  layout: 'fill',
+  renderFull: (props) => renderOffice('docx', props),
+  supportsComments: false,
+  supportsDiffSegments: false,
+};
+
+const pptxRenderer: PreviewRenderer = {
+  id: 'pptx',
+  label: 'Preview PowerPoint',
+  match: (path) => /\.pptx$/i.test(path),
+  contentType: 'binary',
+  layout: 'fill',
+  renderFull: (props) => renderOffice('pptx', props),
+  supportsComments: false,
+  supportsDiffSegments: false,
+};
+
+function renderOffice(kind: 'docx' | 'pptx', props: RenderFullProps): ReactNode {
+  const fallback = fileInfoRenderer.renderFull(props);
+  if (!props.downloadUrl) return fallback;
+  return (
+    <Suspense fallback={null}>
+      <OfficePreview kind={kind} downloadUrl={props.downloadUrl} fallback={fallback} />
+    </Suspense>
+  );
+}
+
 const mediaRenderer: PreviewRenderer = {
   id: 'media',
   label: 'Play media',
@@ -816,6 +854,8 @@ const renderers: PreviewRenderer[] = [
   tsvRenderer,
   jsonlRenderer,
   xlsxRenderer,
+  docxRenderer,
+  pptxRenderer,
   pdfRenderer,
   mediaRenderer,
   fileInfoRenderer,

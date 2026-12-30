@@ -12,7 +12,7 @@ const FILE_INFO_TYPES: Record<string, string[]> = {
   other: [
     "exe", "dll", "so", "dylib", "class", "pyc", "wasm",
     "db", "sqlite", "sqlite3", "parquet", "pkl", "npy", "npz", "onnx", "pt", "pth", "h5", "safetensors",
-    "doc", "docx", "ppt", "pptx", "odt", "ods", "odp", "pages", "numbers", "psd", "ai", "sketch", "fig",
+    "doc", "ppt", "odt", "ods", "odp", "pages", "numbers", "psd", "ai", "sketch", "fig",
   ],
 };
 

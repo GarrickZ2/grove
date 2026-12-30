@@ -13,6 +13,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@aiden0z/pptx-renderer": "1.4.0",
     "@elevenlabs/client": "1.44.1",
     "@emoji-mart/data": "^1.2.1",
     "@excalidraw/excalidraw": "^0.18.1",
@@ -30,6 +31,7 @@
     "boring-avatars": "^2.0.4",
     "cronstrue": "^3.71.0",
     "d3-force": "^3.0.1",
+    "docx-preview": "0.4.1",
     "emoji-mart": "^5.6.0",
     "flexlayout-react": "^0.8.19",
     "framer-motion": "^15.0.3",

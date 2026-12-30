@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Word and PowerPoint files** — `.docx` and `.pptx` files show their pages and slides in the file preview and in Code Review.
+
 ## [0.17.3] - 2026-12-29
 
 ### Added

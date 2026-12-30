@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite'
+import { build, defineConfig, type Plugin } from 'vite'
 import { basename, resolve } from 'path'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -63,6 +63,34 @@ function dropMonacoSourceMaps(): Plugin {
   }
 }
 
+/**
+ * `import source from './x.ts?frame'` — the script and all it imports, bundled
+ * into one string, for a sandboxed frame that can load nothing itself.
+ */
+function frameScripts(): Plugin {
+  return {
+    name: 'frame-scripts',
+    enforce: 'pre',
+    async load(id) {
+      if (!id.endsWith('?frame')) return
+      const entry = id.slice(0, -'?frame'.length)
+      this.addWatchFile(entry)
+      const result = await build({
+        configFile: false,
+        logLevel: 'warn',
+        define: { 'process.env.NODE_ENV': '"production"' },
+        build: {
+          write: false,
+          copyPublicDir: false,
+          lib: { entry, formats: ['iife'], name: 'frame' },
+        },
+      })
+      const [{ output }] = result as { output: { code: string }[] }[]
+      return { code: `export default ${JSON.stringify(output[0].code)}`, map: { mappings: '' } }
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
   plugins: [
@@ -90,6 +118,7 @@ export default defineConfig(({ mode }) => ({
       },
     }),
     tailwindcss(),
+    frameScripts(),
     dropMonacoSourceMaps(),
   ],
   // In perf mode, swap react-dom for the profiling-enabled build so
