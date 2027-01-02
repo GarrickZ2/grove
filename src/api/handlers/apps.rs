@@ -107,6 +107,7 @@ pub async fn delete(Path(id): Path<String>) -> ApiResult<StatusCode> {
 pub struct AccessRequest {
     items: Vec<store::Answer>,
     allow: bool,
+    group: Option<store::Group>,
 }
 
 /// POST /api/v1/apps/{id}/access: the user's answer to what an App asks for.
@@ -116,7 +117,7 @@ pub async fn decide_access(
 ) -> ApiResult<Json<AppView>> {
     let app = find(&id).await?;
     blocking(move || {
-        store::decide(&id, &request.items, request.allow)?;
+        store::decide_access(&id, &request.items, request.allow, request.group)?;
         Ok(view(app))
     })
     .await
@@ -523,7 +524,8 @@ fn with_client(html: &str, depth: usize) -> String {
         "../".repeat(depth)
     };
     let map = format!(
-        r#"<script type="importmap">{{"imports":{{"grove-app":"{up}__grove/app.js"}}}}</script>{WITH_COOKIES}"#
+        r#"<script type="importmap">{{"imports":{{"grove-app":"{up}__grove/app.js"}}}}</script>{WITH_COOKIES}<script>{}</script>"#,
+        include_str!("../../apps/assets/recording.js")
     );
     // ASCII lowercase keeps byte positions.
     let lower = html.to_ascii_lowercase();

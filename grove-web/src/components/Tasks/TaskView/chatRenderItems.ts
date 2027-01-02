@@ -73,7 +73,7 @@ export function buildSequentialRenderItems(
 
   messages.forEach((msg, offset) => {
     const i = startIndex + offset;
-    if (msg.type === "plan_document") return;
+    if (msg.type === "plan_document" || msg.type === "moved") return;
     if (msg.type === "tool" && !shouldRenderTimelineTool(msg)) return;
     if (msg.type === "thinking" && msg.complete) {
       // Keep completed reasoning in history but out of the transcript.
@@ -197,7 +197,7 @@ function buildNarratedTurnItems(messages: ChatMessage[], startIndex: number): Re
 
   messages.forEach((message, offset) => {
     const index = startIndex + offset;
-    if (message.type === "plan_document" || message.type === "auth_required") return;
+    if (message.type === "plan_document" || message.type === "moved" || message.type === "auth_required") return;
     if (message.type === "tool" && !shouldRenderTimelineTool(message)) return;
     if (message.type === "tool" || message.type === "thinking") {
       process.push({ message, index });
@@ -256,7 +256,7 @@ function liveSegment(entries: ChatMessage[], startIndex: number, startedAt?: num
       processItems.push({ message, index });
     } else if (message.type === "tool") {
       if (shouldRenderTimelineTool(message)) processItems.push({ message, index });
-    } else if (message.type !== "plan_document" && message.type !== "auth_required") {
+    } else if (message.type !== "plan_document" && message.type !== "moved" && message.type !== "auth_required") {
       passthrough.push({ kind: "single", message, index });
     }
   }
@@ -333,7 +333,7 @@ function compactCompletedSegment(turnEntries: ChatMessage[], startIndex: number,
             message.type !== "assistant" &&
             message.type !== "thinking" &&
             message.type !== "tool" &&
-            message.type !== "plan_document",
+            message.type !== "plan_document" && message.type !== "moved",
         );
       passthrough.forEach(({ message, index }) =>
         items.push({ kind: "single", message, index }),
@@ -564,6 +564,17 @@ export function toolTimelineWindow(rows: ToolTimelineRow[], expanded: boolean) {
 }
 
 /** Namespace disclosures independently of the legacy auto-expanded section ID. */
+/** Section ids count from the first message shown; count from the one loaded first, so that loading earlier turns keeps them. */
+export function anchorSectionIds(items: RenderItem[], prepended: number): RenderItem[] {
+  if (prepended === 0) return items;
+  const anchored = (id: string) => id.replace(/-(\d+)$/, (_, index: string) => `-${Number(index) - prepended}`);
+  return items.map((item) => item.kind !== "work-summary" ? item : {
+    ...item,
+    sectionId: anchored(item.sectionId),
+    ...(item.disclosure ? { disclosure: { ...item.disclosure, id: anchored(item.disclosure.id) } } : {}),
+  });
+}
+
 export function toolTimelineExpansionKey(sectionId: string, kind: "files" | "background" | "detail" | "earlier", rowKey = ""): string {
   return JSON.stringify(["tool-timeline", sectionId, kind, rowKey]);
 }

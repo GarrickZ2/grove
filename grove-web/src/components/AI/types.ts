@@ -123,6 +123,10 @@ export type AudioSettings = {
   maxDuration: number;
   /** Min recording duration in seconds; below = discard as accidental (default 2) */
   minDuration: number;
+  /** Dictate into any app (macOS desktop). */
+  globalDictation: boolean;
+  /** Silence the Mac's sound while recording. */
+  muteWhileRecording: boolean;
   reviseEnabled: boolean;
   reviseProvider: string;
   reviseModel: string;

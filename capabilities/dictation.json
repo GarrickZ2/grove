@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/schema.json",
+  "identifier": "dictation",
+  "description": "Dictation card — shows itself, pastes what was said and mutes the sound output.",
+  "windows": [
+    "dictation"
+  ],
+  "local": true,
+  "remote": {
+    "urls": [
+      "http://localhost:*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-remote-auth",
+    "allow-dictation-prepare",
+    "allow-dictation-show",
+    "allow-dictation-hide",
+    "allow-dictation-pointer-over",
+    "allow-dictation-deliver",
+    "allow-dictation-copy",
+    "allow-dictation-mute"
+  ]
+}

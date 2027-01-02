@@ -266,10 +266,8 @@
 .oc-dictation .oc-bar { gap: 10px; }
 .oc-dictation .oc-tool { background: var(--oc-fill2); color: var(--color-text); }
 .oc-dictation-time { flex: none; color: var(--oc-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.oc-dictation-time[data-ending] { color: var(--color-warning); font-weight: 600; }
 .oc-dictation-error { min-width: 0; flex: 1; color: var(--oc-rose); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
-.oc-wave { display: flex; height: 24px; min-width: 0; flex: 1; align-items: center; justify-content: flex-end; gap: 3px; overflow: hidden; }
-.oc-wave i { width: 3px; flex: none; border-radius: 2px; background: var(--color-text); transition: height 90ms linear; }
-.oc-wave.is-still { opacity: .35; }
 
 /* The orb: send, queue, stop, save — one flat button that morphs. Ink like
    the sign-in page's primary button, so it inverts in dark themes. */

@@ -1,12 +1,15 @@
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Folder, LoaderCircle, Square, X } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { SubagentAvatar } from "./SubagentAvatar";
-import { flattenSubagentMessages, subagentPreview, subagentStatus, type SubagentMessage } from "./subagents";
+import { flattenSubagentMessages, hasSubagentWork, subagentPreview, subagentStatus, type SubagentMessage } from "./subagents";
 import { useOrbitConversation } from "./conversation/OrbitConversationContext";
+import type { SubagentDetailsStatus } from "./useSubagentDetails";
 
-export function SubagentsPanel({ agents, selectedId, connected, onSelect, onClose, onCancel, onOpenRequest, renderActivity }: {
+export function SubagentsPanel({ agents, selectedId, details = "ready", connected, onSelect, onClose, onCancel, onOpenRequest, renderActivity }: {
   agents: SubagentMessage[];
   selectedId?: string;
+  /** Whether the selected one's work has been loaded. */
+  details?: SubagentDetailsStatus;
   connected: boolean;
   onSelect: (id?: string) => void;
   onClose: () => void;
@@ -26,6 +29,8 @@ export function SubagentsPanel({ agents, selectedId, connected, onSelect, onClos
   const request = selected && flattenSubagentMessages(selected.messages).find((message) => (message.type === "permission" || (message.type === "elicitation" && !message.snapshot.opened)) && !message.resolved);
   const canCancel = selected && onCancel && connected && selected.capabilities?.cancel != null && !["idle", "_completed", "_failed", "_cancelled"].includes(selected.state?.state ?? "");
   const orbit = useOrbitConversation();
+  const loading = selected && details === "loading" && !hasSubagentWork(selected);
+  const empty = loading ? "Loading activity…" : details === "failed" ? "Activity could not be loaded." : "Waiting for the first update…";
   if (orbit) {
     const tone = (state: string) => state === "Running" ? "is-running" : state === "Needs your input" ? "is-ask" : /fail|error|cancel/i.test(state) ? "is-failed" : state === "Completed" ? "is-done" : "";
     return (
@@ -43,7 +48,7 @@ export function SubagentsPanel({ agents, selectedId, connected, onSelect, onClos
             {selected.description && !selected.description.startsWith("Delegated task for ") && <p className="oc-sub-lede" title={selected.description}>{selected.description}</p>}
             {selected.cwd && <p className="oc-sub-cwd" title={selected.cwd}><Folder aria-hidden="true" /><span>{selected.cwd}</span></p>}
             {request && <button type="button" className="oc-ask-link" onClick={() => onOpenRequest(request.type === "permission" ? "permission" : "elicitation")}><span>{request.type === "permission" ? "Permission requested" : "Your response is needed"}</span><ArrowUpRight aria-hidden="true" /></button>}
-            {selected.messages.length ? renderActivity(selected) : <p className="oc-tray-empty">Waiting for the first update…</p>}
+            {selected.messages.length && !loading ? renderActivity(selected) : <p className="oc-tray-empty" role={loading ? "status" : undefined}>{empty}</p>}
           </div>
         ) : (
           groups.map((group) => <Fragment key={group.label}>
@@ -87,7 +92,7 @@ export function SubagentsPanel({ agents, selectedId, connected, onSelect, onClos
           {selected.description && !selected.description.startsWith("Delegated task for ") && <p className="mb-3 line-clamp-2 text-xs leading-relaxed text-[var(--color-text-muted)]" title={selected.description}>{selected.description}</p>}
           {selected.cwd && <p className="mb-3 flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-[var(--color-text-muted)]" title={selected.cwd}><Folder size={12} className="shrink-0" aria-hidden="true" /><span className="truncate">{selected.cwd}</span></p>}
           {request && <button type="button" onClick={() => onOpenRequest(request.type === "permission" ? "permission" : "elicitation")} className="mb-3 flex w-full items-center justify-between rounded-lg bg-[color-mix(in_srgb,var(--color-highlight)_9%,transparent)] px-3 py-2 text-xs text-[var(--color-highlight)]"><span>{request.type === "permission" ? "Permission requested" : "Your response is needed"}</span><ArrowUpRight size={14} /></button>}
-          {selected.messages.length ? renderActivity(selected) : <p className="py-8 text-center text-xs text-[var(--color-text-muted)]">Waiting for the first update…</p>}
+          {selected.messages.length && !loading ? renderActivity(selected) : <p className="py-8 text-center text-xs text-[var(--color-text-muted)]" role={loading ? "status" : undefined}>{empty}</p>}
         </div>
       ) : (
         groups.map((group) => <div key={group.label} role="group" aria-label={`${group.label} subagents`} className="space-y-0.5 p-1.5">

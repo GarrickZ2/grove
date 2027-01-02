@@ -6,6 +6,7 @@
 //! everything it asks for is checked and done here (`host`).
 
 pub mod access;
+mod commands;
 pub mod data;
 pub mod host;
 pub mod manifest;
@@ -146,6 +147,7 @@ struct Live {
     /// SQLite's count of changes other processes made to the data.
     outside: Mutex<Option<i64>>,
     logs: Mutex<VecDeque<LogEntry>>,
+    jobs: Mutex<commands::Jobs>,
     syncing: Mutex<()>,
 }
 
@@ -304,7 +306,10 @@ pub fn sync(id: &str) -> Result<(), String> {
     match result {
         Ok(version) => {
             let _ = store::renamed(id, &version.manifest);
+            let mut jobs = live.jobs.lock().unwrap();
+            jobs.retain_commands(&version.manifest.access.commands);
             *live.version.lock().unwrap() = Some(Arc::new(version));
+            drop(jobs);
             *live.broken.lock().unwrap() = None;
             announce(id, Change::Code);
             Ok(())
@@ -548,6 +553,7 @@ pub struct Status {
     pub functions: Vec<String>,
     pub tables: Vec<String>,
     pub access: Vec<store::AccessItem>,
+    pub access_groups: HashMap<String, bool>,
     pub sharing: Sharing,
 }
 
@@ -707,6 +713,7 @@ pub fn status(id: &str) -> Status {
             functions: version.functions.clone(),
             tables: version.manifest.tables.keys().cloned().collect(),
             access: store::access(id, &version.manifest),
+            access_groups: store::access_groups(id),
         },
         None => Status {
             error,
@@ -975,7 +982,9 @@ pub fn delete(id: &str) -> Result<(), String> {
     if !is_id(id) {
         return Err("No such app".into());
     }
-    LIVE.lock().unwrap().remove(&dir(id));
+    if let Some(live) = LIVE.lock().unwrap().remove(&dir(id)) {
+        live.jobs.lock().unwrap().retain_commands(&[]);
+    }
     match std::fs::remove_dir_all(dir(id)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.to_string()),
         _ => {}

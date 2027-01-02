@@ -6,10 +6,6 @@ import type { SettingsPageProps } from "./types";
 export function ChatPage({ settings }: SettingsPageProps) {
   const { sendMode, setSendMode } = useSendModeSetting();
   const {
-    chatHistoryRecentTurns,
-    setChatHistoryRecentTurns,
-    chatHistoryRecentTurnsDraft,
-    setChatHistoryRecentTurnsDraft,
     recentSessions,
     setRecentSessions,
     recentSessionsDraft,
@@ -37,11 +33,6 @@ export function ChatPage({ settings }: SettingsPageProps) {
     setRecentSessionsDraft(String(next));
   };
 
-  const commitRecentTurns = () => {
-    const next = Math.max(1, Math.min(10000, Math.floor(Number(chatHistoryRecentTurnsDraft) || chatHistoryRecentTurns)));
-    setChatHistoryRecentTurns(next);
-    setChatHistoryRecentTurnsDraft(String(next));
-  };
 
   return (
     <>
@@ -71,39 +62,6 @@ export function ChatPage({ settings }: SettingsPageProps) {
             onChange={(next) => setShowAgentNarration(next === "all")}
           />
         </Row>
-        <Row title="Messages to load">
-          <Segmented
-            ariaLabel="Messages to load"
-            value={chatHistoryRecentTurns > 0 ? "recent" : "all"}
-            options={[
-              { value: "all", label: "All" },
-              { value: "recent", label: "Recent" },
-            ]}
-            onChange={(next) => {
-              if (next === "all") {
-                setChatHistoryRecentTurns(0);
-                setChatHistoryRecentTurnsDraft("0");
-              } else {
-                setChatHistoryRecentTurns(50);
-                setChatHistoryRecentTurnsDraft("50");
-              }
-            }}
-          />
-        </Row>
-        {chatHistoryRecentTurns > 0 ? (
-          <Row title="Recent turns">
-            <input
-              type="number"
-              min={1}
-              max={10000}
-              className="oui-field"
-              value={chatHistoryRecentTurnsDraft}
-              onChange={(event) => setChatHistoryRecentTurnsDraft(event.target.value)}
-              onBlur={commitRecentTurns}
-              aria-label="Recent chat turns to load"
-            />
-          </Row>
-        ) : null}
         <Row title="Sessions kept in memory" description="Recent sessions and Buddies that open instantly. 0 turns this off.">
           <input
             type="number"

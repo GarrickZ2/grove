@@ -210,7 +210,9 @@ pub async fn execute(agent: String, cwd: String) {
         // 读取流式响应直到 Complete 或 Error
         loop {
             let update = match update_rx.recv().await {
-                Ok(AcpUpdate::SubagentEvent { session_id, event }) => {
+                Ok(AcpUpdate::SubagentEvent {
+                    session_id, event, ..
+                }) => {
                     eprintln!("[Subagent {session_id}]");
                     Ok(*event)
                 }

@@ -41,7 +41,11 @@ pub async fn app_open(
             "try {{ sessionStorage.setItem('grove:machine-api-base', {base}); }} catch {{}}"
         ));
     }
-    builder.build().map(|_| ()).map_err(|e| e.to_string())
+    let window = builder.build().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    crate::cli::gui::allow_microphone(&window);
+    drop(window);
+    Ok(())
 }
 
 /// `grove://apps/{id}` from outside Grove.

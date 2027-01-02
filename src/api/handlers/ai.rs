@@ -652,6 +652,8 @@ pub struct AudioSettingsResponse {
     pub ptt_activation_delay_ms: u32,
     pub max_duration: u32,
     pub min_duration: u32,
+    pub global_dictation: bool,
+    pub mute_while_recording: bool,
     pub revise_enabled: bool,
     pub revise_provider: String,
     pub revise_model: String,
@@ -694,6 +696,10 @@ pub struct SaveAudioGlobalRequest {
     pub ptt_activation_delay_ms: u32,
     pub max_duration: u32,
     pub min_duration: u32,
+    #[serde(default)]
+    pub global_dictation: bool,
+    #[serde(default)]
+    pub mute_while_recording: bool,
     pub revise_enabled: bool,
     pub revise_provider: String,
     #[serde(default)]
@@ -759,6 +765,8 @@ pub async fn get_audio(Query(query): Query<AudioQuery>) -> Json<AudioSettingsRes
         ptt_activation_delay_ms: global.ptt_activation_delay_ms,
         max_duration: global.max_duration,
         min_duration: global.min_duration,
+        global_dictation: global.global_dictation,
+        mute_while_recording: global.mute_while_recording,
         revise_enabled: global.revise_enabled,
         revise_provider,
         revise_model,
@@ -801,6 +809,8 @@ pub async fn save_audio_global(
         ptt_activation_delay_ms: req.ptt_activation_delay_ms,
         max_duration: req.max_duration,
         min_duration: req.min_duration,
+        global_dictation: req.global_dictation,
+        mute_while_recording: req.mute_while_recording,
         revise_enabled: req.revise_enabled,
         revise_provider: req.revise_provider,
         revise_model: req.revise_model,
@@ -859,6 +869,34 @@ pub struct TranscribeResponse {
     pub revised: Option<String>,
     /// Final text to use (revised if available, otherwise raw)
     pub r#final: String,
+    /// The caller asked to revise in a second step (`/ai/revise`), and it is due.
+    pub revision_due: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReviseRequest {
+    pub text: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+}
+
+/// POST /api/v1/ai/revise — the second step of a recording transcribed with
+/// `revise=later`. A failed revision keeps the text as it was heard.
+pub async fn revise_transcript(Json(req): Json<ReviseRequest>) -> Json<TranscribeResponse> {
+    let global = ai::load_audio_global();
+    let project = req.project_id.as_deref().map(ai::load_audio_project);
+    let revised = super::ai_stream::revise(&global, project.as_ref(), &req.text).await;
+    let r#final = apply_heard_as(
+        &global,
+        project.as_ref(),
+        revised.as_deref().unwrap_or(&req.text),
+    );
+    Json(TranscribeResponse {
+        raw: req.text,
+        revised,
+        r#final,
+        revision_due: false,
+    })
 }
 
 /// POST /api/v1/ai/transcribe
@@ -866,6 +904,7 @@ pub struct TranscribeResponse {
 /// Accepts multipart form:
 /// - `audio`: audio file (webm/wav/mp3)
 /// - `project_id` (optional): project ID for project-scoped settings
+/// - `revise` (optional): `later` returns what was heard at once
 pub async fn transcribe(multipart: Multipart) -> Result<Json<TranscribeResponse>, Response> {
     transcribe_recording(multipart)
         .await
@@ -888,6 +927,7 @@ async fn transcribe_recording(
     let mut audio_data: Option<Vec<u8>> = None;
     let mut audio_ext = "webm".to_string();
     let mut project_id: Option<String> = None;
+    let mut revise_later = false;
 
     // Parse multipart fields
     while let Some(field) = multipart.next_field().await.map_err(|_| bad_request())? {
@@ -908,6 +948,9 @@ async fn transcribe_recording(
             }
             "project_id" => {
                 project_id = Some(field.text().await.map_err(|_| bad_request())?);
+            }
+            "revise" => {
+                revise_later = field.text().await.map_err(|_| bad_request())? == "later";
             }
             _ => {}
         }
@@ -955,46 +998,27 @@ async fn transcribe_recording(
 
     // ── Step 2: Revise (optional) ───────────────────────────────────────────
 
-    let revised = if global.revise_enabled {
-        if let Some(provider) = revision_choice(&global) {
-            let system_prompt =
-                build_revision_prompt(&global, project_settings.as_ref(), &raw_transcript);
-            let r_base_url = provider.base_url.clone();
-            let r_api_key = provider.api_key.clone();
-            let r_model = provider.model.clone();
-            let r_transcript = raw_transcript.clone();
-
-            match tokio::task::spawn_blocking(move || {
-                call_revision_api(
-                    &r_base_url,
-                    &r_api_key,
-                    &r_model,
-                    &system_prompt,
-                    &r_transcript,
-                )
-            })
-            .await
-            .map_err(|_| broken())?
-            {
-                Ok(text) => Some(text),
-                Err(e) => {
-                    eprintln!("[transcribe] Revision API error: {}", e);
-                    None
-                }
-            }
-        } else {
-            None
-        }
-    } else {
+    let revision_due = revise_later
+        && global.revise_enabled
+        && !raw_transcript.is_empty()
+        && revision_choice(&global).is_some();
+    let revised = if revision_due {
         None
+    } else {
+        super::ai_stream::revise(&global, project_settings.as_ref(), &raw_transcript).await
     };
 
-    let final_text = revised.as_deref().unwrap_or(&raw_transcript).to_string();
+    let final_text = apply_heard_as(
+        &global,
+        project_settings.as_ref(),
+        revised.as_deref().unwrap_or(&raw_transcript),
+    );
 
     Ok(Json(TranscribeResponse {
         raw: raw_transcript,
         revised,
         r#final: final_text,
+        revision_due,
     }))
 }
 
@@ -1039,7 +1063,7 @@ pub(crate) fn transcribe_with(
         );
     }
     if super::ai_stream::is_elevenlabs(provider) {
-        return call_elevenlabs_transcription(provider, model, recording, language);
+        return call_elevenlabs_transcription(provider, model, recording, language, &hints.terms);
     }
     call_transcription_api(
         &provider.base_url,
@@ -1048,7 +1072,69 @@ pub(crate) fn transcribe_with(
         recording.audio,
         recording.filename,
         language,
+        &hints.terms,
     )
+}
+
+/// How a model of OpenAI's API takes vocabulary.
+pub(crate) enum OpenAiVocabulary {
+    Keywords(Vec<String>),
+    Prompt(String),
+    None,
+}
+
+/// Whisper reads 224 tokens of prompt; the others are not far above.
+const MAX_PROMPT_CHARS: usize = 400;
+const MAX_KEYWORDS: usize = 200;
+
+/// Only models documented to take it: another refuses the whole recording.
+pub(crate) fn openai_vocabulary(model: &str, terms: &[String]) -> OpenAiVocabulary {
+    let name = model.rsplit('/').next().unwrap_or(model);
+    // One forbidden character makes the API refuse the request.
+    let terms: Vec<&String> = terms
+        .iter()
+        .filter(|t| !t.contains(['<', '>', '\r', '\n']))
+        .collect();
+    if terms.is_empty() || name.contains("diarize") {
+        return OpenAiVocabulary::None;
+    }
+    if name.starts_with("gpt-transcribe") || name.starts_with("gpt-live-transcribe") {
+        return OpenAiVocabulary::Keywords(terms.into_iter().take(MAX_KEYWORDS).cloned().collect());
+    }
+    if !(name.starts_with("whisper")
+        || name.starts_with("gpt-4o-transcribe")
+        || name.starts_with("gpt-4o-mini-transcribe"))
+    {
+        return OpenAiVocabulary::None;
+    }
+    let mut prompt = String::new();
+    for term in terms {
+        if prompt.chars().count() + term.chars().count() + 2 > MAX_PROMPT_CHARS {
+            break;
+        }
+        if !prompt.is_empty() {
+            prompt.push_str(", ");
+        }
+        prompt.push_str(term);
+    }
+    if prompt.is_empty() {
+        OpenAiVocabulary::None
+    } else {
+        OpenAiVocabulary::Prompt(prompt)
+    }
+}
+
+/// The terms ElevenLabs accepts: up to 50 characters and 5 words, no brackets.
+/// More than 100 would bill every recording as at least 20 seconds.
+pub(crate) fn elevenlabs_keyterms(terms: &[String]) -> impl Iterator<Item = &String> {
+    terms
+        .iter()
+        .filter(|t| {
+            t.chars().count() <= 50
+                && t.split_whitespace().count() <= 5
+                && !t.contains(['<', '>', '{', '}', '[', ']', '\\'])
+        })
+        .take(100)
 }
 
 /// ElevenLabs Scribe: `POST /v1/speech-to-text`.
@@ -1057,6 +1143,7 @@ fn call_elevenlabs_transcription(
     model: &str,
     recording: &Recording,
     language: Option<&str>,
+    terms: &[String],
 ) -> Result<String, String> {
     let url = format!(
         "{}/v1/speech-to-text",
@@ -1072,6 +1159,9 @@ fn call_elevenlabs_transcription(
         recording.audio,
     );
     append_multipart_text(&mut body, &boundary, "model_id", model);
+    for term in elevenlabs_keyterms(terms) {
+        append_multipart_text(&mut body, &boundary, "keyterms", term);
+    }
     if let Some(lang) = language {
         append_multipart_text(
             &mut body,
@@ -1088,7 +1178,7 @@ fn call_elevenlabs_transcription(
             "Content-Type",
             &format!("multipart/form-data; boundary={}", boundary),
         )
-        .timeout(std::time::Duration::from_secs(60))
+        .timeout(super::ai_soniox::UPLOAD_WAIT)
         .send_bytes(&body);
     match response {
         Ok(resp) => {
@@ -1119,6 +1209,7 @@ fn call_transcription_api(
     audio_data: &[u8],
     filename: &str,
     language: Option<&str>,
+    terms: &[String],
 ) -> Result<String, String> {
     let url = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
 
@@ -1139,6 +1230,18 @@ fn call_transcription_api(
         append_multipart_text(&mut body, &boundary, "language", &iso);
     }
 
+    match openai_vocabulary(model, terms) {
+        OpenAiVocabulary::Keywords(words) => {
+            for word in &words {
+                append_multipart_text(&mut body, &boundary, "keywords[]", word);
+            }
+        }
+        OpenAiVocabulary::Prompt(prompt) => {
+            append_multipart_text(&mut body, &boundary, "prompt", &prompt);
+        }
+        OpenAiVocabulary::None => {}
+    }
+
     // Every provider of this API answers JSON; OpenRouter refuses plain text.
     append_multipart_text(&mut body, &boundary, "response_format", "json");
 
@@ -1151,7 +1254,7 @@ fn call_transcription_api(
             "Content-Type",
             &format!("multipart/form-data; boundary={}", boundary),
         )
-        .timeout(std::time::Duration::from_secs(60))
+        .timeout(super::ai_soniox::UPLOAD_WAIT)
         .send_bytes(&body);
 
     match response {
@@ -1229,6 +1332,51 @@ pub(crate) fn call_revision_api(
         .as_str()
         .map(|s| s.trim().to_string())
         .ok_or_else(|| "No content in response".to_string())
+}
+
+/// Write every vocabulary term the way the user spells it, wherever the text
+/// has one of its "heard as" forms. One pass, longest form first, so a
+/// replacement is never replaced again; a project's rule beats a global one.
+pub(crate) fn apply_heard_as(
+    global: &ai::AudioSettingsGlobal,
+    project: Option<&ai::AudioSettingsProject>,
+    text: &str,
+) -> String {
+    let mut rules: Vec<(Vec<char>, &str)> = project
+        .into_iter()
+        .flat_map(|p| p.replacements.iter())
+        .chain(global.replacements.iter())
+        .map(|r| (r.from.trim().chars().collect::<Vec<char>>(), r.to.as_str()))
+        .filter(|(from, _)| !from.is_empty())
+        .collect();
+    rules.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+
+    let chars: Vec<char> = text.chars().collect();
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    // "Grow" is not in "Growth"; Chinese has no such boundary.
+    let joined = |a: char, b: char| a.is_ascii_alphanumeric() && b.is_ascii_alphanumeric();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let hit = rules.iter().find(|(from, _)| {
+            let end = at + from.len();
+            end <= chars.len()
+                && from.iter().zip(&chars[at..end]).all(|(a, b)| same(*a, *b))
+                && !(at > 0 && joined(chars[at - 1], chars[at]))
+                && !(end < chars.len() && joined(chars[end - 1], chars[end]))
+        });
+        match hit {
+            Some((from, to)) => {
+                out.push_str(to);
+                at += from.len();
+            }
+            None => {
+                out.push(chars[at]);
+                at += 1;
+            }
+        }
+    }
+    out
 }
 
 /// Max entries per vocabulary category in the revision prompt
@@ -1477,5 +1625,68 @@ pub(crate) fn language_to_iso(lang: &str) -> String {
         "portuguese" => "pt".to_string(),
         "russian" => "ru".to_string(),
         other => other.to_string(), // Pass through if already ISO code
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+
+    fn settings(rules: &[(&str, &str)]) -> ai::AudioSettingsGlobal {
+        ai::AudioSettingsGlobal {
+            replacements: rules
+                .iter()
+                .map(|(from, to)| ai::ReplacementRule {
+                    from: from.to_string(),
+                    to: to.to_string(),
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn heard_as_forms_become_the_term() {
+        let global = settings(&[("索尼克斯", "Soniox"), ("grow", "Grove"), ("Grove", "Loop")]);
+        let write = |text: &str| apply_heard_as(&global, None, text);
+        assert_eq!(write("用索尼克斯转写"), "用Soniox转写");
+        // Any case, whole words, and never replaced twice.
+        assert_eq!(write("Open Grow, growth"), "Open Grove, growth");
+        assert_eq!(write("打开Grow吧"), "打开Grove吧");
+        assert_eq!(write(""), "");
+    }
+
+    #[test]
+    fn the_longest_form_and_the_project_win() {
+        let global = settings(&[("cube", "Cube"), ("cube control", "kubectl")]);
+        assert_eq!(
+            apply_heard_as(&global, None, "run cube control on the cube"),
+            "run kubectl on the Cube"
+        );
+        let project = ai::AudioSettingsProject {
+            replacements: settings(&[("cube", "QUBE")]).replacements,
+            ..Default::default()
+        };
+        assert_eq!(apply_heard_as(&global, Some(&project), "cube"), "QUBE");
+    }
+
+    #[test]
+    fn each_model_gets_vocabulary_the_way_it_takes_it() {
+        let terms = vec!["Grove".to_string(), "a<b".to_string(), "Soniox".to_string()];
+        assert!(matches!(
+            openai_vocabulary("gpt-transcribe", &terms),
+            OpenAiVocabulary::Keywords(words) if words == ["Grove", "Soniox"]
+        ));
+        assert!(matches!(
+            openai_vocabulary("openai/whisper-1", &terms),
+            OpenAiVocabulary::Prompt(prompt) if prompt == "Grove, Soniox"
+        ));
+        for model in ["gpt-4o-transcribe-diarize", "voxtral-mini"] {
+            assert!(matches!(
+                openai_vocabulary(model, &terms),
+                OpenAiVocabulary::None
+            ));
+        }
+        assert_eq!(elevenlabs_keyterms(&terms).count(), 2);
     }
 }

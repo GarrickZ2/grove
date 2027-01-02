@@ -1,4 +1,5 @@
 import type { AgentContentBlock } from "./agentContentBlocks";
+import { prettyJson } from "./toolCallText";
 
 export type ToolCallContentData =
   | { type: "content"; content: AgentContentBlock }
@@ -42,20 +43,9 @@ export function hasReadableToolInput(input: ToolCallInputData[] | undefined): bo
 export function formatToolInputValue(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return value;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return value;
-    try {
-      parsed = JSON.parse(`[${trimmed}]`);
-    } catch {
-      return value;
-    }
-  }
-  return parsed && typeof parsed === "object"
-    ? JSON.stringify(parsed, null, 2)
-    : value;
+  return prettyJson(trimmed)
+    ?? (trimmed.startsWith("{") && trimmed.endsWith("}") ? prettyJson(`[${trimmed}]`) : undefined)
+    ?? value;
 }
 
 function hasReadableContentBlock(block: AgentContentBlock): boolean {
@@ -165,6 +155,7 @@ function expandEmbeddedMcpResult(item: ToolCallContentData): ToolCallContentData
           type: "image",
           data: block.data,
           mime_type: mimeType || "image/png",
+          ...(typeof block.src === "string" ? { src: block.src } : {}),
         },
       }];
     }

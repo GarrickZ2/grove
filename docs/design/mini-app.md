@@ -24,6 +24,7 @@
 | 改动 | 直接生效 | 自己立刻看到；访客等 Release 后才看到 |
 | 要确认什么 | 创建 | 每次 Release |
 | 本机文件、网络 | 写明即可用，可关闭 | 默认不可用，由 app 声明、用户在发布时逐项开启 |
+| 本机命令 | 默认关闭，在 Extensions 逐项授权 | 不可用 |
 | 角色 | 没有 | 有 |
 
 无论从哪登录 Grove，用户自己都是 `owner`，不算访客。从 Grove Remote 打开时，app 读的仍是运行 Grove 那台电脑上的文件夹。
@@ -173,7 +174,7 @@ app.on("change", refresh);                  // 数据变化时由 Grove 推送
 | 接口 | 说明 |
 |---|---|
 | `ctx.user` | `{ id, name, role, isOwner }`，由 Grove 填写，不取自请求内容。访客的 `id` 固定，`name` 由访客自填 |
-| `ctx.access` | 当前调用者实际可用的文件夹（`read` 或 `write`）和域名，供 app 自行适配 |
+| `ctx.access` | 当前调用者实际可用的文件夹（`read` 或 `write`）、域名和命令，供 app 自行适配 |
 | `ctx.db` | 按调用者角色过滤的表操作 |
 | `ctx.elevated.db` | 不过滤。只有 manifest 里标了 `elevated` 的函数有 |
 | `ctx.files` | 本 app 的文件目录，同样按角色过滤 |
@@ -181,7 +182,7 @@ app.on("change", refresh);                  // 数据变化时由 Grove 推送
 | `ctx.folders.<name>` | `access` 里的文件夹，默认只读，声明 `write` 后可写入和删除 |
 | `ctx.fetch` | `access` 里的域名，只走 HTTPS，不跟随重定向 |
 
-要读文件夹或联网，在 `app.json` 里写明：
+要读文件夹、联网或执行命令，在 `app.json` 里写明：
 
 ```json
 "access": {
@@ -189,7 +190,8 @@ app.on("change", refresh);                  // 数据变化时由 Grove 推送
     "inbox": "~/Documents/Receipts",
     "reports": { "path": "~/Documents/Reports", "write": true, "share": "read" }
   },
-  "network": ["own.example.com", { "host": "api.example.com", "share": true }]
+  "network": ["own.example.com", { "host": "api.example.com", "share": true }],
+  "commands": ["git"]
 }
 ```
 
@@ -207,7 +209,11 @@ app.on("change", refresh);                  // 数据变化时由 Grove 推送
 - 系统目录、`~/Library`（云盘目录除外）和隐藏目录不能声明 `write` 或 `share`。
 - 在 macOS 上，删除的文件移入废纸篓；访客覆盖文件时，原文件也移入废纸篓。其他系统直接删除。
 
-写明的项默认可用，不询问。用户在 Extensions 里可以逐项关闭；关闭按名字记，Agent 改了同名文件夹的路径也不会重新打开。
+文件夹和域名默认可用。用户在 Extensions 里可以逐项关闭；关闭按名字记，Agent 改了同名文件夹的路径也不会重新打开。
+
+**分组授权**：Extensions 按网络、系统权限、文件夹、命令和后台计划分组。仅授权当前项会记录当前可用的项目，新增项目需要再次开启。始终授权会自动允许该组后续请求，单项关闭仍然有效。撤销整组会关闭所有项目和自动授权。未设置分组时沿用原有默认值。设置按应用保存，与访客共享权限分开。
+
+**执行命令**：在 `access.commands` 声明程序名或绝对路径。用户逐项开启，Grove 每次启动前检查应用、命令名和可执行路径。程序以用户身份运行，可以访问本机文件和网络。只有 owner 能用，访客和角色测试均不可用。用 `ctx.exec("git", ["--version"])` 直接传递参数，工作目录为应用的 `files/`。耗时任务用 `ctx.exec(name, args, { background: true })` 返回任务 ID，随后用 `ctx.job(id)` 查询结果，或用 `ctx.job(id, { cancel: true })` 取消。关窗后任务继续运行，权限撤销时 Grove 会取消本进程中对应的任务。
 
 **后台运行**：`"schedules": { "refresh": "5m" }` 让 Grove 按间隔调用函数，单位是 `m`、`h`、`d`，最短 1 分钟。Grove 开着就会执行，不需要打开窗口，也不经过 Agent。上一次没结束时不会重复开始；电脑休眠后只补一次。同一份数据上有多个 Grove 时，由数据库决定只有一个执行。每一项都显示在详情页，可以关闭，最近一次失败的原因也显示在那里。
 

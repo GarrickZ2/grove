@@ -52,6 +52,7 @@ pub mod studio_common;
 pub mod symbols;
 pub mod tasks;
 pub mod terminal;
+pub mod transcripts;
 pub mod update;
 pub mod url_metadata;
 pub mod version;

@@ -170,7 +170,7 @@ pub struct SessionPage {
     pub images: Vec<(String, String)>,
 }
 
-const HISTORY_FORMAT: &str = "history.jsonl holds one JSON event per line, tagged by \"type\" (user_message, message_chunk, tool_call, tool_call_update, permission_request, complete, ...). Search it with grep for a type or text rather than reading it whole.";
+const HISTORY_FORMAT: &str = "history.jsonl holds one JSON event per line, tagged by \"type\" (user_message, message_chunk, tool_call_v1, v2_tool_update, permission_request, complete, ...). Lines are in order of \"seq\". Images are files their \"uri\" names. Each subagent's own work is in subagents/<its session id>.jsonl next to it. Search with grep for a type or text rather than reading a file whole.";
 
 /// Read a Session as numbered entries, a page at a time.
 pub fn read_session(

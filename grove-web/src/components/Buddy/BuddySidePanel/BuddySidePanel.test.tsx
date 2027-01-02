@@ -94,7 +94,7 @@ describe("Buddy side panel", () => {
   const create = (dialog: Element) => act(async () => [...dialog.querySelectorAll("button")].find(item => item.textContent?.startsWith("Create"))!.click());
   // Day 28 of next month: visible after one "Next month" click from a
   // calendar opened on the current month.
-  const nextMonthDay = () => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth() + 1, 28); };
+  const nextMonthDay = (now = new Date()) => new Date(now.getFullYear(), now.getMonth() + 1, 28);
   const dayButton = (day: Date) => button(formatDate(day, { weekday: "long", month: "long", day: "numeric" }));
   it("bounds a recurring routine with an end date", async () => {
     const dialog = await draftRoutine("Until next month");
@@ -116,7 +116,10 @@ describe("Buddy side panel", () => {
     expect(document.querySelector('button[aria-label="Date range"]')).toBeNull();
     act(() => button("Date").click());
     act(() => button("Next month").click());
-    const day = nextMonthDay();
+    // A single run starts out as tomorrow, which may be next month already.
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const day = nextMonthDay(tomorrow);
     act(() => dayButton(day).click());
     await create(dialog);
     const saved = buddiesMock.routines(buddy.id).find(item => item.name === "Remind once")!;

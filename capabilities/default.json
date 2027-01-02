@@ -2,10 +2,14 @@
   "$schema": "https://schema.tauri.app/config/2/schema.json",
   "identifier": "default",
   "description": "Main window capabilities — full app surface (shell, file dialog, devtools).",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "local": true,
   "remote": {
-    "urls": ["http://localhost:*"]
+    "urls": [
+      "http://localhost:*"
+    ]
   },
   "permissions": [
     "core:default",
@@ -40,6 +44,10 @@
     "allow-setup-window-end",
     "allow-tray-take-pending-navigate",
     "allow-buddy-mini-open",
+    "allow-dictation-configure",
+    "allow-dictation-status",
+    "allow-dictation-request-permission",
+    "allow-dictation-mute",
     "allow-app-open",
     "allow-app-installed",
     "allow-app-install",

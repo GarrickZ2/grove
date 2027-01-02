@@ -84,8 +84,6 @@ export function useSettingsState() {
   const [chatRenderWindowTrigger, setChatRenderWindowTrigger] = useState(1500);
   const [chatRenderWindowLimitDraft, setChatRenderWindowLimitDraft] = useState("0");
   const [chatRenderWindowTriggerDraft, setChatRenderWindowTriggerDraft] = useState("1500");
-  const [chatHistoryRecentTurns, setChatHistoryRecentTurns] = useState(0);
-  const [chatHistoryRecentTurnsDraft, setChatHistoryRecentTurnsDraft] = useState("0");
   const [recentSessions, setRecentSessions] = useState(30);
   const [recentSessionsDraft, setRecentSessionsDraft] = useState("30");
   const [chatHistoryIncludeMedia, setChatHistoryIncludeMedia] = useState(true);
@@ -268,8 +266,6 @@ export function useSettingsState() {
     setChatRenderWindowTrigger(renderWindowTrigger);
     setChatRenderWindowLimitDraft(String(renderWindowLimit));
     setChatRenderWindowTriggerDraft(String(renderWindowTrigger));
-    setChatHistoryRecentTurns(preferences.recentTurns);
-    setChatHistoryRecentTurnsDraft(String(preferences.recentTurns));
     setRecentSessions(preferences.recentSessions);
     setRecentSessionsDraft(String(preferences.recentSessions));
     setChatHistoryIncludeMedia(preferences.includeMedia);
@@ -517,7 +513,6 @@ export function useSettingsState() {
   useEffect(() => {
     if (!isLoaded) return;
     const preferences = {
-      recentTurns: chatHistoryRecentTurns,
       includeMedia: chatHistoryIncludeMedia,
       includeToolDetails: chatHistoryIncludeToolDetails,
       showAgentNarration,
@@ -530,7 +525,7 @@ export function useSettingsState() {
     const isChange = lastSavedPrefsRef.current !== null && lastSavedPrefsRef.current !== serialized;
     lastSavedPrefsRef.current = serialized;
     if (isChange) void Promise.resolve().then(() => setSavedCount((count) => count + 1));
-  }, [isLoaded, chatHistoryRecentTurns, chatHistoryIncludeMedia, chatHistoryIncludeToolDetails, showAgentNarration, chatRenderWindowLimit, chatRenderWindowTrigger, recentSessions]);
+  }, [isLoaded, chatHistoryIncludeMedia, chatHistoryIncludeToolDetails, showAgentNarration, chatRenderWindowLimit, chatRenderWindowTrigger, recentSessions]);
 
   // Auto-save when any server config value changes (debounced)
   useEffect(() => {
@@ -828,10 +823,6 @@ export function useSettingsState() {
     chatAgentOptions,
     isChatAvailable,
     // Chat history + render window (browser-local)
-    chatHistoryRecentTurns,
-    setChatHistoryRecentTurns,
-    chatHistoryRecentTurnsDraft,
-    setChatHistoryRecentTurnsDraft,
     recentSessions,
     setRecentSessions,
     recentSessionsDraft,

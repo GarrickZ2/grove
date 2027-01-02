@@ -3,12 +3,12 @@ import { apiClient, appendHmacToUrl, getApiBaseUrl, getHomeApiBase, getMachineAp
 
 export type AccessState = "allowed" | "declined" | "unavailable";
 
-/** A folder or host an App uses, or a function Grove calls for it. On unless the user turns it off. */
+/** A permission the App requests. Commands start off and require individual approval. */
 export interface AppAccessItem {
-  kind: "folder" | "network" | "schedule";
+  kind: "folder" | "network" | "microphone" | "command" | "schedule";
   /** The name the App's code uses, the host, or the function. */
   name: string;
-  /** The folder's real path, the host, or how often: `5m`, `2h`, `1d`. */
+  /** The folder or executable path, the host, or how often: `5m`, `2h`, `1d`. */
   value: string;
   state: AccessState;
   /** A folder the app may also change files in. */
@@ -73,6 +73,8 @@ export interface GroveApp {
   /** Why its latest source does not run. The version before it still does. */
   error: string | null;
   access: AppAccessItem[];
+  /** A group decision controls whether new requests are allowed automatically. */
+  accessGroups?: Partial<Record<AppAccessItem["kind"], boolean>>;
   /** Its folder on the computer Grove runs on. */
   path: string;
   /** The Session that last changed it, while it is there. */
@@ -152,11 +154,14 @@ export const setAppVisitorRole = (id: string, visitor: string, role: string): Pr
   apiClient.put<{ role: string }, void>(`${appPath(id)}/visitors/${visitor}`, { role });
 export const removeAppVisitor = (id: string, visitor: string) => apiClient.delete(`${appPath(id)}/visitors/${visitor}`);
 
-export function decideAppAccess(id: string, items: AppAccessItem[], allow: boolean): Promise<GroveApp> {
-  return apiClient.post<{ items: Pick<AppAccessItem, "kind" | "name" | "value">[]; allow: boolean }, GroveApp>(
-    `${appPath(id)}/access`,
-    { items: items.map(({ kind, name, value }) => ({ kind, name, value })), allow },
-  );
+export function decideAppAccess(
+  id: string,
+  items: AppAccessItem[],
+  allow: boolean,
+  group?: { kind: AppAccessItem["kind"]; future: boolean },
+): Promise<GroveApp> {
+  const request = { items: items.map(({ kind, name, value }) => ({ kind, name, value })), allow, group };
+  return apiClient.post<typeof request, GroveApp>(`${appPath(id)}/access`, request);
 }
 
 export async function callApp(id: string, name: string, args: unknown): Promise<unknown> {

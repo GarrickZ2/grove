@@ -1,9 +1,10 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ChevronRight, Mic, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Mic, Plus, Trash2, X } from "lucide-react";
 import { useProject } from "../../../../context";
 import { useAudioSettings, useProviderModels, useProviderProfiles, type ProviderModelsState } from "../../../../components/AI/useAISettingsData";
 import { AUDIO_LIMITS, useAudioSettingsEditor, type AudioSettingsEditor } from "../../../../components/AI/useAudioSettingsEditor";
 import { streamingLabel, streamsWith } from "../../../../components/AI/modelCheck";
+import { invokeDesktop, useDesktopDictationStatus } from "../../../../components/AI/desktopDictation";
 import type { AudioSettings, ProviderProfile } from "../../../../components/AI/types";
 import { Block, Button, Group, Row, SearchField, Segmented, Toggle } from "../../../ui";
 import { LanguageChips, LoadingGroup, NumberInput, SpeechTags, TriggerRecorder } from "./VoiceControls";
@@ -122,8 +123,11 @@ function VoiceInputSettings({ settings, providers, models: { models, test }, onS
 
       {on ? (
         <>
+          <ShortcutsGroup editor={editor} />
+          <VocabularyGroup editor={editor} />
+
           <Group title="Revision" anchorId="revision">
-            <Row title="Revise transcript" description="Clean up filler words and match your vocabulary.">
+            <Row title="Revise transcript" description="Clean up filler words and repetitions.">
               <Toggle checked={audio.reviseEnabled} onChange={toggleRevision} label="Revise transcript" />
             </Row>
             {audio.reviseEnabled ? (
@@ -153,13 +157,11 @@ function VoiceInputSettings({ settings, providers, models: { models, test }, onS
                     placeholder="e.g. Keep code identifiers as written. Use British spelling."
                   />
                 </Block>
+                <AvoidedWords editor={editor} />
               </>
             ) : null}
           </Group>
 
-          <VocabularyGroup editor={editor} dim={!audio.reviseEnabled} />
-
-          <ShortcutsGroup editor={editor} />
         </>
       ) : null}
     </>
@@ -181,6 +183,17 @@ function ShortcutsGroup({ editor }: { editor: AudioSettingsEditor }) {
           onClear={() => clearShortcut("ptt")}
         />
       </Row>
+      <Row title="Toggle recording" description="Press once to start, again to stop.">
+        <TriggerRecorder
+          target="toggle"
+          label="toggle recording shortcut"
+          value={audio.toggleShortcut}
+          recording={recordingTarget === "toggle"}
+          onToggleRecording={() => toggleRecordingTarget("toggle")}
+          onClear={() => clearShortcut("toggle")}
+        />
+      </Row>
+      <DictationRows editor={editor} />
       <button
         type="button"
         className="oui-row oui-row-link ost-v-more"
@@ -192,16 +205,6 @@ function ShortcutsGroup({ editor }: { editor: AudioSettingsEditor }) {
       </button>
       {advanced ? (
         <>
-          <Row title="Toggle recording" description="Press once to start, again to stop.">
-            <TriggerRecorder
-              target="toggle"
-              label="toggle recording shortcut"
-              value={audio.toggleShortcut}
-              recording={recordingTarget === "toggle"}
-              onToggleRecording={() => toggleRecordingTarget("toggle")}
-              onClear={() => clearShortcut("toggle")}
-            />
-          </Row>
           <Row title="Hold before recording">
             <NumberInput
               label="Push-to-talk delay in milliseconds"
@@ -312,92 +315,128 @@ function TryIt({ audio, live, projectId }: { audio: AudioSettings; live: boolean
   );
 }
 
-function VocabularyGroup({ editor, dim }: { editor: AudioSettingsEditor; dim: boolean }) {
-  const { vocabulary } = editor;
-  const replacing = vocabulary.tab === "replacement";
-  const submitOnEnter = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && !event.nativeEvent.isComposing && vocabulary.canAdd) vocabulary.add();
-  };
+/** Dictating into other apps, and the Mac's sound meanwhile. Only the Mac app can. */
+function DictationRows({ editor: { audio, patchAudio } }: { editor: AudioSettingsEditor }) {
+  const desktop = useDesktopDictationStatus();
+  if (!desktop) return null;
+  return (
+    <>
+      <Row title="Global dictation">
+        <Toggle checked={audio.globalDictation} onChange={() => patchAudio("globalDictation", !audio.globalDictation)} label="Global dictation" />
+      </Row>
+      {audio.globalDictation ? (
+        <Row title="Accessibility permission">
+          {desktop.trusted
+            ? <span className="oui-status ost-v-status is-verified"><i />Granted</span>
+            : <Button onClick={() => void invokeDesktop("dictation_request_permission")}>Grant access</Button>}
+        </Row>
+      ) : null}
+      <Row title="Mute other audio while recording" description={desktop.canMute ? undefined : "Unavailable on the current sound output"}>
+        <Toggle
+          checked={audio.muteWhileRecording}
+          onChange={() => patchAudio("muteWhileRecording", !audio.muteWhileRecording)}
+          label="Mute other audio while recording"
+          disabled={!desktop.canMute && !audio.muteWhileRecording}
+        />
+      </Row>
+    </>
+  );
+}
+
+const SCOPES = [
+  { value: "global" as const, label: "Global" },
+  { value: "project" as const, label: "Project" },
+];
+
+const onEnter = (add: () => void) => (event: ReactKeyboardEvent<HTMLInputElement>) => {
+  if (event.key === "Enter" && !event.nativeEvent.isComposing) add();
+};
+
+function Chip({ children, onRemove }: { children: string; onRemove: () => void }) {
+  return (
+    <span className="ost-v-chip">
+      {children}
+      <button type="button" aria-label={`Remove ${children}`} onClick={onRemove}><X /></button>
+    </span>
+  );
+}
+
+function AvoidedWords({ editor: { avoid } }: { editor: AudioSettingsEditor }) {
+  return (
+    <Block>
+      <div className="ost-v-blockhead">
+        <span className="oui-row-title ost-v-spacer">Words to avoid</span>
+        <Segmented ariaLabel="Words to avoid scope" value={avoid.scope} options={SCOPES} onChange={avoid.setScope} />
+      </div>
+      {avoid.words.length ? (
+        <div className="ost-v-chips">
+          {avoid.words.map((word) => <Chip key={word} onRemove={() => avoid.remove(word)}>{word}</Chip>)}
+        </div>
+      ) : null}
+      <div className="ost-v-avoid">
+        <input
+          className="oui-field"
+          type="text"
+          aria-label="Word to avoid"
+          placeholder="Word"
+          value={avoid.draft}
+          onChange={(event) => avoid.setDraft(event.target.value)}
+          onKeyDown={onEnter(avoid.add)}
+        />
+        <Button onClick={avoid.add} disabled={!avoid.canAdd}>Add</Button>
+      </div>
+    </Block>
+  );
+}
+
+function VocabularyGroup({ editor: { vocabulary } }: { editor: AudioSettingsEditor }) {
+  const submit = onEnter(vocabulary.add);
   return (
     <Group title="Vocabulary" anchorId="vocabulary">
-      <Block dim={dim}>
+      <Block>
         <div className="ost-v-toolbar">
-          <Segmented
-            ariaLabel="Vocabulary list"
-            value={vocabulary.tab}
-            options={[
-              { value: "preferred", label: "Preferred" },
-              { value: "forbidden", label: "Forbidden" },
-              { value: "replacement", label: "Replacements" },
-            ]}
-            onChange={vocabulary.setTab}
-          />
-          <Segmented
-            ariaLabel="Vocabulary scope"
-            value={vocabulary.scope}
-            options={[
-              { value: "global", label: "Global" },
-              { value: "project", label: "Project" },
-            ]}
-            onChange={vocabulary.setScope}
-          />
+          <Segmented ariaLabel="Vocabulary scope" value={vocabulary.scope} options={SCOPES} onChange={vocabulary.setScope} />
           <SearchField className="ost-search" label="Search vocabulary" value={vocabulary.query} onChange={vocabulary.setQuery} />
         </div>
       </Block>
-      <div className={`ost-addrow${dim ? " ost-v-dim" : ""}`}>
-        {replacing ? (
-          <>
-            <input
-              className="oui-field"
-              type="text"
-              aria-label="Replace this"
-              placeholder="Replace this"
-              value={vocabulary.draftReplacementFrom}
-              onChange={(event) => vocabulary.setDraftReplacementFrom(event.target.value)}
-              onKeyDown={submitOnEnter}
-            />
-            <input
-              className="oui-field"
-              type="text"
-              aria-label="With this"
-              placeholder="With this"
-              value={vocabulary.draftReplacementTo}
-              onChange={(event) => vocabulary.setDraftReplacementTo(event.target.value)}
-              onKeyDown={submitOnEnter}
-            />
-          </>
-        ) : (
-          <input
-            className="oui-field"
-            type="text"
-            aria-label={vocabulary.tab === "preferred" ? "Term to preserve" : "Term to block"}
-            placeholder={vocabulary.tab === "preferred" ? "Add a term to preserve" : "Add a term to block"}
-            value={vocabulary.draftTerm}
-            onChange={(event) => vocabulary.setDraftTerm(event.target.value)}
-            onKeyDown={submitOnEnter}
-          />
-        )}
+      <div className="ost-v-terms is-add">
+        <input
+          className="oui-field"
+          type="text"
+          aria-label="Term"
+          placeholder="Term"
+          value={vocabulary.draftTerm}
+          onChange={(event) => vocabulary.setDraftTerm(event.target.value)}
+          onKeyDown={submit}
+        />
+        <input
+          className="oui-field"
+          type="text"
+          aria-label="Heard as (optional)"
+          placeholder="Heard as (optional)"
+          value={vocabulary.draftHeard}
+          onChange={(event) => vocabulary.setDraftHeard(event.target.value)}
+          onKeyDown={submit}
+        />
         <Button onClick={vocabulary.add} disabled={!vocabulary.canAdd}>Add</Button>
       </div>
-      <div className="ost-v-scroll">
-        {vocabulary.rows.length === 0 ? (
-          <Row
-            dim={dim}
-            title={`No ${vocabulary.scope} ${replacing ? "replacement rules" : "terms"} yet`}
-            description={replacing ? "Replacements rewrite what was heard before it lands." : vocabulary.tab === "preferred" ? "Preferred terms keep their exact spelling." : "Forbidden terms get rewritten or removed."}
-          />
-        ) : vocabulary.rows.map((row) => (
-          <Row
-            key={row.id}
-            dim={dim}
-            title={replacing ? <>{row.from}<span className="ost-v-arrow" aria-hidden="true">→</span>{row.to}</> : row.from}
-          >
-            <Button variant="ghost" iconOnly className="ost-danger" aria-label={`Delete ${row.from}`} onClick={() => vocabulary.remove(row)}>
-              <Trash2 />
-            </Button>
-          </Row>
-        ))}
-      </div>
+      {vocabulary.terms.length ? (
+        <ul className="ost-v-scroll ost-v-termlist">
+          {vocabulary.terms.map(({ term, heard }) => (
+            <li key={term} className="ost-v-terms">
+              <span className="oui-row-title">{term}</span>
+              <span className="ost-v-chips">
+                {heard.map((form) => <Chip key={form} onRemove={() => vocabulary.removeHeard(term, form)}>{form}</Chip>)}
+              </span>
+              <Button variant="ghost" iconOnly className="ost-danger" aria-label={`Delete ${term}`} onClick={() => vocabulary.remove(term)}>
+                <Trash2 />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Row title={vocabulary.query ? "No matching terms" : `No ${vocabulary.scope} terms`} />
+      )}
     </Group>
   );
 }

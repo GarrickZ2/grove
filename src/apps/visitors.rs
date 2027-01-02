@@ -30,7 +30,12 @@ const ARGS_MAX: usize = 16 << 20;
 static CALLS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(8));
 static STREAMS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(500)));
 
-const SHELL: &str = include_str!("assets/visitor.html");
+static SHELL: LazyLock<String> = LazyLock::new(|| {
+    include_str!("assets/visitor.html").replace(
+        "/* microphone */",
+        &include_str!("assets/microphone.js").replace("export ", ""),
+    )
+});
 
 pub fn port() -> u16 {
     std::env::var("GROVE_APPS_PORT")
@@ -212,7 +217,7 @@ async fn shell() -> Response {
             between("<style>", "</style>")
         )
     });
-    let mut response = pages::respond("text/html; charset=utf-8", SHELL.into());
+    let mut response = pages::respond("text/html; charset=utf-8", SHELL.as_bytes().to_vec());
     let headers = response.headers_mut();
     headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
     if let Ok(policy) = HeaderValue::from_str(&POLICY) {
@@ -327,15 +332,19 @@ async fn open_page(Path(token): Path<String>, request: Request) -> Response {
     let version = blocking(move || {
         share::seen(&id);
         super::released(&app)
-            .map(|(version, _)| super::short(&version.digest).to_string())
+            .map(|(version, _)| {
+                let digest = super::short(&version.digest).to_string();
+                (digest, version.manifest.access.microphone)
+            })
             .map_err(|_| "internal")
     })
     .await;
     match version {
-        Ok(version) => answer(
+        Ok((version, microphone)) => answer(
             StatusCode::OK,
             json!({
                 "version": version,
+                "microphone": microphone,
                 "files": format!("{base}{}", files_path(&token, &visitor.id, &base)),
             }),
         ),

@@ -3,40 +3,164 @@
 //! 每个 chat 的历史存储在：
 //! `~/.grove/projects/{project}/tasks/{task_id}/chats/{chat_id}/history.jsonl`
 //!
+//! A Subagent's own work is in `subagents/<id>.jsonl` next to it, and images are
+//! files in `attachments/`: the main history holds what the conversation shows.
+//! Histories written before that are converted when they are opened.
+//!
 //! 每条可持久化事件在 emit 时直接 append 到磁盘，避免 agent 中途断开丢失数据。
 //! - `Busy`、`Error`、`SessionEnded`、`SessionReady`、`AvailableCommands`、`QueueUpdate` 不持久化
 
-use std::collections::HashMap;
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
 
+use super::chat_records::{
+    copy_images, has_embedded_image, merge_finished_tools, split_line, store_images, Record,
+};
 use crate::acp::{AcpUpdate, ContentBlockData, ToolCallContentData};
 
 /// 单个 `ToolCallUpdate.content` 写入/读取时的最大字节数。超过的部分硬截断。
 const MAX_TOOL_CONTENT_BYTES: usize = 32 * 1024;
 
-/// `load_history` 最多保留这么多字节的最新内容，避免超大 history.jsonl 把内存打爆。
-const MAX_HISTORY_READ_BYTES: u64 = 50 * 1024 * 1024;
+/// What a process knows of one history while it holds it.
+#[derive(Default)]
+struct HistoryState {
+    /// The highest number given so far, and the main file's size at that time.
+    last: u64,
+    len: Option<u64>,
+    /// Subagents that wrote since the last compaction.
+    written: HashSet<String>,
+}
 
-/// One lock per history file. Appends hold it shared; a rewrite that reads
-/// the file and replaces it holds it alone, so no event appended in between
-/// is lost with the old file. Other Chats are never held up.
-static HISTORY_LOCKS: std::sync::LazyLock<
-    std::sync::Mutex<
-        std::collections::HashMap<std::path::PathBuf, std::sync::Arc<std::sync::RwLock<()>>>,
-    >,
-> = std::sync::LazyLock::new(Default::default);
+/// One lock per history: an append and a rewrite that reads the file and
+/// replaces it never overlap, so no event is lost with the old file. Other
+/// Chats are never held up.
+static HISTORY_LOCKS: std::sync::LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<HistoryState>>>>> =
+    std::sync::LazyLock::new(Default::default);
 
-fn history_lock(path: &Path) -> std::sync::Arc<std::sync::RwLock<()>> {
+fn history_lock(path: &Path) -> Arc<Mutex<HistoryState>> {
     HISTORY_LOCKS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .entry(path.to_path_buf())
         .or_default()
         .clone()
+}
+
+fn hold(lock: &Mutex<HistoryState>) -> MutexGuard<'_, HistoryState> {
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Keeps other Grove processes from writing this Chat's history meanwhile.
+/// Released when dropped.
+fn lock_between_processes(path: &Path) -> Option<fs::File> {
+    let dir = chat_dir_of(path)?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(".history.lock"))
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
+/// The Chat directory a history belongs to. Run artifacts keep everything in
+/// one file and have none.
+fn chat_dir_of(path: &Path) -> Option<&Path> {
+    let dir = path.parent()?;
+    (dir.parent()?.file_name()? == "chats").then_some(dir)
+}
+
+fn images_dir(chat_dir: &Path) -> PathBuf {
+    chat_dir.join("attachments")
+}
+
+fn subagents_dir(chat_dir: &Path) -> PathBuf {
+    chat_dir.join("subagents")
+}
+
+/// The file with a Subagent's own work. Its id names it, unless the Agent uses
+/// ids that are no file names.
+fn subagent_file(chat_dir: &Path, session_id: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let plain = (1..=120).contains(&session_id.len())
+        && !session_id.starts_with('.')
+        && session_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    let name = if plain {
+        session_id.to_owned()
+    } else {
+        format!("{:x}", Sha256::digest(session_id))
+    };
+    subagents_dir(chat_dir).join(format!("{name}.jsonl"))
+}
+
+/// Every Subagent file of a history.
+pub(crate) fn subagent_files(path: &Path) -> Vec<PathBuf> {
+    let Some(dir) = chat_dir_of(path) else {
+        return Vec::new();
+    };
+    fs::read_dir(subagents_dir(dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .collect()
+}
+
+/// The number on the last complete line of `path`; 0 without one.
+fn last_number(path: &Path) -> u64 {
+    let Ok(mut file) = fs::File::open(path) else {
+        return 0;
+    };
+    let mut end = file.metadata().map_or(0, |meta| meta.len());
+    let mut tail = Vec::new();
+    while end > 0 {
+        let start = end.saturating_sub(64 * 1024);
+        let mut part = vec![0; (end - start) as usize];
+        if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut part).is_err() {
+            return 0;
+        }
+        part.append(&mut tail);
+        tail = part;
+        end = start;
+        let text = tail.strip_suffix(b"\n").unwrap_or(&tail);
+        let line = match text.iter().rposition(|byte| *byte == b'\n') {
+            Some(at) => &text[at + 1..],
+            None if start == 0 => text,
+            None => continue,
+        };
+        // The numbers are plain ASCII at the front of the line.
+        let head = String::from_utf8_lossy(&line[..line.len().min(80)]);
+        return split_line(&head).0.map_or(0, |(_, last)| last);
+    }
+    0
+}
+
+impl HistoryState {
+    /// The number for the next event of the history at `path`.
+    fn next(&mut self, path: &Path) -> u64 {
+        let len = fs::metadata(path).map_or(0, |meta| meta.len());
+        if self.len != Some(len) {
+            self.last = self.last.max(last_number(path));
+        }
+        // Time keeps numbers growing across files and processes.
+        let now = Utc::now().timestamp_micros().max(0) as u64;
+        self.last = now.max(self.last + 1);
+        self.last
+    }
+
+    fn wrote(&mut self, path: &Path) {
+        self.len = fs::metadata(path).ok().map(|meta| meta.len());
+    }
 }
 
 /// A persisted v2 terminal snapshot. Subagent copies are nested and start differently.
@@ -314,14 +438,15 @@ pub fn should_persist(update: &AcpUpdate) -> bool {
 ///
 /// 把 JSON 和换行拼成一个 buffer 后一次 `write_all` 写出，利用 `O_APPEND`
 /// 单次 write 的原子落尾保证：并发 emit 时不会出现 `{a}{b}\n\n` 这种
-/// 两个事件挤同一行的情况（历史上 `writeln!` 会拆成 json+`\n` 两次
-/// write，两次之间会被别的线程插入）。
-pub fn append_event(project: &str, task_id: &str, chat_id: &str, event: &AcpUpdate) {
+/// 两个事件挤同一行的情况。
+///
+/// Returns the number the event was stored under.
+pub fn append_event(project: &str, task_id: &str, chat_id: &str, event: &AcpUpdate) -> Option<u64> {
     let path = history_file_path(project, task_id, chat_id);
-    append_event_to_path(&path, event);
+    append_event_to_path(&path, event)
 }
 
-pub fn append_event_to_path(path: &Path, event: &AcpUpdate) {
+pub fn append_event_to_path(path: &Path, event: &AcpUpdate) -> Option<u64> {
     // Artifact histories outside persisted chat directories have no Segment.
     let conn = path
         .starts_with(super::grove_dir().join("projects"))
@@ -333,48 +458,99 @@ pub fn append_event_to_path(path: &Path, event: &AcpUpdate) {
             .and_then(|s| s.to_str())
         {
             if super::buddies::ensure_session_writable_on(conn, chat_id).is_err() {
-                return;
+                return None;
             }
         }
     }
+    drop(conn);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
 
     let lock = history_lock(path);
-    let _appending = lock.read().unwrap_or_else(|e| e.into_inner());
-    match fs::OpenOptions::new().create(true).append(true).open(path) {
-        Ok(mut f) => {
-            append_json_line(&mut f, event);
-        }
-        Err(e) => {
-            eprintln!("[chat_history] Failed to open {}: {}", path.display(), e);
-        }
-    }
+    let mut state = hold(&lock);
+    let _processes = lock_between_processes(path);
+    append_held(path, event, &mut state)
 }
 
-/// 原子 append 一条 JSONL 事件：先把 `json + \n` 拼成单个 buffer，再一次
-/// `write_all` 落盘。`O_APPEND` 保证单次 write 原子写到文件尾部，并发 append
-/// 不会让两条 JSON 撞在同一行。
-fn append_json_line(f: &mut fs::File, event: &AcpUpdate) {
+/// [`append_event_to_path`] while the caller holds the history.
+fn append_held(path: &Path, event: &AcpUpdate, state: &mut HistoryState) -> Option<u64> {
+    let seq = state.next(path);
     let mut owned = event.clone();
+    let chat_dir = chat_dir_of(path);
+    if let Some(dir) = chat_dir {
+        store_images(&mut owned, &images_dir(dir));
+    }
     prepare_update_for_storage(&mut owned);
-    if let Ok(mut json) = serde_json::to_string(&owned) {
-        json.push('\n');
-        let _ = f.write_all(json.as_bytes());
+    if let (
+        Some(dir),
+        AcpUpdate::SubagentEvent {
+            session_id, event, ..
+        },
+    ) = (chat_dir, &owned)
+    {
+        state.written.insert(session_id.clone());
+        let file = subagent_file(dir, session_id);
+        write_line(&file, &Record::new(seq, event.as_ref().clone()))?;
+        if !is_request(event) {
+            return Some(seq);
+        }
+    }
+    if let AcpUpdate::SubagentEvent { seq, .. } = &mut owned {
+        *seq = None;
+    }
+    let written = write_line(path, &Record::new(seq, owned));
+    state.wrote(path);
+    written.map(|()| seq)
+}
+
+/// What a Subagent asks of the user. The conversation shows it whether or not
+/// the Subagent is open, so the main history has it too.
+fn is_request(event: &AcpUpdate) -> bool {
+    matches!(
+        event,
+        AcpUpdate::PermissionRequest { .. } | AcpUpdate::PermissionResponse { .. }
+    )
+}
+
+/// Append one line in a single write. A line that a crash cut short is closed
+/// first, so it can't take this one with it.
+fn write_line(path: &Path, record: &Record) -> Option<()> {
+    let mut line = record.to_line()?;
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let result = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| {
+            let mut end = *b"\n";
+            if file.metadata()?.len() > 0 {
+                file.seek(SeekFrom::End(-1))?;
+                file.read_exact(&mut end)?;
+            }
+            if end != *b"\n" {
+                line.insert(0, '\n');
+            }
+            file.write_all(line.as_bytes())
+        });
+    match result {
+        Ok(()) => Some(()),
+        Err(e) => {
+            eprintln!("[chat_history] Failed to append {}: {}", path.display(), e);
+            None
+        }
     }
 }
 
-/// 从磁盘加载 chat 历史。
-///
-/// 为了防止超大 history.jsonl 把内存打爆，只保留最新的
-/// `MAX_HISTORY_READ_BYTES` 字节（按整行计，重复的终端快照不占额度）。
+/// The main history of a chat, as it is on disk.
 ///
 /// 另外对每条事件的 `ToolCallUpdate.content` 做兜底截断，保护历史文件里
 /// 已经写入的超大 content（在截断逻辑上线前生成的）。
 pub fn load_history(project: &str, task_id: &str, chat_id: &str) -> Vec<AcpUpdate> {
-    let path = history_file_path(project, task_id, chat_id);
-    load_history_from_path(&path, Some(MAX_HISTORY_READ_BYTES))
+    load_history_from_path(&history_file_path(project, task_id, chat_id))
 }
 
 /// Retry deduplication must search the whole history, not the bounded UI tail.
@@ -403,89 +579,460 @@ fn contains_client_message_id_at_path(path: &Path, id: &str) -> bool {
 }
 
 /// The terminal a persisted v2 terminal snapshot belongs to.
-fn v2_terminal_snapshot_id(line: &str) -> Option<String> {
+fn v2_terminal_snapshot_id(event: &str) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct Snapshot {
         terminal_id: String,
     }
-    if !line.starts_with(V2_TERMINAL_LINE_PREFIX) {
+    if !event.starts_with(V2_TERMINAL_LINE_PREFIX) {
         return None;
     }
-    let snapshot: Snapshot = serde_json::from_str(line).ok()?;
+    let snapshot: Snapshot = serde_json::from_str(event).ok()?;
     Some(snapshot.terminal_id)
 }
 
-/// Read history lines, keeping the newest `max_read_bytes` of them.
+fn load_history_from_path(path: &Path) -> Vec<AcpUpdate> {
+    read_records(path)
+        .0
+        .into_iter()
+        .map(|record| record.event)
+        .collect()
+}
+
+/// Read every record of a history file. The second value says that some had no
+/// number yet; those get the number of their line, the same on every read.
 ///
 /// v2 terminal snapshots are cumulative, so only each terminal's last one is
-/// kept. Older versions stored one on every tool update; those copies must not
-/// count against the limit or they push the conversation out of it. The last
-/// one also keeps its place: replay applies a snapshot to tool rows that already
-/// exist, and that is the copy that reaches them all.
-fn read_history_lines(path: &Path, max_read_bytes: Option<u64>) -> Vec<String> {
+/// kept. Older versions stored one on every tool update. The last one also
+/// keeps its place: replay applies a snapshot to tool rows that already exist,
+/// and that is the copy that reaches them all.
+fn read_records(path: &Path) -> (Vec<Record>, bool) {
     let Ok(file) = fs::File::open(path) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
-    let mut lines: Vec<Option<String>> = Vec::new();
-    let mut oldest = 0;
-    let mut retained_bytes = 0u64;
+    let mut lines: Vec<Option<(usize, String)>> = Vec::new();
     let mut snapshots: HashMap<String, usize> = HashMap::new();
-    for line in std::io::BufReader::new(file).lines() {
-        let Ok(line) = line else { continue };
+    for (number, line) in std::io::BufReader::new(file).split(b'\n').enumerate() {
+        let Ok(line) = line else { break };
+        let line = String::from_utf8_lossy(&line).into_owned();
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(terminal_id) = v2_terminal_snapshot_id(&line) {
-            if let Some(index) = snapshots.insert(terminal_id, lines.len()) {
-                if let Some(older) = lines[index].take() {
-                    retained_bytes -= older.len() as u64;
+        if line.contains("v2_terminal_output_update") {
+            if let Some(terminal_id) = v2_terminal_snapshot_id(&split_line(&line).1) {
+                if let Some(index) = snapshots.insert(terminal_id, lines.len()) {
+                    lines[index] = None;
                 }
             }
         }
-        retained_bytes += line.len() as u64;
-        lines.push(Some(line));
-        if let Some(max_read_bytes) = max_read_bytes {
-            while retained_bytes > max_read_bytes {
-                if let Some(evicted) = lines[oldest].take() {
-                    retained_bytes -= evicted.len() as u64;
-                }
-                oldest += 1;
-            }
-        }
+        lines.push(Some((number + 1, line)));
     }
-    lines.into_iter().flatten().collect()
-}
 
-fn load_history_from_path(path: &Path, max_read_bytes: Option<u64>) -> Vec<AcpUpdate> {
-    let mut history = Vec::new();
-
-    for line in read_history_lines(path, max_read_bytes) {
+    let mut records: Vec<Record> = Vec::with_capacity(lines.len());
+    let mut unnumbered = false;
+    for (number, line) in lines.into_iter().flatten() {
+        let (numbers, event) = split_line(&line);
         // 容错：旧版本存在并发 append 竞态，可能把多个 JSON 对象写到同一行
         // （`{a}{b}` 这种），用 StreamDeserializer 把一行里所有能解出的对象都拿到。
-        let stream = serde_json::Deserializer::from_str(&line).into_iter::<AcpUpdate>();
-        let mut parsed_any = false;
-        let mut last_err: Option<serde_json::Error> = None;
+        let stream = serde_json::Deserializer::from_str(&event).into_iter::<AcpUpdate>();
         for item in stream {
             match item {
-                Ok(mut update) => {
-                    prepare_update_for_storage(&mut update);
-                    history.push(update);
-                    parsed_any = true;
+                Ok(mut event) => {
+                    prepare_update_for_storage(&mut event);
+                    unnumbered |= numbers.is_none();
+                    let after = records.last().map_or(0, |record| record.seq) + 1;
+                    let (seq, last) = numbers.unwrap_or((number as u64, number as u64));
+                    let seq = seq.max(after);
+                    records.push(Record {
+                        seq,
+                        last: last.max(seq),
+                        event,
+                    });
                 }
                 Err(e) => {
-                    last_err = Some(e);
+                    eprintln!("[chat_history] Failed to parse line: {} — {}", line, e);
                     break;
                 }
             }
         }
-        if !parsed_any {
-            if let Some(e) = last_err {
-                eprintln!("[chat_history] Failed to parse line: {} — {}", line, e);
+    }
+    (records, unnumbered)
+}
+
+// ─── Opening ────────────────────────────────────────────────────────────────
+
+/// Whether opening a history may also bring its files up to date.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Rewrite {
+    /// Another Grove owns the Session: only convert what is read.
+    Never,
+    /// A turn is running: only when the file has the old layout.
+    Layout,
+    /// Also fold what an interrupted turn left behind.
+    Full,
+}
+
+/// A history as the conversation shows it: without the Subagents' own work.
+pub struct OpenHistory {
+    pub records: Vec<Record>,
+    /// Work of Subagents that is not in files of its own yet.
+    unsplit: BTreeMap<String, Vec<Record>>,
+    path: PathBuf,
+}
+
+impl OpenHistory {
+    /// The number of the newest event, folded ones included.
+    pub fn total(&self) -> u64 {
+        self.records
+            .iter()
+            .map(|record| record.last)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The latest thing a Subagent said or did, for its card.
+    pub fn subagent_preview(&self, session_id: &str) -> Option<String> {
+        if let Some(work) = self.unsplit.get(session_id) {
+            return preview_of(work.iter().rev().map(|record| record.event.clone()));
+        }
+        let file = subagent_file(chat_dir_of(&self.path)?, session_id);
+        // The newest lines are enough, unless one alone is longer than that.
+        for size in [64 * 1024, 1024 * 1024] {
+            let preview = preview_of(last_events(&file, size).into_iter().rev());
+            if preview.is_some() {
+                return preview;
+            }
+        }
+        None
+    }
+}
+
+fn last_events(path: &Path, size: u64) -> Vec<AcpUpdate> {
+    let read = || {
+        let mut file = fs::File::open(path)?;
+        let start = file.metadata()?.len().saturating_sub(size);
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        std::io::Result::Ok((start, bytes))
+    };
+    let Ok((start, bytes)) = read() else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&bytes)
+        .split('\n')
+        .skip(usize::from(start > 0))
+        .filter_map(|line| serde_json::from_str(&split_line(line).1).ok())
+        .collect()
+}
+
+/// What an event adds to the line on a Subagent's card.
+pub enum Activity {
+    /// More of the reply that is being written.
+    Text(String),
+    /// A tool call; it takes the place of what was said before.
+    Tool(String),
+}
+
+pub fn activity_of(event: &AcpUpdate) -> Option<Activity> {
+    let named = |name: Option<&str>, title: &str| {
+        Activity::Tool(name.filter(|name| !name.is_empty()).unwrap_or(title).into())
+    };
+    match event {
+        AcpUpdate::MessageChunk { text, .. } => Some(Activity::Text(text.clone())),
+        AcpUpdate::ToolCall { title, .. } => Some(named(None, title)),
+        AcpUpdate::ToolCallV1 { name, title, .. } => Some(named(name.as_deref(), title)),
+        AcpUpdate::V2MessageUpdate { update } => {
+            let value = serde_json::to_value(update).ok()?;
+            (value["sessionUpdate"] == "agent_message_chunk")
+                .then(|| value["content"]["text"].as_str().map(str::to_owned))?
+                .map(Activity::Text)
+        }
+        AcpUpdate::V2ToolUpdate { update } => {
+            let value = serde_json::to_value(update).ok()?;
+            value["title"].as_str().map(|title| named(None, title))
+        }
+        _ => None,
+    }
+}
+
+pub const PREVIEW_CHARS: usize = 180;
+
+fn preview_of(newest_first: impl Iterator<Item = AcpUpdate>) -> Option<String> {
+    let mut text = String::new();
+    for event in newest_first {
+        match activity_of(&event) {
+            Some(Activity::Text(part)) => text.insert_str(0, &part),
+            _ if !text.trim().is_empty() => break,
+            Some(Activity::Tool(name)) => return Some(name),
+            None => {}
+        }
+    }
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.chars().take(PREVIEW_CHARS).collect())
+}
+
+/// Open a Chat's history, converting it to the current layout on disk when
+/// `rewrite` allows it and in memory otherwise.
+pub fn open_history(project: &str, task_id: &str, chat_id: &str, rewrite: Rewrite) -> OpenHistory {
+    let path = history_file_path(project, task_id, chat_id);
+    let writable = rewrite != Rewrite::Never && {
+        let conn = super::database::connection();
+        super::buddies::ensure_session_writable_on(&conn, chat_id).is_ok()
+    };
+    open_history_at(&path, if writable { rewrite } else { Rewrite::Never })
+}
+
+/// A Chat's history event by event, nothing joined: what a reader that already
+/// has the earlier ones goes on from.
+pub fn follow_history(project: &str, task_id: &str, chat_id: &str) -> OpenHistory {
+    let path = history_file_path(project, task_id, chat_id);
+    let (records, unsplit) = split_subagents(read_records(&path).0);
+    OpenHistory {
+        records,
+        unsplit,
+        path,
+    }
+}
+
+pub(crate) fn open_history_at(path: &Path, rewrite: Rewrite) -> OpenHistory {
+    let opened = |records, unsplit| OpenHistory {
+        records,
+        unsplit,
+        path: path.to_path_buf(),
+    };
+    let (mut records, unnumbered) = read_records(path);
+    let old_layout = unnumbered
+        || records.iter().any(|record| {
+            matches!(&record.event, AcpUpdate::SubagentEvent { event, .. } if !is_request(event))
+                || has_embedded_image(&record.event)
+        });
+    if rewrite != Rewrite::Never {
+        let outdated = old_layout
+            || (rewrite == Rewrite::Full && {
+                let before = records.len();
+                records = compact_records(records);
+                records.len() < before
+            });
+        if !outdated {
+            return opened(records, BTreeMap::new());
+        }
+        let lock = history_lock(path);
+        let mut state = hold(&lock);
+        let _processes = lock_between_processes(path);
+        // Opening a Chat is no activity: the file keeps its time.
+        if rewrite_history(path, &mut state, true) {
+            return opened(read_records(path).0, BTreeMap::new());
+        }
+        records = read_records(path).0;
+    }
+    let (records, unsplit) = split_subagents(records);
+    opened(compact_records(records), unsplit)
+}
+
+/// Take the Subagents' own work out of the main history. What they ask of the
+/// user is in both.
+fn split_subagents(records: Vec<Record>) -> (Vec<Record>, BTreeMap<String, Vec<Record>>) {
+    let mut main = Vec::with_capacity(records.len());
+    let mut subagents: BTreeMap<String, Vec<Record>> = BTreeMap::new();
+    for record in records {
+        if let AcpUpdate::SubagentEvent {
+            session_id, event, ..
+        } = &record.event
+        {
+            let request = is_request(event);
+            subagents
+                .entry(session_id.clone())
+                .or_default()
+                .push(Record {
+                    seq: record.seq,
+                    last: record.last,
+                    event: event.as_ref().clone(),
+                });
+            if !request {
+                continue;
+            }
+        }
+        main.push(record);
+    }
+    // Only a request: that one is a copy, its file has it already.
+    subagents.retain(|_, work| work.iter().any(|record| !is_request(&record.event)));
+    (main, subagents)
+}
+
+/// Bring the files of the history at `path` to the current layout and fold what
+/// is finished. The caller holds the history. `opening`: nothing happened in
+/// the Chat, so check every file before it replaces the old one and keep the
+/// history's time. `false` when it is left as it was.
+///
+/// Images and Subagent files are written first and the main history last, so a
+/// stop at any point leaves a history that reads the same and converts again.
+fn rewrite_history(path: &Path, state: &mut HistoryState, opening: bool) -> bool {
+    let (mut records, _) = read_records(path);
+    if records.is_empty() {
+        return false;
+    }
+    let modified = fs::metadata(path).and_then(|meta| meta.modified()).ok();
+    let newest = records.iter().map(|record| record.last).max().unwrap_or(0);
+    if let Some(dir) = chat_dir_of(path) {
+        for record in &mut records {
+            store_images(&mut record.event, &images_dir(dir));
+        }
+        let (main, mut subagents) = split_subagents(records);
+        records = main;
+        for session_id in state.written.drain() {
+            subagents.entry(session_id).or_default();
+        }
+        for (session_id, moved) in subagents {
+            let file = subagent_file(dir, &session_id);
+            let work = compact_records(join_work(moved, read_records(&file).0));
+            if !work.is_empty() && !replace_history_file(&file, &work, opening) {
+                return false;
             }
         }
     }
+    if !replace_history_file(path, &compact_records(records), opening) {
+        return false;
+    }
+    if let (true, Some(modified)) = (opening, modified) {
+        let _ = fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.set_modified(modified));
+    }
+    state.last = state.last.max(newest);
+    state.wrote(path);
+    true
+}
 
-    history
+/// A Subagent's work, from the main history and from its own file. What the
+/// file has already, folded or not, is not taken from the main history again.
+fn join_work(main: Vec<Record>, own: Vec<Record>) -> Vec<Record> {
+    let mut work: BTreeMap<u64, Record> = BTreeMap::new();
+    for record in main {
+        let before = own.partition_point(|other| other.seq <= record.seq);
+        if !own[..before].iter().any(|other| record.seq <= other.last) {
+            work.insert(record.seq, record);
+        }
+    }
+    work.extend(own.into_iter().map(|record| (record.seq, record)));
+    work.into_values().collect()
+}
+
+/// Everything there is to show for one Subagent, in order: its own work, its
+/// own Subagents, and the messages it exchanged. The second value is the number
+/// of the newest event read, folded ones included.
+pub fn load_subagent(
+    project: &str,
+    task_id: &str,
+    chat_id: &str,
+    session_id: &str,
+) -> (Vec<Record>, u64) {
+    load_subagent_at(&history_file_path(project, task_id, chat_id), session_id)
+}
+
+fn load_subagent_at(path: &Path, session_id: &str) -> (Vec<Record>, u64) {
+    let (main, _) = read_records(path);
+    let mut work: Vec<Record> = Vec::new();
+    let mut around: Vec<Record> = Vec::new();
+    let mut messages: HashSet<String> = HashSet::new();
+    let mut answers: Vec<Record> = Vec::new();
+    let mut parent = None;
+    for record in main {
+        match &record.event {
+            AcpUpdate::PermissionResponse { .. } => answers.push(record),
+            AcpUpdate::SubagentEvent {
+                session_id: id,
+                event,
+                ..
+            } if id == session_id => {
+                let event = event.as_ref().clone();
+                work.push(Record { event, ..record });
+            }
+            AcpUpdate::SubagentUpdate { update }
+                if !update.snapshot
+                    && (update.session_id == session_id
+                        || update.parent_session_id == session_id) =>
+            {
+                if update.session_id == session_id {
+                    parent = Some(update.parent_session_id.clone());
+                }
+                around.push(record);
+            }
+            AcpUpdate::SessionMessage {
+                id,
+                sender,
+                recipient,
+                ..
+            } if messages.contains(id)
+                || [sender, recipient]
+                    .iter()
+                    .any(|party| party.as_deref() == Some(session_id)) =>
+            {
+                messages.insert(id.clone());
+                around.push(record);
+            }
+            _ => {}
+        }
+    }
+    if let Some(dir) = chat_dir_of(path) {
+        work = join_work(work, read_records(&subagent_file(dir, session_id)).0);
+    }
+    let newest = work.iter().map(|record| record.last).max().unwrap_or(0);
+    // Another Subagent's messages with this one are part of that one's work.
+    let own: HashSet<String> = work
+        .iter()
+        .filter_map(|record| match &record.event {
+            AcpUpdate::SessionMessage { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    if let (Some(dir), Some(parent)) = (chat_dir_of(path), parent) {
+        for record in read_records(&subagent_file(dir, &parent)).0 {
+            let AcpUpdate::SessionMessage {
+                id,
+                sender,
+                recipient,
+                ..
+            } = &record.event
+            else {
+                continue;
+            };
+            let named = [sender, recipient]
+                .iter()
+                .any(|party| party.as_deref() == Some(session_id));
+            if !own.contains(id) && (named || messages.contains(id)) {
+                messages.insert(id.clone());
+                around.push(record);
+            }
+        }
+    }
+    // A request answered after a restart has its answer in the main history only.
+    let asked: HashSet<String> = work
+        .iter()
+        .filter_map(|record| match &record.event {
+            AcpUpdate::PermissionRequest { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    for record in answers {
+        if matches!(&record.event, AcpUpdate::PermissionResponse { id, .. } if asked.contains(id)) {
+            work.push(record);
+        }
+    }
+    work.sort_by_key(|record| record.seq);
+    let mut records = around;
+    records.extend(compact_records(work).into_iter().map(|record| Record {
+        seq: record.seq,
+        last: record.last,
+        event: AcpUpdate::SubagentEvent {
+            session_id: session_id.to_owned(),
+            event: Box::new(record.event),
+            seq: None,
+        },
+    }));
+    records.sort_by_key(|record| record.seq);
+    (records, newest)
 }
 
 /// On reconnect/history replay, unresolved tool calls and terminal executions are treated
@@ -560,35 +1107,24 @@ pub fn cancel_unresolved_events(project: &str, task_id: &str, chat_id: &str) -> 
     }
 
     let path = history_file_path(project, task_id, chat_id);
-    // An append like any other: a rewind or compaction rewriting the file
-    // must not drop it.
     let lock = history_lock(&path);
-    let _appending = lock.read().unwrap_or_else(|e| e.into_inner());
-    let file = fs::OpenOptions::new().create(true).append(true).open(&path);
-    match file {
-        Ok(mut f) => {
-            for (id, locations) in unresolved_tools {
-                append_json_line(
-                    &mut f,
-                    &AcpUpdate::ToolCallUpdate {
-                        id,
-                        status: "cancelled".to_string(),
-                        content: None,
-                        locations,
-                        raw_input: None,
-                    },
-                );
-            }
-            for _ in 0..unresolved_terminals {
-                append_json_line(&mut f, &AcpUpdate::TerminalComplete { exit_code: Some(1) });
-            }
-        }
-        Err(e) => {
-            eprintln!(
-                "[chat_history] Failed to append cancelled replay events to {}: {}",
-                path.display(),
-                e
-            );
+    let mut state = hold(&lock);
+    let _processes = lock_between_processes(&path);
+    let cancelled = unresolved_tools
+        .into_iter()
+        .map(|(id, locations)| AcpUpdate::ToolCallUpdate {
+            id,
+            status: "cancelled".to_string(),
+            content: None,
+            locations,
+            raw_input: None,
+        })
+        .chain(
+            std::iter::repeat_with(|| AcpUpdate::TerminalComplete { exit_code: Some(1) })
+                .take(unresolved_terminals),
+        );
+    for event in cancelled {
+        if append_held(&path, &event, &mut state).is_none() {
             return 0;
         }
     }
@@ -637,20 +1173,37 @@ pub fn history_for_fork(
     chat_id: &str,
     session_id: Option<&str>,
     cursor_id: Option<&str>,
-) -> Option<(Vec<AcpUpdate>, Option<String>)> {
+) -> Option<(ForkedHistory, Option<String>)> {
     let path = history_file_path(project, task_id, chat_id);
-    cut_for_fork(load_history_from_path(&path, None), session_id, cursor_id)
+    let (records, before, source) = cut_for_fork(read_records(&path).0, session_id, cursor_id)?;
+    let forked = ForkedHistory {
+        source: path,
+        records,
+        before,
+    };
+    Some((forked, source))
 }
 
+/// What a fork takes over from the Chat at `source`.
+pub struct ForkedHistory {
+    source: PathBuf,
+    records: Vec<Record>,
+    /// Where the source was cut: nothing from this number on is inherited.
+    before: Option<u64>,
+}
+
+type ForkCut = (Vec<Record>, Option<u64>, Option<String>);
+
 fn cut_for_fork(
-    mut events: Vec<AcpUpdate>,
+    mut records: Vec<Record>,
     own_session: Option<&str>,
     cursor_id: Option<&str>,
-) -> Option<(Vec<AcpUpdate>, Option<String>)> {
+) -> Option<ForkCut> {
     let mut source = None;
+    let mut before = None;
     if let Some(cursor) = cursor_id {
-        let cut = fork_position(&events, cursor, CursorUse::Fork)?;
-        source = events.iter().find_map(|event| match event {
+        let cut = fork_position(&records, cursor, CursorUse::Fork)?;
+        source = records.iter().find_map(|record| match &record.event {
             AcpUpdate::ForkPoint {
                 cursor_id,
                 session_id,
@@ -658,23 +1211,28 @@ fn cut_for_fork(
             } if cursor_id == cursor => session_id.clone(),
             _ => None,
         });
-        events.truncate(cut);
+        before = records.get(cut).map(|record| record.seq);
+        records.truncate(cut);
         // The message the cursor lay before is gone: from here on the cursor
         // is where the last inherited turn ends.
-        let kept = events.iter().any(
-            |event| matches!(event, AcpUpdate::ForkPoint { cursor_id, .. } if cursor_id == cursor),
-        );
+        let kept = records.iter().any(|record| {
+            matches!(&record.event, AcpUpdate::ForkPoint { cursor_id, .. } if cursor_id == cursor)
+        });
         if !kept {
-            events.push(AcpUpdate::ForkPoint {
-                cursor_id: cursor.to_owned(),
-                available: true,
-                rewind: false,
-                end: true,
-                session_id: source.clone(),
-            });
+            let seq = before.unwrap_or_else(|| records.last().map_or(1, |record| record.seq + 1));
+            records.push(Record::new(
+                seq,
+                AcpUpdate::ForkPoint {
+                    cursor_id: cursor.to_owned(),
+                    available: true,
+                    rewind: false,
+                    end: true,
+                    session_id: source.clone(),
+                },
+            ));
         }
     }
-    events.retain_mut(|event| match event {
+    records.retain_mut(|record| match &mut record.event {
         AcpUpdate::ForkPoint {
             rewind, session_id, ..
         } => {
@@ -687,7 +1245,37 @@ fn cut_for_fork(
         }
         _ => true,
     });
-    Some((events, source))
+    Some((records, before, source))
+}
+
+/// Start a Chat with what it inherits, Subagents and images included.
+pub fn write_fork(project: &str, task_id: &str, chat_id: &str, fork: ForkedHistory) {
+    let path = history_file_path(project, task_id, chat_id);
+    write_fork_at(&path, fork);
+}
+
+fn write_fork_at(path: &Path, fork: ForkedHistory) {
+    let lock = history_lock(path);
+    let mut state = hold(&lock);
+    let mut records = fork.records;
+    if let (Some(from), Some(to)) = (chat_dir_of(&fork.source), chat_dir_of(path)) {
+        let (from_images, to_images) = (images_dir(from), images_dir(to));
+        for record in &mut records {
+            copy_images(&mut record.event, &from_images, &to_images);
+        }
+        for file in subagent_files(&fork.source) {
+            let mut work = read_records(&file).0;
+            work.retain(|record| fork.before.is_none_or(|before| record.seq < before));
+            for record in &mut work {
+                copy_images(&mut record.event, &from_images, &to_images);
+            }
+            if let (false, Some(name)) = (work.is_empty(), file.file_name()) {
+                replace_history_file(&subagents_dir(to).join(name), &work, false);
+            }
+        }
+    }
+    replace_history_file(path, &records, false);
+    state.wrote(path);
 }
 
 /// Cut the Chat's history where the Agent rewound its session: right before
@@ -705,13 +1293,29 @@ pub fn rewind_history(project: &str, task_id: &str, chat_id: &str, cursor_id: &s
 /// [`rewind_history`] for the history file at `path`.
 pub fn rewind_history_at(path: &Path, cursor_id: &str) -> bool {
     let lock = history_lock(path);
-    let _rewriting = lock.write().unwrap_or_else(|e| e.into_inner());
-    let mut events = load_history_from_path(path, None);
-    let Some(cut) = fork_position(&events, cursor_id, CursorUse::Rewound) else {
+    let mut state = hold(&lock);
+    let _processes = lock_between_processes(path);
+    let (mut records, _) = read_records(path);
+    let Some(cut) = fork_position(&records, cursor_id, CursorUse::Rewound) else {
         return false;
     };
-    events.truncate(cut);
-    replace_history_file(path, &events);
+    let newest = records.iter().map(|record| record.last).max().unwrap_or(0);
+    state.last = state.last.max(newest);
+    if let Some(from) = records.get(cut).map(|record| record.seq) {
+        for file in subagent_files(path) {
+            let mut work = read_records(&file).0;
+            let before = work.len();
+            work.retain(|record| record.seq < from);
+            if work.is_empty() {
+                let _ = fs::remove_file(&file);
+            } else if work.len() < before {
+                replace_history_file(&file, &work, false);
+            }
+        }
+    }
+    records.truncate(cut);
+    replace_history_file(path, &records, false);
+    state.wrote(path);
     true
 }
 
@@ -726,7 +1330,11 @@ enum CursorUse {
 
 /// Index of the first event after the cursor: the user message it lies before,
 /// or for a cursor at the end of a turn, what follows that turn.
-fn fork_position(events: &[AcpUpdate], cursor: &str, purpose: CursorUse) -> Option<usize> {
+fn fork_position<E: Borrow<AcpUpdate>>(
+    events: &[E],
+    cursor: &str,
+    purpose: CursorUse,
+) -> Option<usize> {
     // Where it was placed first; later events only change what it offers.
     let mut point = None;
     let mut offered = false;
@@ -737,7 +1345,7 @@ fn fork_position(events: &[AcpUpdate], cursor: &str, purpose: CursorUse) -> Opti
             rewind,
             end,
             ..
-        } = event
+        } = event.borrow()
         {
             if cursor_id == cursor {
                 offered = *available;
@@ -752,17 +1360,19 @@ fn fork_position(events: &[AcpUpdate], cursor: &str, purpose: CursorUse) -> Opti
     let (point, end) = point?;
     if end {
         // The turn's closing records follow its cursor; more conversation does not belong.
-        let next = events[point..].iter().position(continues_conversation);
+        let next = events[point..]
+            .iter()
+            .position(|event| continues_conversation(event.borrow()));
         return Some(next.map_or(events.len(), |next| point + next));
     }
     let user = events[..point]
         .iter()
-        .rposition(|event| user_message_id(event).is_some())?;
+        .rposition(|event| user_message_id(event.borrow()).is_some())?;
     // One message can span several events: the prompt as Grove sent it, the
     // Agent's report of it, and one event per replayed content block.
-    let (id, agent_id) = user_message_id(&events[user])?;
+    let (id, agent_id) = user_message_id(events[user].borrow())?;
     let client = id.or_else(|| {
-        events.iter().find_map(|event| match event {
+        events.iter().find_map(|event| match event.borrow() {
             AcpUpdate::V2MessageBind {
                 client_message_id,
                 message_id,
@@ -773,7 +1383,7 @@ fn fork_position(events: &[AcpUpdate], cursor: &str, purpose: CursorUse) -> Opti
     events[..=user]
         .iter()
         .position(|event| {
-            user_message_id(event).is_some_and(|(other_client, other_agent)| {
+            user_message_id(event.borrow()).is_some_and(|(other_client, other_agent)| {
                 (client.is_some() && other_client == client)
                     || (agent_id.is_some() && other_agent == agent_id)
             })
@@ -825,13 +1435,13 @@ pub fn clear_history(project: &str, task_id: &str, chat_id: &str) {
     if path.exists() {
         let _ = fs::remove_file(&path);
     }
+    if let Some(dir) = chat_dir_of(&path) {
+        let _ = fs::remove_dir_all(subagents_dir(dir));
+    }
 }
 
-/// Turn 结束后 compact history.jsonl：合并碎片化的 chunk 事件
+/// Turn 结束后 compact history.jsonl：合并碎片化的 chunk 事件和已结束的 tool 事件
 pub fn compact_history(project: &str, task_id: &str, chat_id: &str) {
-    // Compaction rewrites the source file, so it must never use the bounded
-    // tail reader intended for UI replay. Doing so permanently discarded the
-    // oldest events once history.jsonl exceeded MAX_HISTORY_READ_BYTES.
     let conn = super::database::connection();
     if super::buddies::ensure_session_writable_on(&conn, chat_id).is_err() {
         return;
@@ -839,71 +1449,79 @@ pub fn compact_history(project: &str, task_id: &str, chat_id: &str) {
     drop(conn);
     let path = history_file_path(project, task_id, chat_id);
     let lock = history_lock(&path);
-    let _rewriting = lock.write().unwrap_or_else(|e| e.into_inner());
-    let events = load_history_from_path(&path, None);
-    if events.is_empty() {
-        return;
-    }
-
-    let compacted = compact_events(events);
-    replace_history_file(&path, &compacted);
+    let mut state = hold(&lock);
+    let _processes = lock_between_processes(&path);
+    rewrite_history(&path, &mut state, false);
 }
 
 /// 原子性重写 history.jsonl
+#[cfg(test)]
 pub fn write_history(project: &str, task_id: &str, chat_id: &str, events: &[AcpUpdate]) {
-    let conn = super::database::connection();
-    if super::buddies::ensure_session_writable_on(&conn, chat_id).is_err() {
-        return;
-    }
-    drop(conn);
-
     let path = history_file_path(project, task_id, chat_id);
     let lock = history_lock(&path);
-    let _rewriting = lock.write().unwrap_or_else(|e| e.into_inner());
-    replace_history_file(&path, events);
+    let mut state = hold(&lock);
+    replace_history_file(&path, &numbered(events.to_vec()), false);
+    state.wrote(&path);
 }
 
-/// Replace the history file at `path` with `events` in one step. The caller
-/// holds the file's `history_lock` alone.
-fn replace_history_file(path: &Path, events: &[AcpUpdate]) {
+#[cfg(test)]
+fn numbered(events: Vec<AcpUpdate>) -> Vec<Record> {
+    events
+        .into_iter()
+        .zip(1..)
+        .map(|(event, seq)| Record::new(seq, event))
+        .collect()
+}
+
+/// Replace the history file at `path` with `records` in one step. With `check`,
+/// only once the new file reads back as exactly these records. The caller holds
+/// the history. `false` leaves the old file.
+fn replace_history_file(path: &Path, records: &[Record], check: bool) -> bool {
     let tmp = path.with_extension("jsonl.tmp");
-
-    if let Some(parent) = tmp.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-
-    let file = match fs::File::create(&tmp) {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("[chat_history] compact: failed to create tmp: {}", e);
-            return;
+    let write = || -> std::io::Result<Vec<String>> {
+        if let Some(parent) = tmp.parent() {
+            fs::create_dir_all(parent)?;
         }
+        let mut lines = Vec::new();
+        let mut writer = std::io::BufWriter::new(fs::File::create(&tmp)?);
+        for record in records {
+            let mut owned = record.clone();
+            prepare_update_for_storage(&mut owned.event);
+            let line = owned
+                .to_line()
+                .ok_or_else(|| std::io::Error::other("an event can't be written"))?;
+            writer.write_all(line.as_bytes())?;
+            if check {
+                lines.push(line);
+            }
+        }
+        writer.flush()?;
+        writer.get_ref().sync_all()?;
+        Ok(lines)
     };
-
-    let mut writer = std::io::BufWriter::new(file);
-    for event in events {
-        let mut owned = event.clone();
-        prepare_update_for_storage(&mut owned);
-        if let Ok(json) = serde_json::to_string(&owned) {
-            let _ = writeln!(writer, "{}", json);
+    let fail = |error: &dyn std::fmt::Display| {
+        eprintln!("[chat_history] {} not rewritten: {error}", path.display());
+        let _ = fs::remove_file(&tmp);
+        false
+    };
+    let lines = match write() {
+        Ok(lines) => lines,
+        Err(error) => return fail(&error),
+    };
+    if check {
+        let (written, _) = read_records(&tmp);
+        let same = written.len() == lines.len()
+            && written
+                .iter()
+                .zip(&lines)
+                .all(|(record, line)| record.to_line().as_ref() == Some(line));
+        if !same {
+            return fail(&"the new file does not read back the same");
         }
     }
-    drop(writer);
-
-    // 原子替换；L8: rename 跨设备失败时退化为 copy + remove。
-    if let Err(e) = fs::rename(&tmp, path) {
-        match fs::copy(&tmp, path) {
-            Ok(_) => {
-                let _ = fs::remove_file(&tmp);
-            }
-            Err(copy_err) => {
-                eprintln!(
-                    "[chat_history] compact: rename failed ({}) and copy fallback failed ({})",
-                    e, copy_err
-                );
-                let _ = fs::remove_file(&tmp);
-            }
-        }
+    match fs::rename(&tmp, path) {
+        Ok(()) => true,
+        Err(error) => fail(&error),
     }
 }
 
@@ -916,6 +1534,8 @@ struct ToolCompactState {
     timestamp: Option<DateTime<Utc>>,
     /// 最后一次见到的 raw_input(优先以非 None 覆盖,避免被 None 抹掉)。
     raw_input: Option<serde_json::Value>,
+    /// Whether anything followed the event that started the call.
+    updated: bool,
 }
 
 /// 把 new_locs 合并进 existing（按 (path,line) 去重、保序）。
@@ -928,63 +1548,91 @@ fn merge_locations(existing: &mut Vec<(String, Option<u32>)>, new_locs: &[(Strin
 }
 
 /// Compact 事件列表：合并连续 chunk，合并同 id 的 tool 事件
+#[cfg(test)]
 pub fn compact_events(events: Vec<AcpUpdate>) -> Vec<AcpUpdate> {
-    let mut result: Vec<AcpUpdate> = Vec::new();
-    let mut msg_buf = String::new();
-    let mut msg_id: Option<String> = None;
-    let mut thought_buf = String::new();
-    let mut thought_id: Option<String> = None;
-    let mut terminal_buf = String::new();
-    // tool_call 合并：按 id 跟踪，保持插入顺序
-    let mut tool_order: Vec<String> = Vec::new();
-    let mut tool_map: std::collections::HashMap<String, ToolCompactState> =
-        std::collections::HashMap::new();
+    compact_records(numbered(events))
+        .into_iter()
+        .map(|record| record.event)
+        .collect()
+}
 
-    /// Flush accumulated message chunks
-    fn flush_messages(buf: &mut String, id: &mut Option<String>, result: &mut Vec<AcpUpdate>) {
-        if !buf.is_empty() || id.is_some() {
-            result.push(AcpUpdate::MessageChunk {
-                text: std::mem::take(buf),
-                message_id: id.take(),
-            });
-        }
+/// Consecutive chunks being joined, and the numbers they came with.
+#[derive(Default)]
+struct ChunkBuffer {
+    text: String,
+    id: Option<String>,
+    span: Option<(u64, u64)>,
+}
+
+impl ChunkBuffer {
+    fn push(&mut self, text: &str, id: &Option<String>, record: &Record) {
+        self.text.push_str(text);
+        self.id.clone_from(id);
+        let (first, last) = self.span.unwrap_or((record.seq, record.last));
+        self.span = Some((first, last.max(record.last)));
     }
 
-    /// Flush accumulated thought chunks
-    fn flush_thoughts(buf: &mut String, id: &mut Option<String>, result: &mut Vec<AcpUpdate>) {
-        if !buf.is_empty() || id.is_some() {
-            result.push(AcpUpdate::ThoughtChunk {
-                text: std::mem::take(buf),
-                message_id: id.take(),
-            });
-        }
-    }
-
-    /// Flush accumulated terminal output chunks
-    fn flush_terminal(buf: &mut String, result: &mut Vec<AcpUpdate>) {
-        if !buf.is_empty() {
-            result.push(AcpUpdate::TerminalChunk {
-                output: std::mem::take(buf),
-            });
-        }
-    }
-
-    /// Flush accumulated tool states as ToolCall + ToolCallUpdate pairs
-    fn flush_tools(
-        order: &mut Vec<String>,
-        map: &mut std::collections::HashMap<String, ToolCompactState>,
-        result: &mut Vec<AcpUpdate>,
+    fn flush(
+        &mut self,
+        result: &mut Vec<Record>,
+        event: impl FnOnce(String, Option<String>) -> AcpUpdate,
     ) {
-        for id in order.drain(..) {
-            if let Some(state) = map.remove(&id) {
-                result.push(AcpUpdate::ToolCall {
-                    id: id.clone(),
-                    title: state.title,
-                    locations: state.locations.clone(),
-                    timestamp: state.timestamp,
-                    raw_input: state.raw_input.clone(),
-                });
-                result.push(AcpUpdate::ToolCallUpdate {
+        let buffer = std::mem::take(self);
+        let Some((seq, last)) = buffer.span else {
+            return;
+        };
+        if !buffer.text.is_empty() || buffer.id.is_some() {
+            let event = event(buffer.text, buffer.id);
+            result.push(Record { seq, last, event });
+        }
+    }
+}
+
+/// Adjacent tool calls in the format of old histories, joined by id.
+#[derive(Default)]
+struct ToolBuffer {
+    order: Vec<String>,
+    map: HashMap<String, ToolCompactState>,
+    numbers: Vec<u64>,
+    last: u64,
+}
+
+impl ToolBuffer {
+    fn number(&mut self, record: &Record) {
+        self.numbers.push(record.seq);
+        self.last = self.last.max(record.last);
+    }
+
+    /// Every call becomes one ToolCall and, once it had an update, one
+    /// ToolCallUpdate: never more events than came in, so their numbers do.
+    /// Each reaches to the last of the group, for the calls were interleaved.
+    fn flush(&mut self, result: &mut Vec<Record>) {
+        let buffer = std::mem::take(self);
+        let ToolBuffer {
+            order,
+            mut map,
+            numbers,
+            last,
+        } = buffer;
+        let mut numbers = numbers.into_iter();
+        let mut push = |event| {
+            if let Some(seq) = numbers.next() {
+                result.push(Record { seq, last, event });
+            }
+        };
+        for id in order {
+            let Some(state) = map.remove(&id) else {
+                continue;
+            };
+            push(AcpUpdate::ToolCall {
+                id: id.clone(),
+                title: state.title,
+                locations: state.locations.clone(),
+                timestamp: state.timestamp,
+                raw_input: state.raw_input.clone(),
+            });
+            if state.updated {
+                push(AcpUpdate::ToolCallUpdate {
                     id,
                     status: state.status,
                     content: state.content,
@@ -994,34 +1642,95 @@ pub fn compact_events(events: Vec<AcpUpdate>) -> Vec<AcpUpdate> {
             }
         }
     }
+}
 
-    for event in events {
-        match &event {
+#[derive(Default)]
+struct Buffers {
+    messages: ChunkBuffer,
+    thoughts: ChunkBuffer,
+    terminal: ChunkBuffer,
+    tools: ToolBuffer,
+}
+
+impl Buffers {
+    fn flush_messages(&mut self, result: &mut Vec<Record>) {
+        self.messages
+            .flush(result, |text, message_id| AcpUpdate::MessageChunk {
+                text,
+                message_id,
+            });
+    }
+
+    fn flush_thoughts(&mut self, result: &mut Vec<Record>) {
+        self.thoughts
+            .flush(result, |text, message_id| AcpUpdate::ThoughtChunk {
+                text,
+                message_id,
+            });
+    }
+
+    fn flush_terminal(&mut self, result: &mut Vec<Record>) {
+        self.terminal
+            .flush(result, |output, _| AcpUpdate::TerminalChunk { output });
+    }
+
+    fn flush_all(&mut self, result: &mut Vec<Record>) {
+        self.flush_messages(result);
+        self.flush_thoughts(result);
+        self.tools.flush(result);
+        self.flush_terminal(result);
+    }
+}
+
+/// v2 terminal snapshots are cumulative: only each terminal's last one counts.
+fn last_terminal_snapshots(mut records: Vec<Record>) -> Vec<Record> {
+    let mut seen = HashSet::new();
+    let mut keep: Vec<bool> = records
+        .iter()
+        .rev()
+        .map(|record| match &record.event {
+            AcpUpdate::V2TerminalOutputUpdate { terminal_id, .. } => {
+                seen.insert(terminal_id.clone())
+            }
+            _ => true,
+        })
+        .collect();
+    records.retain(|_| keep.pop().unwrap_or(true));
+    records
+}
+
+/// Join what the Agent sent in pieces: chunks that follow each other, and the
+/// events of each finished tool call.
+fn compact_records(records: Vec<Record>) -> Vec<Record> {
+    let records = last_terminal_snapshots(records);
+    let mut result: Vec<Record> = Vec::new();
+    let mut buffers = Buffers::default();
+
+    for record in merge_finished_tools(records) {
+        match &record.event {
             AcpUpdate::MessageChunk { text, message_id } => {
-                if &msg_id != message_id {
-                    flush_messages(&mut msg_buf, &mut msg_id, &mut result);
+                if &buffers.messages.id != message_id {
+                    buffers.flush_messages(&mut result);
                 }
-                msg_id = message_id.clone();
-                flush_thoughts(&mut thought_buf, &mut thought_id, &mut result);
-                flush_tools(&mut tool_order, &mut tool_map, &mut result);
-                flush_terminal(&mut terminal_buf, &mut result);
-                msg_buf.push_str(text);
+                buffers.flush_thoughts(&mut result);
+                buffers.tools.flush(&mut result);
+                buffers.flush_terminal(&mut result);
+                buffers.messages.push(text, message_id, &record);
             }
             AcpUpdate::ThoughtChunk { text, message_id } => {
-                if &thought_id != message_id {
-                    flush_thoughts(&mut thought_buf, &mut thought_id, &mut result);
+                if &buffers.thoughts.id != message_id {
+                    buffers.flush_thoughts(&mut result);
                 }
-                thought_id = message_id.clone();
-                flush_messages(&mut msg_buf, &mut msg_id, &mut result);
-                flush_tools(&mut tool_order, &mut tool_map, &mut result);
-                flush_terminal(&mut terminal_buf, &mut result);
-                thought_buf.push_str(text);
+                buffers.flush_messages(&mut result);
+                buffers.tools.flush(&mut result);
+                buffers.flush_terminal(&mut result);
+                buffers.thoughts.push(text, message_id, &record);
             }
             AcpUpdate::TerminalChunk { output } => {
-                flush_messages(&mut msg_buf, &mut msg_id, &mut result);
-                flush_thoughts(&mut thought_buf, &mut thought_id, &mut result);
-                flush_tools(&mut tool_order, &mut tool_map, &mut result);
-                terminal_buf.push_str(output);
+                buffers.flush_messages(&mut result);
+                buffers.flush_thoughts(&mut result);
+                buffers.tools.flush(&mut result);
+                buffers.terminal.push(output, &None, &record);
             }
             AcpUpdate::ToolCall {
                 id,
@@ -1030,10 +1739,11 @@ pub fn compact_events(events: Vec<AcpUpdate>) -> Vec<AcpUpdate> {
                 timestamp,
                 raw_input,
             } => {
-                flush_messages(&mut msg_buf, &mut msg_id, &mut result);
-                flush_thoughts(&mut thought_buf, &mut thought_id, &mut result);
-                flush_terminal(&mut terminal_buf, &mut result);
-                if let Some(state) = tool_map.get_mut(id) {
+                buffers.flush_messages(&mut result);
+                buffers.flush_thoughts(&mut result);
+                buffers.flush_terminal(&mut result);
+                buffers.tools.number(&record);
+                if let Some(state) = buffers.tools.map.get_mut(id) {
                     // 后续 ToolCall（同 id）更新 title/locations，timestamp 保留第一次的值
                     if !title.is_empty() {
                         state.title = title.clone();
@@ -1044,8 +1754,8 @@ pub fn compact_events(events: Vec<AcpUpdate>) -> Vec<AcpUpdate> {
                         state.raw_input = raw_input.clone();
                     }
                 } else {
-                    tool_order.push(id.clone());
-                    tool_map.insert(
+                    buffers.tools.order.push(id.clone());
+                    buffers.tools.map.insert(
                         id.clone(),
                         ToolCompactState {
                             title: title.clone(),
@@ -1054,6 +1764,7 @@ pub fn compact_events(events: Vec<AcpUpdate>) -> Vec<AcpUpdate> {
                             locations: locations.clone(),
                             timestamp: *timestamp,
                             raw_input: raw_input.clone(),
+                            updated: false,
                         },
                     );
                 }
@@ -1065,7 +1776,8 @@ pub fn compact_events(events: Vec<AcpUpdate>) -> Vec<AcpUpdate> {
                 locations,
                 raw_input,
             } => {
-                if let Some(state) = tool_map.get_mut(id) {
+                if let Some(state) = buffers.tools.map.get_mut(id) {
+                    state.updated = true;
                     if !status.is_empty() {
                         state.status = status.clone();
                     }
@@ -1104,34 +1816,30 @@ pub fn compact_events(events: Vec<AcpUpdate>) -> Vec<AcpUpdate> {
                     if raw_input.is_some() {
                         state.raw_input = raw_input.clone();
                     }
+                    buffers.tools.number(&record);
                 } else {
                     // Orphan ToolCallUpdate（没有对应的 ToolCall），直接保留
-                    flush_messages(&mut msg_buf, &mut msg_id, &mut result);
-                    flush_thoughts(&mut thought_buf, &mut thought_id, &mut result);
-                    flush_tools(&mut tool_order, &mut tool_map, &mut result);
-                    flush_terminal(&mut terminal_buf, &mut result);
-                    result.push(event);
+                    buffers.flush_all(&mut result);
+                    result.push(record);
                 }
             }
             _ => {
                 // 其他事件：flush 所有 buffer，原样保留
-                flush_messages(&mut msg_buf, &mut msg_id, &mut result);
-                flush_thoughts(&mut thought_buf, &mut thought_id, &mut result);
-                flush_tools(&mut tool_order, &mut tool_map, &mut result);
-                flush_terminal(&mut terminal_buf, &mut result);
-                result.push(event);
+                buffers.flush_all(&mut result);
+                result.push(record);
             }
         }
     }
 
     // Flush 尾部
-    flush_messages(&mut msg_buf, &mut msg_id, &mut result);
-    flush_thoughts(&mut thought_buf, &mut thought_id, &mut result);
-    flush_tools(&mut tool_order, &mut tool_map, &mut result);
-    flush_terminal(&mut terminal_buf, &mut result);
+    buffers.flush_all(&mut result);
 
     result
 }
+
+#[cfg(test)]
+#[path = "chat_history_layout_tests.rs"]
+mod layout_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1155,7 +1863,7 @@ mod tests {
         let path = dir.path().join("history.jsonl");
         append_event_to_path(&path, &event(true));
         assert!(
-            matches!(&load_history_from_path(&path, None)[0], AcpUpdate::V2TerminalOutputUpdate { command: Some(command), cwd: Some(cwd), .. } if command == "ls" && cwd == "/tmp")
+            matches!(&load_history_from_path(&path)[0], AcpUpdate::V2TerminalOutputUpdate { command: Some(command), cwd: Some(cwd), .. } if command == "ls" && cwd == "/tmp")
         );
     }
 
@@ -1210,7 +1918,7 @@ mod tests {
             append_event_to_path(&path, &event);
         }
 
-        let events = load_history_from_path(&path, None);
+        let events = load_history_from_path(&path);
         assert_eq!(
             terminal_outputs(&events),
             [(1, "other".to_string()), (2, "final".to_string()),]
@@ -1227,7 +1935,7 @@ mod tests {
             append_event_to_path(&path, &snapshot);
         }
 
-        let events = load_history_from_path(&path, Some(4 * 1024));
+        let events = load_history_from_path(&path);
         assert_eq!(events.len(), 2);
         assert!(matches!(
             &events[0],
@@ -1237,6 +1945,17 @@ mod tests {
 
     fn history(values: serde_json::Value) -> Vec<AcpUpdate> {
         serde_json::from_value(values).unwrap()
+    }
+
+    /// [`cut_for_fork`] on bare events.
+    fn fork_events(
+        events: Vec<AcpUpdate>,
+        session: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Option<(Vec<AcpUpdate>, Option<String>)> {
+        let (records, _, source) = cut_for_fork(numbered(events), session, cursor)?;
+        let events = records.into_iter().map(|record| record.event).collect();
+        Some((events, source))
     }
 
     fn reply_texts(events: &[AcpUpdate]) -> Vec<&str> {
@@ -1264,7 +1983,7 @@ mod tests {
                 {"type": "fork_point", "cursor_id": "c3", "available": false},
             ]))
         };
-        let fork = |cursor| cut_for_fork(events(), Some("source"), cursor);
+        let fork = |cursor| fork_events(events(), Some("source"), cursor);
         let (cut, session) = fork(Some("c2")).unwrap();
         assert_eq!(session, None);
         assert_eq!(cut.len(), 3);
@@ -1291,7 +2010,7 @@ mod tests {
             {"type": "fork_point", "cursor_id": "c3", "available": true},
             {"type": "message_chunk", "text": "third"},
         ]));
-        let (mut fork, session) = cut_for_fork(source, Some("source"), Some("c3")).unwrap();
+        let (mut fork, session) = fork_events(source, Some("source"), Some("c3")).unwrap();
         assert_eq!(session, None);
         assert_eq!(reply_texts(&fork), ["first", "second"]);
         fork.extend(history(serde_json::json!([
@@ -1302,7 +2021,7 @@ mod tests {
             {"type": "user_message", "text": "more"},
         ])));
         let again =
-            |cursor| cut_for_fork(fork.clone(), Some("fork"), Some(cursor)).expect("a fork point");
+            |cursor| fork_events(fork.clone(), Some("fork"), Some(cursor)).expect("a fork point");
         // Inherited cursors are the source session's, wherever they lie.
         for (cursor, replies) in [
             ("e1", vec!["first"]),
@@ -1364,11 +2083,11 @@ mod tests {
             append_event_to_path(&path, event);
         }
         assert!(rewind_history_at(&path, "c2"));
-        assert_eq!(load_history_from_path(&path, None).len(), 2);
+        assert_eq!(load_history_from_path(&path).len(), 2);
         // An append waits for a rewrite in progress instead of writing to the
         // file it is about to replace.
         let lock = history_lock(&path);
-        let rewriting = lock.write().unwrap();
+        let rewriting = hold(&lock);
         let appending = {
             let path = path.clone();
             std::thread::spawn(move || {
@@ -1382,10 +2101,10 @@ mod tests {
             })
         };
         std::thread::sleep(std::time::Duration::from_millis(50));
-        assert_eq!(load_history_from_path(&path, None).len(), 2);
+        assert_eq!(load_history_from_path(&path).len(), 2);
         drop(rewriting);
         appending.join().unwrap();
-        let kept = load_history_from_path(&path, None);
+        let kept = load_history_from_path(&path);
         assert_eq!(reply_texts(&kept), ["first", "late"]);
         assert!(!rewind_history_at(&path, "missing"));
     }
@@ -1438,7 +2157,7 @@ mod tests {
             {"type": "fork_point", "cursor_id": "c", "available": true},
         ]));
         let messages = |events| {
-            let (cut, _) = cut_for_fork(events, Some("s"), Some("c")).unwrap();
+            let (cut, _) = fork_events(events, Some("s"), Some("c")).unwrap();
             cut.len() - 1
         };
         assert_eq!(messages(v2), 2);
@@ -1470,7 +2189,7 @@ mod tests {
             let update = serde_json::from_value(value).unwrap();
             append_event_to_path(&path, &AcpUpdate::V2MessageUpdate { update });
         }
-        let events = load_history_from_path(&path, None);
+        let events = load_history_from_path(&path);
         assert!(matches!(&events[0], AcpUpdate::MessageChunk { text, .. } if text == "older"));
         let mut projection = crate::acp::v2_messages::Messages::default();
         for event in &events[1..] {
@@ -1502,7 +2221,7 @@ mod tests {
             terminal: false,
         };
         append_event_to_path(&path, &event);
-        let restored = load_history_from_path(&path, None);
+        let restored = load_history_from_path(&path);
         assert!(
             matches!(restored.as_slice(), [AcpUpdate::UserMessage { client_message_id: Some(id), .. }] if id == "browser-message-1")
         );
@@ -1547,7 +2266,7 @@ mod tests {
             assert!(should_persist(event));
             append_event_to_path(&path, event);
         }
-        let restored = compact_events(load_history_from_path(&path, None));
+        let restored = compact_events(load_history_from_path(&path));
         assert!(
             matches!(&restored[1], AcpUpdate::UserMessageTime { sent_at: 1_700_000_000_123, client_message_id: Some(id) } if id == "input-1")
         );
@@ -1562,7 +2281,7 @@ mod tests {
     }
 
     #[test]
-    fn full_history_reader_keeps_events_before_the_bounded_tail() {
+    fn a_history_without_numbers_reads_whole() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history.jsonl");
         let first = AcpUpdate::UserMessage {
@@ -1592,13 +2311,7 @@ mod tests {
             + "\n";
         fs::write(&path, contents).unwrap();
 
-        let tail = load_history_from_path(&path, Some(128));
-        assert!(!tail.iter().any(|event| matches!(
-            event,
-            AcpUpdate::UserMessage { text, .. } if text == "first prompt"
-        )));
-
-        let full = load_history_from_path(&path, None);
+        let full = load_history_from_path(&path);
         assert!(matches!(
             full.first(),
             Some(AcpUpdate::UserMessage { text, .. }) if text == "first prompt"
@@ -1607,7 +2320,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_preserves_v1_tool_replacement_events() {
+    fn compact_folds_v1_replacements_and_empty_ones_clear() {
         let events = vec![
             AcpUpdate::ToolCallV1 {
                 id: "tool-v1".to_string(),
@@ -1644,29 +2357,19 @@ mod tests {
         ];
 
         let compacted = compact_events(events);
-        assert_eq!(compacted.len(), 2);
-        assert_eq!(
-            serde_json::to_value(&compacted[0]).unwrap()["name"],
-            "read_file"
-        );
-        assert_eq!(
-            serde_json::to_value(&compacted[1]).unwrap()["name"],
-            "read_many_files"
-        );
-        let restored: Vec<AcpUpdate> =
-            serde_json::from_value(serde_json::to_value(&compacted).unwrap()).unwrap();
-        assert_eq!(
-            serde_json::to_value(&restored[1]).unwrap()["name"],
-            "read_many_files"
-        );
+        assert_eq!(compacted.len(), 1);
         assert!(matches!(
-            &compacted[1],
-            AcpUpdate::ToolCallUpdateV1 {
-                status: Some(status),
-                output: Some(content),
-                locations: Some(locations),
+            &compacted[0],
+            AcpUpdate::ToolCallV1 {
+                name: Some(name),
+                title,
+                status,
+                content: None,
+                output,
+                locations,
                 ..
-            } if status == "completed" && content.is_empty() && locations.is_empty()
+            } if name == "read_many_files" && title == "Read" && status == "completed"
+                && output.is_empty() && locations.is_empty()
         ));
     }
 

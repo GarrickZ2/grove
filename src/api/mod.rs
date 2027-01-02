@@ -641,7 +641,15 @@ pub fn create_api_router() -> Router {
         // Chat History (read-only observation mode)
         .route(
             "/projects/{id}/tasks/{taskId}/chats/{chatId}/history",
-            get(handlers::acp::get_chat_history),
+            frontend_files::compressed(get(handlers::acp::get_chat_history)),
+        )
+        .route(
+            "/projects/{id}/tasks/{taskId}/chats/{chatId}/subagent-history",
+            frontend_files::compressed(get(handlers::acp::get_subagent_history)),
+        )
+        .route(
+            "/projects/{id}/tasks/{taskId}/chats/{chatId}/images/{name}",
+            get(handlers::acp::get_chat_image),
         )
         // Take Control (kill remote session owner)
         .route(
@@ -1260,6 +1268,16 @@ pub fn create_api_router() -> Router {
         )
         // AI Settings API — Audio
         .route("/ai/transcribe", post(handlers::ai::transcribe))
+        .route("/ai/revise", post(handlers::ai::revise_transcript))
+        .route(
+            "/ai/transcripts",
+            get(handlers::transcripts::list).post(handlers::transcripts::add),
+        )
+        .route("/ai/transcripts/stats", get(handlers::transcripts::stats))
+        .route(
+            "/ai/transcripts/{id}",
+            axum::routing::delete(handlers::transcripts::delete),
+        )
         .route(
             "/ai/transcribe-stream",
             get(handlers::ai_stream::transcribe_stream_ws_handler),

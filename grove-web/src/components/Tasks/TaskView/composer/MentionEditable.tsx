@@ -13,6 +13,8 @@ export interface MentionEditableHandle {
   focus: () => void;
   /** Replace the content with plain text and put the caret at its end. */
   setText: (text: string) => void;
+  /** Add a mention chip for each path after the content. */
+  insertFiles: (paths: readonly string[]) => void;
   clear: () => void;
 }
 
@@ -109,13 +111,25 @@ export const MentionEditable = forwardRef<MentionEditableHandle, MentionEditable
       caretToEnd();
       emit();
     },
+    insertFiles: (paths: readonly string[]) => {
+      const el = elRef.current;
+      if (!el) return;
+      for (const path of paths) {
+        const matched = sources.items.find((item) => item.path === path);
+        const last = el.lastChild?.textContent;
+        if (last && !/\s$/.test(last)) el.append(" ");
+        el.append(createMentionChip(matched, path, false, matched?.displayName, matched?.category, theme.accentPalette), " ");
+      }
+      caretToEnd();
+      emit();
+    },
     clear: () => {
       if (!elRef.current) return;
       elRef.current.innerHTML = "";
       setMenu(null);
       emit();
     },
-  }), [emit]);
+  }), [emit, sources.items, theme.accentPalette]);
 
   /** The text node holding the caret, with the caret offset in it. */
   const caretText = () => {

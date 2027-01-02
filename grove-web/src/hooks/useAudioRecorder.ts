@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openMicrophone, recordingType } from "./microphone";
+import { createSpeechGate, FRAME_MS, loudness } from "./speech";
 
 export type RecorderStatus = "idle" | "recording" | "error";
 
@@ -24,10 +25,15 @@ interface AudioRecorderOptions {
   minDuration?: number;
   maxDuration?: number;
   onMaxReached?: (blob: Blob) => void;
+  /** Nobody spoke: there is no recording. */
+  onSilent?: (seconds: number) => void;
 }
 
+/** Plenty for speech; half an hour stays under the 25 MB a transcription may have. */
+const SPEECH_BITRATE = 64_000;
+
 export function useAudioRecorder(options: AudioRecorderOptions = {}): AudioRecorderResult {
-  const { minDuration = 2, maxDuration = 60, onMaxReached } = options;
+  const { minDuration = 2, maxDuration = 60, onMaxReached, onSilent } = options;
 
   const [status, setStatus] = useState<RecorderStatus>("idle");
   const [elapsed, setElapsed] = useState(0);
@@ -45,12 +51,16 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): AudioRecor
   const cancelledRef = useRef(false);
   const onMaxReachedRef = useRef(onMaxReached);
   useEffect(() => { onMaxReachedRef.current = onMaxReached; }, [onMaxReached]);
+  const onSilentRef = useRef(onSilent);
+  useEffect(() => { onSilentRef.current = onSilent; }, [onSilent]);
+  const listenRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   // Unified resolve ref — only one consumer gets the blob
   const stopResolveRef = useRef<((blob: Blob | null) => void) | null>(null);
   const stoppedRef = useRef(false);
 
   const cleanupMedia = useCallback(() => {
+    clearInterval(listenRef.current);
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     audioCtxRef.current?.close().catch(() => {});
@@ -123,6 +133,7 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): AudioRecor
     // recorder.start doesn't leak the stream + audioCtx (and silently
     // skip setStatus("error")). Whole pipeline lives or dies together.
     let recorder: MediaRecorder;
+    const speech = createSpeechGate();
     const mimeType = recordingType();
     try {
       const audioCtx = new AudioContext();
@@ -135,7 +146,15 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): AudioRecor
       analyser.smoothingTimeConstant = 0.7;
       source.connect(analyser);
       analyserRef.current = analyser;
-      recorder = new MediaRecorder(stream, { mimeType });
+      const meter = audioCtx.createAnalyser();
+      meter.fftSize = 2048;
+      source.connect(meter);
+      const samples = new Float32Array(meter.fftSize);
+      listenRef.current = setInterval(() => {
+        meter.getFloatTimeDomainData(samples);
+        speech.hear(loudness(samples));
+      }, FRAME_MS);
+      recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: SPEECH_BITRATE });
     } catch (err) {
       cleanup();
       const msg = err instanceof Error ? err.message : "Audio setup failed";
@@ -173,7 +192,11 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): AudioRecor
       setStatus("idle");
       setElapsed(0);
 
-      if (stopResolveRef.current) {
+      if (speech.silent()) {
+        onSilentRef.current?.((Date.now() - startTimeRef.current) / 1000);
+        stopResolveRef.current?.(null);
+        stopResolveRef.current = null;
+      } else if (stopResolveRef.current) {
         // Manual stop() — resolve the promise
         stopResolveRef.current(blob);
         stopResolveRef.current = null;

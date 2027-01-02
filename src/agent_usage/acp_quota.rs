@@ -173,6 +173,15 @@ struct Meter {
 }
 
 impl Meter {
+    /// An amount that is topped up rather than a share of a limit, such as
+    /// bought credits.
+    fn is_balance(&self) -> bool {
+        self.remaining.is_some()
+            && self.used_percent.is_none()
+            && self.used.is_none()
+            && self.limit.is_none()
+    }
+
     /// Share of the limit still left, 0–100, when the meter says enough to
     /// tell.
     fn percentage_remaining(&self) -> Option<f32> {
@@ -196,6 +205,7 @@ impl Meter {
 fn to_usage(agent: &str, pools: &[Pool]) -> Option<AgentUsage> {
     let mut usage = AgentUsage::new(agent);
     let several_pools = pools.len() > 1;
+    let mut empty_balances = Vec::new();
     for pool in pools {
         let pool_label = pool.label.clone().unwrap_or_else(|| pool.pool_id.clone());
         if let Some(url) = &pool.url {
@@ -219,16 +229,23 @@ fn to_usage(agent: &str, pools: &[Pool]) -> Option<AgentUsage> {
                 meter_label
             };
             match meter.percentage_remaining() {
-                Some(percentage_remaining) => usage.windows.push(UsageWindow {
-                    label,
-                    percentage_remaining,
-                    resets_in_seconds: meter
-                        .resets_at
-                        .as_deref()
-                        .and_then(iso_to_seconds_remaining),
-                    resets_at: meter.resets_at.clone(),
-                    total_window_seconds: meter.window.as_deref().and_then(duration_seconds),
-                }),
+                Some(percentage_remaining) => {
+                    let window = UsageWindow {
+                        label,
+                        percentage_remaining,
+                        resets_in_seconds: meter
+                            .resets_at
+                            .as_deref()
+                            .and_then(iso_to_seconds_remaining),
+                        resets_at: meter.resets_at.clone(),
+                        total_window_seconds: meter.window.as_deref().and_then(duration_seconds),
+                    };
+                    if meter.is_balance() {
+                        empty_balances.push(window);
+                    } else {
+                        usage.windows.push(window);
+                    }
+                }
                 // A balance or a count with no limit: show it as it is.
                 None => {
                     if let Some(amount) = meter.remaining.or(meter.used) {
@@ -241,6 +258,11 @@ fn to_usage(agent: &str, pools: &[Pool]) -> Option<AgentUsage> {
                 }
             }
         }
+    }
+    // Having no credits is normal on a plan with limits of its own, so an empty
+    // balance counts only when there is nothing else to go by.
+    if usage.windows.is_empty() {
+        usage.windows = empty_balances;
     }
     if !several_pools {
         usage.plan = pools.first().and_then(|pool| pool.label.clone());
@@ -352,6 +374,29 @@ mod tests {
         assert_eq!(usage.windows[0].label, "Kimi · m");
         assert_eq!(usage.windows[1].label, "b · Daily");
         assert_eq!(usage.percentage_remaining, 50.0);
+    }
+
+    #[test]
+    fn an_empty_balance_does_not_use_up_the_plan() {
+        let pools: Vec<Pool> = serde_json::from_value(json!([
+            { "poolId": "codex", "meters": [
+                { "meterId": "primary", "label": "Weekly limit", "usedPercent": 0, "window": "P7D" }
+            ]},
+            { "poolId": "credits", "label": "Credits", "state": "exhausted", "meters": [
+                { "meterId": "balance", "unit": "credits", "remaining": 0, "status": "exceeded" }
+            ]}
+        ]))
+        .unwrap();
+        let usage = to_usage("codex", &pools).unwrap();
+        assert_eq!(usage.windows.len(), 1);
+        assert_eq!(usage.windows[0].label, "codex · Weekly limit");
+        assert!(usage.extras.is_empty());
+        assert_eq!(usage.percentage_remaining, 100.0);
+
+        // An account that runs on credits alone is out of quota.
+        let usage = to_usage("codex", &pools[1..]).unwrap();
+        assert_eq!(usage.windows.len(), 1);
+        assert_eq!(usage.percentage_remaining, 0.0);
     }
 
     #[test]

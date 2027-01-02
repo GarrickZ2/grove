@@ -613,6 +613,53 @@ describe("TaskChat draft isolation during session completion", () => {
     expect(container.textContent).not.toContain("Cancelled");
   });
 
+  describe("a history longer than one page", () => {
+    type Page = Awaited<ReturnType<typeof getChatHistory>>;
+    const page = (text: string, start: number) => ({ events: [{ type: "user_message", text }], total: 9, start, session: null }) as unknown as Page;
+    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(600);
+    });
+    afterEach(() => { vi.mocked(getChatHistory).mockReset().mockResolvedValue({ events: [], total: 0, session: null } as unknown as Page); });
+
+    it("loads the turns before until there are none", async () => {
+      vi.mocked(getChatHistory).mockReset().mockImplementation(async (_p, _t, _c, _offset, options) =>
+        options?.before === 5 ? page("Middle turn", 3) : options?.before === 3 ? page("First turn", 0) : page("Newest turn", 5));
+      await render();
+      await openChat("A");
+      await vi.waitFor(async () => {
+        await settle();
+        expect(container.textContent).toMatch(/Newest turn.*Middle turn.*First turn/s);
+      });
+      const asked = vi.mocked(getChatHistory).mock.calls.filter((call) => call[4]?.before !== undefined).map((call) => [call[4]!.before, call[4]!.recentTurns]);
+      expect(asked).toEqual([[5, 20], [3, 20]]);
+    });
+
+    it("offers another try when the turns before cannot be loaded", async () => {
+      let broken = true;
+      vi.mocked(getChatHistory).mockReset().mockImplementation(async (_p, _t, _c, _offset, options) => {
+        if (options?.before === undefined) return page("Newest turn", 5);
+        if (broken) throw new Error("offline");
+        return page("First turn", 0);
+      });
+      await render();
+      await openChat("A");
+      await vi.waitFor(async () => {
+        await settle();
+        expect(container.textContent).toContain("Earlier messages could not be loaded");
+      });
+      broken = false;
+      await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Retry"))!.click());
+      await vi.waitFor(async () => {
+        await settle();
+        expect(container.textContent).toContain("First turn");
+      });
+      expect(container.textContent).not.toContain("could not be loaded");
+    });
+  });
+
   it("retains timeline disclosures through row unmounts and completed-summary unmounts on a phone", async () => {
     mocks.forceVirtualization = true;
     mocks.phone = true;

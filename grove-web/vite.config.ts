@@ -141,6 +141,7 @@ export default defineConfig(({ mode }) => ({
         tray: resolve(__dirname, 'tray.html'),
         'phone-tray': resolve(__dirname, 'phone-tray.html'),
         'buddy-mini': resolve(__dirname, 'buddy-mini.html'),
+        dictation: resolve(__dirname, 'dictation.html'),
         launch: resolve(__dirname, 'launch.html'),
       },
     },

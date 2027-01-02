@@ -10,7 +10,9 @@ use crate::storage::ai::ProviderProfile;
 
 const API: &str = "https://api.soniox.com";
 /// How long a finished recording may take to transcribe.
-const ONE_SHOT_WAIT: Duration = Duration::from_secs(90);
+const ONE_SHOT_WAIT: Duration = Duration::from_secs(300);
+/// For sending a whole recording, up to half an hour of it.
+pub(super) const UPLOAD_WAIT: Duration = Duration::from_secs(300);
 /// Soniox refuses a context over 8,000 tokens (about 10,000 characters).
 const MAX_TERM_CHARS: usize = 6_000;
 
@@ -108,7 +110,7 @@ fn call(
 ) -> Result<Value, String> {
     let request = ureq::request(method, &format!("{}/v1/{path}", api(provider)))
         .set("Authorization", &format!("Bearer {}", provider.api_key))
-        .timeout(Duration::from_secs(60));
+        .timeout(UPLOAD_WAIT);
     let response = match body {
         Some((kind, bytes)) => request.set("Content-Type", kind).send_bytes(bytes),
         None => request.call(),

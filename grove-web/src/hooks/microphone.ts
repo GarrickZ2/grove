@@ -3,7 +3,9 @@ export async function openMicrophone(): Promise<MediaStream> {
   // Browsers leave this out on pages served over plain HTTP.
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("The microphone needs an HTTPS connection to Grove");
   try {
-    return await navigator.mediaDevices.getUserMedia({ audio: true });
+    // Echo cancellation makes macOS set up the sound output anew, which cuts
+    // music off for a second. Nothing is played back while recording.
+    return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
   } catch (err) {
     const name = (err as { name?: string } | null)?.name;
     if (name === "NotAllowedError") throw new Error("Microphone access is off for Grove");

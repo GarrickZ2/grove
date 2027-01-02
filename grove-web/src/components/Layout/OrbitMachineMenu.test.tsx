@@ -123,11 +123,40 @@ describe("Orbit machine menu", () => {
     expect(document.body.textContent).toContain("Couldn't reach Dev box");
   });
 
-  it("doesn't offer an offline machine as a destination", async () => {
+  it("tries an offline machine when clicked, and says so when it doesn't answer", async () => {
+    vi.mocked(setMachineApiBase).mockClear();
+    vi.mocked(openMachine).mockResolvedValue("http://localhost:4100");
     await render(overview({ machines: [{ ...devbox, status: "offline" }] }));
     await openMenu();
-    expect(button(/Dev box/)!.disabled).toBe(true);
     expect(button(/Dev box/)!.textContent).toContain("Offline");
+    let giveUp = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((_, reject) => { giveUp = () => reject(new TypeError("offline")); })));
+    await act(async () => { button(/Dev box/)!.click(); });
+    expect(button(/Dev box/)!.textContent).toContain("Connecting…");
+    await act(async () => { giveUp(); });
+    expect(setMachineApiBase).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain("Dev box didn't answer");
+    // It can be tried again.
+    expect(button(/Dev box/)!.disabled).toBe(false);
+  });
+
+  it("goes to a machine that is back before its link is", async () => {
+    vi.mocked(setMachineApiBase).mockClear();
+    vi.mocked(openMachine).mockResolvedValue("http://localhost:4100");
+    await render(overview({ machines: [{ ...devbox, status: "offline" }] }));
+    await openMenu();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
+    await act(async () => { button(/Dev box/)!.click(); });
+    expect(setMachineApiBase).toHaveBeenCalledWith("http://localhost:4100", "Dev box");
+  });
+
+  it("explains a machine it has no address for", async () => {
+    vi.mocked(openMachine).mockClear();
+    await render(overview({ machines: [{ ...devbox, url: null }] }));
+    await openMenu();
+    await act(async () => { button(/Dev box/)!.click(); });
+    expect(openMachine).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain("connected from its side");
   });
 
   it("asks to sign in again when a machine revoked this one", async () => {

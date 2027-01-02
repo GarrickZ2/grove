@@ -75,6 +75,17 @@ describe("elicitationToSurvey", () => {
     expect(elicitationToSurvey(snapshot({ secret: { type: "object" } }))).toBeNull();
   });
 
+  it("groups optional notes by field ID and preserves independent questions", () => {
+    const definition = elicitationToSurvey(snapshot({
+      environment_note: { type: "string" },
+      environment: { type: "string", enum: ["Prod", "Test"] },
+      reason: { type: "string" },
+      reason_note: { type: "string" },
+    }))!;
+    expect(definition.questions.map(q => q.id)).toEqual(["environment", "reason", "reason_note"]);
+    expect(definition.questions[0].note?.id).toBe("environment_note");
+  });
+
   it("shows a question and its Other field as one question", () => {
     const definition = elicitationToSurvey(snapshot({
       question_0: { type: "string", title: "Scope", oneOf: [{ const: "A", title: "A" }, { const: "B", title: "B" }] },

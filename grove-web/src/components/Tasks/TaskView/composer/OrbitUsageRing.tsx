@@ -40,7 +40,7 @@ export const OrbitUsageRing = memo(function OrbitUsageRing({ contextUsage, quota
   const hideTimer = useRef<number | null>(null);
   const rootRef = useRef<HTMLSpanElement>(null);
   const open = sheet ? pinned : hovered || pinned;
-  const popStyle = usePopPlacement(rootRef, open && !sheet);
+  const popStyle = usePopPlacement(rootRef, open && !sheet, 340);
   useEscapeScope(open && !sheet, () => { setPinned(false); setHovered(false); });
   useEffect(() => {
     if (!pinned || sheet) return;

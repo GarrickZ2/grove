@@ -44,6 +44,8 @@
       write: (path, content, options) => ask({ op: "folder.write", folder, path, content, base64: base64(options) }),
       remove: (path) => ask({ op: "folder.remove", folder, path }),
     }])),
+    exec: (command, args = [], options = {}) => ask({ op: "exec", command, args, options }),
+    job: (id, options = {}) => ask({ op: "job", id, options }),
     fetch: (url, options) => {
       const reply = ask({ op: "fetch", url: String(url), options });
       return {

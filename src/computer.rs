@@ -289,6 +289,9 @@ fn keep_screenshot(scope: &Scope, result: &Value) {
 async fn call(session: Option<&str>, cwd: &Path, params: Value) -> Result<Value, String> {
     let mut args = package_args();
     args.push("mcp".to_string());
+    // Real mouse and keyboard input: drag, hover, wheel and double-click are
+    // refused without it.
+    args.push("--headed".to_string());
     if let Some(session) = session {
         args.extend(["--session".to_string(), session.to_string()]);
     }

@@ -411,6 +411,23 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
         CREATE UNIQUE INDEX IF NOT EXISTS ux_audio_terms_effective
             ON audio_terms (COALESCE(project_hash, ''), type, COALESCE(from_term, ''), target_term);
 
+        -- Voice input: recent texts, and daily totals that outlive them
+        CREATE TABLE IF NOT EXISTS transcripts (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            text        TEXT NOT NULL,
+            app         TEXT NOT NULL DEFAULT '',
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            created_at  INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS transcript_days (
+            day         TEXT NOT NULL,
+            app         TEXT NOT NULL DEFAULT '',
+            words       INTEGER NOT NULL DEFAULT 0,
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            recordings  INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (day, app)
+        );
+
         -- User keymap overrides (Command System)
         -- One row per (command, binding): a command may hold multiple bindings
         -- (VSCode/Zed style), so the primary key is composite (command_id,key).
@@ -1093,6 +1110,13 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
             allowed    INTEGER NOT NULL,
             decided_at TEXT NOT NULL,
             PRIMARY KEY (app_id, kind, name)
+        );
+        -- A group decision overrides the original per-kind defaults for new requests.
+        CREATE TABLE IF NOT EXISTS app_access_groups (
+            app_id     TEXT NOT NULL,
+            kind       TEXT NOT NULL,
+            automatic  INTEGER NOT NULL,
+            PRIMARY KEY (app_id, kind)
         );
         -- When Grove last called each function an App has scheduled.
         CREATE TABLE IF NOT EXISTS app_schedules (

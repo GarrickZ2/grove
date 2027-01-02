@@ -1,7 +1,7 @@
-import { memo, useEffect, useId, type DragEventHandler, type MouseEvent, type PointerEventHandler, type ReactNode, type Ref } from "react";
+import { memo, type DragEventHandler, type MouseEvent, type PointerEventHandler, type ReactNode, type Ref } from "react";
 import { ArrowUp, BookOpen, Check, ChevronsUp, Database, ExternalLink, KeyRound, ListChecks, Loader2, MessageSquarePlus, ShieldCheck, Square, Timer, X } from "lucide-react";
 import { useEscapeScope } from "../../../../keyboard/useEscapeScope";
-import { dictation, useDictating } from "../../../AI/dictation";
+import { useComposerDictation } from "../../../AI/dictation";
 import { DictationBar, DictationButton } from "./Dictation";
 import { SubagentAvatar } from "../SubagentAvatar";
 import type { PlanEntry } from "../planEntries";
@@ -59,11 +59,7 @@ function keepFocus(event: MouseEvent<HTMLDivElement>) {
  * memoized on their own so a streamed chunk re-renders none of them.
  */
 export function OrbitComposer({ shellRef, className = "", running, phone = false, dragging = false, onDragOver, onDragLeave, onDrop, statusBar, tray, ask, sessionApproval, children, tools, hint, setup, usage, orb, dictate, call, notice }: OrbitComposerProps) {
-  const owner = `${useId()}${dictate?.scope ?? ""}`;
-  const dictating = useDictating(owner);
-  useEffect(() => {
-    if (dictating) return () => dictation.cancel();
-  }, [dictating, owner]);
+  const { owner, dictating } = useComposerDictation(dictate?.scope);
   return (
     <div
       ref={shellRef}

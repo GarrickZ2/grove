@@ -9,6 +9,8 @@ export interface Attachment {
   label: string; // display label e.g. "Image #1", "Audio #2", "File #3"
   previewUrl?: string; // blob URL for image preview
   uri?: string;
+  /** Where the server keeps this image, when the history has no data. */
+  src?: string;
   size?: number;
   /** Raw file pending upload — upload is deferred until the prompt is sent */
   pendingFile?: File;
@@ -63,7 +65,7 @@ export class AttachmentError extends Error {}
 
 export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024; // the server's upload limit
 
-function readAsBase64(blob: Blob): Promise<string> {
+export function readAsBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve((reader.result as string).split(",")[1] ?? "");

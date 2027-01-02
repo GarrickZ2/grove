@@ -4,7 +4,7 @@ import { OrbitComposerSheet } from "./OrbitSheet";
 import { useEscapeScope } from "../../../../keyboard/useEscapeScope";
 import { Toggle } from "../../../../orbit/ui/Toggle";
 import { isRiskyMode, shortSettingLabel } from "./composerStatus";
-import { usePopPlacement } from "./usePopPlacement";
+import { usePopPlacement, visibleBounds } from "./usePopPlacement";
 import { ModelOptionDecor } from "./ModelOptionDecor";
 import type { OptionDecor } from "./modelAnnotations";
 
@@ -88,19 +88,6 @@ function selectedLabel(field: SetupField | undefined): string | null {
   return field.options.find((option) => option.value === field.value)?.label ?? null;
 }
 
-/** The area a popover can actually show in: the viewport cut by any clipping ancestor. */
-function visibleBounds(element: HTMLElement): { left: number; right: number; top: number; bottom: number } {
-  const bounds = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-  for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
-    const style = getComputedStyle(node);
-    if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-    const rect = node.getBoundingClientRect();
-    if (style.overflowX !== "visible") { bounds.left = Math.max(bounds.left, rect.left); bounds.right = Math.min(bounds.right, rect.right); }
-    if (style.overflowY !== "visible") { bounds.top = Math.max(bounds.top, rect.top); bounds.bottom = Math.min(bounds.bottom, rect.bottom); }
-  }
-  return bounds;
-}
-
 /** Attribute selector for a level-1 row (ids are config option ids, so quote them). */
 function rowSelector(id: string): string {
   return `[data-row="${id.replace(/["\\]/g, "\\$&")}"]`;
@@ -180,9 +167,7 @@ export const OrbitSetupChip = memo(function OrbitSetupChip({ agentLabel, agentIc
     focusFirstRowRef.current = false;
   }, [open, sheet]);
 
-  // Only the direction matters here: the level-1 menu is short and never scrolls.
-  const placement = usePopPlacement(rootRef, open && !sheet);
-  const menuStyle = placement ? { top: placement.top, bottom: placement.bottom } : undefined;
+  const menuStyle = usePopPlacement(rootRef, open && !sheet, 264);
 
   const model = fields.find((field) => field.kind === "model");
   const mode = fields.find((field) => field.kind === "mode");

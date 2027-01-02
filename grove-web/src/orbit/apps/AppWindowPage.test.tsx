@@ -2,11 +2,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { callApp, getApp, openAppFiles, subscribeAppEvents, type AppEvent, type GroveApp } from "../../api/apps";
+import { captureMicrophone, enumerateMicrophones } from "../../../../src/apps/assets/microphone.js";
 import { AppWindowPage } from "./AppWindowPage";
 
 vi.mock("../../api/apps", () => ({
   getApp: vi.fn(), openAppFiles: vi.fn(), callApp: vi.fn(), subscribeAppEvents: vi.fn(),
 }));
+vi.mock("../../../../src/apps/assets/microphone.js", () => ({ captureMicrophone: vi.fn(), enumerateMicrophones: vi.fn() }));
 vi.mock("../../context", () => ({ useTheme: () => ({ theme: { isLight: true } }) }));
 
 const app: GroveApp = {
@@ -49,6 +51,47 @@ it("runs the page without the origin of Grove", async () => {
   await show();
   expect(frame()?.getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-downloads allow-same-site-none-cookies");
   expect(document.title).toBe("Receipts");
+});
+
+it("lets the page record only while the user allows it", async () => {
+  const microphone = (state: "allowed" | "declined") => ({
+    access: [{ kind: "microphone", name: "microphone", value: "microphone", state, write: false, share: null }] satisfies GroveApp["access"],
+  });
+  await show();
+  expect(frame()?.hasAttribute("allow")).toBe(false);
+  await show(microphone("allowed"));
+  await act(async () => announce({ app: app.id, change: "status" }));
+  const allowed = frame();
+  expect(allowed?.hasAttribute("allow")).toBe(false);
+  const stop = vi.fn();
+  vi.mocked(captureMicrophone).mockReturnValue(stop);
+  const { port1, port2 } = new MessageChannel();
+  const request = () => window.dispatchEvent(new MessageEvent("message", {
+    source: frame()?.contentWindow,
+    data: { grove: "app", type: "microphone", id: 0, args: true },
+    ports: [port1],
+  }));
+  const enumerate = () => window.dispatchEvent(new MessageEvent("message", {
+    source: frame()?.contentWindow,
+    data: { grove: "app", type: "microphoneDevices", id: 0 },
+    ports: [port1],
+  }));
+  request();
+  enumerate();
+  expect(enumerateMicrophones).toHaveBeenCalledWith(port1, true);
+  expect(stop).not.toHaveBeenCalled();
+  expect(captureMicrophone).toHaveBeenCalledWith(port1, true, true);
+  await show(microphone("declined"));
+  await act(async () => announce({ app: app.id, change: "status" }));
+  expect(frame()?.hasAttribute("allow")).toBe(false);
+  expect(frame()).not.toBe(allowed);
+  expect(stop).toHaveBeenCalled();
+  request();
+  enumerate();
+  expect(enumerateMicrophones).toHaveBeenLastCalledWith(port1, false);
+  expect(captureMicrophone).toHaveBeenLastCalledWith(port1, false, true);
+  port1.close();
+  port2.close();
 });
 
 it("gives the browser tab the app's icon", async () => {

@@ -9,6 +9,7 @@ pub mod buddies;
 pub mod buddy_groups;
 pub mod chat_attachments;
 pub mod chat_history;
+pub mod chat_records;
 pub mod comments;
 pub mod config;
 pub mod connects;
@@ -35,6 +36,7 @@ pub mod skills;
 pub mod taskgroups;
 pub mod tasks;
 pub mod token_usage;
+pub mod transcripts;
 pub mod workspace;
 
 use std::cell::RefCell;

@@ -14,6 +14,11 @@ function everyText(value: string): string {
 export function accessText({ kind, name, value, write }: AppAccessItem): string {
   if (kind === "schedule") return `Run ${name} ${everyText(value)} in the background`;
   if (kind === "network") return `Connect to ${value}`;
+  if (kind === "command") {
+    const executable = name.split(/[\\/]/).pop();
+    return `Run ${executable || name}`;
+  }
+  if (kind === "microphone") return "Use the microphone";
   return `${write ? "Read, change and remove" : "Read"} files in ${shortenPath(value)}`;
 }
 

@@ -120,7 +120,7 @@ mod tests {
             .load(std::sync::atomic::Ordering::Relaxed));
         let live: Vec<_> = std::iter::from_fn(|| updates.try_recv().ok()).collect();
         assert!(live.iter().any(|event| matches!(event, AcpUpdate::PlanDocumentUpdate { plan: PlanDocument::Markdown { plan_id, content, .. } } if plan_id == "same" && content == "# Parent plan")));
-        assert!(live.iter().any(|event| matches!(event, AcpUpdate::SubagentEvent { session_id, event } if session_id == "child" && matches!(event.as_ref(), AcpUpdate::PlanDocumentRemoved { plan_id } if plan_id == "same"))));
+        assert!(live.iter().any(|event| matches!(event, AcpUpdate::SubagentEvent { session_id, event, .. } if session_id == "child" && matches!(event.as_ref(), AcpUpdate::PlanDocumentRemoved { plan_id } if plan_id == "same"))));
         assert!(live.iter().any(|event| matches!(event, AcpUpdate::PlanDocumentUpdate { plan: PlanDocument::Markdown { path: Some(path), .. } } if path == "/workspace/plan.md")));
         let stored = crate::storage::chat_history::load_history("project", "task", "chat");
         assert_eq!(
@@ -131,6 +131,8 @@ mod tests {
             2
         );
         assert!(stored.iter().any(|event| matches!(event, AcpUpdate::PlanUpdate { entries } if entries[0].content == "Legacy Todo")));
-        assert!(stored.iter().any(|event| matches!(event, AcpUpdate::SubagentEvent { event, .. } if matches!(event.as_ref(), AcpUpdate::PlanDocumentUpdate { plan: PlanDocument::Items { entries, .. } } if entries[0].status == "in_progress" && entries[0].priority.as_deref() == Some("high")))));
+        let (child, _) =
+            crate::storage::chat_history::load_subagent("project", "task", "chat", "child");
+        assert!(child.iter().any(|record| matches!(&record.event, AcpUpdate::SubagentEvent { event, .. } if matches!(event.as_ref(), AcpUpdate::PlanDocumentUpdate { plan: PlanDocument::Items { entries, .. } } if entries[0].status == "in_progress" && entries[0].priority.as_deref() == Some("high")))));
     }
 }

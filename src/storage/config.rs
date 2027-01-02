@@ -507,6 +507,12 @@ pub struct AudioConfig {
     pub max_duration: u32,
     #[serde(default = "default_min_duration")]
     pub min_duration: u32,
+    /// Dictate into any app (macOS desktop).
+    #[serde(default)]
+    pub global_dictation: bool,
+    /// Silence the Mac's sound while recording.
+    #[serde(default)]
+    pub mute_while_recording: bool,
     #[serde(default)]
     pub revise_enabled: bool,
     #[serde(default)]
@@ -521,7 +527,7 @@ fn default_ptt_activation_delay_ms() -> u32 {
     500
 }
 fn default_max_duration() -> u32 {
-    60
+    300
 }
 fn default_min_duration() -> u32 {
     2
@@ -539,6 +545,8 @@ impl Default for AudioConfig {
             ptt_activation_delay_ms: default_ptt_activation_delay_ms(),
             max_duration: default_max_duration(),
             min_duration: default_min_duration(),
+            global_dictation: false,
+            mute_while_recording: false,
             revise_enabled: false,
             revise_provider: String::new(),
             revise_model: String::new(),

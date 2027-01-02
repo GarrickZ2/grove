@@ -5,6 +5,7 @@ import { BUDDY_MENTIONS, mentionRuns, readMentions } from "../buddyMentions";
 import { readableEnvelopeText } from "../../Tasks/TaskView/conversationPreview";
 import type { Buddy, BuddySummary } from "../../../api/buddies";
 import { MarkdownRenderer } from "../../ui/MarkdownRenderer";
+import { useChatImageUrl } from "../../../hooks/useChatImageUrl";
 import { ImageLightbox } from "../../ui/ImageLightbox";
 import { FoldableText } from "../../ui/FoldableText";
 import { ApprovalCard } from "./ApprovalCard";
@@ -49,9 +50,9 @@ function failureLead(text: string): string {
 }
 
 /** An inline image (sent or produced) that opens full size; without its data it is a file chip. */
-function TimelineImage({ data, mimeType, name, onOpen }: { data?: string; mimeType: string; name: string; onOpen: (url: string) => void }) {
-  if (!data) return <span className="buddy-file"><File size={14} />{name}</span>;
-  const url = `data:${mimeType};base64,${data}`;
+function TimelineImage({ data, src, at, mimeType, name, onOpen }: { data?: string; src?: string; at?: string | null; mimeType: string; name: string; onOpen: (url: string) => void }) {
+  const { url } = useChatImageUrl({ data, src, mimeType }, at);
+  if (!url) return <span className="buddy-file"><File size={14} />{name}</span>;
   return <button type="button" className="buddy-image" aria-label={`Open ${name}`} onClick={() => onOpen(url)}><img src={url} alt={name} loading="lazy" /></button>;
 }
 
@@ -189,7 +190,7 @@ export function BuddyTimeline({ buddy, state, connected, loading = false, onResp
         return <div key={row.id} className="buddy-user-turn group/message" onPointerEnter={touch}>{quote !== null && <><span className="buddy-replied-to"><Reply size={12} aria-hidden="true" />You replied to {buddy.name}</span><span className="buddy-replied-quote">{quote}</span></>}{message.sender === "connect" && <span className="buddy-user-via"><MessageCircle size={11} aria-hidden="true" />via IM</span>}<div className={`buddy-user-bubble${said.reactions.has(row.id) ? " is-reacted" : ""}`}><UserBubble clientMessageId={message.clientMessageId}>{content.trim() && <FoldableText id={`${buddy.id}:${message.clientMessageId ?? row.id}`}><p>{mentionRuns(content, mentioned).map((run, index) => "buddy" in run
           ? <span key={index} className="buddy-mention-chip" title={run.buddy.role || undefined}><BuddyAvatar id={run.buddy.id} avatar={run.buddy.avatar} size={14} />{run.buddy.name}</span>
           : run.text)}</p></FoldableText>}{message.attachments?.map((file, index) => file.type === "image"
-          ? <TimelineImage key={index} data={file.data} mimeType={file.mimeType} name={file.name || file.label || "Image"} onOpen={setLightbox} />
+          ? <TimelineImage key={index} data={file.data} src={file.src} at={buddy.at} mimeType={file.mimeType} name={file.name || file.label || "Image"} onOpen={setLightbox} />
           : <span className="buddy-file" key={index}><File size={14} />{file.name || file.label || file.uri?.split("/").pop() || "Attachment"}</span>)}</UserBubble>{said.reactions.has(row.id) && <span className="buddy-reaction" aria-label={`${buddy.name} reacted ${said.reactions.get(row.id)}`}><BuddyAvatar id={buddy.id} avatar={buddy.avatar} size={14} />{said.reactions.get(row.id)}</span>}</div><MessageActions text={content} timestamp={message.sentAt} now={now} alignRight /></div>;
       }
       if (message.type === "assistant") {
@@ -197,7 +198,7 @@ export function BuddyTimeline({ buddy, state, connected, loading = false, onResp
         const media = message.blocks?.filter(block => block.type !== "text");
         if (!reply.trim() && !media?.length) return null;
         return <div key={row.id} className="buddy-assistant-message group/message" onPointerEnter={touch}><AssistantBubbles content={reply} />{media?.map((block, index) => block.type === "image"
-        ? <TimelineImage key={index} data={block.data} mimeType={block.mime_type} name={block.label || "Image"} onOpen={setLightbox} />
+        ? <TimelineImage key={index} data={block.data} src={block.src} at={buddy.at} mimeType={block.mime_type} name={block.label || "Image"} onOpen={setLightbox} />
         : <span className="buddy-file" key={index}><File size={14} />{block.type === "resource_link" ? block.name : block.type === "resource" ? block.uri : block.label || block.type}</span>)}{message.complete && message.endTs != null && <MessageActions text={reply} timestamp={message.endTs * 1000} startTs={message.startTs} endTs={message.endTs} now={now} />}</div>;
       }
       return null;

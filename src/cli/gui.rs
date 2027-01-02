@@ -803,6 +803,16 @@ pub async fn execute(port: u16, remote_url: Option<String>) {
             crate::tray::buddy_mini::buddy_mini_track_cursor,
             crate::tray::buddy_mini::buddy_mini_close,
             crate::tray::buddy_mini::buddy_mini_open_in_main,
+            crate::tray::dictation::dictation_configure,
+            crate::tray::dictation::dictation_status,
+            crate::tray::dictation::dictation_request_permission,
+            crate::tray::dictation::dictation_prepare,
+            crate::tray::dictation::dictation_show,
+            crate::tray::dictation::dictation_hide,
+            crate::tray::dictation::dictation_pointer_over,
+            crate::tray::dictation::dictation_deliver,
+            crate::tray::dictation::dictation_copy,
+            crate::tray::dictation::dictation_mute,
             crate::tray::app_window::app_open,
             crate::tray::app_install::app_installed,
             crate::tray::app_install::app_install,
@@ -874,57 +884,11 @@ pub async fn execute(port: u16, remote_url: Option<String>) {
                 eprintln!("[Grove] failed to set Windows taskbar icon: {error}");
             }
 
-            // WKWebView on macOS does NOT expose `navigator.mediaDevices` by
-            // default — getUserMedia returns "undefined is not an object" and
-            // voice transcription silently fails. Flip the private WKPreferences
-            // SPI keys to enable it. These keys are not in the public WebKit
-            // API but are widely used; Apple-distributed apps may want to
-            // gate this off, but Grove ships outside the App Store.
             #[cfg(target_os = "macos")]
             {
-                let _ = main_window.with_webview(|webview| {
-                    use objc2::msg_send;
-                    use objc2::rc::autoreleasepool;
-                    use objc2::runtime::AnyObject;
-                    autoreleasepool(|_| unsafe {
-                        let wk: *mut AnyObject = webview.inner().cast();
-                        if wk.is_null() {
-                            return;
-                        }
-                        let cfg: *mut AnyObject = msg_send![wk, configuration];
-                        if cfg.is_null() {
-                            return;
-                        }
-                        let prefs: *mut AnyObject = msg_send![cfg, preferences];
-                        if prefs.is_null() {
-                            return;
-                        }
-                        // NSNumber(true) for setValue:forKey:
-                        let ns_number_cls = match objc2::runtime::AnyClass::get("NSNumber") {
-                            Some(c) => c,
-                            None => return,
-                        };
-                        let true_num: *mut AnyObject =
-                            msg_send![ns_number_cls, numberWithBool: true];
-
-                        let set_key = |key: &str| {
-                            let nsstr_cls = match objc2::runtime::AnyClass::get("NSString") {
-                                Some(c) => c,
-                                None => return,
-                            };
-                            let key_c = std::ffi::CString::new(key).unwrap();
-                            let key_obj: *mut AnyObject =
-                                msg_send![nsstr_cls, stringWithUTF8String: key_c.as_ptr()];
-                            if key_obj.is_null() {
-                                return;
-                            }
-                            let _: () = msg_send![prefs, setValue: true_num forKey: key_obj];
-                        };
-                        set_key("mediaDevicesEnabled");
-                        set_key("mediaStreamEnabled");
-                        set_key("peerConnectionEnabled");
-                    });
-                });
+                allow_microphone(&main_window);
+                // A crash while recording left the Mac silent.
+                crate::tray::dictation::restore_sound();
             }
 
             // Native menu — survives frontend / React crashes when the
@@ -1032,6 +996,11 @@ pub async fn execute(port: u16, remote_url: Option<String>) {
     tauri_app.run(|app_handle, event| {
         use tauri::Manager;
 
+        #[cfg(target_os = "macos")]
+        if matches!(event, tauri::RunEvent::Exit) {
+            crate::tray::dictation::restore_sound();
+        }
+
         // Hide tray popover when it loses focus — applies on every platform
         // so the popover behaves like a transient menu bar attachment.
         if let tauri::RunEvent::WindowEvent {
@@ -1128,6 +1097,58 @@ pub async fn execute(port: u16, remote_url: Option<String>) {
             Err(e) => eprintln!("[Grove] API server error: {}", e),
         }
     }
+}
+
+/// WKWebView on macOS does NOT expose `navigator.mediaDevices` by
+/// default — getUserMedia returns "undefined is not an object" and
+/// voice transcription silently fails. Flip the private WKPreferences
+/// SPI keys to enable it. These keys are not in the public WebKit
+/// API but are widely used; Apple-distributed apps may want to
+/// gate this off, but Grove ships outside the App Store.
+#[cfg(target_os = "macos")]
+pub(crate) fn allow_microphone(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|webview| {
+        use objc2::msg_send;
+        use objc2::rc::autoreleasepool;
+        use objc2::runtime::AnyObject;
+        autoreleasepool(|_| unsafe {
+            let wk: *mut AnyObject = webview.inner().cast();
+            if wk.is_null() {
+                return;
+            }
+            let cfg: *mut AnyObject = msg_send![wk, configuration];
+            if cfg.is_null() {
+                return;
+            }
+            let prefs: *mut AnyObject = msg_send![cfg, preferences];
+            if prefs.is_null() {
+                return;
+            }
+            // NSNumber(true) for setValue:forKey:
+            let ns_number_cls = match objc2::runtime::AnyClass::get("NSNumber") {
+                Some(c) => c,
+                None => return,
+            };
+            let true_num: *mut AnyObject = msg_send![ns_number_cls, numberWithBool: true];
+
+            let set_key = |key: &str| {
+                let nsstr_cls = match objc2::runtime::AnyClass::get("NSString") {
+                    Some(c) => c,
+                    None => return,
+                };
+                let key_c = std::ffi::CString::new(key).unwrap();
+                let key_obj: *mut AnyObject =
+                    msg_send![nsstr_cls, stringWithUTF8String: key_c.as_ptr()];
+                if key_obj.is_null() {
+                    return;
+                }
+                let _: () = msg_send![prefs, setValue: true_num forKey: key_obj];
+            };
+            set_key("mediaDevicesEnabled");
+            set_key("mediaStreamEnabled");
+            set_key("peerConnectionEnabled");
+        });
+    });
 }
 
 fn handle_grove_deep_link(app: &tauri::AppHandle, url_str: &str) {

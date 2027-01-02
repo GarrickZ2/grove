@@ -1,4 +1,5 @@
 export { VoiceInputPage } from "./VoiceInputPage";
+export { TranscriptsPage } from "./TranscriptsPage";
 export { CallPage } from "./CallPage";
 export { AgentVoicePage } from "./AgentVoicePage";
 export { AIProvidersPage } from "./AIProvidersPage";

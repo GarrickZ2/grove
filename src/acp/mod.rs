@@ -592,6 +592,9 @@ pub enum AcpUpdate {
     SubagentEvent {
         session_id: String,
         event: Box<AcpUpdate>,
+        /// The number it has in the stored history, set once it is written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
     },
     SessionMessage {
         id: String,
@@ -10317,7 +10320,10 @@ impl AcpSessionHandle {
         // Keep a concise operational record of child interactions. The actual
         // form schema/answers remain transient, and history cannot reopen an
         // already answered or expired form.
-        if let AcpUpdate::SubagentEvent { session_id, event } = &update {
+        if let AcpUpdate::SubagentEvent {
+            session_id, event, ..
+        } = &update
+        {
             let notice = match event.as_ref() {
                 AcpUpdate::ElicitationRequest { snapshot } => {
                     Some(("Input requested", Some(snapshot.request.message.clone())))
@@ -10511,12 +10517,15 @@ impl AcpSessionHandle {
         // 实时 append 到磁盘
         if crate::storage::chat_history::should_persist(&update) {
             if let Some(ref chat_id) = self.chat_id {
-                crate::storage::chat_history::append_event(
+                let stored = crate::storage::chat_history::append_event(
                     &self.project_key,
                     &self.task_id,
                     chat_id,
                     &update,
                 );
+                if let AcpUpdate::SubagentEvent { seq, .. } = &mut update {
+                    *seq = stored;
+                }
                 // Only a message the user sends moves a Session up the list.
                 if matches!(&update, AcpUpdate::UserMessage { .. })
                     && crate::storage::tasks::touch_chat_session(

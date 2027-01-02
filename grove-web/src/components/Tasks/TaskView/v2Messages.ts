@@ -14,7 +14,7 @@ export function contentBlock(value: unknown): AgentContentBlock | undefined {
     case "image":
     case "audio":
       return typeof block.mimeType === "string"
-        ? { type: block.type, data: typeof block.data === "string" ? block.data : undefined, mime_type: block.mimeType, ...(block.type === "image" && typeof block.uri === "string" ? { uri: block.uri } : {}), ...(typeof (block._meta as RawBlock | undefined)?.name === "string" ? { label: (block._meta as RawBlock).name as string } : {}) }
+        ? { type: block.type, data: typeof block.data === "string" ? block.data : undefined, mime_type: block.mimeType, ...(block.type === "image" && typeof block.src === "string" ? { src: block.src } : {}), ...(block.type === "image" && typeof block.uri === "string" ? { uri: block.uri } : {}), ...(typeof (block._meta as RawBlock | undefined)?.name === "string" ? { label: (block._meta as RawBlock).name as string } : {}) }
         : undefined;
     case "resource_link":
       return typeof block.uri === "string" && typeof block.name === "string"
@@ -125,7 +125,7 @@ function mergeAttachments(original: UserAttachment[], echo: UserAttachment[]): U
     matched.add(index);
     const local = merged[index];
     merged[index] = { ...item, ...local, data: item.data || local.data, mimeType: item.mimeType || local.mimeType,
-      uri: item.uri || local.uri, previewUrl: item.previewUrl || local.previewUrl, label: local.label || item.label, name: local.name || item.name };
+      uri: item.uri || local.uri, previewUrl: item.previewUrl || local.previewUrl, src: item.src || local.src, label: local.label || item.label, name: local.name || item.name };
   }
   return merged;
 }
@@ -136,6 +136,7 @@ function userAttachments(blocks: AgentContentBlock[]): NonNullable<Extract<ChatM
     if (block.type === "image" || block.type === "audio") return [{
       type: block.type, data: block.data ?? "", mimeType: block.mime_type,
       name: block.label ?? "", label: block.label ?? "", uri: block.type === "image" ? block.uri : undefined,
+      ...(block.type === "image" && block.src ? { src: block.src } : {}),
       previewUrl: block.type === "image" && block.data
         ? `data:${block.mime_type};base64,${block.data}` : undefined,
     }];

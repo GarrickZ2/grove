@@ -27,7 +27,7 @@ export function RadioPage() {
   // Hooks
   const [state, actions] = useWalkieTalkie();
   const [audioMinDuration, setAudioMinDuration] = useState(2);
-  const [audioMaxDuration, setAudioMaxDuration] = useState(60);
+  const [audioMaxDuration, setAudioMaxDuration] = useState(300);
   const processBlobRef = useRef<(blob: Blob) => void>(() => {});
   const isProcessingRef = useRef(false);
   const recordingStartRef = useRef(0);
@@ -39,6 +39,7 @@ export function RadioPage() {
       isProcessingRef.current = true;
       processBlobRef.current(blob);
     },
+    onSilent: () => setRecordingPosition(null),
   });
 
   // Fetch audio settings for min/max duration

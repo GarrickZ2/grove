@@ -12,6 +12,8 @@ export interface SubagentMessage {
   state?: { state: string };
   cwd?: string;
   messages: ChatMessage[];
+  /** What it did last, when its work itself is not loaded. */
+  activity?: { text: string; tool: boolean };
 }
 
 export interface SessionExchangeMessage {
@@ -54,7 +56,87 @@ function updateChild(messages: ChatMessage[], id: string, update: (child: Subage
   });
 }
 
+const REQUEST_EVENTS = new Set(["permission_request", "permission_response", "ask_form", "elicitation_request", "elicitation_resolved", "elicitation_validation_error", "elicitation_complete"]);
+
+/** Whether a Subagent's own work is here, not only messages and requests. */
+export function hasSubagentWork(child: SubagentMessage): boolean {
+  return child.messages.some((message) => message.type === "assistant" || message.type === "tool" || message.type === "thinking" || message.type === "child_plan");
+}
+
+/** Show what the server reports each Subagent did last. */
+export function withSubagentActivity(messages: ChatMessage[], activity: Record<string, string> | undefined): ChatMessage[] {
+  if (!activity || Object.keys(activity).length === 0) return messages;
+  return mapSubagentMessages(messages, (message) => message.type === "subagent" && activity[message.sessionId] && !hasSubagentWork(message)
+    // Live text starts over from here: where this text ends is unknown.
+    ? { ...message, activity: { text: activity[message.sessionId], tool: true } } : message);
+}
+
+/** A reloaded history has no Subagent work; keep what was already opened. */
+export function keepSubagentWork(previous: ChatMessage[], next: ChatMessage[]): ChatMessage[] {
+  const opened = new Map(flattenSubagentMessages(previous).flatMap((message) =>
+    message.type === "subagent" && hasSubagentWork(message) ? [[message.sessionId, message] as const] : []));
+  if (opened.size === 0) return next;
+  return mapSubagentMessages(next, (message) => {
+    const before = message.type === "subagent" && !hasSubagentWork(message) ? opened.get(message.sessionId) : undefined;
+    return before && message.type === "subagent" ? { ...message, messages: withMissing(before.messages, message.messages) } : message;
+  });
+}
+
+const messageIdentity = (message: ChatMessage): string | undefined => {
+  switch (message.type) {
+    case "subagent": return `subagent:${message.sessionId}`;
+    case "session_exchange": case "permission": case "ask_form": case "elicitation": return `${message.type}:${message.id}`;
+    default: return undefined;
+  }
+};
+
+/** `messages`, and those of `others` it does not have yet. */
+function withMissing(messages: ChatMessage[], others: ChatMessage[]): ChatMessage[] {
+  const known = new Set(messages.map(messageIdentity));
+  return [...messages, ...others.filter((message) => {
+    const id = messageIdentity(message);
+    return id !== undefined && !known.has(id);
+  })];
+}
+
+/** Put a Subagent's loaded work on its card. The card's own state stays: it can be newer. */
+export function withSubagentHistory(card: SubagentMessage, events: ServerEvent[], reduce: (messages: ChatMessage[], event: ServerEvent) => ChatMessage[]): SubagentMessage {
+  let loaded: ChatMessage[] = [{ ...card, messages: [], activity: undefined }];
+  for (const event of events) loaded = reduce(loaded, event);
+  const fresh = loaded.find((message): message is SubagentMessage => message.type === "subagent" && message.sessionId === card.sessionId);
+  if (!fresh) return card;
+  const present = new Map(card.messages.map((message) => [messageIdentity(message), message]));
+  const named = (message: SessionExchangeMessage): SessionExchangeMessage => ({
+    ...message,
+    senderTitle: message.senderTitle ?? (message.sender === card.sessionId ? card.title : undefined),
+    recipientTitle: message.recipientTitle ?? (message.recipient === card.sessionId ? card.title : undefined),
+  });
+  const messages = fresh.messages.map((message): ChatMessage => {
+    const before = present.get(messageIdentity(message));
+    if (message.type === "subagent" && before?.type === "subagent") return before;
+    if (message.type === "session_exchange" && before?.type === "session_exchange") {
+      return named({ ...message, senderTitle: message.senderTitle ?? before.senderTitle, recipientTitle: message.recipientTitle ?? before.recipientTitle });
+    }
+    return message.type === "session_exchange" ? named(message) : message;
+  });
+  return { ...card, activity: undefined, messages: withMissing(messages, card.messages) };
+}
+
+/** Change one Subagent's card, wherever it is. */
+export function updateSubagent(messages: ChatMessage[], id: string, update: (child: SubagentMessage) => SubagentMessage): ChatMessage[] {
+  return updateChild(messages, id, update);
+}
+
 export function reduceSubagentEvent(messages: ChatMessage[], event: ServerEvent, reduce: (messages: ChatMessage[], event: ServerEvent) => ChatMessage[]): ChatMessage[] {
+  if (event.type === "subagent_activity") {
+    if (typeof event.session_id !== "string" || typeof event.text !== "string") return messages;
+    return updateChild(messages, event.session_id, (child) => ({
+      ...child,
+      activity: event.append
+        ? { text: ((child.activity && !child.activity.tool ? child.activity.text : "") + event.text).slice(0, 400), tool: false }
+        : { text: event.text, tool: true },
+    }));
+  }
   if (event.type === "subagent_event") {
     if (typeof event.session_id !== "string" || !event.event || event.event.type === "subagent_event") return messages;
     return updateChild(messages, event.session_id, (child) => {
@@ -65,7 +147,7 @@ export function reduceSubagentEvent(messages: ChatMessage[], event: ServerEvent,
         const index = child.messages.findIndex((message) => message.type === "child_plan");
         return { ...child, messages: index < 0 ? [...child.messages, entry] : child.messages.map((message, i) => i === index ? entry : message) };
       }
-      return { ...child, messages: reduce(child.messages, event.event) };
+      return { ...child, ...(REQUEST_EVENTS.has(event.event.type) ? {} : { activity: undefined }), messages: reduce(child.messages, event.event) };
     });
   }
   if (event.type === "subagent_update") {
@@ -149,6 +231,7 @@ export function subagentStatus(child: SubagentMessage, connected: boolean): stri
 
 /** One short, plain-text activity line; full Markdown belongs in the detail view. */
 export function subagentPreview(child: SubagentMessage): string {
+  if (child.activity?.text.trim()) return plainPreview(child.activity.text);
   const latest = [...child.messages].reverse().find((message) => (message.type === "assistant" && message.content.trim()) || message.type === "tool");
   const text = latest?.type === "assistant" ? latest.content
     : latest?.type === "tool" ? latest.name || latest.title : child.description?.startsWith("Delegated task for ") ? "Waiting for activity" : child.description || "Waiting for activity";

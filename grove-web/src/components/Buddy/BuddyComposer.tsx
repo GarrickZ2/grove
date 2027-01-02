@@ -8,6 +8,8 @@ import type { PromptCapabilities } from "../../api/buddySessionConnection";
 import { useBuddyComposer, type ComposerTarget } from "../../hooks/useBuddyComposer";
 import { errorMessage } from "../../utils/errorMessage";
 import { readBuddyPreference, writeBuddyPreference } from "./buddyStorage";
+import { useComposerDictation, useDictationReady } from "../AI/dictation";
+import { DictationBar, DictationButton } from "../Tasks/TaskView/composer/Dictation";
 import { playTextareaSendOut } from "../Tasks/TaskView/composer/sendOut";
 import { attachmentErrorMessage, checkAttachable } from "../Tasks/TaskView/chatAttachments";
 import { readPastedContent } from "../Tasks/TaskView/composer/pastedContent";
@@ -53,6 +55,8 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
+  const { owner, dictating } = useComposerDictation(draftKey);
+  const voiceReady = useDictationReady();
   const fileInput = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -158,19 +162,21 @@ export function BuddyComposer({ buddy, onSent, initialText = "", promptCaps, men
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void submit(); }
       }} />
       {mentionable.length > 0 && text.includes("@") && <div ref={mirror} className="buddy-composer-mirror" aria-hidden="true">{mentionRuns(text, mentionable).map((run, index) => "buddy" in run ? <mark key={index}>@{run.buddy.name}</mark> : <span key={index}>{run.text}</span>)}<br /></div>}
-      <div className="buddy-composer-toolbar">
+      {dictating ? <div className="oc-tokens buddy-oc-dictation"><DictationBar /></div> : <div className="buddy-composer-toolbar">
         {/* Orbit composer look: a quiet attach tool, the typing hint and one send/stop orb whose icon morphs. */}
         <div className="buddy-oc-tools">
           <button type="button" className="buddy-oc-tool" aria-label="Add attachment" title="Add attachment" disabled={sending} onClick={() => fileInput.current?.click()}><Paperclip /></button>
           {focused && text.trim() && <span className="buddy-oc-hint" aria-live="polite">{"\u23CE send \u00b7 \u21E7\u23CE newline"}</span>}
         </div>
         {usage && <span className="oc-tokens buddy-oc-usage">{usage}</span>}
+        {/* A window without a recorder, such as the mini one, has no voice input. */}
+        {voiceReady !== null && <span className="oc-tokens buddy-oc-mic"><DictationButton owner={owner} target={() => input.current} disabled={sending} /></span>}
         <button type={showStop ? "button" : "submit"} className="buddy-oc-orb" data-icon={sending ? "spin" : showStop ? "stop" : "arrow"} aria-label={showStop ? "Stop response" : "Send message"} title={showStop ? "Stop response" : "Send (Enter)"} disabled={showStop ? sending || !connected : sending || !connected || !hasContent} onClick={showStop ? () => void cancel() : undefined}>
           <span className="buddy-oc-orb-ic is-arrow"><ArrowUp /></span>
           <span className="buddy-oc-orb-ic is-stop"><Square /></span>
           <span className="buddy-oc-orb-ic is-spin"><Loader2 /></span>
         </button>
-      </div>
+      </div>}
     </form>
   </div>;
 }

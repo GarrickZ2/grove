@@ -134,7 +134,7 @@ pub fn list() -> Vec<Tool> {
         .with_annotations(add()),
         Tool::new(
             "app_status",
-            "An app's source folder, address, whether its latest source loads (and the error if not), its functions and tables, and what it uses that the user may have turned off. Call it after editing.",
+            "An app's source folder, address, whether its latest source loads (and the error if not), its functions, tables, access requests and command approvals. Call it after editing.",
             schema_for_type::<AppInput>(),
         )
         .with_annotations(read()),
@@ -273,6 +273,7 @@ pub async fn call(name: &str, by: By, args: Value) -> Result<Value, String> {
                 value["functions"] = json!(status.functions);
                 value["tables"] = json!(status.tables);
                 value["access"] = json!(status.access);
+                value["access_groups"] = json!(status.access_groups);
                 let sharing = &status.sharing;
                 value["roles"] = json!(sharing.roles);
                 value["shared"] = json!({

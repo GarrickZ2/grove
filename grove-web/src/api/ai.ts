@@ -227,6 +227,8 @@ export async function saveAudioGlobal(settings: AudioSettings): Promise<void> {
     pttActivationDelayMs: settings.pttActivationDelayMs,
     maxDuration: settings.maxDuration,
     minDuration: settings.minDuration,
+    globalDictation: settings.globalDictation,
+    muteWhileRecording: settings.muteWhileRecording,
     reviseEnabled: settings.reviseEnabled,
     reviseProvider: settings.reviseProvider,
     reviseModel: settings.reviseModel,
@@ -256,19 +258,63 @@ export interface TranscribeResult {
   raw: string;
   revised: string | null;
   final: string;
+  /** Asked to wait with the revision, and there is one to do. */
+  revisionDue?: boolean;
 }
 
+/** With `onHeard`, the text is handed over as it was heard before it is revised. */
 export async function transcribeAudio(
   audioBlob: Blob,
   projectId?: string,
   signal?: AbortSignal,
+  onHeard?: (text: string) => void,
 ): Promise<TranscribeResult> {
   const formData = new FormData();
   formData.append('audio', audioBlob, audioBlob.type.startsWith('audio/mp4') ? 'recording.mp4' : 'recording.webm');
   if (projectId) {
     formData.append('project_id', projectId);
   }
-  return apiClient.postFormData<TranscribeResult>('/api/v1/ai/transcribe', formData, signal);
+  if (onHeard) formData.append('revise', 'later');
+  const heard = await apiClient.postFormData<TranscribeResult>('/api/v1/ai/transcribe', formData, signal);
+  if (!onHeard || !heard.revisionDue || signal?.aborted) return heard;
+  onHeard(heard.final);
+  return apiClient.post<{ text: string; project_id?: string }, TranscribeResult>('/api/v1/ai/revise', { text: heard.raw, project_id: projectId }, signal);
+}
+
+// ─── Recent transcripts ─────────────────────────────────────────────────────
+
+export interface Transcript {
+  id: number;
+  text: string;
+  /** Where the text went. */
+  app: string;
+  durationMs: number;
+  createdAt: string;
+}
+
+/** The last 30 days. */
+export interface TranscriptStats {
+  words: number;
+  durationMs: number;
+  recordings: number;
+  days: { day: string; words: number }[];
+  apps: { app: string; words: number }[];
+}
+
+export function listTranscripts(query: string, before?: number): Promise<Transcript[]> {
+  const params = new URLSearchParams({ query });
+  if (before !== undefined) params.set('before', String(before));
+  return apiClient.get<Transcript[]>(`/api/v1/ai/transcripts?${params}`);
+}
+
+export const getTranscriptStats = () => apiClient.get<TranscriptStats>('/api/v1/ai/transcripts/stats');
+
+export async function addTranscript(transcript: Pick<Transcript, 'text' | 'app' | 'durationMs'>): Promise<void> {
+  await apiClient.post('/api/v1/ai/transcripts', transcript);
+}
+
+export async function deleteTranscript(id: number): Promise<void> {
+  await apiClient.delete(`/api/v1/ai/transcripts/${id}`);
 }
 
 // ─── Streaming Transcribe (WebSocket) ────────────────────────────────────────
@@ -287,6 +333,12 @@ export interface StreamDoneMsg {
   revised?: string;
 }
 
+/** The recording is over; its full text is being revised. */
+export interface StreamRevisingMsg {
+  type: 'revising';
+  text: string;
+}
+
 export interface StreamReadyMsg {
   type: 'ready';
 }
@@ -299,6 +351,7 @@ export interface StreamErrorMsg {
 export type StreamServerMsg =
   | StreamReadyMsg
   | StreamUpdateMsg
+  | StreamRevisingMsg
   | StreamDoneMsg
   | StreamErrorMsg;
 

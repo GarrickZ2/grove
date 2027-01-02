@@ -57,7 +57,7 @@ describe("SettingsNav", () => {
       "Agents", "Permissions", "Chat",
       "General", "Appearance", "Notifications", "Keyboard Shortcuts",
       "Workspace",
-      "AI providers", "Voice input", "Call", "Agent voice",
+      "AI providers", "Voice input", "Transcripts", "Call", "Agent voice",
       "Grove MCP",
       "System",
     ]);

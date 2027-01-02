@@ -255,6 +255,7 @@ impl AcpSessionHandle {
         self.emit(AcpUpdate::SubagentEvent {
             session_id: session.to_owned(),
             event: Box::new(event),
+            seq: None,
         });
     }
 
@@ -275,6 +276,7 @@ impl AcpSessionHandle {
             AcpUpdate::SubagentEvent {
                 session_id,
                 event: Box::new(event),
+                seq: None,
             }
         } else {
             event
@@ -764,7 +766,7 @@ mod tests {
         assert!(handle.active_tool_calls.lock().unwrap().is_empty());
         let live: Vec<_> = std::iter::from_fn(|| updates.try_recv().ok()).collect();
         for (id, text) in [("a", "first"), ("b", "second")] {
-            assert!(live.iter().any(|event| matches!(event, AcpUpdate::SubagentEvent { session_id, event } if session_id == id && matches!(event.as_ref(), AcpUpdate::ToolCallUpdateV1 { status: Some(status), output: Some(output), .. } if status == "completed" && matches!(&output[0], ToolCallContentData::Terminal { output: Some(value), .. } if value == text)))));
+            assert!(live.iter().any(|event| matches!(event, AcpUpdate::SubagentEvent { session_id, event, .. } if session_id == id && matches!(event.as_ref(), AcpUpdate::ToolCallUpdateV1 { status: Some(status), output: Some(output), .. } if status == "completed" && matches!(&output[0], ToolCallContentData::Terminal { output: Some(value), .. } if value == text)))));
         }
         let history = crate::storage::chat_history::load_history("project", "task", "chat");
         assert_eq!(
@@ -931,8 +933,9 @@ mod tests {
             let mut permission_a = None;
             let mut form_a = None;
             while permission_a.is_none() || form_a.is_none() {
-                if let AcpUpdate::SubagentEvent { session_id, event } =
-                    updates.recv().await.unwrap()
+                if let AcpUpdate::SubagentEvent {
+                    session_id, event, ..
+                } = updates.recv().await.unwrap()
                 {
                     assert_eq!(session_id, "a");
                     match *event {
@@ -964,8 +967,9 @@ mod tests {
             ));
             handle.cancel_subagent("a").unwrap();
             let permission_b = loop {
-                if let AcpUpdate::SubagentEvent { session_id, event } =
-                    updates.recv().await.unwrap()
+                if let AcpUpdate::SubagentEvent {
+                    session_id, event, ..
+                } = updates.recv().await.unwrap()
                 {
                     if let AcpUpdate::PermissionRequest { id, .. } = *event {
                         assert_eq!(session_id, "b");

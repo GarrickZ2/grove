@@ -22,6 +22,7 @@ export type SettingsPageId =
   | "voice"
   | "call"
   | "avoice"
+  | "transcripts"
   | "providers"
   | "general"
   | "appearance"
@@ -167,6 +168,15 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
     group: 3,
     subs: VOICE_PAGE_META.voice.subs,
     keywords: VOICE_PAGE_META.voice.keywords,
+  },
+  {
+    id: "transcripts",
+    title: VOICE_PAGE_META.transcripts.title,
+    icon: VOICE_PAGE_META.transcripts.icon,
+    hue: VOICE_HUE,
+    group: 3,
+    subs: VOICE_PAGE_META.transcripts.subs,
+    keywords: VOICE_PAGE_META.transcripts.keywords,
   },
   {
     id: "call",

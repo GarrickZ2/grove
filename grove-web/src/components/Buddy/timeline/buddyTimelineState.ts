@@ -114,7 +114,7 @@ function user(state: BuddyTimelineState, event: BuddyEvent, now = Date.now()): B
   if (id && state.messages.some(m => m.type === "user" && m.messageId === id)) return state;
   const attachments = Array.isArray(event.attachments) ? event.attachments.map(value => {
     const file = value as Record<string, unknown>;
-    return { type: file.type === "image" ? "image" as const : file.type === "audio" ? "audio" as const : "resource" as const, name: string(file.name), label: string(file.name), data: string(file.data), mimeType: string(file.mime_type), uri: string(file.uri) || undefined };
+    return { type: file.type === "image" ? "image" as const : file.type === "audio" ? "audio" as const : "resource" as const, name: string(file.name), label: string(file.name), data: string(file.data), ...(string(file.src) ? { src: string(file.src) } : {}), mimeType: string(file.mime_type), uri: string(file.uri) || undefined };
   }) : [];
   return withMessages(state, [...state.messages, { type: "user", content: string(event.text), messageId: id || undefined, clientMessageId: clientId || undefined, sender: sender || undefined, attachments, sentAt: now }]);
 }

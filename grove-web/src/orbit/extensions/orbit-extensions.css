@@ -74,11 +74,23 @@
 .oex-alert span{display:block;margin-top:1px;font-size:12.5px;color:var(--o-muted)}
 .oex-okline{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--o-muted)}
 .oex-rows{border:1px solid var(--o-border);border-radius:var(--o-radius-md);background:var(--o-bg)}
+.oex-permissions{max-height:min(320px,40vh);overflow-y:auto;overscroll-behavior:auto}
+.oex-desc+.oex-rows{margin-top:10px}
+.oex-permission-group+.oex-permission-group,.oex-permissions{border-top:1px solid var(--o-border)}
+.oex-permission-head,.oex-permission-title,.oex-permission-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.oex-permission-head{padding:9px 12px;justify-content:space-between}
+.oex-permission-title{font:inherit;font-size:13px;font-weight:600;color:var(--o-text);background:none;border:0;padding:4px 0;cursor:pointer;text-align:left}
+.oex-permission-title[aria-expanded=true] svg{transform:rotate(90deg)}
+.oex-permission-title span{font-size:12px;font-weight:400;color:var(--o-muted)}
+.oex-permission-group>.oex-desc{margin:0 14px 10px;font-size:12px}
+.oex-permission-actions{gap:4px}
+.oex-permissions .oex-access{padding-left:35px}
 .oex-access{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 14px;box-sizing:border-box}
 .oex-access+.oex-access{border-top:1px solid var(--o-border)}
 .oex-access>div{flex:1;min-width:0;overflow-wrap:anywhere}
 .oex-access b{display:block;font-size:12.5px;font-weight:500}
 .oex-access small{display:block;margin-top:1px;font-size:12px;color:var(--o-warn)}
+.oex-access .oex-command-path{color:var(--o-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .oex-shead{display:flex;align-items:center;gap:10px;min-height:28px;margin-bottom:10px}
 .oex-shead h3{flex:1;min-width:0;margin:0;font-size:12.5px;font-weight:600;color:var(--o-muted)}
 .oex-agrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}

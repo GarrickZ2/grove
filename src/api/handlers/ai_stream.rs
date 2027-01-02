@@ -61,6 +61,10 @@ enum ServerMsg {
         finalized: Vec<String>,
         current: String,
     },
+    /// The recording is over and its full text is being revised.
+    Revising {
+        text: String,
+    },
     /// Terminal message after flush: the assembled full text + optional revision.
     Done {
         full: String,
@@ -183,6 +187,10 @@ pub(crate) async fn connect(
             if let Some(lang) = language {
                 url.push_str(&format!("&language_code={}", language_to_iso(lang)));
             }
+            for term in super::ai::elevenlabs_keyterms(&hints.terms) {
+                url.push_str("&keyterms=");
+                url.extend(url::form_urlencoded::byte_serialize(term.as_bytes()));
+            }
             (url, "xi-api-key", provider.api_key.clone())
         }
         Live::OpenAi { .. } => (
@@ -231,6 +239,15 @@ pub(crate) async fn connect(
             let mut transcription = json!({ "model": model });
             if let Some(lang) = language {
                 transcription["language"] = json!(language_to_iso(lang));
+            }
+            match super::ai::openai_vocabulary(model, &hints.terms) {
+                super::ai::OpenAiVocabulary::Keywords(words) => {
+                    transcription["keywords"] = json!(words);
+                }
+                super::ai::OpenAiVocabulary::Prompt(prompt) => {
+                    transcription["prompt"] = json!(prompt);
+                }
+                super::ai::OpenAiVocabulary::None => {}
             }
             let turn_detection = if *client_commit {
                 Value::Null
@@ -591,7 +608,14 @@ async fn handle_stream(mut socket: WebSocket, params: StreamQuery) {
             return;
         }
     }
+    let spell = |text: &str| super::ai::apply_heard_as(&global, project.as_ref(), text);
+    if global.revise_enabled && !full.is_empty() && revision_choice(&global).is_some() {
+        let text = spell(&full);
+        let _ = socket.send(encode(&ServerMsg::Revising { text })).await;
+    }
     let revised = revise(&global, project.as_ref(), &full).await;
+    let revised = revised.as_deref().map(spell);
+    let full = spell(&full);
     let _ = socket
         .send(encode(&ServerMsg::Done { full, revised }))
         .await;
@@ -603,8 +627,19 @@ pub(crate) fn hints(
     global: &ai::AudioSettingsGlobal,
     project: Option<&ai::AudioSettingsProject>,
 ) -> Hints {
-    let mut terms = global.preferred_terms.clone();
-    terms.extend(project.into_iter().flat_map(|p| p.preferred_terms.clone()));
+    // Every correct spelling, whether or not it has a "heard as" form.
+    let mut terms: Vec<String> = Vec::new();
+    let spelled = |r: &ai::ReplacementRule| r.to.clone();
+    let all = (global.preferred_terms.iter().cloned())
+        .chain(global.replacements.iter().map(spelled))
+        .chain(project.into_iter().flat_map(|p| {
+            (p.preferred_terms.iter().cloned()).chain(p.replacements.iter().map(spelled))
+        }));
+    for term in all {
+        if !term.trim().is_empty() && !terms.contains(&term) {
+            terms.push(term);
+        }
+    }
     Hints {
         languages: global.preferred_languages.clone(),
         terms,
@@ -612,7 +647,7 @@ pub(crate) fn hints(
 }
 
 /// Run the revision pass once over the full text, if enabled & configured.
-async fn revise(
+pub(crate) async fn revise(
     global: &ai::AudioSettingsGlobal,
     project: Option<&ai::AudioSettingsProject>,
     full: &str,
@@ -630,8 +665,9 @@ async fn revise(
         call_revision_api(&base_url, &api_key, &model, &system_prompt, &transcript)
     })
     .await
+    .ok()?
+    .map_err(|e| eprintln!("[transcribe] Revision API error: {e}"))
     .ok()
-    .and_then(|r| r.ok())
 }
 
 // ─── Audio helpers ──────────────────────────────────────────────────────────

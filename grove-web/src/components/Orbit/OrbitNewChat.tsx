@@ -24,6 +24,8 @@ import { useACPAvailability } from "../Tasks/TaskView/useACPAvailability";
 import type { ChatDropdownOption } from "../Tasks/TaskView/ChatConfigMenus";
 import { configCategoryMatches, configDropdownValues, quickConfigOptions, speedFirst } from "../Tasks/TaskView/sessionConfigOptions";
 import { buildDefaultSessionTitle } from "../Tasks/TaskView/useInitialChatLoad";
+import { formatSize } from "../ui/FileListUtils";
+import { dragCarriesGroveFiles, endGroveFileDrag, groveDragCount, groveDropPaths } from "../../utils/groveFileDrag";
 import { attachmentErrorMessage, attachmentLabel, prepareFileAttachment, type Attachment } from "../Tasks/TaskView/chatAttachments";
 import { promptConfigFromSelection, readSavedSelection, saveSelection } from "./orbitDraftConfig";
 import { setOrbitFirstMessage } from "./orbitFirstMessage";
@@ -252,6 +254,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
     return previous.filter((_, i) => i !== index);
   });
   const [inputFocused, setInputFocused] = useState(false);
+  const [dropHint, setDropHint] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   // Folded like a laptop: the title and recent sessions above the crease, the Composer on the deck below.
@@ -552,12 +555,31 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
     return <span className="orbit-new__project-icon" style={{ backgroundColor: color.bg }}><Icon className="h-3 w-3" style={{ color: color.fg }} /></span>;
   };
 
-  const handleDragOver = (event: DragEvent<HTMLDivElement>) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); };
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
-    const files = Array.from(event.dataTransfer.files);
-    if (files.length === 0) return;
+  // The whole page takes a drop. Dialogs opened from here bubble through React but are not in the page's DOM,
+  // and one with its own drop zone has already handled the event.
+  const takesDrag = (event: DragEvent<HTMLDivElement>) =>
+    !sending && !event.defaultPrevented && event.currentTarget.contains(event.target as Node)
+    && (dragCarriesGroveFiles(event.dataTransfer.types) || Array.from(event.dataTransfer.types).includes("Files"));
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!takesDrag(event)) return;
     event.preventDefault();
-    addFiles(files);
+    event.dataTransfer.dropEffect = "copy";
+    const internal = dragCarriesGroveFiles(event.dataTransfer.types);
+    const count = internal ? groveDragCount(event.dataTransfer.types) : event.dataTransfer.items?.length || 1;
+    setDropHint(count > 1 ? `Drop ${count} files` : internal ? "Drop to mention this file" : "Drop to attach this file");
+  };
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropHint(null);
+  };
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    setDropHint(null);
+    if (!takesDrag(event)) return;
+    event.preventDefault();
+    // Dragged from Grove's own file lists: already in the workspace, so mention it instead of uploading a copy.
+    const paths = groveDropPaths(event.dataTransfer);
+    endGroveFileDrag();
+    if (paths.length > 0) inputRef.current?.insertFiles(paths);
+    else addFiles(Array.from(event.dataTransfer.files));
   };
   const attachmentList = (
     <>
@@ -574,7 +596,10 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
               )}
               <div className="min-w-0">
                 <div className="max-w-40 truncate text-xs font-medium text-[var(--color-text)]">{attachment.label}</div>
-                <div className="max-w-40 truncate text-[10px] text-[var(--color-text-muted)]">{attachment.name}</div>
+                <div className="flex text-[10px] text-[var(--color-text-muted)]">
+                  <span className="max-w-40 truncate">{attachment.name}</span>
+                  {typeof attachment.size === "number" && <span className="shrink-0 whitespace-pre">{` • ${formatSize(attachment.size)}`}</span>}
+                </div>
               </div>
               <button type="button" onClick={() => removeAttachment(index)} aria-label={`Remove ${attachment.label}`} className="absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--color-error)] text-[10px] text-white opacity-0 transition-opacity group-hover:opacity-100">&times;</button>
             </div>
@@ -607,7 +632,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
   );
 
   return (
-    <div ref={rootRef} className={`orbit-new${phone ? " is-phone" : ""}${onLaptop ? " is-laptop" : ""}${inWorkspace ? " is-workspace" : ""}${back ? " is-back" : ""}${goingTo ? " is-leaving" : ""}${handoffOffset !== null ? " is-handing-off" : ""}`}>
+    <div ref={rootRef} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop} className={`orbit-new${phone ? " is-phone" : ""}${onLaptop ? " is-laptop" : ""}${inWorkspace ? " is-workspace" : ""}${back ? " is-back" : ""}${goingTo ? " is-leaving" : ""}${handoffOffset !== null ? " is-handing-off" : ""}`}>
       {!phone && <div className="orbit-new__glow" style={{ "--new-glow-at": glowAt } as CSSProperties} aria-hidden="true"><i /><i /><i /></div>}
       <div className="orbit-new__inner">
         <h1 className="orbit-new__title">What should we work on?</h1>
@@ -634,8 +659,7 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
               className="chatbox-bubble orbit-new__composer"
               running={false}
               phone={phone}
-              onDragOver={handleDragOver}
-              onDrop={handleDrop}
+              dragging={dropHint !== null}
               tools={(
                 <button type="button" className="oc-tool" onClick={() => fileInputRef.current?.click()} title="Attach file" aria-label="Attach file">
                   <Paperclip />
@@ -656,6 +680,11 @@ export function OrbitNewChat({ initialTaskId = "_local", workspaceTask, onNaviga
                 <CallConnect error={{ message: "", needsService: true }} onRetry={() => startCall(true)} onDismiss={() => setCallNeedsService(false)} />
               ) : undefined}
             >
+              {dropHint && (
+                <div className="chatbox-drop-overlay" aria-hidden>
+                  <div className="chatbox-drop-overlay-inner"><Paperclip className="h-4 w-4" /><span>{dropHint}</span></div>
+                </div>
+              )}
               {attachmentList}
               {fileInput}
               {composerInput}

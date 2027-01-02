@@ -3,6 +3,8 @@ export type AgentContentBlock =
   | {
       type: "image";
       data?: string;
+      /** Where the server keeps it, when the history has no data. */
+      src?: string;
       mime_type: string;
       uri?: string;
       label?: string;

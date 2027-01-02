@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { releaseApp, stopSharingApp, type AppSharing, type GroveApp } from "../../api/apps";
+import { decideAppAccess, releaseApp, stopSharingApp, type AppSharing, type GroveApp } from "../../api/apps";
 import { askToShare } from "../apps/openApp";
 import { AppDetail } from "./AppDetail";
 
@@ -41,6 +41,37 @@ const show = (sharing: Partial<AppSharing>) => act(async () => root.render(<AppD
 const all = (label: string) => [...document.querySelectorAll<HTMLElement>("button,[role=menuitem]")].filter((item) => item.textContent?.startsWith(label) || item.getAttribute("aria-label") === label);
 const click = (item?: HTMLElement) => act(async () => { if (!item) throw new Error("not there"); item.click(); });
 const released = { releasedAt: "2026-12-29T00:00:00Z", allowed: ["reader", "writer"] };
+
+it("approves only the requested command and shows the executable path", async () => {
+  const detail = app({});
+  detail.access = ["git", "echo"].map((name) => ({
+    kind: "command", name, value: `/usr/bin/${name}`, state: "declined", write: false, share: null,
+  }));
+  detail.access[0].name = detail.access[0].value;
+  await act(async () => root.render(<AppDetail app={detail} onChanged={async () => {}} />));
+  expect(host.textContent?.split("/usr/bin/git")).toHaveLength(2);
+  expect(host.querySelector(".oex-access b")?.textContent).toBe("Run git");
+  await click(all("Run /usr/bin/git")[0]);
+  expect(decideAppAccess).toHaveBeenCalledWith("a", [detail.access[0]], true);
+});
+
+it("scopes group decisions to one permission kind and distinguishes future requests", async () => {
+  const detail = app({});
+  detail.access = [
+    { kind: "network", name: "a.test", value: "a.test", state: "declined", write: false, share: null },
+    { kind: "network", name: "b.test", value: "b.test", state: "allowed", write: false, share: null },
+    { kind: "microphone", name: "microphone", value: "microphone", state: "allowed", write: false, share: null },
+  ];
+  await act(async () => root.render(<AppDetail app={detail} onChanged={async () => {}} />));
+  expect(host.textContent).toContain("Web access");
+  expect(host.textContent).toContain("System permissions");
+  await click(all("Allow current")[0]);
+  expect(decideAppAccess).toHaveBeenLastCalledWith("a", detail.access.slice(0, 2), true, { kind: "network", future: false });
+  await click(all("Always allow")[0]);
+  expect(decideAppAccess).toHaveBeenLastCalledWith("a", detail.access.slice(0, 2), true, { kind: "network", future: true });
+  await click(all("Revoke all")[0]);
+  expect(decideAppAccess).toHaveBeenLastCalledWith("a", [], false, { kind: "network", future: false });
+});
 
 it("offers Release and no Share until it is released, without an Agent", async () => {
   await show({});

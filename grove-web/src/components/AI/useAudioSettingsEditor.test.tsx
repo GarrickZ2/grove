@@ -62,34 +62,58 @@ describe("useAudioSettingsEditor", () => {
   });
 
   it("commits duration drafts clamped to their limits", async () => {
-    act(() => editor.durations.maxDuration.setDraft("1000"));
+    act(() => editor.durations.maxDuration.setDraft("9999"));
     await act(async () => editor.durations.maxDuration.commit());
-    expect(editor.audio.maxDuration).toBe(300);
-    expect(editor.durations.maxDuration.draft).toBe("300");
+    expect(editor.audio.maxDuration).toBe(1800);
+    expect(editor.durations.maxDuration.draft).toBe("1800");
     act(() => editor.durations.pttActivationDelayMs.setDraft("20"));
     await act(async () => editor.durations.pttActivationDelayMs.commit());
     expect(lastSaved()?.pttActivationDelayMs).toBe(100);
   });
 
-  it("adds and removes vocabulary in the chosen list and scope", async () => {
-    act(() => editor.vocabulary.setScope("global"));
-    act(() => editor.vocabulary.setDraftTerm("  Grove  "));
-    await act(async () => editor.vocabulary.add());
-    expect(editor.audio.preferredTermsGlobal).toEqual(["Grove"]);
-    expect(editor.vocabulary.rows.map((row) => row.from)).toEqual(["Grove"]);
-
-    act(() => editor.vocabulary.setTab("replacement"));
-    expect(editor.vocabulary.canAdd).toBe(false);
+  it("keeps a term with the ways it is misheard, revision on or off", async () => {
+    render({ ...defaultAudioSettings, enabled: true, reviseEnabled: false });
     act(() => {
-      editor.vocabulary.setDraftReplacementFrom("make c i");
-      editor.vocabulary.setDraftReplacementTo("make ci");
+      editor.vocabulary.setDraftTerm("  Grove  ");
+      editor.vocabulary.setDraftHeard("Grow, 格罗夫、Grow");
     });
     await act(async () => editor.vocabulary.add());
-    expect(editor.audio.replacementsGlobal).toEqual([{ from: "make c i", to: "make ci" }]);
+    expect(lastSaved()).toMatchObject({
+      preferredTermsGlobal: ["Grove"],
+      replacementsGlobal: [{ from: "Grow", to: "Grove" }, { from: "格罗夫", to: "Grove" }],
+    });
+    expect(editor.vocabulary.terms).toEqual([{ term: "Grove", heard: ["Grow", "格罗夫"] }]);
 
-    await act(async () => editor.vocabulary.remove(editor.vocabulary.rows[0]));
-    expect(editor.audio.replacementsGlobal).toEqual([]);
-    expect(editor.audio.preferredTermsGlobal).toEqual(["Grove"]);
+    // The same term again only adds what is new.
+    act(() => {
+      editor.vocabulary.setDraftTerm("Grove");
+      editor.vocabulary.setDraftHeard("Groove");
+    });
+    await act(async () => editor.vocabulary.add());
+    expect(editor.vocabulary.terms).toEqual([{ term: "Grove", heard: ["Grow", "格罗夫", "Groove"] }]);
+
+    await act(async () => editor.vocabulary.removeHeard("Grove", "Grow"));
+    expect(editor.vocabulary.terms[0].heard).toEqual(["格罗夫", "Groove"]);
+    await act(async () => editor.vocabulary.remove("Grove"));
+    expect(lastSaved()).toMatchObject({ preferredTermsGlobal: [], replacementsGlobal: [] });
+  });
+
+  it("shows entries of the former lists in the one table, per scope", async () => {
+    render({
+      ...defaultAudioSettings,
+      enabled: true,
+      preferredTermsGlobal: ["Soniox"],
+      replacementsGlobal: [{ from: "make c i", to: "make ci" }],
+      preferredTermsProject: ["Orbit"],
+      forbiddenTermsGlobal: ["basically"],
+    });
+    expect(editor.vocabulary.terms).toEqual([{ term: "Soniox", heard: [] }, { term: "make ci", heard: ["make c i"] }]);
+    expect(editor.avoid.words).toEqual(["basically"]);
+    // Its last misheard form gone, the term itself stays.
+    await act(async () => editor.vocabulary.removeHeard("make ci", "make c i"));
+    expect(editor.audio.preferredTermsGlobal).toEqual(["Soniox", "make ci"]);
+    act(() => editor.vocabulary.setScope("project"));
+    expect(editor.vocabulary.terms).toEqual([{ term: "Orbit", heard: [] }]);
   });
 
   it("records a toggle shortcut and mirrors / clears the push-to-talk key in the keymap", async () => {
@@ -110,6 +134,16 @@ describe("useAudioSettingsEditor", () => {
     await act(async () => editor.clearShortcut("ptt"));
     expect(editor.audio.pushToTalkKey).toBe("");
     expect(persistRemoveOverride).toHaveBeenCalledWith("audio.ptt.start");
+  });
+
+  it("records a modifier tapped twice as the toggle shortcut", async () => {
+    act(() => editor.toggleRecordingTarget("toggle"));
+    for (const type of ["keydown", "keyup", "keydown", "keyup"]) {
+      expect(editor.recordingTarget).toBe("toggle");
+      await act(async () => { window.dispatchEvent(new KeyboardEvent(type, { key: "Alt", code: "AltRight" })); });
+    }
+    expect(editor.audio.toggleShortcut).toBe("Double+AltRight");
+    expect(editor.recordingTarget).toBeNull();
   });
 
   it("saves the revision instruction on its own once typing stops", async () => {

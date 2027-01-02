@@ -179,7 +179,23 @@ fn find_in_history(project_id: &str, task_id: &str, relative: &str) -> Option<Pa
     chats.sort_by_key(|chat| std::cmp::Reverse(chat.created_at));
     chats.iter().find_map(|chat| {
         let history = chat_history::history_file_path(project_id, task_id, &chat.id);
-        find_suffix_in(&read_tail(&history, HISTORY_SCAN_BYTES)?, relative)
+        let mut subagents: Vec<_> = chat_history::subagent_files(&history)
+            .into_iter()
+            .filter_map(|file| {
+                let meta = std::fs::metadata(&file).ok()?;
+                Some((meta.modified().ok()?, meta.len(), file))
+            })
+            .collect();
+        subagents.sort_by_key(|(modified, ..)| std::cmp::Reverse(*modified));
+        // The newest work of the Subagents, within what is read of the Chat.
+        let mut budget = HISTORY_SCAN_BYTES;
+        std::iter::once(history)
+            .chain(subagents.into_iter().map_while(|(_, len, file)| {
+                let fits = budget > 0;
+                budget = budget.saturating_sub(len);
+                fits.then_some(file)
+            }))
+            .find_map(|file| find_suffix_in(&read_tail(&file, HISTORY_SCAN_BYTES)?, relative))
     })
 }
 

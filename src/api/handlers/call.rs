@@ -622,12 +622,14 @@ pub async fn save_log(
     match crate::acp::get_session_handle(&key) {
         // Written and shown at once to everyone watching the Session.
         Some(handle) => handle.emit(event),
-        None => crate::storage::chat_history::append_event(
-            &req.project_id,
-            &req.task_id,
-            &req.chat_id,
-            &event,
-        ),
+        None => {
+            crate::storage::chat_history::append_event(
+                &req.project_id,
+                &req.task_id,
+                &req.chat_id,
+                &event,
+            );
+        }
     }
     Ok(StatusCode::NO_CONTENT)
 }

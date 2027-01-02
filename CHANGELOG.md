@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Word and PowerPoint files** — `.docx` and `.pptx` files show their pages and slides in the file preview and in Code Review.
+- **Apps can use the microphone** — An App that records says so in `app.json`. It is listed on the App's page, where you can turn it off.
+
+### Changed
+
+- **Long sessions open faster** — A session opens with its latest 20 turns, and scrolling up loads 20 more at a time. The "Messages to load" setting is gone. Other devices receive the history compressed.
+- **Subagents load when opened** — The conversation shows each Subagent's name, state and latest activity. Its work loads when you open it.
+- **Smaller chat histories** — Finished tool calls are stored as one record, images as files and each Subagent's work in a file of its own. Older sessions are converted when they are opened.
+- **Tool call details look the same for every tool** — Input and Output each sit in one frame that scrolls past a set height. JSON is laid out over lines, and other text is shown as the tool returned it.
+
+### Fixed
+
+- **Reading position** — Earlier messages loading above no longer move what you are reading.
+- **Codex usage without credits** — The usage ring no longer turns red when a Codex account has no bought credits but its plan has quota left.
 
 ## [0.17.3] - 2026-12-29
 

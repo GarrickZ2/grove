@@ -128,6 +128,10 @@ export function buildSubmittedMarkdown(
   def.questions.forEach((q, i) => {
     const ans = answerToText(q, answers[q.id]);
     lines.push(`${i + 1}. ${flattenLine(q.title)}: ${ans}`);
+    const note = q.note && answers[q.note.id];
+    if (q.note && note && isAnswered(note)) {
+      lines.push(`   ${flattenLine(q.note.title)}: ${answerToText(q.note, note)}`);
+    }
   });
   return lines.join("\n");
 }
@@ -165,13 +169,22 @@ export function answerValue(
   }
 }
 
+/** Notes share a page with their question but remain separate fields on the wire. */
+function surveyFields(definition: AskFormDefinition): FormQuestionDef[] {
+  return definition.questions.flatMap(q => q.note ? [q, q.note] : [q]);
+}
+
+export function initialAnswers(definition: AskFormDefinition): Record<string, LocalAnswer> {
+  return Object.fromEntries(surveyFields(definition).map(q => [q.id, blankAnswer(q)]));
+}
+
 /** Every answered question as the values the form sends, keyed by field. */
 export function answerValues(
   definition: AskFormDefinition,
   answers: Record<string, LocalAnswer>,
 ): SurveyAnswers {
   const values: SurveyAnswers = {};
-  for (const q of definition.questions) {
+  for (const q of surveyFields(definition)) {
     const answer = answers[q.id];
     if ((q.type === "single_choice" || q.type === "multi_choice") && q.customField
       && (answer?.type === "single_choice" || answer?.type === "multi_choice")) {
@@ -192,7 +205,7 @@ export function validationError(
   definition: AskFormDefinition,
   answers: Record<string, LocalAnswer>,
 ): string | null {
-  for (const q of definition.questions) {
+  for (const q of surveyFields(definition)) {
     const answer = answers[q.id];
     if (q.required && (!answer || !isAnswered(answer))) return `${q.title} is required.`;
     if (!answer || !isAnswered(answer)) continue;

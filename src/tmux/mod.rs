@@ -122,6 +122,39 @@ pub(crate) fn spawn_npx_stdio(
         .spawn()
 }
 
+/// Start exactly the executable approved for a Grove App, without a shell.
+pub(crate) fn spawn_app_command(
+    path: &str,
+    args: &[String],
+    cwd: &std::path::Path,
+) -> std::io::Result<tokio::process::Child> {
+    use std::process::Stdio;
+    let mut command = tokio::process::Command::new(path);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for key in [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "SYSTEMROOT",
+        "TMPDIR",
+        "TEMP",
+        "LANG",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    crate::platform::detach_from_terminal(command.as_std_mut());
+    command.spawn()
+}
+
 /// Session 环境变量
 #[derive(Debug, Clone, Default)]
 pub struct SessionEnv {

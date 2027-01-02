@@ -2,6 +2,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrbitComposer } from "../Tasks/TaskView/composer/OrbitComposer";
+import { BuddyComposer } from "../Buddy/BuddyComposer";
+import { useBuddyComposer, type ComposerTarget } from "../../hooks/useBuddyComposer";
 import { insertIntoEditable, startLiveText } from "./dictation";
 import { GlobalAudioRecorder } from "./GlobalAudioRecorder";
 
@@ -11,12 +13,15 @@ const mocks = vi.hoisted(() => ({
   /** Answers the browser's microphone prompt. */
   allow: () => {},
   stopTrack: vi.fn(),
+  /** How loud the microphone is. */
+  level: 0.1,
 }));
-vi.mock("../../api", () => ({ getAudioSettings: async () => mocks.settings, saveAudioGlobal: vi.fn(), transcribeAudio: mocks.transcribe }));
+vi.mock("../../api", () => ({ getAudioSettings: async () => mocks.settings, saveAudioGlobal: vi.fn(), transcribeAudio: mocks.transcribe, addTranscript: async () => {} }));
 vi.mock("../../keyboard", () => ({
   useCommand: vi.fn(), useContextKey: vi.fn(), persistOverride: vi.fn(),
   userKeymapStore: { getOverrides: () => undefined, subscribe: () => () => {} },
 }));
+vi.mock("../../hooks/useBuddyComposer", () => ({ useBuddyComposer: () => ({}) }));
 vi.mock("../../keyboard/useEscapeScope", () => ({ useEscapeScope: vi.fn() }));
 vi.mock("../Tasks/TaskView/SubagentAvatar", () => ({ SubagentAvatar: () => null }));
 
@@ -38,9 +43,9 @@ describe("voice input from the composer", () => {
   let root: Root;
   const field = () => container.querySelector<HTMLElement>("[contenteditable]")!;
   const press = (label: string) => act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
-  const render = (scope = "a") => act(async () => root.render(
+  const render = (scope = "a", projectId: string | null = null) => act(async () => root.render(
     <>
-      <GlobalAudioRecorder projectId={null} />
+      <GlobalAudioRecorder projectId={projectId} />
       <OrbitComposer running={false} orb={<b />} dictate={{ scope, target: field }}><div contentEditable suppressContentEditableWarning /></OrbitComposer>
     </>,
   ));
@@ -52,7 +57,7 @@ describe("voice input from the composer", () => {
       resume = async () => {};
       close = async () => {};
       createMediaStreamSource = () => ({ connect: () => {} });
-      createAnalyser = () => ({ frequencyBinCount: 64, getByteFrequencyData: () => {} });
+      createAnalyser = () => ({ frequencyBinCount: 64, getByteFrequencyData: () => {}, getFloatTimeDomainData: (samples: Float32Array) => { samples.fill(mocks.level); } });
     });
     vi.stubGlobal("requestAnimationFrame", () => 1);
     // jsdom has the attribute but not this.
@@ -84,6 +89,54 @@ describe("voice input from the composer", () => {
     await press("Finish voice input");
     expect(field().textContent).toBe("hello");
     expect(heard).toHaveBeenCalled();
+    expect(container.querySelector(".oc-dictation")).toBeNull();
+  });
+
+  it("writes what was said into the Buddy composer, at the caret, and keeps it as the draft", async () => {
+    const buddy = { id: "b", name: "Jack", status: "idle", active_session_id: "s" } as unknown as ComposerTarget;
+    const sent = { send: vi.fn(), stop: vi.fn(), sending: false, connected: true } as unknown as ReturnType<typeof useBuddyComposer>;
+    await act(async () => root.render(<>
+      <GlobalAudioRecorder projectId={null} />
+      <BuddyComposer buddy={buddy} onSent={vi.fn()} initialText="Say now" transport={sent} />
+    </>));
+    const box = container.querySelector("textarea")!;
+    box.setSelectionRange(3, 3);
+    await press("Voice input");
+    await act(async () => mocks.allow());
+    expect(container.querySelector(".oc-dictation")).not.toBeNull();
+    expect(container.querySelector('[aria-label="Send message"]')).toBeNull();
+    await press("Finish voice input");
+    expect(box.value).toBe("Say hello now");
+    expect(container.querySelector(".oc-dictation")).toBeNull();
+    expect(Object.values({ ...localStorage }).join()).toContain("Say hello now");
+  });
+
+  it("shows live words in a text box, and takes them out again", () => {
+    const box = container.appendChild(document.createElement("textarea"));
+    box.value = "你好";
+    const live = startLiveText(box);
+    live.update("世");
+    live.update("世界");
+    expect(box.value).toBe("你好世界");
+    const typed = new KeyboardEvent("keydown", { key: "x", cancelable: true });
+    box.dispatchEvent(typed);
+    expect(typed.defaultPrevented).toBe(true);
+    live.remove();
+    expect(box.value).toBe("你好");
+    const after = new KeyboardEvent("keydown", { key: "x", cancelable: true });
+    box.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false);
+  });
+
+  it("transcribes nothing when nobody spoke", async () => {
+    mocks.level = 0.002;
+    await render();
+    await press("Voice input");
+    await act(async () => mocks.allow());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)); });
+    await press("Finish voice input");
+    mocks.level = 0.1;
+    expect(mocks.transcribe).not.toHaveBeenCalled();
     expect(container.querySelector(".oc-dictation")).toBeNull();
   });
 
@@ -119,6 +172,18 @@ describe("voice input from the composer", () => {
     expect(mocks.transcribe).not.toHaveBeenCalled();
   });
 
+  it("stays usable after switching projects, a recording included", async () => {
+    await render("a", null);
+    await render("a", "p1");
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Voice input"]')!.disabled).toBe(false);
+    await press("Voice input");
+    await act(async () => mocks.allow());
+    await render("a", "p2");
+    await press("Finish voice input");
+    expect(field().textContent).toBe("hello");
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Voice input"]')!.disabled).toBe(false);
+  });
+
   it("opens its settings while there is no speech model", async () => {
     mocks.settings = { ...mocks.settings, transcribeModel: "" };
     const open = vi.fn();
@@ -143,15 +208,21 @@ describe("voice input from the composer", () => {
 
   describe("with a streaming model", () => {
     let hear: (message: object) => void;
+    let speak: () => void;
     beforeEach(async () => {
       mocks.settings = { ...mocks.settings, liveTranscription: true };
-      vi.stubGlobal("AudioWorkletNode", class { port = {}; connect() {} disconnect() {} });
+      vi.stubGlobal("AudioWorkletNode", class {
+        port: { onmessage?: (event: object) => void } = {};
+        constructor() { speak = () => { for (let frame = 0; frame < 8; frame++) this.port.onmessage!({ data: new Float32Array(800).fill(0.1) }); }; }
+        connect() {}
+        disconnect() {}
+      });
       vi.stubGlobal("AudioContext", class {
         audioWorklet = { addModule: async () => {} };
         resume = async () => {};
         close = async () => {};
         createMediaStreamSource = () => ({ connect: () => {} });
-        createAnalyser = () => ({ frequencyBinCount: 64, getByteFrequencyData: () => {} });
+        createAnalyser = () => ({ frequencyBinCount: 64, getByteFrequencyData: () => {}, getFloatTimeDomainData: (samples: Float32Array) => { samples.fill(mocks.level); } });
         createGain = () => ({ gain: {}, connect: () => {} });
       });
       vi.stubGlobal("WebSocket", class {
@@ -168,6 +239,7 @@ describe("voice input from the composer", () => {
       await press("Voice input");
       await act(async () => mocks.allow());
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      await act(async () => speak());
       await act(async () => hear({ type: "update", finalized: [], current: "no" }));
     });
     afterEach(() => { mocks.settings = { ...mocks.settings, liveTranscription: false }; });

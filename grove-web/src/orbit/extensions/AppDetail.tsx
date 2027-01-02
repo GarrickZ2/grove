@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CloudOff, Download, ExternalLink, MonitorX, MoreHorizontal, Rocket, Share2, SlidersHorizontal, Trash2 } from "lucide-react";
+import { ChevronRight, CloudOff, Download, ExternalLink, MonitorX, MoreHorizontal, Rocket, Share2, SlidersHorizontal, Trash2 } from "lucide-react";
 import { decideAppAccess, deleteApp, stopSharingApp, type AppAccessItem, type GroveApp } from "../../api/apps";
 import { ConfirmDialog } from "../../components/Dialogs/ConfirmDialog";
 import { MarkdownRenderer } from "../../components/ui";
@@ -39,7 +39,7 @@ export function AppDetail({ app, onChanged }: { app: GroveApp; onChanged: () => 
     }
     await onChanged();
   };
-  const allow = (item: AppAccessItem, on: boolean) => void attempt(() => decideAppAccess(app.id, [item], on));
+
 
   const { sharing } = app;
   const shared = sharing.releasedAt !== null;
@@ -81,21 +81,7 @@ export function AppDetail({ app, onChanged }: { app: GroveApp; onChanged: () => 
           </div>
         ) : null}
         <Section title="Can use">
-          {app.access.length ? (
-            <div className="oex-rows">
-              {app.access.map((item) => (
-                <div key={`${item.kind}:${item.name}`} className="oex-access">
-                  <div>
-                    <b>{accessText(item)}</b>
-                    {item.problem ? <small>{item.problem}</small> : null}
-                  </div>
-                  {item.state === "unavailable" ? null : (
-                    <Toggle checked={item.state === "allowed"} label={accessText(item)} onChange={(on) => allow(item, on)} />
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : <OkLine>Only its own data</OkLine>}
+          <AppPermissions key={app.id} app={app} attempt={attempt} />
         </Section>
         {app.changelog ? <Section title="Changelog"><div className="oex-md oex-changelog oui-scroll" tabIndex={0} role="region" aria-label="Changelog"><MarkdownRenderer content={app.changelog} /></div></Section> : null}
       </div>
@@ -163,6 +149,97 @@ export function AppDetail({ app, onChanged }: { app: GroveApp; onChanged: () => 
         }}
         onCancel={() => setConfirming(null)}
       />
+    </>
+  );
+}
+
+const permissionGroups: Record<AppAccessItem["kind"], string> = {
+  network: "Web access",
+  microphone: "System permissions",
+  folder: "Files and folders",
+  command: "Command execution",
+  schedule: "Background schedules",
+};
+
+function AppPermissions({ app, attempt }: {
+  app: GroveApp;
+  attempt: (work: () => Promise<unknown>) => Promise<void>;
+}) {
+  const [expanded, setExpanded] = useState<AppAccessItem["kind"] | null>(
+    app.access.find(item => item.kind === "command")?.kind ?? app.access[0]?.kind ?? null,
+  );
+  const [saving, setSaving] = useState(false);
+  const save = async (work: () => Promise<unknown>) => {
+    setSaving(true);
+    try {
+      await attempt(work);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const groups = Object.entries(permissionGroups).map(([key, title]) => {
+    const kind = key as AppAccessItem["kind"];
+    const items = app.access.filter(item => item.kind === kind);
+    const automatic = app.accessGroups?.[kind] === true;
+    if (!items.length && !automatic) return null;
+    const available = items.filter(item => item.state !== "unavailable");
+    const allowed = items.filter(item => item.state === "allowed").length;
+    const open = expanded === kind;
+    const decide = (allow: boolean, future: boolean) =>
+      save(() => decideAppAccess(app.id, allow ? available : [], allow, { kind, future }));
+
+    return (
+      <section key={kind} aria-label={title} className="oex-permission-group">
+        <div className="oex-permission-head">
+          <button type="button" className="oex-permission-title" aria-expanded={open}
+            onClick={() => setExpanded(open ? null : kind)}>
+            <ChevronRight size={15} aria-hidden="true" />
+            {title}
+            <span>{allowed}/{items.length} allowed</span>
+            {automatic && <span>New items allowed</span>}
+          </button>
+          <div className="oex-permission-actions">
+            <Button size="sm" disabled={saving || !available.length} onClick={() => decide(true, false)}>Allow current</Button>
+            <Button size="sm" disabled={saving || !available.length} onClick={() => decide(true, true)}>Always allow</Button>
+            <Button size="sm" variant="ghost" disabled={saving} onClick={() => decide(false, false)}>Revoke all</Button>
+          </div>
+        </div>
+        {open && (
+          <>
+            {kind === "command" && <p className="oex-desc">
+              Commands run as you. They can access files, connect to the network and start other programs.
+            </p>}
+            {items.length > 0 && (
+              <div className="oex-permissions oui-scroll" role="region" aria-label={title} tabIndex={0}>
+                {items.map(item => (
+                  <div key={item.name} className="oex-access">
+                    <div>
+                      <b>{accessText(item)}</b>
+                      {item.kind === "command" && item.state !== "unavailable" && (
+                        <small className="oex-command-path" title={item.value}>{item.value}</small>
+                      )}
+                      {item.problem && <small>{item.problem}</small>}
+                    </div>
+                    {item.state !== "unavailable" && (
+                      <Toggle checked={item.state === "allowed"} disabled={saving}
+                        label={item.kind === "command" ? `Run ${item.value}` : accessText(item)}
+                        onChange={on => save(() => decideAppAccess(app.id, [item], on))} />
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    );
+  });
+  if (!groups.some(Boolean)) return <OkLine>Only its own data</OkLine>;
+  return (
+    <>
+      <p className="oex-desc">Allow current requires approval for new items. Always allow includes future requests in this group.</p>
+      <div className="oex-rows">{groups}</div>
     </>
   );
 }

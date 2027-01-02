@@ -34,6 +34,8 @@ export function toTestResult(raw: string, revised: string | null | undefined): V
   return { raw, revised: cleaned && cleaned !== raw.trim() ? cleaned : null };
 }
 
+const NOTHING_HEARD = "No speech detected";
+
 /**
  * Hold-to-talk test of the real voice input pipeline: records with the same
  * recorder hooks as GlobalAudioRecorder and transcribes with the saved
@@ -69,12 +71,12 @@ export function useVoiceInputTest({ projectId, live, minDuration, maxDuration }:
       setResult(toTestResult(streamed.full, streamed.revised));
       setPhase("done");
     } else {
-      setNotice("Nothing was heard. Try speaking a little louder.");
+      setNotice(NOTHING_HEARD);
       setPhase("idle");
     }
   }, []);
 
-  const recorder = useAudioRecorder({ minDuration, maxDuration, onMaxReached: (blob) => void transcribe(blob) });
+  const recorder = useAudioRecorder({ minDuration, maxDuration, onMaxReached: (blob) => void transcribe(blob), onSilent: () => { setNotice(NOTHING_HEARD); setPhase("idle"); } });
   const streaming = useStreamingTranscription({
     projectId: projectId ?? undefined,
     maxDuration,
@@ -108,7 +110,7 @@ export function useVoiceInputTest({ projectId, live, minDuration, maxDuration }:
     if (blob) {
       await transcribe(blob);
     } else {
-      setNotice(`Too short. Hold for at least ${minDuration} sec.`);
+      setNotice((notice) => notice ?? `Too short. Hold for at least ${minDuration} sec.`);
       setPhase("idle");
     }
   }, [currentPhase, finishStreaming, minDuration, recorder, streaming, streamingMode, transcribe]);

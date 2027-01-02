@@ -115,8 +115,13 @@ fn from_block(block: &ContentBlockData) -> Option<Outgoing> {
             let bytes = decode(data)
                 .filter(|bytes| !bytes.is_empty())
                 .or_else(|| path.as_deref().and_then(|p| read_file(p).ok()))?;
+            // Grove names the images of a history by content.
+            let stored = uri
+                .as_deref()
+                .is_some_and(|uri| crate::storage::chat_records::stored_image_name(uri).is_some());
             let name = path
                 .as_deref()
+                .filter(|_| !stored)
                 .map(file_name)
                 .or_else(|| label.clone())
                 .unwrap_or_else(|| format!("image.{}", extension(mime_type)));
@@ -338,7 +343,7 @@ pub struct Media {
     /// Absent when the file is gone (e.g. a link to a deleted file).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Inline image data, returned to the Agent as an image.
+    /// The image's data, returned to the Agent as an image.
     #[serde(skip)]
     pub image: Option<String>,
 }
@@ -389,11 +394,19 @@ pub fn materialize(
             label,
         } => {
             let (name, path) = inline(data, mime_type, uri.as_deref(), label.as_deref());
+            let image = if data.is_empty() {
+                use base64::Engine;
+                path.as_deref()
+                    .and_then(|path| read_file(path).ok())
+                    .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
+            } else {
+                Some(data.clone())
+            };
             Some(Media {
                 name,
                 mime_type: mime_type.clone(),
                 path: path.map(|p| p.display().to_string()),
-                image: (!data.is_empty()).then(|| data.clone()),
+                image,
             })
         }
         ContentBlockData::Audio {

@@ -545,6 +545,7 @@ fn answer<'a>(
                     outcome.changed = true;
                     Ok(json!(true))
                 }
+                "exec" | "job" => super::commands::handle(scope, message),
                 "fetch" => {
                     let handle =
                         tokio::runtime::Handle::try_current().map_err(|error| error.to_string())?;

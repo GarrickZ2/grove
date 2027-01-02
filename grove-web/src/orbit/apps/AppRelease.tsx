@@ -53,8 +53,9 @@ function ReleaseReview({ id, release, state: { roles, toggle, reveal, setReveal 
 }) {
   const [code, setCode] = useState<string | null>(null);
   const { sharing } = release;
-  // What it does in the background is the user's own copy, not the one people get.
-  const access = release.access.filter((item) => item.kind !== "schedule");
+  // What it does in the background is the user's own copy, not the one people
+  // get, and the microphone it uses is that of whoever has it open.
+  const access = release.access.filter((item) => item.kind !== "schedule" && item.kind !== "microphone" && item.kind !== "command");
   const offered = access.filter(canShare);
   const onlyYou = access.filter((item) => !canShare(item));
   const elevated = sharing.elevated.filter((item) => item.roles.some((role) => roles.includes(role)));

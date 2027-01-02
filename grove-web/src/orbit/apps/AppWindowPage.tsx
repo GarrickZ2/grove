@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { captureMicrophone, enumerateMicrophones } from "../../../../src/apps/assets/microphone.js";
 import { AlertTriangle } from "lucide-react";
 import { callApp, getApp, openAppFiles, subscribeAppEvents, type GroveApp } from "../../api/apps";
 import { useTheme } from "../../context";
@@ -26,6 +27,7 @@ export function AppWindowPage({ id }: { id: string }) {
   const framesRef = useRef(0);
   /** The frame that has loaded once: loading again, the page reloaded itself. */
   const loadedRef = useRef<number | null>(null);
+  const stopCapture = useRef<() => void>(undefined);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const { theme } = useTheme();
   const scheme = theme.isLight ? "light" : "dark";
@@ -95,12 +97,24 @@ export function AppWindowPage({ id }: { id: string }) {
   }, [icon]);
   useEffect(() => { tell("theme", scheme); }, [scheme, tell]);
 
-  useEffect(() => {
+  const microphone = !!app?.access.some((item) => item.kind === "microphone" && item.state === "allowed");
+  useLayoutEffect(() => () => stopCapture.current?.(), [microphone, shown, gone]);
+
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent) => {
       // The frame's origin is opaque, so it is known by its window.
       if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
       const request = event.data as Request;
       if (request?.grove !== "app" || typeof request.id !== "number") return;
+      if (request.type === "microphoneDevices" && event.ports.length) {
+        enumerateMicrophones(event.ports[0], microphone);
+        return;
+      }
+      if (request.type === "microphone" && event.ports.length) {
+        stopCapture.current?.();
+        stopCapture.current = captureMicrophone(event.ports[0], microphone, request.args);
+        return;
+      }
       const reply = (body: { ok?: unknown; error?: string }) => post({ type: "reply", id: request.id, ...body });
       if (request.type === "ready") {
         reply({ ok: { theme: scheme } });
@@ -117,7 +131,9 @@ export function AppWindowPage({ id }: { id: string }) {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [id, post, scheme]);
+  }, [id, post, scheme, microphone]);
+
+
 
   return (
     <div className="orbit-ui oaw">
@@ -133,7 +149,8 @@ export function AppWindowPage({ id }: { id: string }) {
         <EmptyState title="This app doesn’t run yet">{app.error}</EmptyState>
       ) : app && shown ? (
         <iframe
-          key={shown.frame}
+          // What a frame may use is settled when it loads.
+          key={`${shown.frame}:${microphone}`}
           ref={frameRef}
           className="oaw-frame"
           title={app.name}

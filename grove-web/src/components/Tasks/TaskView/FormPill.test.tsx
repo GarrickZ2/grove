@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FormPill } from "./FormPill";
 import { OrbitConversationContext } from "./conversation/OrbitConversationContext";
-import type { AskFormDefinition } from "./formPillTypes";
+import { elicitationToSurvey, type AskFormDefinition } from "./formPillTypes";
 
 const form: AskFormDefinition = {
   title: "Plan",
@@ -29,6 +29,38 @@ describe("FormPill", () => {
   });
   const button = (name: string) =>
     [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === name);
+
+  it("submits the selected option and its note from one page", () => {
+    const definition = elicitationToSurvey({
+      request_id: "1", agent_name: "Agent",
+      request: {
+        mode: "form", message: "Ready?",
+        requestedSchema: {
+          required: ["ready"],
+          properties: {
+            ready: { type: "string", enum: ["Yes", "No"] },
+            ready_note1: {
+              type: "string", title: "Additional answer or note",
+              _meta: { codex: { role: "user_note", questionId: "ready" } },
+            },
+          },
+        },
+      },
+    })!;
+    const onSubmit = vi.fn();
+    act(() => root.render(<FormPill definition={definition} onSubmit={onSubmit} onDismiss={vi.fn()} />));
+    expect(button("Next")).toBeUndefined();
+    const note = container.querySelector<HTMLInputElement>('input[type="text"]')!;
+    act(() => container.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(note, "Saved");
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => button("Submit")!.click());
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      answers: { ready: "Yes", ready_note1: "Saved" },
+    }));
+  });
 
   it("offers Submit only on the last question", () => {
     const onSubmit = vi.fn();

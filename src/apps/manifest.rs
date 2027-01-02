@@ -145,6 +145,12 @@ pub struct Access {
     /// Hosts `ctx.fetch` may reach, over HTTPS.
     #[serde(default)]
     pub network: Vec<Host>,
+    /// The page may record from the microphone of whoever has it open.
+    #[serde(default)]
+    pub microphone: bool,
+    /// Executables the owner may explicitly authorize, one at a time.
+    #[serde(default)]
+    pub commands: Vec<String>,
 }
 
 /// A folder: only its path when the user alone reads it.
@@ -327,6 +333,23 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
             return Err(format!(
                 "app.json: the folder `{name}` can't share writing without `\"write\": true`"
             ));
+        }
+    }
+    let mut commands = std::collections::HashSet::new();
+    for command in &manifest.access.commands {
+        let path = std::path::Path::new(command);
+        if command.trim() != command
+            || command.chars().any(char::is_control)
+            || path.file_name().is_none()
+            || (!path.is_absolute() && path.file_name() != Some(path.as_os_str()))
+            || path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return Err("app.json: access.commands needs executable names or absolute paths, without arguments".into());
+        }
+        if !commands.insert(command) {
+            return Err(format!("app.json: `{command}` is in access.commands twice"));
         }
     }
     if manifest.schedules.len() > SCHEDULES_MAX {

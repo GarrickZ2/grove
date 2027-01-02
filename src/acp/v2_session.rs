@@ -3006,7 +3006,11 @@ for line in sys.stdin:
             .filter(|event| event["sessionUpdate"] == "user_message_chunk")
             .collect();
         assert_eq!(replayed.len(), 4);
-        assert_eq!(replayed[1]["content"]["data"], "aW1hZ2U=");
+        // The image is a file; the history names it.
+        let image = replayed[1]["content"]["uri"].as_str().unwrap();
+        let image = url::Url::parse(image).unwrap().to_file_path().unwrap();
+        assert_eq!(std::fs::read(image).unwrap(), b"image");
+        assert_eq!(replayed[1]["content"]["data"], "");
         assert_eq!(replayed[2]["content"]["data"], "YXVkaW8=");
         assert_eq!(replayed[3]["content"]["uri"], "file:///tmp/report.txt");
         let count: i64 = crate::storage::database::connection().query_row(

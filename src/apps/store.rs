@@ -104,6 +104,8 @@ pub fn delete(id: &str) -> Result<(), String> {
     let conn = try_connection().map_err(text)?;
     conn.execute("DELETE FROM app_access WHERE app_id = ?1", [id])
         .map_err(text)?;
+    conn.execute("DELETE FROM app_access_groups WHERE app_id = ?1", [id])
+        .map_err(text)?;
     conn.execute("DELETE FROM app_schedules WHERE app_id = ?1", [id])
         .map_err(text)?;
     conn.execute("DELETE FROM apps WHERE id = ?1", [id])
@@ -151,6 +153,8 @@ pub fn seen(id: &str, by: &By, digest: &str) {
 pub enum Kind {
     Folder,
     Network,
+    Microphone,
+    Command,
     /// A function Grove calls by itself.
     Schedule,
 }
@@ -160,6 +164,8 @@ impl Kind {
         match self {
             Kind::Folder => "folder",
             Kind::Network => "network",
+            Kind::Microphone => "microphone",
+            Kind::Command => "command",
             Kind::Schedule => "schedule",
         }
     }
@@ -168,7 +174,7 @@ impl Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
-    /// Unless the user turned it off.
+    /// The user can use this item now.
     Allowed,
     Declined,
     /// It can't be used; `problem` says why.
@@ -193,10 +199,11 @@ pub struct AccessItem {
     pub problem: Option<String>,
 }
 
-/// Everything the App uses, and what the user turned off.
+/// Everything the App requests and its current permissions.
 pub fn access(id: &str, manifest: &Manifest) -> Vec<AccessItem> {
-    let off = turned_off(id).unwrap_or_default();
+    let policy = permissions(id).unwrap_or_default();
     let errors = schedule_errors(id).unwrap_or_default();
+
     let folders = manifest.access.folders.iter().map(|(name, folder)| {
         let resolved = access::resolve_folder(&folder.path).and_then(|real| {
             if folder.write || folder.share.is_some() {
@@ -222,12 +229,22 @@ pub fn access(id: &str, manifest: &Manifest) -> Vec<AccessItem> {
             (false, share),
         )
     });
+    let microphone = manifest.access.microphone.then(|| {
+        let name = Kind::Microphone.as_str().to_string();
+        (Kind::Microphone, name.clone(), Ok(name), (false, None))
+    });
+    let commands = manifest.access.commands.iter().map(|name| {
+        let path = super::commands::resolve(name).map_err(|error| (name.clone(), error));
+        (Kind::Command, name.clone(), path, (false, None))
+    });
     let schedules = manifest.schedules.iter().map(|(function, every)| {
         let nobody = (false, None);
         (Kind::Schedule, function.clone(), Ok(every.clone()), nobody)
     });
     folders
         .chain(hosts)
+        .chain(microphone)
+        .chain(commands)
         .chain(schedules)
         .map(|(kind, name, value, (write, share))| match value {
             Err((value, problem)) => AccessItem {
@@ -240,13 +257,16 @@ pub fn access(id: &str, manifest: &Manifest) -> Vec<AccessItem> {
                 problem: Some(problem),
             },
             Ok(value) => {
-                // By name: a new value doesn't turn it on again.
-                let off = off.iter().any(|(k, n)| k == kind.as_str() && *n == name);
                 let problem = match kind {
                     Kind::Schedule => errors.get(&name).cloned(),
                     _ => None,
                 };
-                let state = if off { State::Declined } else { State::Allowed };
+                let allowed = policy.allows(kind, &name, &value);
+                let state = if allowed {
+                    State::Allowed
+                } else {
+                    State::Declined
+                };
                 AccessItem {
                     kind,
                     name,
@@ -261,16 +281,64 @@ pub fn access(id: &str, manifest: &Manifest) -> Vec<AccessItem> {
         .collect()
 }
 
-fn turned_off(id: &str) -> Result<Vec<(String, String)>, String> {
+#[derive(Default)]
+struct Permissions {
+    groups: HashMap<String, bool>,
+    items: HashMap<(String, String), (bool, String)>,
+    loaded: bool,
+}
+
+impl Permissions {
+    fn allows(&self, kind: Kind, name: &str, value: &str) -> bool {
+        if !self.loaded {
+            return false;
+        }
+        let key = kind.as_str();
+        let group = self.groups.get(key).copied();
+        match self.items.get(&(key.to_owned(), name.to_owned())) {
+            Some((false, _)) => false,
+            Some((true, approved)) if kind == Kind::Command || group == Some(false) => {
+                approved == value
+            }
+            Some((true, _)) => true,
+            None => group.unwrap_or(kind != Kind::Command),
+        }
+    }
+}
+
+fn permissions(id: &str) -> Result<Permissions, String> {
     let conn = try_connection().map_err(text)?;
-    let mut stmt = conn
-        .prepare("SELECT kind, name FROM app_access WHERE app_id = ?1 AND allowed = 0")
+    let mut groups = conn
+        .prepare("SELECT kind, automatic FROM app_access_groups WHERE app_id = ?1")
         .map_err(text)?;
-    let rows = stmt
+    let groups = groups
         .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))
         .and_then(Iterator::collect)
-        .map_err(text);
-    rows
+        .map_err(text)?;
+    let mut items = conn
+        .prepare("SELECT kind, name, allowed, value FROM app_access WHERE app_id = ?1")
+        .map_err(text)?;
+    let items = items
+        .query_map([id], |row| {
+            Ok(((row.get(0)?, row.get(1)?), (row.get(2)?, row.get(3)?)))
+        })
+        .and_then(Iterator::collect)
+        .map_err(text)?;
+    Ok(Permissions {
+        groups,
+        items,
+        loaded: true,
+    })
+}
+
+pub fn access_groups(id: &str) -> HashMap<String, bool> {
+    permissions(id)
+        .map(|policy| policy.groups)
+        .unwrap_or_default()
+}
+
+pub(super) fn command_allowed(id: &str, name: &str, path: &str) -> Result<bool, String> {
+    Ok(permissions(id)?.allows(Kind::Command, name, path))
 }
 
 fn schedule_errors(id: &str) -> Result<HashMap<String, String>, String> {
@@ -327,11 +395,14 @@ pub fn finished(id: &str, function: &str, error: Option<&str>) -> Result<(), Str
     Ok(())
 }
 
-/// The folders and hosts code may use in one call.
+/// The folders, hosts and commands code may use in one call.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Reachable {
     pub folders: Vec<OpenFolder>,
     pub hosts: Vec<String>,
+    pub commands: Vec<String>,
+    /// Only owner calls have access to the App's jobs.
+    pub app_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -348,7 +419,7 @@ impl Reachable {
         let folders: HashMap<&str, Level> = (self.folders.iter())
             .map(|folder| (folder.name.as_str(), folder.level))
             .collect();
-        serde_json::json!({ "folders": folders, "network": self.hosts })
+        serde_json::json!({ "folders": folders, "network": self.hosts, "commands": self.commands })
     }
 
     fn of(items: Vec<AccessItem>, level: impl Fn(&AccessItem) -> Option<Level>) -> Self {
@@ -365,7 +436,9 @@ impl Reachable {
                     level,
                 }),
                 Kind::Network => reachable.hosts.push(item.value),
-                Kind::Schedule => {}
+                Kind::Command => reachable.commands.push(item.name),
+                // The page's, not the code's.
+                Kind::Microphone | Kind::Schedule => {}
             }
         }
         reachable
@@ -378,16 +451,18 @@ fn uses_nothing(manifest: &Manifest) -> bool {
 
 /// What code may use for the user.
 pub fn allowed(id: &str, manifest: &Manifest) -> Reachable {
-    if uses_nothing(manifest) {
+    if uses_nothing(manifest) && manifest.access.commands.is_empty() {
         return Reachable::default();
     }
-    Reachable::of(access(id, manifest), |item| {
+    let mut reach = Reachable::of(access(id, manifest), |item| {
         Some(if item.write {
             Level::Write
         } else {
             Level::Read
         })
-    })
+    });
+    reach.app_id = Some(id.to_owned());
+    reach
 }
 
 /// Something of the user's that they let people use, exactly as they saw it.
@@ -426,7 +501,7 @@ pub fn allowed_for(
         return Ok(Reachable::default());
     }
     // Not knowing what the user turned off must not mean "nothing".
-    turned_off(id)?;
+    permissions(id)?;
     Ok(Reachable::of(access(id, manifest), |item| {
         let agreed = shared.iter().find(|shared| {
             shared.kind == item.kind && shared.name == item.name && shared.value == item.value
@@ -447,17 +522,102 @@ pub struct Answer {
     pub value: String,
 }
 
-/// The user turns these on or off.
+/// A group decision replaces all previous decisions for that kind.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Group {
+    pub kind: Kind,
+    pub future: bool,
+}
+
+#[cfg(test)]
 pub fn decide(id: &str, answers: &[Answer], allow: bool) -> Result<(), String> {
+    decide_access(id, answers, allow, None)
+}
+
+pub fn decide_access(
+    id: &str,
+    answers: &[Answer],
+    allow: bool,
+    group: Option<Group>,
+) -> Result<(), String> {
+    let live = super::live(id);
+    let mut jobs = live.jobs.lock().unwrap();
+    if let Some(group) = group {
+        if answers.iter().any(|item| item.kind != group.kind) || (!allow && group.future) {
+            return Err("Invalid group decision".into());
+        }
+        if allow {
+            let version = live.version.lock().unwrap();
+            let manifest = &version
+                .as_ref()
+                .ok_or("This app has no running version")?
+                .manifest;
+            let current = access(id, manifest);
+            let available = current
+                .iter()
+                .filter(|item| item.kind == group.kind && item.state != State::Unavailable)
+                .map(|item| (&item.name, &item.value))
+                .collect::<std::collections::HashSet<_>>();
+            let reviewed = answers
+                .iter()
+                .map(|item| (&item.name, &item.value))
+                .collect::<std::collections::HashSet<_>>();
+            if available.is_empty() || available != reviewed {
+                return Err(
+                    "The permissions changed. Refresh the app and review the group.".into(),
+                );
+            }
+        }
+    } else if allow && answers.iter().any(|item| item.kind == Kind::Command) {
+        let version = live.version.lock().unwrap();
+        let manifest = &version
+            .as_ref()
+            .ok_or("This app has no running version")?
+            .manifest;
+        for item in answers.iter().filter(|item| item.kind == Kind::Command) {
+            if !manifest.access.commands.contains(&item.name)
+                || super::commands::resolve(&item.name)? != item.value
+            {
+                return Err(
+                    "The requested command changed. Refresh the app and check its path.".into(),
+                );
+            }
+        }
+    }
     let conn = try_connection().map_err(text)?;
-    for answer in answers {
-        conn.execute(
+    let transaction = conn.unchecked_transaction().map_err(text)?;
+    if let Some(group) = group {
+        transaction
+            .execute(
+                "DELETE FROM app_access WHERE app_id = ?1 AND kind = ?2",
+                params![id, group.kind.as_str()],
+            )
+            .map_err(text)?;
+        transaction.execute(
+            "INSERT OR REPLACE INTO app_access_groups (app_id, kind, automatic) VALUES (?1, ?2, ?3)",
+            params![id, group.kind.as_str(), group.future],
+        ).map_err(text)?;
+    }
+    for answer in answers
+        .iter()
+        .filter(|_| group.is_none_or(|g| allow && !g.future))
+    {
+        transaction.execute(
             "INSERT OR REPLACE INTO app_access (app_id, kind, name, value, allowed, decided_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![id, answer.kind.as_str(), answer.name, answer.value, allow, now()],
         )
         .map_err(text)?;
     }
+    transaction.commit().map_err(text)?;
     drop(conn);
+    if !allow && group.is_some_and(|group| group.kind == Kind::Command) {
+        jobs.retain_commands(&[]);
+    } else if !allow {
+        for item in answers.iter().filter(|item| item.kind == Kind::Command) {
+            jobs.cancel(&item.name);
+        }
+    }
+    drop(jobs);
     announce(id, Change::Status);
     Ok(())
 }

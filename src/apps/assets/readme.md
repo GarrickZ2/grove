@@ -28,7 +28,9 @@ source/
       "inbox": "~/Documents/Receipts",
       "reports": { "path": "~/Documents/Reports", "write": true, "share": "read" }
     },
-    "network": ["api.frankfurter.dev"]
+    "network": ["api.frankfurter.dev"],
+    "commands": ["git"],
+    "microphone": true
   },
   "schedules": { "refresh": "30m" }
 }
@@ -38,8 +40,10 @@ source/
 - Field types: `string`, `integer`, `number`, `boolean`, `json`. A trailing `?` makes a field optional. Store times as an `integer` of milliseconds.
 - Every row also has `id` and `created_at` (milliseconds), filled in by Grove.
 - Adding tables and fields is applied at once. Make a field optional when rows already exist: old rows have `null` there. Removing one only hides it; its data stays.
-- `access` is optional: name only what the app needs. The user sees each folder and host on the app's page and can turn it off; using it then throws. The home folder or the disk as a whole is refused. Hosts are exact names over HTTPS.
+- `access` is optional: name only what the app needs. The user sees each item on the app's page and can turn it off; using it then throws. Commands start off. The user can allow just the current items in a group, always allow requests in that group (including future items), or revoke the group. Individual switches override the group until its next bulk decision. The home folder or the disk as a whole is refused. Hosts are exact names over HTTPS.
 - A folder given as a path is read only and for the user alone. As an object it can say more: `"write": true` lets the app add, change and remove files, and `"share": "read"` or `"write"` is the most that people it is shared with may do. A host can be `{ "host": "api.example.com", "share": true }`. Hidden files, programs, and folders with settings or software can't be written or shared.
+- `"microphone": true` lets the page record with `navigator.mediaDevices.getUserMedia({ audio: true })`. Without it, or once the user turns it off, that fails with `NotAllowedError`. People the app is shared with use their own microphone, over an HTTPS link only. There is no camera. Use `enumerateDevices()` for audio inputs and pass `audio: { deviceId: { exact: id } }` to select one. Browsers may hide names and IDs until capture starts.
+- `access.commands` lists executable names on Grove's PATH or absolute paths. Each starts off. The user can enable commands individually or as a group on the App's page. Only the owner can use it, including in scheduled calls and `app_run` without a role. A different resolved path needs approval unless the user chose Always allow for commands. The program runs as the user with arguments the App chooses, outside the JavaScript sandbox. It can access files, the network and other programs with the user's permissions.
 - `schedules` is optional: functions Grove calls by itself, with `{}` as `args`, and how often: `5m`, `2h`, `1d` (1 minute to 30 days, at most 10 functions). See below.
 
 ## server/index.js
@@ -64,14 +68,32 @@ Each function takes `(ctx, args)` and returns something JSON can hold. It may be
 | `ctx.files` | The app's own files: `.list(path)`, `.read(path)`, `.write(path, text)`, `.remove(path)`. Pass `{ encoding: "base64" }` last to read or write binary |
 | `ctx.folders.<name>` | A folder in `access`: `.list(path)`, `.read(path, { encoding })`, and with write access `.write(path, text, { encoding })`, `.remove(path)`. On a Mac a removed file goes to the Trash; elsewhere it is deleted |
 | `ctx.fetch(url, { method, headers, body, encoding })` | A host in `access`. Returns `{ status, ok, headers, text(), json() }`. Redirects are not followed |
+| `ctx.exec(command, args, options)` | Run an approved command. See below. |
+| `ctx.job(id, options)` | Check a job or request cancellation with `{ cancel: true }` |
 | `ctx.user` | `{ id, name, role, isOwner }` of the caller, filled in by Grove. The user is `owner`. A visitor's `id` stays the same each time they open their link; `name` is what they typed, not proof of who they are |
-| `ctx.access` | What this caller can use now: `{ folders: { reports: "read" }, network: ["api.example.com"] }`, a folder being `"read"` or `"write"`. Anything missing throws |
+| `ctx.access` | What this caller can use now: `{ folders: { reports: "read" }, network: ["api.example.com"], commands: ["git"] }`, a folder being `"read"` or `"write"`. Anything missing throws |
 | `ctx.log(...)` | Shows in `app_logs`; `console.log` does the same |
 | `ctx.UserError` | An error whose message is meant for the user |
 
-All of these return directly, with no `await` needed. `where` compares for equality only, and `all` returns at most 1000 rows; filter further in JavaScript. A list entry is `{ name, isFolder, size, modifiedAt }`. Use files, folders and the network before the first write to `ctx.db` in a call: other calls wait while one is writing.
+All of these return directly, with no `await` needed. `where` compares for equality only, and `all` returns at most 1000 rows; filter further in JavaScript. A list entry is `{ name, isFolder, size, modifiedAt }`. Use files, folders, commands and the network before the first write to `ctx.db` in a call: other calls wait while one is writing.
 
 This is plain JavaScript (ES2023), not Node or a browser: no `require`, npm packages, timers, `process`, `Buffer` or `fetch` outside `ctx`. Bundle a library into the file if you need one.
+
+## Local commands
+
+```js
+export default {
+  version(ctx) {
+    if (!ctx.access.commands.includes("git")) throw new ctx.UserError("Enable git on this app's page.");
+    return ctx.exec("git", ["--version"]);
+  },
+};
+```
+
+- Pass the exact declared name and an array of strings. Grove passes arguments directly, with no shell expansion. The working directory is the App's `files/` and stdin is closed. Check the result even when the call succeeds. Starting an unavailable or unapproved command throws.
+- The result has `id` and `state`. A `finished` result also has `ok`, `code` (null for a signal), `stdout`, `stderr` and `truncated`. Each output keeps its first 256 KiB as UTF-8. Other states are `running`, `cancelled`, `timed_out` and `failed` (with `error`).
+- Use `ctx.exec(name, args, { background: true })` for long work. Save its ID and check `ctx.job(id)` in a later call. The process keeps running after the window closes. Jobs belong to this running Grove process. It keeps the last 32 per App, with up to 8 running. Revocation, removing the command or deleting the App cancels its running jobs in this process.
+- The default and maximum `timeout_ms` are 45 seconds for a normal call and one hour in the background. The whole JS call still has its usual time limit. A failed database transaction cannot undo an external command.
 
 ## Running by itself
 

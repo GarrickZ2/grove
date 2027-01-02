@@ -48,6 +48,14 @@ pub(crate) enum ClientMessage {
         config: Option<QueuedConfig>,
     },
     Cancel,
+    /// Send everything this Subagent does from now on. Answered with
+    /// `subagent_watching`; what came before is in its history.
+    WatchSubagent {
+        session_id: String,
+    },
+    UnwatchSubagent {
+        session_id: String,
+    },
     CancelSubagent {
         session_id: String,
     },
@@ -189,6 +197,19 @@ enum ServerMessage {
     SubagentEvent {
         session_id: String,
         event: Box<ServerMessage>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
+    },
+    /// What a Subagent nobody has open is doing, for its card.
+    SubagentActivity {
+        session_id: String,
+        text: String,
+        /// Goes on with the text of the activity before it.
+        append: bool,
+    },
+    /// From here on this connection gets every event of the Subagent.
+    SubagentWatching {
+        session_id: String,
     },
     SessionMessage {
         id: String,
@@ -657,9 +678,14 @@ impl From<AcpUpdate> for ServerMessage {
                 Self::SessionRewound { cursor_id, placed }
             }
             AcpUpdate::PromptSuggestions { suggestions } => Self::PromptSuggestions { suggestions },
-            AcpUpdate::SubagentEvent { session_id, event } => Self::SubagentEvent {
+            AcpUpdate::SubagentEvent {
+                session_id,
+                event,
+                seq,
+            } => Self::SubagentEvent {
                 session_id,
                 event: Box::new((*event).into()),
+                seq,
             },
             AcpUpdate::SessionMessage {
                 id,
@@ -1599,6 +1625,14 @@ async fn handle_acp_ws(
     let handle_for_input = handle.clone();
     let voice_chat_id = history_chat_id.clone();
 
+    // Subagents this connection has open. It gets the others' work only as a
+    // line for their cards; the rest is read when one is opened.
+    let watched = std::sync::Arc::new(std::sync::Mutex::new(
+        std::collections::HashSet::<String>::new(),
+    ));
+    let watched_for_input = watched.clone();
+    let (reply_tx, mut reply_rx) = tokio::sync::mpsc::unbounded_channel::<ServerMessage>();
+
     // Task: Forward ACP updates to WebSocket
     let handle_for_updates = handle.clone();
     let mut updates_to_ws = tokio::spawn(async move {
@@ -1608,6 +1642,13 @@ async fn handle_acp_ws(
                 _ = heartbeat.tick() => {
                     if ws_sender.send(Message::Text("{\"type\":\"heartbeat\"}".into())).await.is_err() {
                         break;
+                    }
+                }
+                Some(reply) = reply_rx.recv() => {
+                    if let Ok(json) = serde_json::to_string(&reply) {
+                        if ws_sender.send(Message::Text(json.into())).await.is_err() {
+                            break;
+                        }
                     }
                 }
                 update = update_rx.recv() => match update {
@@ -1627,7 +1668,14 @@ async fn handle_acp_ws(
                                 messages: handle_for_updates.get_queue(),
                             }
                         } else {
-                            update.into()
+                            let open = concerns_open_subagent(
+                                &update,
+                                &watched.lock().unwrap_or_else(|e| e.into_inner()),
+                            );
+                            match subagent_message(update, open) {
+                                Some(message) => message,
+                                None => continue,
+                            }
                         };
                         if let Ok(json) = serde_json::to_string(&msg) {
                             if ws_sender.send(Message::Text(json.into())).await.is_err() {
@@ -1754,6 +1802,20 @@ async fn handle_acp_ws(
                                         description: None,
                                     });
                                 }
+                            }
+                            ClientMessage::WatchSubagent { session_id } => {
+                                watched_for_input
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .insert(session_id.clone());
+                                let _ =
+                                    reply_tx.send(ServerMessage::SubagentWatching { session_id });
+                            }
+                            ClientMessage::UnwatchSubagent { session_id } => {
+                                watched_for_input
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .remove(&session_id);
                             }
                             ClientMessage::CancelSubagent { session_id } => {
                                 if let Err(message) = handle_for_input.cancel_subagent(&session_id)
@@ -2882,7 +2944,7 @@ pub async fn fork_chat(
 
     // 写入分叉点之前的历史(失败不致命 — 新 chat 从空历史起步,
     // 用户首次打开仍能通过 load_session 让 agent 端回放)
-    crate::storage::chat_history::write_history(&project_key, &task_id, &new_chat.id, &history);
+    crate::storage::chat_history::write_fork(&project_key, &task_id, &new_chat.id, history);
 
     // 同步 copy session.json:usage / mode / model / available_commands 等元数据
     // 让新 chat 首次打开时 ContextUsagePill / mode-picker 直接展示父 chat 的快照,
@@ -3168,11 +3230,14 @@ pub async fn chat_ws_handler(
 
 #[derive(Deserialize)]
 pub struct HistoryQuery {
-    pub offset: Option<usize>,
+    /// Only what came after the event with this number.
+    pub offset: Option<u64>,
     pub recent_turns: Option<usize>,
-    /// Page backwards: only consider history before this index. Pair with
+    /// Page backwards: only consider history before this number. Pair with
     /// `recent_turns`; the response's `start` is the cursor for the next page.
-    pub before: Option<usize>,
+    pub before: Option<u64>,
+    /// Everything from this number on, the turns a reader already shows.
+    pub from: Option<u64>,
     #[serde(default = "default_true")]
     pub include_media: bool,
     #[serde(default = "default_true")]
@@ -3186,10 +3251,18 @@ fn default_true() -> bool {
 #[derive(Serialize)]
 pub(crate) struct HistoryResponse {
     events: Vec<serde_json::Value>,
-    total: usize,
-    /// Index in the full history where this window begins.
-    start: usize,
+    /// The number of the newest event; `offset` goes on from it.
+    total: u64,
+    /// The number this window begins with, 0 when nothing comes before it;
+    /// `before` goes back from it.
+    start: u64,
     omitted_turns: usize,
+    /// What the reader has was rewritten since: load the history again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    resync: bool,
+    /// The latest activity of each Subagent in this window.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    subagent_activity: HashMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     context: Option<HistoryContext>,
     session: Option<acp::SessionMetadata>,
@@ -3222,6 +3295,47 @@ struct HistoryContext {
     plan_file_path: Option<String>,
     plan_documents: Vec<acp::PlanDocument>,
     native_plans_seen: bool,
+    /// Every Subagent of the session, those of earlier turns included.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    subagents: Vec<serde_json::Value>,
+}
+
+/// Apply what `update` says about a Subagent to what is known of it.
+fn merge_subagent(known: &mut acp::SubagentUpdateData, update: &acp::SubagentUpdateData) {
+    use agent_client_protocol::schema::MaybeUndefined;
+    macro_rules! patch {
+        ($field:ident) => {
+            if !matches!(update.$field, MaybeUndefined::Undefined) {
+                known.$field = update.$field.clone();
+            }
+        };
+    }
+    patch!(title);
+    patch!(description);
+    patch!(capabilities);
+    patch!(state);
+    patch!(cwd);
+}
+
+/// The Subagents of a session in the order they started, each as it is now.
+fn all_subagents(history: &[AcpUpdate]) -> Vec<acp::SubagentUpdateData> {
+    let mut found: Vec<acp::SubagentUpdateData> = Vec::new();
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    for event in history {
+        let AcpUpdate::SubagentUpdate { update } = event else {
+            continue;
+        };
+        match places.get(update.session_id.as_str()) {
+            Some(place) => merge_subagent(&mut found[*place], update),
+            None => {
+                places.insert(&update.session_id, found.len());
+                let mut first = update.clone();
+                first.snapshot = false;
+                found.push(first);
+            }
+        }
+    }
+    found
 }
 
 fn history_context(history: &[AcpUpdate], start: usize) -> HistoryContext {
@@ -3413,7 +3527,6 @@ fn history_window(
     start: usize,
     pending_permission: Option<&str>,
 ) -> Vec<AcpUpdate> {
-    use agent_client_protocol::schema::MaybeUndefined;
     let mut children: HashMap<String, acp::SubagentUpdateData> = HashMap::new();
     let mut visible = std::collections::HashSet::new();
     let mut events = Vec::new();
@@ -3442,18 +3555,7 @@ fn history_window(
                 .entry(update.session_id.clone())
                 .or_insert_with(|| update.clone());
             let before = previous.clone();
-            macro_rules! patch {
-                ($field:ident) => {
-                    if !matches!(update.$field, MaybeUndefined::Undefined) {
-                        previous.$field = update.$field.clone();
-                    }
-                };
-            }
-            patch!(title);
-            patch!(description);
-            patch!(capabilities);
-            patch!(state);
-            patch!(cwd);
+            merge_subagent(previous, update);
             repeated_state = existed && *previous == before;
         }
         if index < start {
@@ -3547,6 +3649,272 @@ fn trim_history_payload(
     }
 }
 
+/// Later events that still change what is in `page`: an answer, the end of a
+/// tool call, the last output of a terminal, a withdrawn cursor. A page of
+/// earlier turns is read on its own and would show the state in between.
+fn late_updates(page: &[AcpUpdate], later: &[AcpUpdate]) -> Vec<AcpUpdate> {
+    fn key(event: &AcpUpdate) -> Option<(&'static str, String)> {
+        match event {
+            AcpUpdate::SubagentEvent { event, .. } => key(event),
+            AcpUpdate::PermissionRequest { id, .. } | AcpUpdate::PermissionResponse { id, .. } => {
+                Some(("permission", id.clone()))
+            }
+            AcpUpdate::ToolCall { id, .. }
+            | AcpUpdate::ToolCallUpdate { id, .. }
+            | AcpUpdate::ToolCallV1 { id, .. }
+            | AcpUpdate::ToolCallUpdateV1 { id, .. } => Some(("tool", id.clone())),
+            AcpUpdate::V2ToolUpdate { update } => serde_json::to_value(update)
+                .ok()?
+                .get("toolCallId")?
+                .as_str()
+                .map(|id| ("tool", id.to_owned())),
+            AcpUpdate::ForkPoint { cursor_id, .. } => Some(("cursor", cursor_id.clone())),
+            AcpUpdate::PlanDocumentUpdate { plan } => serde_json::to_value(plan)
+                .ok()?
+                .get("plan_id")?
+                .as_str()
+                .map(|id| ("plan", id.to_owned())),
+            AcpUpdate::PlanDocumentRemoved { plan_id } => Some(("plan", plan_id.clone())),
+            AcpUpdate::CompactionUpdate { update } => serde_json::to_value(update)
+                .ok()?
+                .get("id")?
+                .as_str()
+                .map(|id| ("compaction", id.to_owned())),
+            AcpUpdate::CompactionSummaryChunk { id, .. } => Some(("compaction", id.clone())),
+            _ => None,
+        }
+    }
+    fn starts(event: &AcpUpdate) -> bool {
+        match event {
+            AcpUpdate::SubagentEvent { event, .. } => starts(event),
+            AcpUpdate::PermissionResponse { .. } | AcpUpdate::PlanDocumentRemoved { .. } => false,
+            AcpUpdate::ToolCallUpdate { .. } => false,
+            AcpUpdate::ToolCallUpdateV1 { title, .. } => title.is_some(),
+            _ => true,
+        }
+    }
+    let known: std::collections::HashSet<_> = page
+        .iter()
+        .filter(|event| starts(event))
+        .filter_map(key)
+        .collect();
+    let mut terminals = std::collections::HashSet::new();
+    let mut late = Vec::new();
+    let named_terminals = |event: &AcpUpdate| -> Vec<String> {
+        fn walk(value: &serde_json::Value, found: &mut Vec<String>) {
+            match value {
+                serde_json::Value::Object(object) => {
+                    for key in ["terminal_id", "terminalId"] {
+                        if let Some(id) = object.get(key).and_then(|id| id.as_str()) {
+                            found.push(id.to_owned());
+                        }
+                    }
+                    object.values().for_each(|child| walk(child, found));
+                }
+                serde_json::Value::Array(items) => {
+                    items.iter().for_each(|child| walk(child, found));
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        if matches!(key(event), Some(("tool", _))) {
+            if let Ok(value) = serde_json::to_value(event) {
+                walk(&value, &mut found);
+            }
+        }
+        found
+    };
+    for event in page {
+        terminals.extend(named_terminals(event));
+    }
+    for event in later {
+        let applies = match event {
+            AcpUpdate::TerminalOutputUpdate { terminal_id, .. }
+            | AcpUpdate::V2TerminalOutputUpdate { terminal_id, .. } => {
+                terminals.contains(terminal_id)
+            }
+            _ => key(event).is_some_and(|key| known.contains(&key)),
+        };
+        if applies {
+            terminals.extend(named_terminals(event));
+            late.push(event.clone());
+        }
+    }
+    late
+}
+
+/// Whether `update` is the work of a Subagent in `watched`, or a message
+/// another Subagent exchanged with one.
+fn concerns_open_subagent(update: &AcpUpdate, watched: &std::collections::HashSet<String>) -> bool {
+    let AcpUpdate::SubagentEvent {
+        session_id, event, ..
+    } = update
+    else {
+        return true;
+    };
+    watched.contains(session_id)
+        || matches!(event.as_ref(), AcpUpdate::SessionMessage { sender, recipient, .. }
+            if [sender, recipient].into_iter().flatten().any(|id| watched.contains(id)))
+}
+
+/// What a connection is sent for `update`. A Subagent it hasn't opened only
+/// reports what needs an answer and what it is doing right now.
+fn subagent_message(update: AcpUpdate, open: bool) -> Option<ServerMessage> {
+    let AcpUpdate::SubagentEvent {
+        session_id, event, ..
+    } = &update
+    else {
+        return Some(update.into());
+    };
+    let request = matches!(
+        event.as_ref(),
+        AcpUpdate::PermissionRequest { .. }
+            | AcpUpdate::PermissionResponse { .. }
+            | AcpUpdate::AskForm { .. }
+            | AcpUpdate::ElicitationRequest { .. }
+            | AcpUpdate::ElicitationResolved { .. }
+            | AcpUpdate::ElicitationValidationError { .. }
+            | AcpUpdate::ElicitationComplete { .. }
+    );
+    if open || request {
+        return Some(update.into());
+    }
+    let (text, append) = match chat_history::activity_of(event)? {
+        chat_history::Activity::Text(text) => (text, true),
+        chat_history::Activity::Tool(name) => (name, false),
+    };
+    Some(ServerMessage::SubagentActivity {
+        session_id: session_id.clone(),
+        text: text.chars().take(chat_history::PREVIEW_CHARS).collect(),
+        append,
+    })
+}
+
+fn chat_image_base(project_id: &str, task_id: &str, chat_id: &str) -> String {
+    format!("/api/v1/projects/{project_id}/tasks/{task_id}/chats/{chat_id}/images/")
+}
+
+fn history_payload(
+    events: Vec<AcpUpdate>,
+    image_base: &str,
+    include_media: bool,
+    include_tool_details: bool,
+) -> Vec<serde_json::Value> {
+    events
+        .into_iter()
+        .map(|update| {
+            let mut value = serde_json::to_value(ServerMessage::from(update)).unwrap_or_default();
+            trim_history_payload(&mut value, include_media, include_tool_details);
+            if include_media {
+                address_images(&mut value, image_base);
+            }
+            value
+        })
+        .collect()
+}
+
+/// Tell the reader where to get each image the history keeps in a file.
+fn address_images(value: &mut serde_json::Value, base: &str) {
+    match value {
+        serde_json::Value::Object(object) => {
+            let stored = (object.get("type").and_then(|v| v.as_str()) == Some("image")
+                && object.get("data").and_then(|v| v.as_str()) == Some(""))
+            .then(|| object.get("uri").and_then(|v| v.as_str()))
+            .flatten()
+            .and_then(crate::storage::chat_records::stored_image_name)
+            .map(|name| format!("{base}{name}"));
+            if let Some(src) = stored {
+                object.insert("src".into(), src.into());
+            }
+            for child in object.values_mut() {
+                address_images(child, base);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for child in items {
+                address_images(child, base);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// GET /api/v1/projects/{id}/tasks/{taskId}/chats/{chatId}/images/{name}
+///
+/// An image of the Chat's history. Named by its content, so it never changes.
+pub async fn get_chat_image(
+    Path((project_id, task_id, chat_id, name)): Path<(String, String, String, String)>,
+) -> Result<axum::response::Response, AcpError> {
+    use axum::response::IntoResponse;
+    let missing = || AcpError::NotFound("Image not found".to_string());
+    let mime = crate::storage::chat_records::stored_image_type(&name).ok_or_else(missing)?;
+    if [&task_id, &chat_id]
+        .iter()
+        .any(|part| part.contains(['/', '\\']) || part.starts_with('.'))
+    {
+        return Err(missing());
+    }
+    let (project_key, _, _) = resolve_project_key(&project_id)?;
+    let path = chat_attachments::attachments_dir(&project_key, &task_id, &chat_id).join(&name);
+    let bytes = tokio::fs::read(path).await.map_err(|_| missing())?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, mime),
+            (
+                axum::http::header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable",
+            ),
+            (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct SubagentHistoryQuery {
+    session_id: String,
+    #[serde(default = "default_true")]
+    include_media: bool,
+    #[serde(default = "default_true")]
+    include_tool_details: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SubagentHistoryResponse {
+    events: Vec<serde_json::Value>,
+    /// Live events up to this number are already in `events`.
+    total: u64,
+}
+
+/// GET /api/v1/projects/{id}/tasks/{taskId}/chats/{chatId}/subagent-history?session_id=ID
+///
+/// Everything one Subagent did, read when it is opened.
+pub async fn get_subagent_history(
+    Path((project_id, task_id, chat_id)): Path<(String, String, String)>,
+    Query(params): Query<SubagentHistoryQuery>,
+) -> Result<Json<SubagentHistoryResponse>, AcpError> {
+    let image_base = chat_image_base(&project_id, &task_id, &chat_id);
+    let (project_key, _, _) = resolve_project_key(&project_id)?;
+    let (records, total) = tokio::task::spawn_blocking(move || {
+        chat_history::load_subagent(&project_key, &task_id, &chat_id, &params.session_id)
+    })
+    .await
+    .map_err(|e| AcpError::Internal(e.to_string()))?;
+    let events = history_payload(
+        records.into_iter().map(|record| record.event).collect(),
+        &image_base,
+        params.include_media,
+        params.include_tool_details,
+    );
+    Ok(Json(SubagentHistoryResponse { events, total }))
+}
+
 /// GET /api/v1/projects/{id}/tasks/{taskId}/chats/{chatId}/history?offset=N
 ///
 /// Returns chat history from the given offset.
@@ -3561,6 +3929,16 @@ pub async fn get_chat_history(
     let pending_permission = match &access {
         Some(acp::SessionAccess::Local(handle)) => handle.pending_permission_id(),
         _ => None,
+    };
+    let rewrite = match &access {
+        // Its own Grove writes this history.
+        Some(acp::SessionAccess::Remote { .. }) => chat_history::Rewrite::Never,
+        Some(acp::SessionAccess::Local(handle))
+            if handle.is_busy.load(std::sync::atomic::Ordering::Relaxed) =>
+        {
+            chat_history::Rewrite::Layout
+        }
+        _ => chat_history::Rewrite::Full,
     };
     let runtime = match access {
         Some(acp::SessionAccess::Local(handle)) => HistoryRuntime {
@@ -3577,53 +3955,131 @@ pub async fn get_chat_history(
             busy: Some(false),
         },
     };
-    let full = chat_history::load_history(&project_key, &task_id, &chat_id);
-    let total = full.len();
+    let session = acp::read_session_metadata(&project_key, &task_id, &chat_id);
+    let offset = params.offset.unwrap_or(0);
+    let image_base = chat_image_base(&project_id, &task_id, &chat_id);
+    let opened = tokio::task::spawn_blocking(move || {
+        if offset > 0 {
+            chat_history::follow_history(&project_key, &task_id, &chat_id)
+        } else {
+            chat_history::open_history(&project_key, &task_id, &chat_id, rewrite)
+        }
+    })
+    .await
+    .map_err(|e| AcpError::Internal(e.to_string()))?;
+    Ok(Json(history_response(
+        &opened,
+        &params,
+        pending_permission.as_deref(),
+        &image_base,
+        session,
+        runtime,
+    )))
+}
+
+/// The part of a history that `params` asks for.
+fn history_response(
+    opened: &chat_history::OpenHistory,
+    params: &HistoryQuery,
+    pending_permission: Option<&str>,
+    image_base: &str,
+    session: Option<acp::SessionMetadata>,
+    runtime: HistoryRuntime,
+) -> HistoryResponse {
+    let offset = params.offset.unwrap_or(0);
+    let total = opened.total();
+    // The event the reader ended with is gone: folded into another, or rewound.
+    let resync = offset > 0 && !opened.records.iter().any(|record| record.last == offset);
     // An earlier page is finished history: no pending permission or context.
     let paging_back = params.before.is_some();
-    let history = &full[..params.before.unwrap_or(total).min(total)];
-    let offset = params.offset.unwrap_or(0).min(total);
-    let (start, omitted_turns) = if offset == 0 {
-        history_start_for_recent_turns(history, params.recent_turns.unwrap_or(0).min(10_000))
+    let numbers: Vec<u64> = opened.records.iter().map(|record| record.seq).collect();
+    let full: Vec<AcpUpdate> = opened
+        .records
+        .iter()
+        .map(|record| record.event.clone())
+        .collect();
+    let end = params.before.map_or(full.len(), |before| {
+        numbers.partition_point(|seq| *seq < before)
+    });
+    let history = &full[..end];
+    let (start, omitted_turns) = if resync {
+        (end, 0)
+    } else if offset > 0 {
+        (numbers.partition_point(|seq| *seq <= offset), 0)
+    } else if let Some(from) = params.from {
+        (numbers.partition_point(|seq| *seq < from).min(end), 0)
     } else {
-        (offset, 0)
+        history_start_for_recent_turns(history, params.recent_turns.unwrap_or(0).min(10_000))
     };
     // Incremental polling also needs identity for a previously omitted child
     // that resumes activity; reducers upsert the metadata without moving cards.
-    let window = history_window(
+    let mut window = history_window(
         history,
         start,
         if offset == 0 && !paging_back {
-            pending_permission.as_deref()
+            pending_permission
         } else {
             None
         },
     );
-    let events: Vec<serde_json::Value> = window
-        .into_iter()
-        .map(|update| {
-            let mut value = serde_json::to_value(ServerMessage::from(update)).unwrap_or_default();
-            trim_history_payload(
-                &mut value,
+    if paging_back {
+        let late = late_updates(&full[start..end], &full[end..]);
+        window.extend(late);
+    }
+    let context = (offset == 0 && !paging_back).then(|| {
+        let mut context = history_context(history, start);
+        if start > 0 {
+            context.subagents = history_payload(
+                all_subagents(history)
+                    .into_iter()
+                    .map(|update| AcpUpdate::SubagentUpdate { update })
+                    .collect(),
+                image_base,
                 params.include_media,
                 params.include_tool_details,
             );
-            value
+        }
+        context
+    });
+    let named = context.iter().flat_map(|context| {
+        context
+            .subagents
+            .iter()
+            .filter_map(|update| update.get("session_id")?.as_str())
+    });
+    let subagent_activity = window
+        .iter()
+        .filter_map(|event| match event {
+            AcpUpdate::SubagentUpdate { update } => Some(update.session_id.as_str()),
+            _ => None,
         })
+        .chain(named)
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .filter_map(|id| Some((id.to_owned(), opened.subagent_preview(id)?)))
         .collect();
+    let events = history_payload(
+        window,
+        image_base,
+        params.include_media,
+        params.include_tool_details,
+    );
 
-    let session = acp::read_session_metadata(&project_key, &task_id, &chat_id);
-    let context = (offset == 0 && !paging_back).then(|| history_context(history, start));
-
-    Ok(Json(HistoryResponse {
+    HistoryResponse {
         events,
         total,
-        start,
+        start: if start == 0 {
+            0
+        } else {
+            numbers.get(start).copied().unwrap_or(total + 1)
+        },
         omitted_turns,
+        resync,
+        subagent_activity,
         context,
         session,
         runtime,
-    }))
+    }
 }
 
 #[derive(Serialize)]
@@ -3845,6 +4301,182 @@ mod tests {
             history_start_for_recent_turns(without_child_activity, 1),
             (2, 1)
         );
+    }
+
+    struct Stored(tempfile::TempDir);
+
+    impl Stored {
+        fn new(lines: &[serde_json::Value]) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let chat = dir.path().join("chats/chat");
+            std::fs::create_dir_all(&chat).unwrap();
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            std::fs::write(chat.join("history.jsonl"), text).unwrap();
+            Self(dir)
+        }
+
+        fn get(&self, query: serde_json::Value) -> serde_json::Value {
+            let opened = chat_history::open_history_at(
+                &self.0.path().join("chats/chat/history.jsonl"),
+                chat_history::Rewrite::Full,
+            );
+            let params: HistoryQuery = serde_json::from_value(query).unwrap();
+            let runtime = HistoryRuntime {
+                active: false,
+                busy: Some(false),
+            };
+            serde_json::to_value(history_response(
+                &opened, &params, None, "/images/", None, runtime,
+            ))
+            .unwrap()
+        }
+    }
+
+    fn texts(page: &serde_json::Value) -> Vec<&str> {
+        page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|event| event["text"].as_str())
+            .collect()
+    }
+
+    fn turns(count: usize) -> Vec<serde_json::Value> {
+        (0..count)
+            .flat_map(|turn| {
+                [
+                    serde_json::json!({"type":"user_message","text":format!("ask {turn}")}),
+                    serde_json::json!({"type":"message_chunk","text":format!("answer {turn}")}),
+                ]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pages_go_back_turn_by_turn_until_nothing_is_left() {
+        let chat = Stored::new(&turns(5));
+        let newest = chat.get(serde_json::json!({"recent_turns": 2}));
+        assert_eq!(texts(&newest), ["ask 3", "answer 3", "ask 4", "answer 4"]);
+        assert_eq!(newest["omitted_turns"], 3);
+        let start = newest["start"].as_u64().unwrap();
+        assert!(start > 0);
+
+        let earlier = chat.get(serde_json::json!({"recent_turns": 2, "before": start}));
+        assert_eq!(texts(&earlier), ["ask 1", "answer 1", "ask 2", "answer 2"]);
+        let first = chat.get(serde_json::json!({"recent_turns": 2, "before": earlier["start"]}));
+        assert_eq!(texts(&first), ["ask 0", "answer 0"]);
+        assert_eq!(first["start"], 0);
+
+        // Loading again covers exactly what is shown.
+        let again = chat.get(serde_json::json!({"from": earlier["start"]}));
+        assert_eq!(texts(&again).first(), Some(&"ask 1"));
+        assert_eq!(texts(&again).last(), Some(&"answer 4"));
+        assert_eq!(again["start"], earlier["start"]);
+    }
+
+    #[test]
+    fn a_reader_goes_on_from_its_last_event_or_loads_again() {
+        let chat = Stored::new(&turns(2));
+        let all = chat.get(serde_json::json!({}));
+        let next = chat.get(serde_json::json!({"offset": all["total"]}));
+        assert!(texts(&next).is_empty());
+        assert!(next.get("resync").is_none());
+        let gone = chat.get(serde_json::json!({"offset": 999_999}));
+        assert_eq!(gone["resync"], true);
+        assert!(texts(&gone).is_empty());
+    }
+
+    #[test]
+    fn an_earlier_page_has_what_later_turns_did_to_its_tools() {
+        let mut lines = vec![
+            serde_json::json!({"type":"user_message","text":"build"}),
+            serde_json::json!({"type":"tool_call_v1","id":"slow","title":"Build","kind":"execute","status":"in_progress","locations":[]}),
+            serde_json::json!({"type":"user_message","text":"meanwhile"}),
+            serde_json::json!({"type":"tool_call_update_v1","id":"slow","status":"completed"}),
+        ];
+        lines.push(serde_json::json!({"type":"user_message","text":"last"}));
+        let chat = Stored::new(&lines);
+        let newest = chat.get(serde_json::json!({"recent_turns": 1}));
+        let page = chat.get(serde_json::json!({"recent_turns": 2, "before": newest["start"]}));
+        let first = chat.get(serde_json::json!({"recent_turns": 1, "before": newest["start"]}));
+        let first = chat.get(serde_json::json!({"recent_turns": 1, "before": first["start"]}));
+        for page in [page, first] {
+            let last = page["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .rfind(|event| event["id"] == "slow")
+                .unwrap();
+            assert_eq!(last["status"], "completed");
+        }
+    }
+
+    #[test]
+    fn a_page_names_every_subagent_without_its_work() {
+        let mut lines = vec![
+            serde_json::json!({"type":"user_message","text":"review"}),
+            serde_json::json!({"type":"subagent_update","session_id":"a","parent_session_id":"main","title":"Reviewer"}),
+            serde_json::json!({"type":"subagent_event","session_id":"a","event":{"type":"message_chunk","text":"Reading the code"}}),
+        ];
+        lines.extend(turns(2));
+        let chat = Stored::new(&lines);
+        let newest = chat.get(serde_json::json!({"recent_turns": 1}));
+        assert_eq!(newest["context"]["subagents"][0]["title"], "Reviewer");
+        assert_eq!(newest["subagent_activity"]["a"], "Reading the code");
+        let all = chat.get(serde_json::json!({}));
+        assert!(all["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event["type"] != "subagent_event"));
+    }
+
+    #[test]
+    fn a_stored_image_is_named_by_its_address() {
+        let chat = Stored::new(&[
+            serde_json::json!({"type":"user_message","text":"see","attachments":[
+                {"type":"image","name":"shot.png","mime_type":"image/png","data":"aW1hZ2U="}
+            ]}),
+        ]);
+        let all = chat.get(serde_json::json!({}));
+        let image = &all["events"][0]["attachments"][0];
+        let src = image["src"].as_str().unwrap();
+        let name = src.strip_prefix("/images/").unwrap();
+        let file = chat.0.path().join("chats/chat/attachments").join(name);
+        assert_eq!(std::fs::read(file).unwrap(), b"image");
+        assert_eq!(image["data"], "");
+        let without = chat.get(serde_json::json!({"include_media": false}));
+        assert!(without["events"][0]["attachments"][0].get("src").is_none());
+    }
+
+    #[test]
+    fn a_closed_subagent_sends_its_activity_and_requests_only() {
+        let event = |event| {
+            serde_json::from_value::<AcpUpdate>(
+                serde_json::json!({"type":"subagent_event","session_id":"a","event":event}),
+            )
+            .unwrap()
+        };
+        let sent = |update: AcpUpdate, open: bool| {
+            subagent_message(update, open).map(|message| serde_json::to_value(message).unwrap())
+        };
+        let chunk = || event(serde_json::json!({"type":"message_chunk","text":"Reading"}));
+        assert_eq!(sent(chunk(), true).unwrap()["type"], "subagent_event");
+        let closed = sent(chunk(), false).unwrap();
+        assert_eq!(closed["type"], "subagent_activity");
+        assert_eq!(closed["text"], "Reading");
+        let request = event(
+            serde_json::json!({"type":"permission_request","id":"p","description":"Run","options":[]}),
+        );
+        assert_eq!(sent(request, false).unwrap()["event"]["id"], "p");
+
+        // A message to an open Subagent is part of what is shown.
+        let message = event(
+            serde_json::json!({"type":"session_message","id":"m","sender":"a","recipient":"b","content":[],"append":false}),
+        );
+        let open = |id: &str| std::collections::HashSet::from([id.to_owned()]);
+        assert!(concerns_open_subagent(&message, &open("b")));
+        assert!(!concerns_open_subagent(&message, &open("c")));
     }
 
     #[test]
@@ -4162,6 +4794,7 @@ mod tests {
             AcpUpdate::SubagentEvent {
                 session_id: "child".into(),
                 event: Box::new(plan("a", "child")),
+                seq: None,
             },
             AcpUpdate::PlanDocumentRemoved {
                 plan_id: "b".into(),

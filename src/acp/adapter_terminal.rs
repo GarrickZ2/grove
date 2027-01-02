@@ -346,11 +346,9 @@ mod tests {
         let output = replay
             .iter()
             .find_map(|event| match event {
-                AcpUpdate::ToolCallUpdateV1 {
-                    status: Some(status),
-                    output: Some(output),
-                    ..
-                } if status == "completed" => Some(output),
+                AcpUpdate::ToolCallV1 { status, output, .. } if status == "completed" => {
+                    Some(output)
+                }
                 _ => None,
             })
             .expect("completed command preserves output");

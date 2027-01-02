@@ -46,12 +46,24 @@ type Props = {
   onVisibleTurnChange?: (turn: BottomOriginTurn | null) => void;
   onItemsRendered?: () => void;
   onLayoutChange?: () => void;
+  /** The oldest turn is nearly in view: there may be more to load. */
+  onReachStart?: () => void;
 };
+
+/** How far from the oldest turn the next page is asked for. */
+const REACH_START_PX = 1_200;
 
 type PendingNavigation = {
   key: string;
   align: "start" | "center" | "end";
   attempts: number;
+};
+
+type Viewport = {
+  top: number;
+  height: number;
+  /** The turn at the top and how far into it, so that a new layout finds the same place. */
+  turn: { key: string; offset: number } | null;
 };
 
 const heightCache = new Map<string, number>();
@@ -76,14 +88,16 @@ export const BottomOriginTurnList = forwardRef<
     onVisibleTurnChange,
     onItemsRendered,
     onLayoutChange,
+    onReachStart,
   },
   forwardedRef,
 ) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
-  const [oldestLoadedKey, setOldestLoadedKey] = useState(
-    () => turnsNewestFirst[Math.min(initialTurnCount, turnsNewestFirst.length) - 1]?.key ?? null,
-  );
+  const [oldestLoaded, setOldestLoaded] = useState<{ key: string; count: number } | null>(() => {
+    const count = Math.min(initialTurnCount, turnsNewestFirst.length);
+    return count > 0 ? { key: turnsNewestFirst[count - 1].key, count } : null;
+  });
   const [measurementState, setMeasurementState] = useState<{
     scope: string;
     heights: Map<string, number>;
@@ -95,22 +109,26 @@ export const BottomOriginTurnList = forwardRef<
         : new Map<string, number>(),
     [measurementState, scopeKey],
   );
-  const [viewport, setViewport] = useState({ top: 0, height: 0 });
+  const [viewport, setViewport] = useState<Viewport>({ top: 0, height: 0, turn: null });
   const pendingAnchorRef = useRef<{ key: string; offset: number } | null>(null);
+  /** Heights measured since the last layout: the next one moves things again. */
+  const measuredSinceRef = useRef(false);
   const pendingNavigationRef = useRef<PendingNavigation | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const observedKeysRef = useRef(new WeakMap<Element, string>());
 
   const oldestLoadedIndex = useMemo(() => {
     if (turnsNewestFirst.length === 0) return -1;
-    if (oldestLoadedKey === null) {
-      return Math.min(initialTurnCount, turnsNewestFirst.length) - 1;
-    }
-    const index = turnsNewestFirst.findIndex((turn) => turn.key === oldestLoadedKey);
+    const index = oldestLoaded === null ? -1 : turnsNewestFirst.findIndex((turn) => turn.key === oldestLoaded.key);
+    // Its key can go when the history is loaded again; keep as many turns then.
     return index < 0
-      ? Math.min(initialTurnCount, turnsNewestFirst.length) - 1
+      ? Math.min(oldestLoaded?.count ?? initialTurnCount, turnsNewestFirst.length) - 1
       : index;
-  }, [initialTurnCount, oldestLoadedKey, turnsNewestFirst]);
+  }, [initialTurnCount, oldestLoaded, turnsNewestFirst]);
+  useLayoutEffect(() => {
+    if (oldestLoaded !== null || oldestLoadedIndex < 0) return;
+    setOldestLoaded({ key: turnsNewestFirst[oldestLoadedIndex].key, count: oldestLoadedIndex + 1 });
+  }, [oldestLoaded, oldestLoadedIndex, turnsNewestFirst]);
   const loadedTurns = useMemo(
     () => turnsNewestFirst.slice(0, oldestLoadedIndex + 1),
     [oldestLoadedIndex, turnsNewestFirst],
@@ -133,9 +151,25 @@ export const BottomOriginTurnList = forwardRef<
     [layout.positions],
   );
 
-  const captureAnchor = useCallback(() => {
+  const layoutRef = useRef<ReturnType<typeof buildBottomOriginLayout> | null>(null);
+  const updateViewport = useCallback((element: HTMLDivElement) => {
+    const { scrollTop: top, clientHeight: height } = element;
+    const at = layoutRef.current?.positions
+      .filter((position) => position.top <= top)
+      .reduce<{ key: string; top: number } | null>((found, position) => found && found.top >= position.top ? found : position, null);
+    const turn = at ? { key: at.key, offset: top - at.top } : null;
+    setViewport((current) =>
+      current.top === top && current.height === height && current.turn?.key === turn?.key && current.turn?.offset === turn?.offset
+        ? current
+        : { top, height, turn });
+  }, []);
+
+  /** Keep what is being read in place through the next layout. `again`: the reader moved since. */
+  const captureAnchor = useCallback((again = false) => {
     const viewportElement = viewportRef.current;
     if (!viewportElement) return;
+    // Turns that mount with the new layout must not replace what was in view before it.
+    if (pendingAnchorRef.current && !again) return;
     if (
       bottomDistance(
         viewportElement.scrollHeight,
@@ -148,12 +182,14 @@ export const BottomOriginTurnList = forwardRef<
     }
     const viewportTop = viewportElement.getBoundingClientRect().top;
     const viewportBottom = viewportElement.getBoundingClientRect().bottom;
-    const visible = Array.from(
+    const turns = Array.from(
       viewportElement.querySelectorAll<HTMLElement>("[data-turn-key]"),
     )
       .map((element) => ({ element, rect: element.getBoundingClientRect() }))
       .filter(({ rect }) => rect.bottom >= viewportTop && rect.top <= viewportBottom)
-      .sort((a, b) => a.rect.top - b.rect.top)[0];
+      .sort((a, b) => a.rect.top - b.rect.top);
+    // A turn that just mounted can be taller than its place and reach over the next one.
+    const visible = turns.filter(({ rect }) => rect.top <= viewportTop).at(-1) ?? turns[0];
     if (!visible?.element.dataset.turnKey) return;
     pendingAnchorRef.current = {
       key: visible.element.dataset.turnKey,
@@ -164,13 +200,15 @@ export const BottomOriginTurnList = forwardRef<
     if (viewport.height <= 0) {
       return loadedTurns.length === 0 ? [] : [0];
     }
+    const turn = viewport.turn && positionByKey.get(viewport.turn.key);
+    const top = turn && viewport.turn ? turn.top + viewport.turn.offset : viewport.top;
     return visibleBottomOriginIndexes(
       layout.positions,
-      viewport.top,
-      viewport.top + viewport.height,
+      top,
+      top + viewport.height,
       overscan,
     );
-  }, [layout.positions, loadedTurns.length, overscan, viewport]);
+  }, [layout.positions, loadedTurns.length, overscan, positionByKey, viewport]);
 
   useLayoutEffect(() => {
     if (measurementState.scope === scopeKey) return;
@@ -182,11 +220,9 @@ export const BottomOriginTurnList = forwardRef<
     (element: HTMLDivElement | null) => {
       viewportRef.current = element;
       scrollerRef(element);
-      if (element) {
-        setViewport({ top: element.scrollTop, height: element.clientHeight });
-      }
+      if (element) updateViewport(element);
     },
-    [scrollerRef],
+    [scrollerRef, updateViewport],
   );
 
   const alignTurn = useCallback(
@@ -205,10 +241,10 @@ export const BottomOriginTurnList = forwardRef<
         0,
         Math.min(top, element.scrollHeight - element.clientHeight),
       );
-      setViewport({ top: element.scrollTop, height: element.clientHeight });
+      updateViewport(element);
       return true;
     },
-    [positionByKey],
+    [positionByKey, updateViewport],
   );
 
   const requestTurnNavigation = useCallback(
@@ -216,7 +252,7 @@ export const BottomOriginTurnList = forwardRef<
       const targetIndex = turnsNewestFirst.findIndex((turn) => turn.key === key);
       if (targetIndex < 0) return;
       if (targetIndex > oldestLoadedIndex) {
-        setOldestLoadedKey(turnsNewestFirst[targetIndex].key);
+        setOldestLoaded({ key: turnsNewestFirst[targetIndex].key, count: targetIndex + 1 });
       }
       pendingNavigationRef.current = { key, align, attempts: 0 };
       if (targetIndex <= oldestLoadedIndex) alignTurn(key, align);
@@ -252,21 +288,27 @@ export const BottomOriginTurnList = forwardRef<
   );
 
   useLayoutEffect(() => {
+    layoutRef.current = layout;
     const element = viewportRef.current;
     if (!element) return;
     const anchor = pendingAnchorRef.current;
     const anchoredElement = anchor
       ? element.querySelector<HTMLElement>(`[data-turn-key="${anchor.key}"]`)
       : null;
+    const position = anchor ? layout.positions.find((item) => item.key === anchor.key) : undefined;
     if (anchor && anchoredElement) {
       element.scrollTop +=
         anchoredElement.getBoundingClientRect().top -
         element.getBoundingClientRect().top -
         anchor.offset;
+    } else if (anchor && position) {
+      // So much came before it that it isn't mounted any more.
+      element.scrollTop = (canvasRef.current?.offsetTop ?? 0) + position.top - anchor.offset;
     }
-    pendingAnchorRef.current = null;
-    setViewport({ top: element.scrollTop, height: element.clientHeight });
-  }, [layout.totalHeight]);
+    if (!measuredSinceRef.current) pendingAnchorRef.current = null;
+    measuredSinceRef.current = false;
+    updateViewport(element);
+  }, [layout, updateViewport]);
 
   useLayoutEffect(() => {
     const pending = pendingNavigationRef.current;
@@ -296,6 +338,7 @@ export const BottomOriginTurnList = forwardRef<
         const cacheKey = `${scopeKey}:${observedKey}`;
         if (heightCache.get(cacheKey) === height) return;
         captureAnchor();
+        measuredSinceRef.current = true;
         heightCache.set(cacheKey, height);
         while (heightCache.size > MAX_CACHED_TURNS) {
           const oldest = heightCache.keys().next().value;
@@ -340,7 +383,7 @@ export const BottomOriginTurnList = forwardRef<
       turnsNewestFirst.length - 1,
       oldestLoadedIndex + loadBatchSize,
     );
-    setOldestLoadedKey(turnsNewestFirst[nextIndex].key);
+    setOldestLoaded({ key: turnsNewestFirst[nextIndex].key, count: nextIndex + 1 });
   }, [
     captureAnchor,
     loadBatchSize,
@@ -351,14 +394,17 @@ export const BottomOriginTurnList = forwardRef<
   const handleScroll = useCallback(() => {
     const element = viewportRef.current;
     if (!element) return;
-    setViewport({ top: element.scrollTop, height: element.clientHeight });
+    if (pendingAnchorRef.current) captureAnchor(true);
+    updateViewport(element);
     const distanceFromBottom = bottomDistance(
       element.scrollHeight,
       element.scrollTop,
       element.clientHeight,
     );
-    if (element.scrollTop <= 240 && oldestLoadedIndex < turnsNewestFirst.length - 1) {
-      loadOlderTurns();
+    if (oldestLoadedIndex < turnsNewestFirst.length - 1) {
+      if (element.scrollTop <= 240) loadOlderTurns();
+    } else if (element.scrollTop <= REACH_START_PX) {
+      onReachStart?.();
     }
     const viewportMiddle =
       element.scrollTop + element.clientHeight / 2 - (canvasRef.current?.offsetTop ?? 0);
@@ -380,20 +426,37 @@ export const BottomOriginTurnList = forwardRef<
     onVisibleTurnChange?.(active);
     onScroll();
   }, [
+    captureAnchor,
     layout.positions,
     loadedTurns,
     loadOlderTurns,
     oldestLoadedIndex,
+    onReachStart,
     onScroll,
     onVisibleTurnChange,
     turnsNewestFirst,
+    updateViewport,
   ]);
 
   const handleWheel = useCallback((event: WheelEvent<HTMLDivElement>) => {
     const element = viewportRef.current;
     if (!element || event.deltaY >= 0 || element.scrollTop > 240) return;
-    loadOlderTurns();
-  }, [loadOlderTurns]);
+    if (oldestLoadedIndex < turnsNewestFirst.length - 1) loadOlderTurns();
+    // At the very top the wheel brings no scroll event.
+    else onReachStart?.();
+  }, [loadOlderTurns, oldestLoadedIndex, onReachStart, turnsNewestFirst.length]);
+
+  // Turns can arrive while the reader waits at the top, and a short page
+  // can't be scrolled at all: neither brings another scroll event.
+  useLayoutEffect(() => {
+    const element = viewportRef.current;
+    if (!element || loadedTurns.length === 0 || element.clientHeight === 0) return;
+    if (oldestLoadedIndex < turnsNewestFirst.length - 1) {
+      if (element.scrollTop <= 240) loadOlderTurns();
+    } else if (element.scrollHeight <= element.clientHeight + 240) {
+      onReachStart?.();
+    }
+  }, [layout.totalHeight, loadedTurns.length, loadOlderTurns, oldestLoadedIndex, onReachStart, turnsNewestFirst]);
 
   useLayoutEffect(() => {
     onItemsRendered?.();

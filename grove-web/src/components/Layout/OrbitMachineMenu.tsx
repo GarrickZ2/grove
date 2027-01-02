@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, ChevronsUpDown, Monitor, Pencil, Plus } from "lucide-react";
+import { Check, ChevronsUpDown, Loader2, Monitor, Pencil, Plus } from "lucide-react";
 import {
   getMachines, needsMachineLogin, pairMachine, refreshMachineSession, removeMachine, updateMachine,
   type MachineIcon, type MachineProfile, type MachinesOverview, type PairedMachine,
@@ -270,25 +270,31 @@ function IosServerDialog({ state, onClose, onChanged }: {
   );
 }
 
-function MachineRow({ machine, tone, note, current, disabled, onOpen, onEdit }: {
+function MachineRow({ machine, tone, note, current, busy = false, failure, disabled, onOpen, onEdit }: {
   machine: MachineProfile;
   tone: StatusTone;
   note: string;
   current: boolean;
+  /** It is being reached right now. */
+  busy?: boolean;
+  /** Why the last click on this row went nowhere. */
+  failure?: string;
   disabled: boolean;
   onOpen: () => void;
   onEdit: () => void;
 }) {
-  return (
-    <div className={`orbit-machine-item${current ? " is-current" : ""}`}>
-      <button type="button" role="menuitem" className="orbit-machine-open" disabled={disabled} onClick={onOpen}>
+  return (<>
+    <div className={`orbit-machine-item${current || busy ? " is-current" : ""}`}>
+      <button type="button" role="menuitem" className="orbit-machine-open" disabled={disabled} aria-busy={busy || undefined} onClick={onOpen}>
         <span className="orbit-machine-glyph"><MachineGlyph icon={machine.icon} /><StatusDot tone={tone} size="sm" className="orbit-machine-dot" /></span>
         <span className="orbit-machine-text"><b>{machine.name}</b>{note ? <span>{note}</span> : null}</span>
         {current ? <Check size={15} strokeWidth={1.8} className="orbit-machine-check" /> : null}
+        {busy ? <Loader2 size={15} strokeWidth={1.8} className="orbit-machine-check animate-spin" aria-hidden="true" /> : null}
       </button>
       <button type="button" className="orbit-machine-edit" aria-label={`Edit ${machine.name}`} title="Edit" onClick={onEdit}><Pencil size={14} strokeWidth={1.6} /></button>
     </div>
-  );
+    {failure ? <p className="orbit-machine-error orbit-machine-row-failure" role="alert">{failure}</p> : null}
+  </>);
 }
 
 /** The sidebar's slot for the switcher, there only for those who turned it on. */
@@ -306,6 +312,8 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
   const [overview, setOverview] = useState<MachinesOverview | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // The row the failure belongs under; none for one of the iOS app's servers.
+  const [failedRow, setFailedRow] = useState<string | null>(null);
   const [switching, setSwitching] = useState<string | null>(null);
   // A failed switch shows on that machine's row until a later one works.
   const [, setFailures] = useState(0);
@@ -347,12 +355,14 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
   const shownStatus = atHome ? "online" : machines.find((machine) => machine.id === current)?.status ?? "offline";
   const switchServer = (server: IosServer) => {
     setFailure(null);
+    setFailedRow(null);
     openIosServer(server.server, server.name).catch((reason) => setFailure(`Can't reach ${server.name}: ${message(reason)}`));
   };
 
   const goHome = () => setMachineApiBase(null);
   const switchTo = async (machine: PairedMachine) => {
     setFailure(null);
+    setFailedRow(machine.id);
     setSwitching(machine.id);
     try {
       // Stays where it is unless the machine answers; the reason shows here.
@@ -362,7 +372,7 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
       setSwitching(null);
       // It wants a sign-in or its passkey: go straight on to that step.
       if (await nextStep(machine.id, false)) return;
-      setFailure(message(reason));
+      setFailure(machine.status === "offline" ? `${machine.name} didn't answer. Check that it's on and Grove is running there.` : message(reason));
     } finally {
       setSwitching(null);
     }
@@ -386,6 +396,7 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
   /** Just connected: its link may take a moment to come up before it answers. */
   const arrive = async (machine: Pick<MachineProfile, "id" | "name">, signedIn = false) => {
     setFailure(null);
+    setFailedRow(machine.id);
     setSwitching(machine.id);
     try {
       for (let attempt = 0; ; attempt++) {
@@ -409,6 +420,7 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
   const signIn = async (machine: PairedMachine) => {
     close();
     setFailure(null);
+    setFailedRow(machine.id);
     try {
       await refreshMachineSession(machine.id, await signInToMachine(machine.url ?? ""));
       refresh();
@@ -423,7 +435,11 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
     else if (machine.status === "signed_out" || machine.status === "needs_login") {
       close();
       setDialog({ mode: "connect", url: machine.url ?? "", open: true });
-    } else void switchTo(machine);
+    } else if (!machine.url) {
+      // It connected here, so there is no address to try.
+      setFailedRow(machine.id);
+      setFailure(`${machine.name} connected from its side. To open it here, add its address with Connect a machine.`);
+    } else void switchTo(machine); // Offline too: it may be back before the link's next retry.
   };
 
   return (
@@ -456,15 +472,17 @@ export function OrbitMachineMenu({ pairedOnly = false }: {
               key={machine.id}
               machine={machine}
               tone={failed ? "warn" : machine.status === "online" ? "ok" : machine.status === "offline" ? "off" : "warn"}
-              note={switching === machine.id ? "Switching…" : failed ? `Can't reach · ${failed}` : machineNote(machine)}
+              note={switching === machine.id ? (machine.status === "offline" ? "Connecting…" : "Switching…") : failed ? `Can't reach · ${failed}` : machineNote(machine)}
               current={current === machine.id}
-              disabled={switching !== null || current === machine.id || machine.status === "offline" || !machine.url}
+              busy={switching === machine.id}
+              failure={failure && failedRow === machine.id ? failure : undefined}
+              disabled={switching !== null || current === machine.id}
               onOpen={() => openRow(machine)}
               onEdit={() => { close(); setDialog({ mode: "edit", machine, url: machine.url, isThis: false }); }}
             />
             );
           })}
-          {failure ? <p className="orbit-machine-error orbit-machine-failure" role="alert">{failure}</p> : null}
+          {failure && !machines.some((machine) => machine.id === failedRow) ? <p className="orbit-machine-error orbit-machine-failure" role="alert">{failure}</p> : null}
           <div className="orbit-machine-sep" />
           {ios ? (
             <button type="button" role="menuitem" className="orbit-machine-add" onClick={() => { close(); setIosDialog({ mode: "add" }); }}><Plus size={15} strokeWidth={1.7} /><span>Add a server</span></button>

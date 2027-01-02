@@ -1,6 +1,4 @@
 export interface ChatHistoryPreferences {
-  /** 0 loads the entire available history. Counted in user turns. */
-  recentTurns: number;
   includeMedia: boolean;
   includeToolDetails: boolean;
   showAgentNarration: boolean;
@@ -10,11 +8,13 @@ export interface ChatHistoryPreferences {
   recentSessions: number;
 }
 
+/** Turns loaded at a time. */
+export const HISTORY_PAGE_TURNS = 20;
+
 export const CHAT_HISTORY_PREFERENCES_KEY = "grove:chat-history-preferences:v1";
 export const CHAT_HISTORY_PREFERENCES_CHANGED = "grove:chat-history-preferences-changed";
 
 export const DEFAULT_CHAT_HISTORY_PREFERENCES: ChatHistoryPreferences = {
-  recentTurns: 0,
   includeMedia: true,
   includeToolDetails: true,
   showAgentNarration: false,
@@ -29,7 +29,6 @@ export function loadChatHistoryPreferences(legacy?: { render_window_limit?: numb
     if (raw) {
       const saved = JSON.parse(raw) as Partial<ChatHistoryPreferences>;
       return {
-        recentTurns: Number.isSafeInteger(saved.recentTurns) && saved.recentTurns! >= 0 ? saved.recentTurns! : 0,
         includeMedia: saved.includeMedia !== false,
         includeToolDetails: saved.includeToolDetails !== false,
         showAgentNarration: saved.showAgentNarration === true,

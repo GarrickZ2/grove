@@ -649,7 +649,7 @@ impl AgentGraphMcpService {
     #[tool(
         annotations(destructive_hint = true),
         name = "computer",
-        description = "Run an agent-desktop tool on the user's computer. `tool` is the tool name (snapshot, click, screenshot, ...) and `args` its arguments, exactly as agent-desktop defines them; the result is agent-desktop's own. The user approves this chat session before its first call. Call computer_help for the tool list, a tool's definition, or agent-desktop's guide."
+        description = "Run an agent-desktop tool on the user's computer. `tool` is the tool name (snapshot, click, screenshot, ...) and `args` its arguments, exactly as agent-desktop defines them; the result is agent-desktop's own. It runs with --headed, which the user chose, so drag, hover, wheel and screen-coordinate clicks work and may move the pointer or take focus. The user approves this chat session before its first call. Call computer_help for the tool list, a tool's definition, or agent-desktop's guide."
     )]
     async fn grove_computer_tool(
         &self,

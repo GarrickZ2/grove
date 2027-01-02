@@ -1,4 +1,4 @@
-import { blankAnswer, buildSubmittedMarkdown, answerValues, validationError, type LocalAnswer } from "./surveyAnswers";
+import { initialAnswers, buildSubmittedMarkdown, answerValues, validationError, type LocalAnswer } from "./surveyAnswers";
 /**
  * FormPill — body of the `ask_form` composer panel.
  *
@@ -51,11 +51,7 @@ export function FormPill({
   onChange,
 }: Props) {
   const [currentTab, setCurrentTab] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, LocalAnswer>>(() => {
-    const init: Record<string, LocalAnswer> = {};
-    for (const q of definition.questions) init[q.id] = blankAnswer(q);
-    return init;
-  });
+  const [answers, setAnswers] = useState(() => initialAnswers(definition));
   const [error, setError] = useState<string | null>(null);
 
   const completedRef = useRef(false);
@@ -83,6 +79,7 @@ export function FormPill({
 
   const total = definition.questions.length;
   const currentQuestion = definition.questions[currentTab];
+  const note = currentQuestion?.note;
   const onPrev = () => setCurrentTab((i) => Math.max(0, i - 1));
   const onNext = () => setCurrentTab((i) => Math.min(total - 1, i + 1));
   const isLast = currentTab >= total - 1;
@@ -151,6 +148,14 @@ export function FormPill({
           <div className="oc-form-question">
             {currentQuestion.description && <p className="oc-ask-body">{currentQuestion.description}</p>}
             <QuestionControls question={currentQuestion} answer={answers[currentQuestion.id]} onChange={(next) => updateAnswer(currentQuestion.id, next)} />
+            {note && (
+              <QuestionControls
+                question={note}
+                placeholder={note.title}
+                answer={answers[note.id]}
+                onChange={(next) => updateAnswer(note.id, next)}
+              />
+            )}
           </div>
         )}
       </FormScrollBody>
@@ -212,12 +217,13 @@ function FormScrollBody({ resetKey, children }: { resetKey: number; children: Re
 /* ────────────────── Per-type controls ─────────────────────────────────── */
 
 interface ControlProps {
+  placeholder?: string;
   question: FormQuestionDef;
   answer: LocalAnswer;
   onChange: (next: LocalAnswer) => void;
 }
 
-function QuestionControls({ question, answer, onChange }: ControlProps) {
+function QuestionControls({ question, answer, onChange, placeholder }: ControlProps) {
   switch (question.type) {
     case "single_choice":
       return (
@@ -240,6 +246,8 @@ function QuestionControls({ question, answer, onChange }: ControlProps) {
       return (
         <input
           type={question.inputType ?? "text"}
+          aria-label={question.title}
+          placeholder={placeholder}
           value={a.value}
           onChange={(e) => onChange({ type: "text", value: e.target.value })}
           required={question.required}

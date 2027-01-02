@@ -1,0 +1,7 @@
+.voice-wave { display: flex; height: 24px; min-width: 0; flex: 1; justify-content: flex-end; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px); mask-image: linear-gradient(90deg, transparent, #000 28px); transition: opacity 180ms; }
+.voice-wave span { display: flex; height: 100%; flex: none; align-items: center; gap: 3px; }
+.voice-wave i { width: 3px; flex: none; border-radius: 2px; background: var(--color-text); }
+.voice-wave.is-still { opacity: .35; }
+@keyframes voice-wave-0 { from { transform: translateX(6px); } }
+@keyframes voice-wave-1 { from { transform: translateX(6px); } }
+@media (prefers-reduced-motion: reduce) { .voice-wave span { animation: none !important; } }

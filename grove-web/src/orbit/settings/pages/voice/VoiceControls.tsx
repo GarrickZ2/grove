@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Check, KeyRound, Plus, X } from "lucide-react";
 import { Combobox } from "../../../../components/ui";
-import { voiceLanguageOptions } from "../../../../components/AI/utils";
+import { doubleTapKey, voiceLanguageOptions } from "../../../../components/AI/utils";
 import { speechLabels } from "../../../../components/AI/modelCheck";
 import type { ProviderModel, ProviderProfile } from "../../../../components/AI/types";
 import type { RecordingTarget } from "../../../../components/AI/useAudioSettingsEditor";
@@ -156,7 +156,9 @@ export function TriggerRecorder({ target, value, recording, onToggleRecording, o
   onClear: () => void;
   label: string;
 }) {
-  const parts = value ? (target === "ptt" ? pttKeycaps(value) : keycapParts(value)) : [];
+  const twice = doubleTapKey(value);
+  const parts = twice ? [...pttKeycaps(twice), ...pttKeycaps(twice)]
+    : value ? (target === "ptt" ? pttKeycaps(value) : keycapParts(value)) : [];
   return (
     <span className={`oui-recorder${recording ? " is-recording" : ""}`}>
       <span className="oui-recorder-value" aria-live="polite">

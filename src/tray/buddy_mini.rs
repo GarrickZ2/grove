@@ -351,7 +351,7 @@ fn set_frame(window: &tauri::WebviewWindow, width: f64, height: f64) -> bool {
 
 /// Stay visible over full-screen apps and on every Space, like a system HUD.
 #[cfg(target_os = "macos")]
-fn float_over_fullscreen(window: &tauri::WebviewWindow) {
+pub(crate) fn float_over_fullscreen(window: &tauri::WebviewWindow) {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     // NSWindowCollectionBehavior: CanJoinAllSpaces | Stationary | FullScreenAuxiliary.

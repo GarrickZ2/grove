@@ -9,6 +9,7 @@
 pub mod app_install;
 pub mod app_window;
 pub mod buddy_mini;
+pub mod dictation;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;

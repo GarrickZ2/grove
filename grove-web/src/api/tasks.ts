@@ -1134,10 +1134,15 @@ export type SessionConfigOption = {
 interface ChatHistoryResponse {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   events: any[];
+  /** Number of the newest record; poll with it for what comes after. */
   total: number;
-  /** Index in the full history where this window begins. */
+  /** Number of the first record in this window; 0 when nothing comes before it. */
   start?: number;
   omitted_turns?: number;
+  /** The polled position is gone from the history: load it again. */
+  resync?: boolean;
+  /** What each Subagent did last, for those named in this window. */
+  subagent_activity?: Record<string, string>;
   runtime?: { active: boolean; busy: boolean | null };
   context?: {
     attachment_counts: { image: number; audio: number; resource: number };
@@ -1146,14 +1151,19 @@ interface ChatHistoryResponse {
     plan_file_path?: string;
     plan_documents?: unknown[];
     native_plans_seen?: boolean;
+    /** Every Subagent of the session, when earlier turns were left out. */
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    subagents?: any[];
   };
   session: SessionMetadata | null;
 }
 
 export interface ChatHistoryOptions {
   recentTurns?: number;
-  /** Page backwards: only history before this index (use a previous `start`). */
+  /** Page backwards: only history before this record (use a previous `start`). */
   before?: number;
+  /** Everything from this record on (use a previous `start`). */
+  from?: number;
   includeMedia?: boolean;
   includeToolDetails?: boolean;
 }
@@ -1188,11 +1198,27 @@ export async function getChatHistory(
   const query = new URLSearchParams({ offset: String(offset) });
   if (options.recentTurns) query.set('recent_turns', String(options.recentTurns));
   if (options.before !== undefined) query.set('before', String(options.before));
+  if (options.from !== undefined) query.set('from', String(options.from));
   if (options.includeMedia === false) query.set('include_media', 'false');
   if (options.includeToolDetails === false) query.set('include_tool_details', 'false');
   return apiAt(at).get<ChatHistoryResponse>(
     `/api/v1/projects/${projectId}/tasks/${taskId}/chats/${chatId}/history?${query}`
   );
+}
+
+/** The whole work of one Subagent. */
+export async function getSubagentHistory(
+  projectId: string,
+  taskId: string,
+  chatId: string,
+  sessionId: string,
+  options: Pick<ChatHistoryOptions, 'includeMedia' | 'includeToolDetails'> = {},
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<{ events: any[]; total: number }> {
+  const query = new URLSearchParams({ session_id: sessionId });
+  if (options.includeMedia === false) query.set('include_media', 'false');
+  if (options.includeToolDetails === false) query.set('include_tool_details', 'false');
+  return apiClient.get(`/api/v1/projects/${projectId}/tasks/${taskId}/chats/${chatId}/subagent-history?${query}`);
 }
 
 /**

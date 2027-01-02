@@ -2,16 +2,21 @@
 //! kept by the browser for as long as they are good.
 //!
 //! Every server that hands out frontend files goes through [`deliver`]; it
-//! wraps only those files, never the API or a WebSocket.
+//! wraps only those files. Of the API, only what can be megabytes of text is
+//! compressed, by [`compressed`]; never a WebSocket.
 
 use axum::{
     body::Body,
     extract::Request,
     http::{header, Extensions, HeaderMap, HeaderValue, Response, StatusCode, Version},
     middleware::{self, Next},
+    routing::MethodRouter,
     Router,
 };
-use tower_http::compression::CompressionLayer;
+use tower_http::compression::{
+    predicate::{Predicate, SizeAbove},
+    CompressionLayer,
+};
 
 /// Files under `/assets/` carry a hash of their content in their name.
 const KEEP: &str = "public, max-age=31536000, immutable";
@@ -30,6 +35,30 @@ pub(crate) fn deliver(files: Router) -> Router {
                 .compress_when(worth_compressing),
         )
         .layer(middleware::from_fn(set_policy))
+}
+
+/// An API route whose answer is compressed to other devices.
+pub(crate) fn compressed(route: MethodRouter) -> MethodRouter {
+    route
+        .layer(
+            CompressionLayer::new()
+                .gzip(true)
+                // The answer's length isn't among its headers yet.
+                .compress_when(SizeAbove::new(MIN_COMPRESSED as u16).and(worth_compressing)),
+        )
+        .layer(middleware::from_fn(plain_here))
+}
+
+async fn plain_here(mut request: Request, next: Next) -> Response<Body> {
+    keep_plain_here(&mut request);
+    next.run(request).await
+}
+
+/// On this computer sending is free and compressing is not.
+fn keep_plain_here(request: &mut Request) {
+    if from_this_computer(request) {
+        request.headers_mut().remove(header::ACCEPT_ENCODING);
+    }
 }
 
 /// One embedded file, or 304 when the browser already has it.
@@ -71,10 +100,7 @@ fn has_current(request: &HeaderMap, etag: &str) -> bool {
 }
 
 async fn set_policy(mut request: Request, next: Next) -> Response<Body> {
-    // On this computer sending is free and compressing is not.
-    if from_this_computer(&request) {
-        request.headers_mut().remove(header::ACCEPT_ENCODING);
-    }
+    keep_plain_here(&mut request);
     let hashed = request.uri().path().starts_with("/assets/");
     let mut response = next.run(request).await;
     if let Some(policy) = cache_policy(hashed, response.status(), response.headers()) {
@@ -239,5 +265,40 @@ mod tests {
         assert!(!font.headers().contains_key(header::CONTENT_ENCODING));
         let (plain, _) = get("/assets/main-abc.js", &[("host", "10.0.0.2")]).await;
         assert!(!plain.headers().contains_key(header::CONTENT_ENCODING));
+    }
+
+    #[tokio::test]
+    async fn an_api_answer_is_compressed_to_other_devices_only() {
+        let text = "history ".repeat(10_000);
+        let ask = |host: &'static str, encoding: Option<&'static str>, text: String| async move {
+            let route = compressed(axum::routing::get(|| async move { axum::Json(text) }));
+            let mut request = Request::builder().uri("/").header("host", host);
+            if let Some(encoding) = encoding {
+                request = request.header("accept-encoding", encoding);
+            }
+            let response = Router::new()
+                .route("/", route)
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let gzip = response.headers().get(header::CONTENT_ENCODING).is_some();
+            let kept = response.headers().contains_key(header::CACHE_CONTROL);
+            (gzip, kept, size(response).await)
+        };
+        let (gzip, kept, sent) = ask("192.168.1.5:3900", Some("gzip, br"), text.clone()).await;
+        assert!(gzip && !kept && sent < text.len() / 10);
+        for (host, encoding) in [
+            ("localhost:3001", Some("gzip")),
+            ("127.0.0.1:3001", Some("gzip")),
+            ("192.168.1.5:3900", None),
+        ] {
+            let (gzip, _, sent) = ask(host, encoding, text.clone()).await;
+            assert!(!gzip && sent > text.len(), "{host}");
+        }
+        assert!(
+            !ask("192.168.1.5:3900", Some("gzip"), "short".into())
+                .await
+                .0
+        );
     }
 }

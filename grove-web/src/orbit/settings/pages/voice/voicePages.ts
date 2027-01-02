@@ -1,6 +1,6 @@
-import { AudioLines, Cpu, Phone, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, Cpu, History, Phone, Volume2, type LucideIcon } from "lucide-react";
 
-export type VoicePageId = "voice" | "call" | "avoice" | "providers";
+export type VoicePageId = "voice" | "transcripts" | "call" | "avoice" | "providers";
 
 export interface VoicePageMeta {
   title: string;
@@ -17,11 +17,20 @@ export const VOICE_PAGE_META: Record<VoicePageId, VoicePageMeta> = {
     icon: AudioLines,
     subs: [
       { id: "recognition", label: "Recognition" },
-      { id: "revision", label: "Revision" },
-      { id: "vocabulary", label: "Vocabulary" },
       { id: "shortcuts", label: "Shortcuts" },
+      { id: "vocabulary", label: "Vocabulary" },
+      { id: "revision", label: "Revision" },
     ],
-    keywords: ["audio", "transcription", "speech to text", "dictation", "microphone", "push to talk", "revise", "languages", "live", "realtime", "scribe", "preferred terms", "forbidden terms", "replacements"],
+    keywords: ["audio", "transcription", "speech to text", "dictation", "microphone", "push to talk", "revise", "languages", "live", "realtime", "scribe", "preferred terms", "forbidden terms", "replacements", "heard as", "words to avoid", "global dictation", "mute"],
+  },
+  transcripts: {
+    title: "Transcripts",
+    icon: History,
+    subs: [
+      { id: "statistics", label: "Statistics" },
+      { id: "recent", label: "Recent" },
+    ],
+    keywords: ["dictation", "voice input", "history", "recent transcripts", "statistics", "words", "speaking time", "copy"],
   },
   call: {
     title: "Call",

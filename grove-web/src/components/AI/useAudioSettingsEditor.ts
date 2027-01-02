@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { persistOverride, persistRemoveOverride } from "../../keyboard";
 import type { AudioSettings } from "./types";
-import { buildVocabularyRows, formatPTTKey, formatShortcut, type VocabularyRow, type VocabularyTab } from "./utils";
+import { createDoubleTap, doubleTap, formatPTTKey, formatShortcut } from "./utils";
+import { addTerm, avoidedWords, removeHeard, removeTerm, splitForms, vocabularyTerms, withAvoided, type SettingsScope } from "./vocabulary";
 
-export type SettingsScope = "global" | "project";
 export type RecordingTarget = "toggle" | "ptt";
 
 /** Parse a numeric draft and clamp it; falls back to `current` when it isn't a number. */
@@ -14,20 +14,9 @@ export function clampDraft(draft: string, min: number, max: number, current: num
 
 export const AUDIO_LIMITS = {
   minDuration: { min: 1, max: 10, step: 1 },
-  maxDuration: { min: 10, max: 300, step: 1 },
+  maxDuration: { min: 10, max: 1800, step: 1 },
   pttActivationDelayMs: { min: 100, max: 2000, step: 50 },
 } as const;
-
-type TermListKey = "preferredTermsGlobal" | "preferredTermsProject" | "forbiddenTermsGlobal" | "forbiddenTermsProject";
-
-function termListKey(tab: Exclude<VocabularyTab, "replacement">, scope: SettingsScope): TermListKey {
-  if (tab === "preferred") return scope === "global" ? "preferredTermsGlobal" : "preferredTermsProject";
-  return scope === "global" ? "forbiddenTermsGlobal" : "forbiddenTermsProject";
-}
-
-function replacementKey(scope: SettingsScope) {
-  return scope === "global" ? "replacementsGlobal" as const : "replacementsProject" as const;
-}
 
 /**
  * Editing state for the voice input (Audio) settings: every change is applied
@@ -36,13 +25,13 @@ function replacementKey(scope: SettingsScope) {
  */
 export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?: (settings: AudioSettings) => void) {
   const [audio, setAudio] = useState(settings);
-  const [vocabularyTab, setVocabularyTab] = useState<VocabularyTab>("preferred");
   const [vocabularyQuery, setVocabularyQuery] = useState("");
   const [recordingTarget, setRecordingTarget] = useState<RecordingTarget | null>(null);
-  const [vocabularyScope, setVocabularyScope] = useState<SettingsScope>("project");
+  const [vocabularyScope, setVocabularyScope] = useState<SettingsScope>("global");
+  const [avoidScope, setAvoidScope] = useState<SettingsScope>("global");
   const [draftTerm, setDraftTerm] = useState("");
-  const [draftReplacementFrom, setDraftReplacementFrom] = useState("");
-  const [draftReplacementTo, setDraftReplacementTo] = useState("");
+  const [draftHeard, setDraftHeard] = useState("");
+  const [draftAvoid, setDraftAvoid] = useState("");
   const [draftPrompt, setDraftPrompt] = useState(settings.revisePromptGlobal);
   const [draftMinDuration, setDraftMinDuration] = useState(String(settings.minDuration));
   const [draftMaxDuration, setDraftMaxDuration] = useState(String(settings.maxDuration));
@@ -130,9 +119,17 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
   useEffect(() => {
     if (!recordingTarget) return;
 
+    const tapped = createDoubleTap();
+    const handleTap = (event: KeyboardEvent) => {
+      const code = recordingTarget === "toggle" ? tapped(event) : null;
+      if (!code) return;
+      patchAudioState((prev) => ({ ...prev, toggleShortcut: doubleTap(code) }));
+      setRecordingTarget(null);
+    };
     const handleKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
+      handleTap(event);
 
       if (event.key === "Escape") {
         setRecordingTarget(null);
@@ -156,7 +153,11 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
     };
 
     window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("keyup", handleTap, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("keyup", handleTap, true);
+    };
   }, [recordingTarget, patchAudioState, mirrorPTTToKeymap]);
 
   const toggleRecordingTarget = useCallback((target: RecordingTarget) => {
@@ -173,17 +174,11 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
     void mirrorPTTToKeymap("");
   }, [mirrorPTTToKeymap, patchAudio]);
 
-  const vocabularyRows = useMemo(() => buildVocabularyRows(audio), [audio]);
-  const filteredRows = useMemo(
-    () =>
-      vocabularyRows.filter((row) => {
-        if (row.tab !== vocabularyTab) return false;
-        if (row.scopeKey !== vocabularyScope) return false;
-        const haystack = `${row.scope} ${row.from} ${row.to}`.toLowerCase();
-        return haystack.includes(vocabularyQuery.toLowerCase());
-      }),
-    [vocabularyQuery, vocabularyRows, vocabularyScope, vocabularyTab],
-  );
+  const terms = useMemo(() => {
+    const query = vocabularyQuery.trim().toLowerCase();
+    return vocabularyTerms(audio, vocabularyScope)
+      .filter(({ term, heard }) => [term, ...heard].some((form) => form.toLowerCase().includes(query)));
+  }, [audio, vocabularyQuery, vocabularyScope]);
 
   const toggleTranscription = () => {
     setRecordingTarget(null);
@@ -215,38 +210,18 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
     }));
   };
 
-  const canAddVocabulary =
-    vocabularyTab === "replacement"
-      ? Boolean(draftReplacementFrom.trim() && draftReplacementTo.trim())
-      : Boolean(draftTerm.trim());
-
   const addVocabulary = () => {
-    if (vocabularyTab === "replacement") {
-      if (!draftReplacementFrom.trim() || !draftReplacementTo.trim()) return;
-      const nextRule = { from: draftReplacementFrom.trim(), to: draftReplacementTo.trim() };
-      const key = replacementKey(vocabularyScope);
-      patchAudioState((prev) => ({ ...prev, [key]: [nextRule, ...prev[key]] }));
-      setDraftReplacementFrom("");
-      setDraftReplacementTo("");
-      setVocabularyQuery("");
-      return;
-    }
-
     if (!draftTerm.trim()) return;
-    const key = termListKey(vocabularyTab, vocabularyScope);
-    patchAudioState((prev) => ({ ...prev, [key]: [draftTerm.trim(), ...prev[key]] }));
+    patchAudioState((prev) => addTerm(prev, vocabularyScope, draftTerm.trim(), splitForms(draftHeard)));
     setDraftTerm("");
+    setDraftHeard("");
     setVocabularyQuery("");
   };
 
-  const deleteVocabulary = (row: VocabularyRow) => {
-    if (row.tab === "replacement") {
-      const key = replacementKey(row.scopeKey);
-      patchAudioState((prev) => ({ ...prev, [key]: prev[key].filter((_, index) => index !== row.index) }));
-      return;
-    }
-    const key = termListKey(row.tab, row.scopeKey);
-    patchAudioState((prev) => ({ ...prev, [key]: prev[key].filter((_, index) => index !== row.index) }));
+  const addAvoided = () => {
+    if (!draftAvoid.trim()) return;
+    patchAudioState((prev) => withAvoided(prev, avoidScope, (words) => [...new Set([...words, ...splitForms(draftAvoid)])]));
+    setDraftAvoid("");
   };
 
   // The revision instruction saves itself: shortly after typing pauses, and on blur.
@@ -277,22 +252,29 @@ export function useAudioSettingsEditor(settings: AudioSettings, onSettingsSaved?
       pttActivationDelayMs: { draft: draftPttActivationDelayMs, setDraft: setDraftPttActivationDelayMs, commit: commitPttActivationDelay },
     },
     vocabulary: {
-      tab: vocabularyTab,
-      setTab: setVocabularyTab,
       scope: vocabularyScope,
       setScope: setVocabularyScope,
       query: vocabularyQuery,
       setQuery: setVocabularyQuery,
       draftTerm,
       setDraftTerm,
-      draftReplacementFrom,
-      setDraftReplacementFrom,
-      draftReplacementTo,
-      setDraftReplacementTo,
-      rows: filteredRows,
-      canAdd: canAddVocabulary,
+      draftHeard,
+      setDraftHeard,
+      terms,
+      canAdd: Boolean(draftTerm.trim()),
       add: addVocabulary,
-      remove: deleteVocabulary,
+      remove: (term: string) => patchAudioState((prev) => removeTerm(prev, vocabularyScope, term)),
+      removeHeard: (term: string, form: string) => patchAudioState((prev) => removeHeard(prev, vocabularyScope, term, form)),
+    },
+    avoid: {
+      scope: avoidScope,
+      setScope: setAvoidScope,
+      draft: draftAvoid,
+      setDraft: setDraftAvoid,
+      words: avoidedWords(audio, avoidScope),
+      canAdd: Boolean(draftAvoid.trim()),
+      add: addAvoided,
+      remove: (word: string) => patchAudioState((prev) => withAvoided(prev, avoidScope, (words) => words.filter((item) => item !== word))),
     },
     prompt: {
       draft: draftPrompt,

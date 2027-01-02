@@ -1,6 +1,4 @@
-import { reduceMessageChunk, reduceUserMessage } from "./messageChunks";
-import { reduceV2Message } from "./v2Messages";
-import { reduceV2Tool } from "./v2Tools";
+import { appendSystemMessage, attachmentFromContent, reduceHistoryMessages, type TurnUsageData } from "./historyReducer";
 import { chatConnectionLabels, chatConnectionStatusAfterClose, MAX_CHAT_RECONNECT_ATTEMPTS, type ChatConnectionStatus } from "./chatConnectionStatus";
 import { watchChatConnection, withConnectionDeadline } from "./chatConnectionAttempt";
 import { resolveAuthenticationMessages } from "./authenticationState";
@@ -9,22 +7,25 @@ import { useComposerInteractionBoundary } from "./useComposerInteractionBoundary
 import { BackgroundChatConnections, retrackChatSocketSends, trackChatSocketSends, watchBackgroundChatConnections } from "./backgroundChatConnections";
 import { adoptSession, parkedSessionKeys, parkSession } from "./sessionPool";
 import { readLastActiveTab, writeLastActiveTab } from "../../../utils/lastActiveTab";
-import { historyComposerPlans, planDocumentTitle, reducePlanDocumentEvent, sessionPlanDocuments, type PlanDocumentMessage } from "./executionPlans";
+import { historyComposerPlans, planDocumentTitle, sessionPlanDocuments, type MovedMessage, type PlanDocumentMessage } from "./executionPlans";
+import { prependPage, type LoadedHistory } from "./historyPages";
+import { useSubagentDetails } from "./useSubagentDetails";
+import { StoredImage } from "./StoredImage";
 import { PlanDocumentsPanel, type PlanMarkdownOptions } from "./PlanDocumentsPanel";
-import { buildRenderItems, buildSequentialRenderItems, buildToolTimelineRows, backgroundToolLabel, timelineToolLabel, finalFailedTool, toolTimelineLegacyDiff, toolTimelineExpansionKey, toggleToolTimelineDetail, toolTimelineRowState, shellTimelineDisplay, toolTimelineWindow, type ToolTimelineRow, type RenderItem, type WorkSummaryItem, type ToolSectionItem } from "./chatRenderItems";
+import { anchorSectionIds, buildRenderItems, buildSequentialRenderItems, buildToolTimelineRows, backgroundToolLabel, timelineToolLabel, finalFailedTool, toolTimelineLegacyDiff, toolTimelineExpansionKey, toggleToolTimelineDetail, toolTimelineRowState, shellTimelineDisplay, toolTimelineWindow, type ToolTimelineRow, type RenderItem, type WorkSummaryItem, type ToolSectionItem } from "./chatRenderItems";
 import { SubagentsPanel } from "./SubagentsPanel";
 import { OrbitLaptopBench } from "./OrbitLaptopBench";
 import { LaptopBenchContext } from "../IDELayout/LaptopBenchContext";
 import { SubagentCard } from "./SubagentCard";
-import { SubagentLink } from "./SubagentLink";
+import { ToolCallDetail } from "./ToolCallDetail";
 import { SubagentLinkContext } from "./SubagentLinkContext";
 import { SessionExchangeCard } from "./SessionExchangeCard";
-import { flattenSubagentMessages, mapSubagentMessages, reduceSubagentEvent, resetSubagentActivity, sessionExchangeExpansionKey, sessionExchangeLabel, sessionExchangePreview, sessionExchangeText, subagentStatus, type SubagentMessage, type SessionExchangeMessage } from "./subagents";
+import { flattenSubagentMessages, keepSubagentWork, mapSubagentMessages, resetSubagentActivity, updateSubagent, withSubagentActivity, withSubagentHistory, sessionExchangeExpansionKey, sessionExchangeLabel, sessionExchangePreview, sessionExchangeText, subagentStatus, type SubagentMessage, type SessionExchangeMessage } from "./subagents";
 import { CompactionDivider } from "./CompactionDivider";
-import { applyCompactionEvent, compactionSearchText, interruptCompactions, reconcileCompactionActivity, type CompactionMessage } from "./compactionReducer";
+import { compactionSearchText, reconcileCompactionActivity, type CompactionMessage } from "./compactionReducer";
 import { SessionNotice } from "./SessionNotice";
-import { appendSessionNotice, sessionNoticeFromEvent, type SessionNoticeMessage } from "./sessionNotices";
-import { appendCallLog, callLogFromEvent, callMarks, type CallLogMessage, type CallMark, type CallRecord } from "./call/callLogs";
+import { type SessionNoticeMessage } from "./sessionNotices";
+import { callMarks, type CallLogMessage, type CallMark, type CallRecord } from "./call/callLogs";
 import { CallLogCard, CallMarkChip, CallStartDivider } from "./call/CallLogCard";
 import { callsKey, openCalls, readCalls, SHOW_CALL_TURN_EVENT, updateCalls, useCalls, type ShowCallTurnDetail } from "./call/callStore";
 import { toolDisplayName, toolVerb, classifyActionKind, type ActionKind } from "./toolCallIdentity";
@@ -77,6 +78,7 @@ import {
   RefreshCw,
   RotateCw,
   Pencil,
+  AtSign,
   Paperclip,
   Mic,
   Globe,
@@ -115,7 +117,7 @@ import { setOrbitFirstMessage, takeOrbitFirstMessage } from "../../Orbit/orbitFi
 import { releaseUploads, uploadAttachments, type UploadTarget } from "./attachmentUploads";
 import { AttachmentUploadProgress } from "./AttachmentUploadProgress";
 import { deliverLater, dropFromOutbox, keepFailed, outboxEntry, subscribeOutbox } from "./chatOutbox";
-import { attachmentErrorMessage, attachmentLabel, prepareFileAttachment, readFileAsBase64, type Attachment } from "./chatAttachments";
+import { attachmentErrorMessage, attachmentLabel, prepareFileAttachment, readAsBase64, readFileAsBase64, type Attachment } from "./chatAttachments";
 import { type ChatDropdownOption } from "./ChatConfigMenus";
 import {
   buildMentionItems,
@@ -188,6 +190,7 @@ import {
 } from "./BottomOriginTurnList";
 import { useChatSearch } from "./useChatSearch";
 import { FoldableText } from "../../ui/FoldableText";
+import { formatSize } from "../../ui/FileListUtils";
 import { useChatPositioning } from "./useChatPositioning";
 import { ChatListErrorBoundary } from "./ChatListErrorBoundary";
 import { useDeferredVirtuosoRangeValue } from "./useDeferredVirtuosoRangeValue";
@@ -215,10 +218,10 @@ import { useInitialChatLoad } from "./useInitialChatLoad";
 import { useActiveChatId, useTrackedChatPanel } from "./useActiveChatId";
 import { useLiveSessionMessages } from "./useLiveSessionMessages";
 import { useTypewriter } from "./useTypewriter";
-import { forkTarget, reduceForkPoint, reduceSessionRewound, showMessageActions } from "./messageActions";
+import { forkTarget, showMessageActions } from "./messageActions";
 import { MessageActions } from "./MessageActionsBar";
 import { useIsMobile } from "../../../hooks/useIsMobile";
-import { CHAT_HISTORY_PREFERENCES_CHANGED, CHAT_HISTORY_PREFERENCES_KEY, loadChatHistoryPreferences } from "./chatHistoryPreferences";
+import { CHAT_HISTORY_PREFERENCES_CHANGED, CHAT_HISTORY_PREFERENCES_KEY, HISTORY_PAGE_TURNS, loadChatHistoryPreferences } from "./chatHistoryPreferences";
 import {
   markSessionRead,
   removeSessionActivity,
@@ -234,11 +237,6 @@ import {
   type AgentContentBlock,
 } from "./agentContentBlocks";
 import {
-  applyToolCallCreated,
-  applyToolCallUpdated,
-  applyTerminalOutputUpdate,
-  canApplyToolCallUpdate,
-  formatToolInputValue,
   hasReadableToolInput,
   hasReadableToolOutput,
   toolCallChipTone,
@@ -257,7 +255,7 @@ import { listSketches, type SketchMeta } from "../../../api/sketches";
 import { resolveMemoryEntities, type MemoryEntityMetadata } from "../../../api/memory";
 import { perfMark } from "../../../perf/marks";
 import { useReportDebugId } from "../../../perf/debugIdsStore";
-import { getApiBaseUrl, getApiHost, appendHmacToUrl } from "../../../api/client";
+import { apiClient, getApiBaseUrl, getApiHost, appendHmacToUrl } from "../../../api/client";
 import { useAgentQuota, useRadioEvents } from "../../../hooks";
 import { useModelAnnotations } from "../../../hooks/useModelAnnotations";
 import { applyModelAnnotations } from "./composer/modelAnnotations";
@@ -304,7 +302,7 @@ import { createAgentMentionChip, createMentionChip, filterComposerMentions, getP
 import { dragCarriesGroveFiles, endGroveFileDrag, groveDragCount, groveDropPaths } from "../../../utils/groveFileDrag";
 import { nextMentionIndex } from "../../../utils/fileMention";
 import { openExternalUrl } from "../../../utils/openExternal";
-import { ansiToHtml, stripAnsi } from "../../../utils/ansi";
+import { ansiToHtml } from "../../../utils/ansi";
 import { fuzzyFindByName } from "../../../utils/fuzzySearch";
 import { useCommand, useContextKey } from "../../../keyboard";
 import { ORBIT_PHONE_TITLE_SLOT } from "../../Layout/OrbitPhoneHeader";
@@ -523,15 +521,6 @@ type PermissionMessage = {
   resolved?: string; // selected option name when resolved
 };
 
-interface TurnUsageData {
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-  cachedReadTokens?: number;
-}
-
-const REFUSAL_CONTEXT_NOTICE =
-  "Agent declined this request. This turn won't be included in future conversation context.";
 
 type AskFormMessage = {
   /** Special-case rendering of the `ask_form` MCP tool call: instead of a
@@ -558,6 +547,7 @@ type ElicitationMessage = {
 };
 
 export type ChatMessage =
+  | MovedMessage
   | PlanDocumentMessage
   | SubagentMessage
   | SessionExchangeMessage
@@ -744,7 +734,7 @@ type LocalInputPlacement = {
 interface ChatHistoryRuntime {
   /** A complete history snapshot has been hydrated into the in-memory state. */
   loaded: boolean;
-  /** Absolute persisted event offset for read-only polling. */
+  /** Number of the newest record seen, for read-only polling. */
   historyTotal: number | null;
   /** The live socket may have missed events since the last hydration. */
   needsResync: boolean;
@@ -1046,6 +1036,8 @@ interface PerChatState {
   /** Completed memory_read Entity IDs across the full persisted chat history. */
   readMemoryIds: string[];
   hiddenMessageCount: number;
+  /** Null until its history was loaded once. */
+  loadedHistory: LoadedHistory | null;
   attachmentCounters: AttachmentCounters;
   isBusy: boolean;
   selectedModel: string;
@@ -1312,6 +1304,7 @@ function reduceChatEventForCache(
     case "terminal_output_update":
     case "subagent_update":
     case "subagent_event":
+    case "subagent_activity":
     case "session_message":
     case "plan_document_update":
     case "plan_document_removed":
@@ -1470,6 +1463,7 @@ function defaultPerChatState(): PerChatState {
     messages: [],
     readMemoryIds: [],
     hiddenMessageCount: 0,
+    loadedHistory: null,
     attachmentCounters: { image: 0, audio: 0, resource: 0 },
     isBusy: false,
     selectedModel: "",
@@ -1505,11 +1499,11 @@ function defaultPerChatState(): PerChatState {
 
 // ─── Render grouping types ───────────────────────────────────────────────────
 
-function renderItemKey(item: RenderItem): string {
+function renderItemKey(item: RenderItem, prepended: number): string {
   return item.kind === "single"
     ? item.message.type === "user" && item.message.clientMessageId
       ? `user-${item.message.clientMessageId}`
-      : `m-${item.sourceIndex ?? item.index}`
+      : `m-${(item.sourceIndex ?? item.index) - prepended}`
     : item.kind === "tool-section"
       ? `ts-${item.sectionId}`
       : `ws-${item.sectionId}`;
@@ -1517,7 +1511,9 @@ function renderItemKey(item: RenderItem): string {
 
 type TaskChatVirtuosoContext = {
   hiddenMessageCount: number;
-  limitedHistoryTurns: number;
+  /** Where earlier turns stand; undefined once the whole history is loaded. */
+  earlier?: "waiting" | "loading" | "failed";
+  onLoadEarlier: () => void;
   inputAreaHeight: number;
   showThinking: boolean;
   bottomFadePad?: number;
@@ -1535,13 +1531,17 @@ function TaskChatVirtuosoHeader({
     <>
       {/* On a phone the header floats over the conversation: start the first message below it. */}
       <div className="task-chat-top-inset" aria-hidden="true" />
-      {context.hiddenMessageCount > 0 || context.limitedHistoryTurns > 0 ? (
+      {context.hiddenMessageCount > 0 ? (
     <div className="px-4 pt-4">
       <div className="mx-auto max-w-[720px] rounded-md border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-2 text-center text-xs text-[var(--color-text-muted)]">
-        {context.limitedHistoryTurns > 0 && <>Loading at most the latest {context.limitedHistoryTurns} turns on this device. </>}
-        {context.hiddenMessageCount > 0 && <>{context.hiddenMessageCount.toLocaleString()} loaded earlier messages are hidden from this view. </>}
+        {context.hiddenMessageCount.toLocaleString()} loaded earlier messages are hidden from this view.{" "}
         Full history remains saved on the server.
       </div>
+    </div>
+  ) : context.earlier ? (
+    <div className="flex h-10 items-center justify-center text-xs text-[var(--color-text-muted)]" role="status">
+      {context.earlier === "loading" && <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-label="Loading earlier messages" />}
+      {context.earlier === "failed" && <button type="button" onClick={context.onLoadEarlier} className="rounded-md px-2 py-1 hover:bg-[var(--color-bg-secondary)] hover:text-[var(--color-text)]">Earlier messages could not be loaded · Retry</button>}
     </div>
   ) : (
     <div className="h-4" />
@@ -1767,6 +1767,8 @@ function extractRenderItemText(item: RenderItem, expandedSections: Set<string>, 
         ]
           .filter(Boolean)
           .join("\n");
+      case "moved":
+        return "";
     }
   } else if (item.kind === "tool-section") {
     return "";
@@ -1910,32 +1912,6 @@ function formatPreviewCommentPrompt(comments: PreviewCommentDraft[]): string {
   ].join("\n").trim();
 }
 
-/** Mark all incomplete thinking messages as complete and auto-collapse them */
-/**
- * Merge locations from a tool_call/tool_call_update into existing ones,
- * de-duped by (path, line). Preserves insertion order so early-discovered
- * locations stay on top.
- */
-function completeThinking(messages: ChatMessage[]): ChatMessage[] {
-  let changed = false;
-  const result = messages.map((m) => {
-    if (m.type === "thinking" && !m.complete) {
-      changed = true;
-      return { ...m, complete: true, collapsed: true };
-    }
-    return m;
-  });
-  return changed ? result : messages;
-}
-
-function appendSystemMessage(
-  messages: ChatMessage[],
-  content: string,
-): ChatMessage[] {
-  const last = messages[messages.length - 1];
-  if (last?.type === "system" && last.content === content) return messages;
-  return [...messages, { type: "system", content }];
-}
 
 type ChatRenderWindowSettings = {
   limit: number;
@@ -2102,72 +2078,8 @@ function InlineEditTitle({
   );
 }
 
-function resolveLatestPendingPermission(
-  messages: ChatMessage[],
-  optionId: string,
-  fallbackResolvedName: string,
-  /**
-   * Request id (ACP tool_call_id). When present, exactly target the matching
-   * permission so concurrent / out-of-order responses can't accidentally close
-   * an unrelated dialog. Falls back to FIFO matching when empty (legacy
-   * history events without ids).
-   */
-  requestId?: string,
-): ChatMessage[] {
-  let targetIndex = -1;
-
-  if (requestId) {
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const message = messages[i];
-      if (message.type !== "permission" || message.resolved) continue;
-      if (message.id === requestId) {
-        targetIndex = i;
-        break;
-      }
-    }
-    if (targetIndex === -1) return messages;
-  } else {
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const message = messages[i];
-      if (message.type !== "permission" || message.resolved) continue;
-      if (message.options.some((option) => option.option_id === optionId)) {
-        targetIndex = i;
-        break;
-      }
-      if (targetIndex === -1) {
-        targetIndex = i;
-      }
-    }
-  }
-
-  return messages.map((message, index) =>
-    index === targetIndex && message.type === "permission"
-      ? {
-          ...message,
-          resolved:
-            message.options.find((option) => option.option_id === optionId)
-              ?.name ?? fallbackResolvedName,
-        }
-      : message,
-  );
-}
-
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function attachmentFromContent(a: ServerEvent): Attachment {
-  return {
-    type: a.type === "resource_link" ? "resource" : (a.type as Attachment["type"]),
-    data: a.data ?? a.blob ?? a.text ?? "",
-    mimeType: a.mime_type ?? "",
-    name: a.name ?? a.uri?.split("/").filter(Boolean).pop() ?? "",
-    label: a.label ?? a.title ?? a.name ?? "",
-    uri: a.uri ?? undefined,
-    size: a.size ?? undefined,
-    previewUrl: a.type === "image" && a.data
-      ? `data:${a.mime_type};base64,${a.data}`
-      : undefined,
-  };
-}
 
 function attachmentToContent(att: Attachment): ServerEvent {
   return att.type === "resource" ? {
@@ -2185,6 +2097,20 @@ function attachmentToContent(att: Attachment): ServerEvent {
     mime_type: att.mimeType,
     ...(att.type === "image" && att.uri ? { uri: att.uri } : {}),
   };
+}
+
+/** An image the server keeps in a file goes out again with its data; one that is gone can't. */
+async function withStoredImages(attachments: Attachment[]): Promise<Attachment[]> {
+  const loaded = await Promise.all(attachments.map(async (attachment) => {
+    if (attachment.type !== "image" || attachment.data || !attachment.src) return attachment;
+    try {
+      const data = await readAsBase64(await apiClient.getBlob(attachment.src));
+      return { ...attachment, data, src: undefined, uri: undefined, previewUrl: `data:${attachment.mimeType};base64,${data}` };
+    } catch {
+      return null;
+    }
+  }));
+  return loaded.filter((attachment): attachment is Attachment => attachment !== null);
 }
 
 /** Keep local sends at their original position while server events arrive. */
@@ -2228,262 +2154,6 @@ function buildMessageTimeline(
     sourceIndices: result.map((item) => item.sourceIndex),
     endPosition,
   };
-}
-
-function reduceHistoryMessages(
-  messages: ChatMessage[],
-  msg: ServerEvent,
-): ChatMessage[] {
-  if (["permission_response", "elicitation_resolved", "elicitation_validation_error", "elicitation_complete"].includes(msg.type)) {
-    messages = messages.map((message) => message.type === "subagent" ? { ...message, messages: reduceHistoryMessages(message.messages, msg) } : message);
-  }
-  switch (msg.type) {
-    case "session_ready":
-      return resetSubagentActivity(messages);
-    case "subagent_update":
-    case "subagent_event":
-    case "session_message":
-      return reduceSubagentEvent(messages, msg, reduceHistoryMessages);
-    case "plan_document_update":
-    case "plan_document_removed":
-      return reducePlanDocumentEvent(messages, msg);
-    case "session_ended":
-      return interruptCompactions(messages, true);
-    case "busy":
-      return msg.value === false ? interruptCompactions(messages) : messages;
-    case "compaction_update":
-    case "compaction_summary_chunk":
-      return applyCompactionEvent(messages, msg);
-    case "call_log": {
-      const log = callLogFromEvent(msg);
-      return log ? appendCallLog(messages, log) : messages;
-    }
-    case "session_notice": {
-      const notice = sessionNoticeFromEvent(msg);
-      return notice ? appendSessionNotice(messages, notice) : messages;
-    }
-    case "usage_update":
-      // A cost closes a stretch of work. For one the Agent started without a
-      // prompt it is all an older transcript has to say so.
-      return msg.cost && messages.some((m) => m.type === "assistant" && !m.complete)
-        ? completeThinking(messages).map((m) => m.type === "assistant" && !m.complete ? { ...m, complete: true } : m)
-        : messages;
-    case "message_chunk":
-    case "message_content_chunk":
-    case "thought_chunk":
-      return reduceMessageChunk(messages, msg);
-    case "v2_message_update":
-    case "v2_message_bind":
-      return reduceV2Message(messages, msg);
-    case "v2_tool_update":
-      return reduceV2Tool(messages, msg);
-    case "tool_call": {
-      const prev = completeThinking(messages);
-      if (prev.some((m) => m.type === "tool" && m.id === msg.id)) {
-        return prev.map((m) =>
-          m.type === "tool" && m.id === msg.id
-            ? applyToolCallCreated(m, msg)
-            : m,
-        );
-      }
-      const completed = prev.map((m) =>
-        m.type === "assistant" && !m.complete ? { ...m, complete: true } : m,
-      );
-      return [
-        ...completed,
-        applyToolCallCreated(undefined, msg),
-      ];
-    }
-    case "tool_call_update": {
-      const exists = messages.some((m) => m.type === "tool" && m.id === msg.id);
-      if (exists) {
-        return messages.map((m) =>
-          m.type === "tool" && m.id === msg.id
-            ? applyToolCallUpdated(m, msg)
-            : m,
-        );
-      }
-      // ACP can only construct a missing ToolCall from an update when the
-      // required title is present. Keep malformed v1 updates out of the UI;
-      // a later complete ToolCall event can still create the item normally.
-      if (!canApplyToolCallUpdate(undefined, msg)) {
-        return messages;
-      }
-      return [...messages, applyToolCallUpdated(undefined, msg)];
-    }
-    case "terminal_output_update":
-      return messages.map((message) =>
-        message.type === "tool"
-          ? applyTerminalOutputUpdate(message, msg)
-          : message,
-      );
-    case "permission_request":
-      return [
-        ...messages,
-        {
-          type: "permission",
-          id: typeof msg.id === "string" ? msg.id : "",
-          description: msg.description,
-          title: typeof msg.title === "string" ? msg.title : undefined,
-          detail: typeof msg.detail === "string" ? msg.detail : undefined,
-          options: msg.options ?? [],
-        },
-      ];
-    case "ask_form": {
-      // grove_ask_form MCP tool pushes this directly via AcpUpdate::AskForm.
-      // Idempotent on form_id: duplicate broadcasts (e.g. reconnect replay
-      // before the history-persistence exclusion takes effect) merge in
-      // place instead of stacking pills.
-      const formId = typeof msg.form_id === "string" ? msg.form_id : "";
-      // Empty form_id can't dedup correctly — the first empty-id form would
-      // block every subsequent form. Drop malformed payloads outright.
-      if (!formId) return messages;
-      if (messages.some((m) => m.type === "ask_form" && m.id === formId)) {
-        return messages;
-      }
-      return [
-        ...messages,
-        {
-          type: "ask_form",
-          id: formId,
-          definition: msg.definition as AskFormDefinition,
-        },
-      ];
-    }
-    case "elicitation_request": {
-      const snapshot = msg as AcpElicitationSnapshot & { type: string };
-      if (!snapshot.request_id || !snapshot.request || !snapshot.agent_name) return messages;
-      const existing = messages.findIndex(
-        (message) => message.type === "elicitation" && message.id === snapshot.request_id,
-      );
-      if (existing >= 0) {
-        return messages.map((message, index) =>
-          index === existing && message.type === "elicitation"
-            ? { ...message, snapshot: { ...snapshot, opened: snapshot.opened || message.snapshot.opened } }
-            : message,
-        );
-      }
-      return [...messages, { type: "elicitation", id: snapshot.request_id, snapshot }];
-    }
-    case "elicitation_resolved":
-      return messages.map((message) => {
-        if (message.type !== "elicitation" || message.id !== msg.request_id) return message;
-        if (msg.action === "accept" && message.snapshot.request.mode === "url") {
-          return { ...message, snapshot: { ...message.snapshot, opened: true } };
-        }
-        return { ...message, resolved: msg.action };
-      });
-    case "elicitation_validation_error":
-      return messages.map((message) =>
-        message.type === "elicitation" && message.id === msg.request_id
-          ? { ...message, error: msg.message }
-          : message,
-      );
-    case "elicitation_complete":
-      return messages.map((message) =>
-        message.type === "elicitation"
-          && message.snapshot.request.elicitationId === msg.elicitation_id
-          ? { ...message, resolved: "complete" }
-          : message,
-      );
-    case "permission_response":
-      return resolveLatestPendingPermission(
-        messages,
-        msg.option_id,
-        msg.option_id,
-        typeof msg.id === "string" ? msg.id : undefined,
-      );
-    case "complete":
-    case "turn_interrupted": {
-      const completed = completeThinking(interruptCompactions(messages));
-      const usage: TurnUsageData | undefined = msg.usage
-        ? {
-            inputTokens: Number(msg.usage.input_tokens) || 0,
-            outputTokens: Number(msg.usage.output_tokens) || 0,
-            totalTokens: Number(msg.usage.total_tokens) || 0,
-            cachedReadTokens:
-              msg.usage.cached_read_tokens != null
-                ? Number(msg.usage.cached_read_tokens)
-                : undefined,
-          }
-        : undefined;
-      const startTs =
-        typeof msg.start_ts === "number" ? msg.start_ts : undefined;
-      const endTs = typeof msg.end_ts === "number" ? msg.end_ts : undefined;
-      let lastAssistant = -1;
-      for (let i = completed.length - 1; i >= 0; i--) {
-        if (completed[i].type === "user") break;
-        const message = completed[i];
-        if (message.type === "assistant" && (message.content.trim() || message.blocks?.some((block) => block.type !== "text"))) { lastAssistant = i; break; }
-      }
-      const completedTurn = completed.map((m, i) =>
-        m.type === "assistant" && (i === lastAssistant || !m.complete)
-          ? { ...m, complete: true, ...(i === lastAssistant ? { usage, startTs, endTs } : {}) }
-          : m,
-      );
-      return String(msg.stop_reason).toLowerCase() === "refusal"
-        ? appendSystemMessage(completedTurn, REFUSAL_CONTEXT_NOTICE)
-        : completedTurn;
-    }
-    case "user_message":
-      return reduceUserMessage(messages, msg, msg.attachments?.map(attachmentFromContent) ?? []);
-    case "fork_point":
-      return reduceForkPoint(messages, msg);
-    case "session_rewound":
-      return reduceSessionRewound(messages, msg);
-    case "user_message_time": {
-      let index = messages.length - 1;
-      while (index >= 0) {
-        const message = messages[index];
-        if (message.type === "user" && (!msg.client_message_id || message.clientMessageId === msg.client_message_id)) break;
-        index--;
-      }
-      return typeof msg.sent_at === "number" && index >= 0
-        ? messages.map((message, i) => i === index && message.type === "user" ? { ...message, sentAt: msg.sent_at } : message)
-        : messages;
-    }
-    case "terminal_execute":
-      return [
-        ...messages,
-        { type: "user", content: msg.command, terminal: true },
-        { type: "terminal_output", chunks: [], exitCode: undefined },
-      ];
-    case "terminal_chunk": {
-      for (let i = messages.length - 1; i >= 0; i -= 1) {
-        if (messages[i].type === "terminal_output") {
-          const updated = [...messages];
-          const terminalMessage = messages[i] as {
-            type: "terminal_output";
-            chunks: string[];
-            exitCode?: number | null;
-          };
-          updated[i] = {
-            ...terminalMessage,
-            chunks: [...terminalMessage.chunks, msg.output],
-          };
-          return updated;
-        }
-      }
-      return [...messages, { type: "terminal_output", chunks: [msg.output] }];
-    }
-    case "terminal_complete": {
-      for (let i = messages.length - 1; i >= 0; i -= 1) {
-        if (messages[i].type === "terminal_output") {
-          const updated = [...messages];
-          const terminalMessage = messages[i] as {
-            type: "terminal_output";
-            chunks: string[];
-            exitCode?: number | null;
-          };
-          updated[i] = { ...terminalMessage, exitCode: msg.exit_code ?? 0 };
-          return updated;
-        }
-      }
-      return messages;
-    }
-    default:
-      return messages;
-  }
 }
 
 // Standalone elapsed-time label for the npx pre-warm phase. Owns its own
@@ -2804,7 +2474,17 @@ export function TaskChat({
   const [hiddenMessageCount, setHiddenMessageCount] = useState(0);
   // Only show the history limit after the server actually omitted turns.
   // Keep the loaded limit per session so switching to a new chat clears it.
-  const [limitedHistoryTurnsByChat, setLimitedHistoryTurnsByChat] = useState<Record<string, number>>({});
+  const [loadedHistory, setLoadedHistory] = useState<LoadedHistory | null>(null);
+  const loadedHistoryRef = useRef<LoadedHistory | null>(null);
+  const updateLoadedHistory = useCallback((value: LoadedHistory | null) => {
+    loadedHistoryRef.current = value;
+    setLoadedHistory(value);
+  }, []);
+  const prependedMessages = loadedHistory?.prepended ?? 0;
+  const loadingEarlierRef = useRef<string | null>(null);
+  const [earlierTurns, setEarlierTurns] = useState<{ chatId: string; state: "loading" | "failed" } | null>(null);
+  /** Counts the times a Chat's history was loaded again. */
+  const [historyVersion, setHistoryVersion] = useState(0);
   const hiddenMessageCountRef = useRef(0);
   const [hasContent, setHasContent] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
@@ -3170,8 +2850,8 @@ export function TaskChat({
     return () => window.clearInterval(timer);
   }, [updatePendingInputs]);
   const messageTimeline = useMemo(
-    () => buildMessageTimeline(messages, pendingInputs, localInputPlacements, hiddenMessageCount),
-    [messages, pendingInputs, localInputPlacements, hiddenMessageCount],
+    () => buildMessageTimeline(messages, pendingInputs, localInputPlacements, hiddenMessageCount - prependedMessages),
+    [messages, pendingInputs, localInputPlacements, hiddenMessageCount, prependedMessages],
   );
   const timelineEndRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
@@ -3820,7 +3500,11 @@ export function TaskChat({
     [previewCommentDrafts, projectId, taskId],
   );
   const hasPreviewCommentsPanel = taskPreviewCommentDrafts.length > 0;
-  const subagents = useMemo(() => flattenSubagentMessages(messages).filter((message): message is SubagentMessage => message.type === "subagent"), [messages]);
+  const subagents = useMemo(() => {
+    const shown = flattenSubagentMessages(messages).filter((message): message is SubagentMessage => message.type === "subagent");
+    const ids = new Set(shown.map((agent) => agent.sessionId));
+    return [...(loadedHistory?.subagents ?? []).filter((agent) => !ids.has(agent.sessionId)), ...shown];
+  }, [messages, loadedHistory]);
   const hasSubagentsPanel = subagents.length > 0;
   const hasBackgroundPanel = backgroundWork.length > 0;
   const selectedSubagentId = subagentSelection.chatId === activeChatId ? subagentSelection.id : undefined;
@@ -3877,6 +3561,29 @@ export function TaskChat({
     setMobileDetails(null);
     setShowSubagents(false);
   }, []);
+
+  const chatSocketOf = useCallback((chatId: string) => wsMapRef.current.get(chatId), []);
+  const subagentDetails = useSubagentDetails({
+    projectId, taskId, chatId: activeChatId ?? null,
+    sessionId: activeComposerPanel === "subagents" && subagents.some((agent) => agent.sessionId === selectedSubagentId) ? selectedSubagentId : undefined,
+    live: isConnected && !isReadOnlyHistory && !isRemoteSession,
+    polls: isRemoteSession,
+    version: historyVersion,
+    includeMedia: historyPreferences.includeMedia,
+    includeToolDetails: historyPreferences.includeToolDetails,
+    socket: chatSocketOf,
+    onLoaded: (sessionId, events, whole) => {
+      const load = (card: SubagentMessage) => whole
+        ? withSubagentHistory(card, events, reduceHistoryMessages)
+        : events.reduce<ChatMessage[]>(reduceHistoryMessages, [card]).find((message): message is SubagentMessage => message.type === "subagent") ?? card;
+      setMessages((previous) => updateSubagent(previous, sessionId, load));
+      const history = loadedHistoryRef.current;
+      if (history?.subagents.some((agent) => agent.sessionId === sessionId)) {
+        updateLoadedHistory({ ...history, subagents: history.subagents.map((agent) => agent.sessionId === sessionId ? load(agent) : agent) });
+      }
+    },
+  });
+  const receiveSubagentEventRef = useRef(subagentDetails.receive);
 
   const openSubagentPanel = useCallback((id?: string) => {
     setSubagentSelection((previous) => ({ chatId: activeChatId ?? null, id: id ?? (previous.chatId === activeChatId ? previous.id : undefined) }));
@@ -4865,6 +4572,7 @@ export function TaskChat({
       messages,
       readMemoryIds,
       hiddenMessageCount,
+      loadedHistory: loadedHistoryRef.current,
       attachmentCounters: { ...attachCountersRef.current },
       isBusy: runtimeBusyRef.current.get(activeChatId) ?? isBusy,
       selectedModel,
@@ -4956,6 +4664,7 @@ export function TaskChat({
       setMessages(restoredMessages);
       setReadMemoryIds(cached.readMemoryIds ?? collectReadMemoryIds(restoredMessages));
       updateHiddenMessageCount(cached.hiddenMessageCount);
+      updateLoadedHistory(cached.loadedHistory);
       updateBusy(
         resolveRestoredBusy(runtimeBusyRef.current.get(chatId), cached.isBusy),
         chatId,
@@ -4996,6 +4705,7 @@ export function TaskChat({
       setMessages(restoredMessages);
       setReadMemoryIds([]);
       updateHiddenMessageCount(0);
+      updateLoadedHistory(null);
       updateBusy(
         resolveRestoredBusy(runtimeBusyRef.current.get(chatId), undefined),
         chatId,
@@ -5067,7 +4777,7 @@ export function TaskChat({
       const hasChips = el.querySelector(COMPOSER_CHIP_SELECTOR) !== null;
       setHasContent(text.length > 0 || hasChips || restoredAttachments.length > 0);
     }
-  }, [resolveMessages, updateBusy, updateHiddenMessageCount]);
+  }, [resolveMessages, updateBusy, updateHiddenMessageCount, updateLoadedHistory]);
 
   // A parked Session may already be on screen, so landing elsewhere must swap
   // its state too. Nothing else restores it on this path.
@@ -5309,6 +5019,18 @@ export function TaskChat({
     onDisconnectedPropRef.current = onDisconnectedProp;
   }, [onConnectedProp, onDisconnectedProp]);
 
+  /** Load the visible Chat's history again, buffering what arrives meanwhile. */
+  const reloadHistory = useCallback((chatId: string, runtime: ChatHistoryRuntime) => {
+    runtime.loaded = false;
+    runtime.needsResync = true;
+    runtime.generation += 1;
+    runtime.loadingGeneration = runtime.generation;
+    runtime.bufferedEvents = [];
+    runtime.syncRequested = true;
+    historyRuntimeRef.current.set(chatId, runtime);
+    setHistorySyncVersion((version) => version + 1);
+  }, []);
+
   /** Connect a WebSocket for a given chat ID (idempotent) */
   const bindChatSocket = useCallback(
     (chatId: string, ws: WebSocket) => {
@@ -5464,15 +5186,10 @@ export function TaskChat({
             // The server skipped updates for this socket. Busy and the queue
             // follow with live values; reload history for the transcript. A
             // request already in flight may predate the gap, so supersede it.
-            runtime.loaded = false;
-            runtime.needsResync = true;
-            if (chatId === getActiveChatId()) {
-              const generation = runtime.generation + 1;
-              runtime.generation = generation;
-              runtime.loadingGeneration = generation;
-              runtime.bufferedEvents = [];
-              runtime.syncRequested = true;
-              setHistorySyncVersion((version) => version + 1);
+            if (chatId === getActiveChatId()) reloadHistory(chatId, runtime);
+            else {
+              runtime.loaded = false;
+              runtime.needsResync = true;
             }
           } else if (data?.type === "session_ended") {
             setChatConnectionStatus(chatId, (current) => current === "failed" ? current : "disconnected");
@@ -5662,7 +5379,7 @@ export function TaskChat({
         }
       };
     },
-    [backgroundConnections, projectId, taskId, getActiveChatId, setChatConnectionStatus, sendAgentVoiceState, updatePendingInputs, updateLocalInputPlacements, reconcileInputQueue, savePendingInputState, finishPendingQueueEdit, failPendingQueueEdit, resumeEditedQueue],
+    [backgroundConnections, projectId, taskId, getActiveChatId, setChatConnectionStatus, sendAgentVoiceState, updatePendingInputs, updateLocalInputPlacements, reconcileInputQueue, savePendingInputState, finishPendingQueueEdit, failPendingQueueEdit, resumeEditedQueue, reloadHistory],
   );
 
   const connectChatWs = useCallback(
@@ -6056,8 +5773,11 @@ export function TaskChat({
       }
       let res: Awaited<ReturnType<typeof getChatHistory>>;
       try {
+        // Loaded once, it keeps the turns the reader scrolled back to.
+        const loaded = loadedHistoryRef.current;
         res = await withConnectionDeadline(() => getChatHistory(projectId, taskId, chatId, 0, {
-          recentTurns: historyPreferences.recentTurns,
+          recentTurns: HISTORY_PAGE_TURNS,
+          ...(loaded ? { from: Math.max(1, loaded.start) } : {}),
           includeMedia: historyPreferences.includeMedia,
           includeToolDetails: historyPreferences.includeToolDetails,
         }), 20000, "Timed out loading conversation history.");
@@ -6107,16 +5827,27 @@ export function TaskChat({
         // The backend snapshot distinguishes an ended runtime from a temporary
         // socket disconnect. Apply it before newer buffered events restore activity.
         if (res.runtime) msgs = reconcileCompactionActivity(msgs, res.runtime);
+        msgs = withSubagentActivity(msgs, res.subagent_activity);
         // Drain buffered WS events that arrived during HTTP load
         const buffered = isReadOnlyHistory ? [] : runtime.bufferedEvents;
         runtime.bufferedEvents = [];
         runtime.loadingGeneration = null;
         runtime.loaded = true;
         runtime.historyTotal = res.total;
-        setLimitedHistoryTurnsByChat((previous) => ({
-          ...previous,
-          [chatId]: (res.omitted_turns ?? 0) > 0 ? historyPreferences.recentTurns : 0,
-        }));
+        const before = loadedHistoryRef.current;
+        const start = res.start ?? 0;
+        const sameStart = before !== null && before.start === start;
+        const allSubagents = (res.context?.subagents ?? []).reduce<ChatMessage[]>(reduceHistoryMessages, []);
+        updateLoadedHistory({
+          start,
+          prepended: sameStart ? before.prepended : 0,
+          subagents: keepSubagentWork(before?.subagents ?? [], withSubagentActivity(flattenSubagentMessages(resetSubagentActivity(allSubagents)).map((agent) => agent.type === "subagent" ? { ...agent, messages: [] } : agent), res.subagent_activity))
+            .filter((agent): agent is SubagentMessage => agent.type === "subagent"),
+        });
+        // Positions count from where the loaded history starts.
+        if (!sameStart) updateLocalInputPlacements(chatId, () => []);
+        setEarlierTurns(null);
+        setHistoryVersion((version) => version + 1);
         runtime.syncRequested = false;
         if (
           runtime.connected &&
@@ -6130,12 +5861,12 @@ export function TaskChat({
         }
         const { entries: historicalPlanEntries, file: historicalPlanFile } = historyComposerPlans([...res.events, ...buffered]);
         // Replace composer state on every hydration, including an empty window.
-        // Otherwise changing Recent turns leaves the previous chat-wide pills.
+        // Otherwise an earlier load leaves its pills.
         setPlanFileContent(""); setPlanFilePath(""); planFilePathRef.current = "";
         // Older saved pending inputs did not record a transcript position.
         // Anchor those once history has loaded, before later sends arrive.
         const pending = pendingInputsRef.current.get(chatId) ?? [];
-        const position = buildMessageTimeline(msgs, pending, localInputPlacementsRef.current.get(chatId) ?? [], 0).endPosition;
+        const position = buildMessageTimeline(msgs, pending, localInputPlacementsRef.current.get(chatId) ?? [], -(loadedHistoryRef.current?.prepended ?? 0)).endPosition;
         updateLocalInputPlacements(chatId, (items) => [
           ...items,
           ...pending.filter((input) => inputLocation(input) === "timeline" && !items.some((item) => item.id === input.id))
@@ -6156,7 +5887,8 @@ export function TaskChat({
           chatRenderWindowSettings,
         );
         msgs = prunedHistory.messages;
-        setMessages(msgs);
+        const loadedMessages = msgs;
+        setMessages((previous) => keepSubagentWork(previous, loadedMessages));
         updateHiddenMessageCount(prunedHistory.hiddenMessageCount);
         setPlanEntries(historicalPlanEntries);
         // Restored history exposes the Todo pill without opening its panel.
@@ -6424,7 +6156,7 @@ export function TaskChat({
     // Note: activeChat?.id is in deps so that when chats finish loading
     // after this effect's first run (connectChatWs bailed on an unknown
     // chat), the effect re-fires and connects.
-  }, [activeChatId, activeChat?.id, connectChatWs, historySyncVersion, isReadOnlyHistory, projectId, taskId, updateBusy, chatRenderWindowSettings, updateHiddenMessageCount, getActiveChatId, applyConfigOptionsSnapshot, updatePendingInputs, updateLocalInputPlacements, historyPreferences, savePendingInputState]);
+  }, [activeChatId, activeChat?.id, connectChatWs, historySyncVersion, isReadOnlyHistory, projectId, taskId, updateBusy, chatRenderWindowSettings, updateHiddenMessageCount, getActiveChatId, applyConfigOptionsSnapshot, updatePendingInputs, updateLocalInputPlacements, historyPreferences, savePendingInputState, updateLoadedHistory]);
 
   // Cleanup all WebSockets on unmount, plus any pending reconnect timers —
   // otherwise an in-flight backoff timer fires after unmount and creates a
@@ -6748,6 +6480,8 @@ export function TaskChat({
         case "subagent_update":
         case "session_message":
         case "subagent_event":
+        case "subagent_activity":
+        case "subagent_watching":
           if (msg.type === "subagent_event" && msg.event?.type === "permission_request") {
             setShowPermissionPanel(true);
             setShowPlan(false);
@@ -6755,6 +6489,7 @@ export function TaskChat({
             setShowPendingQueue(false);
             setShowSubagents(false);
           }
+          if (receiveSubagentEventRef.current(msg)) break;
           setMessages((prev) => reduceHistoryMessages(prev, msg));
           break;
         case "plan_document_update":
@@ -7127,7 +6862,6 @@ export function TaskChat({
     // persisted after that snapshot; a second full request doubles traffic.
     const chatId = activeChatId;
     const historyOptions = {
-      recentTurns: historyPreferences.recentTurns,
       includeMedia: historyPreferences.includeMedia,
       includeToolDetails: historyPreferences.includeToolDetails,
     };
@@ -7155,6 +6889,10 @@ export function TaskChat({
       }
       polling = false;
       if (cancelled || !runtime.loaded || runtime.generation !== generation) return;
+      if (res.resync) {
+        reloadHistory(chatId, runtime);
+        return;
+      }
       if (res.events.length > 0) {
         for (const evt of res.events) {
           handleServerMessageRef.current(evt);
@@ -7164,6 +6902,7 @@ export function TaskChat({
         const snapshot = res.runtime;
         setMessages((previous) => reconcileCompactionActivity(previous, snapshot));
       }
+      if (res.subagent_activity) setMessages((previous) => withSubagentActivity(previous, res.subagent_activity));
       runtime.historyTotal = res.total;
       // If session is gone, auto-exit read-only mode
       if (!res.session) {
@@ -7180,7 +6919,7 @@ export function TaskChat({
       clearInterval(timer);
       pollingTimerRef.current = null;
     };
-  }, [isRemoteSession, activeChatId, projectId, taskId, historyPreferences, setChatConnectionStatus]);
+  }, [isRemoteSession, activeChatId, projectId, taskId, historyPreferences, setChatConnectionStatus, reloadHistory]);
 
   // ─── Chat switching ────────────────────────────────────────────────────
 
@@ -8323,7 +8062,8 @@ export function TaskChat({
     if (getPromptFromEditable(el) && draft.hasChildNodes()) el.appendChild(document.createElement("br"));
     el.append(...Array.from(draft.childNodes));
     // Media whose bytes were not kept can't be sent again.
-    const restored = (target.attachments ?? []).filter((attachment) => attachment.data || attachment.uri);
+    const restored = await withStoredImages((target.attachments ?? []).filter((attachment) => attachment.data || attachment.src || attachment.uri));
+    if (getActiveChatId() !== chatId) return;
     const nextAttachments = [...attachmentsRef.current, ...restored];
     attachmentsRef.current = nextAttachments;
     setAttachments(nextAttachments);
@@ -10028,10 +9768,10 @@ export function TaskChat({
   );
 
   const allRenderItems = useMemo(
-    () => buildRenderItems(messageTimeline.messages, isBusy, { groupLiveWork: orbitComposer, showAgentNarration: historyPreferences.showAgentNarration }).map((item) => item.kind === "single"
+    () => anchorSectionIds(buildRenderItems(messageTimeline.messages, isBusy, { groupLiveWork: orbitComposer, showAgentNarration: historyPreferences.showAgentNarration }).map((item) => item.kind === "single"
       ? { ...item, sourceIndex: messageTimeline.sourceIndices[item.index] }
-      : item),
-    [messageTimeline, isBusy, orbitComposer, historyPreferences.showAgentNarration],
+      : item), prependedMessages),
+    [messageTimeline, prependedMessages, isBusy, orbitComposer, historyPreferences.showAgentNarration],
   );
   const renderItems = useMemo(
     () => historyPreferences.showAgentNarration
@@ -10041,6 +9781,8 @@ export function TaskChat({
       : allRenderItems,
     [allRenderItems, expandedSections, historyPreferences.showAgentNarration],
   );
+  const renderItemsRef = useRef(renderItems);
+  useEffect(() => { renderItemsRef.current = renderItems; }, [renderItems]);
   // The minimap is deliberately derived from the same `messages` state that
   // renders the chat. It is therefore immediately available for loaded
   // history and updates as an assistant streams, with no second history API.
@@ -10052,20 +9794,23 @@ export function TaskChat({
     () =>
       conversationTurns
         .map((turn) => ({
-          key: String(turn.messageIndex),
+          key: String(turn.messageIndex - prependedMessages),
           messageIndex: turn.messageIndex,
           renderStart: turn.renderStart,
           renderEnd: turn.renderEnd,
         }))
         .reverse(),
-    [conversationTurns],
+    [conversationTurns, prependedMessages],
   );
   // Only finished turns count, so the list is never swapped mid-reply.
   const finishedText = useMemo(
     () => taskChatTextLength(messageTimeline.messages, conversationTurns.at(-1)?.messageIndex ?? 0),
     [messageTimeline.messages, conversationTurns],
   );
-  const shouldVirtualizeChat = shouldVirtualizeTaskChat(
+  // A history that loads in pages grows at the top: only the turn list holds
+  // the reader's place then, and never swaps while they scroll.
+  const loadsInPages = loadedHistory !== null && (loadedHistory.start > 0 || loadedHistory.prepended > 0);
+  const shouldVirtualizeChat = loadsInPages || shouldVirtualizeTaskChat(
     conversationTurns.length,
     TASK_CHAT_DIRECT_TURN_LIMIT,
     finishedText,
@@ -10076,8 +9821,8 @@ export function TaskChat({
   const rowHeightCacheScope = `${rowHeightCachePrefix}:${measurementWidth}`;
   const measuredHeightKey = useCallback(
     (item: RenderItem) =>
-      taskChatHeightCacheKey(rowHeightCacheScope, renderItemKey(item)),
-    [rowHeightCacheScope],
+      taskChatHeightCacheKey(rowHeightCacheScope, renderItemKey(item, prependedMessages)),
+    [rowHeightCacheScope, prependedMessages],
   );
   const recordMeasuredRowHeight = useCallback(
     (key: string, height: number) => {
@@ -10183,7 +9928,7 @@ export function TaskChat({
   const scrollToConversationTurn = useCallback((turn: ConversationTurn) => {
     if (bottomOriginListRef.current) {
       markProgrammaticScroll();
-      bottomOriginListRef.current.scrollToTurn(String(turn.messageIndex), "start");
+      bottomOriginListRef.current.scrollToTurn(String(turn.messageIndex - prependedMessages), "start");
       return;
     }
     const mountedRow = messagesViewportRef.current?.querySelector<HTMLElement>(
@@ -10193,7 +9938,7 @@ export function TaskChat({
       mountedRow.scrollIntoView({ block: "start", behavior: "auto" });
       return;
     }
-  }, [markProgrammaticScroll]);
+  }, [markProgrammaticScroll, prependedMessages]);
   const navigateToConversationTurn = useCallback((turn: ConversationTurn) => {
     // User navigation should detach follow-output, otherwise a running agent
     // would immediately pull the viewport back to the newest response.
@@ -10203,21 +9948,68 @@ export function TaskChat({
     disengageAutoStick,
     scrollToConversationTurn,
   ]);
+  const loadEarlierTurns = useCallback(() => {
+    const chatId = getActiveChatId();
+    const history = loadedHistoryRef.current;
+    const runtime = chatId ? historyRuntimeRef.current.get(chatId) : undefined;
+    if (!chatId || !history?.start || !runtime?.loaded || hiddenMessageCountRef.current > 0 || loadingEarlierRef.current === chatId) return;
+    const generation = runtime.generation;
+    const current = () => chatId === getActiveChatId() && runtime.generation === generation && loadedHistoryRef.current?.start === history.start;
+    loadingEarlierRef.current = chatId;
+    setEarlierTurns({ chatId, state: "loading" });
+    void getChatHistory(projectId, taskId, chatId, 0, {
+      before: history.start,
+      recentTurns: HISTORY_PAGE_TURNS,
+      includeMedia: historyPreferences.includeMedia,
+      includeToolDetails: historyPreferences.includeToolDetails,
+    }).then((res) => {
+      loadingEarlierRef.current = null;
+      // The view may have dropped its oldest messages meanwhile.
+      if (!current() || hiddenMessageCountRef.current > 0) {
+        setEarlierTurns((state) => state?.chatId === chatId ? null : state);
+        return;
+      }
+      const page = withSubagentActivity(res.events.reduce<ChatMessage[]>(reduceHistoryMessages, []), res.subagent_activity);
+      const known = loadedHistoryRef.current ?? history;
+      setMessages((previous) => prependPage(keepSubagentWork(known.subagents, page), previous));
+      updateLoadedHistory({ ...known, start: res.start ?? 0, prepended: known.prepended + page.length });
+      setEarlierTurns(null);
+    }, () => {
+      loadingEarlierRef.current = null;
+      setEarlierTurns((state) => state?.chatId !== chatId ? state : current() ? { chatId, state: "failed" } : null);
+    });
+  }, [getActiveChatId, projectId, taskId, historyPreferences.includeMedia, historyPreferences.includeToolDetails, updateLoadedHistory]);
+  const earlierState = !loadedHistory?.start || hiddenMessageCount > 0
+    ? undefined
+    : earlierTurns?.chatId === activeChatId ? earlierTurns.state : "waiting" as const;
+  const soughtCallTurnRef = useRef<{ chatId: string | null; detail: ShowCallTurnDetail } | null>(null);
   // A request in the Calls panel leads to the turn it started.
   useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent<ShowCallTurnDetail>).detail;
-      if (detail?.projectId !== projectId || detail.taskId !== taskId) return;
+    const show = (detail: ShowCallTurnDetail) => {
       let index = -1;
       for (const [messageIndex, mark] of messageCallMarks) {
         if (mark.callId === detail.callId && mark.number === detail.number) index = messageIndex;
       }
       const turn = conversationTurns.find((t) => t.messageIndex === index);
       if (turn) navigateToConversationTurn(turn);
+      return !!turn;
     };
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<ShowCallTurnDetail>).detail;
+      if (detail?.projectId !== projectId || detail.taskId !== taskId) return;
+      // It can be in turns that are not loaded yet.
+      if (show(detail) || earlierState === undefined) return;
+      soughtCallTurnRef.current = { chatId: activeChatId, detail };
+      loadEarlierTurns();
+    };
+    const sought = soughtCallTurnRef.current;
+    if (sought) {
+      if (sought.chatId !== activeChatId || show(sought.detail) || (earlierState !== "waiting" && earlierState !== "loading")) soughtCallTurnRef.current = null;
+      else loadEarlierTurns();
+    }
     window.addEventListener(SHOW_CALL_TURN_EVENT, handler);
     return () => window.removeEventListener(SHOW_CALL_TURN_EVENT, handler);
-  }, [projectId, taskId, messageCallMarks, conversationTurns, navigateToConversationTurn]);
+  }, [projectId, taskId, activeChatId, earlierState, loadEarlierTurns, messageCallMarks, conversationTurns, navigateToConversationTurn]);
   const visibleConversationRangeRafRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
@@ -10489,7 +10281,8 @@ export function TaskChat({
       if (!row) {
         if (attempt === 0) {
           markProgrammaticScroll();
-          bottomOriginListRef.current?.scrollToRenderItem(target.anchor.index);
+          const index = renderItemsRef.current.findIndex((item) => renderItemKey(item, loadedHistoryRef.current?.prepended ?? 0) === target.anchor.key);
+          bottomOriginListRef.current?.scrollToRenderItem(index < 0 ? target.anchor.index : index);
         }
         if (attempt < 4) {
           scheduleFrame(() => restoreAnchorOffset(attempt + 1));
@@ -10694,7 +10487,8 @@ export function TaskChat({
   const liveWorkAtTail = liveTail.atTail;
   const virtuosoContext: TaskChatVirtuosoContext = {
     hiddenMessageCount,
-    limitedHistoryTurns: activeChatId ? limitedHistoryTurnsByChat[activeChatId] ?? 0 : 0,
+    earlier: earlierState,
+    onLoadEarlier: loadEarlierTurns,
     inputAreaHeight: transcriptFooterState.inputAreaHeight,
     showThinking: transcriptFooterState.showThinking && !liveWorkAtTail,
     // Orbit's bottom fade rises above the input area; keep the last line clear of it.
@@ -10864,7 +10658,7 @@ export function TaskChat({
 
                       {activeComposerPanel === "subagents" && (
                         <SubagentsPanel
-                          agents={subagents} selectedId={selectedSubagentId} connected={isConnected}
+                          agents={subagents} selectedId={selectedSubagentId} details={subagentDetails.status} connected={isConnected}
                           onSelect={(id) => setSubagentSelection({ chatId: activeChatId ?? null, id })}
                           onClose={() => { setShowSubagents(false); closeMobileDetails(); }}
                           onCancel={isRemoteSession ? undefined : (sessionId) => { if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(JSON.stringify({ type: "cancel_subagent", session_id: sessionId })); }}
@@ -11284,8 +11078,9 @@ export function TaskChat({
                           <div className="text-xs font-medium text-[var(--color-text)] truncate max-w-40">
                             {att.label}
                           </div>
-                          <div className="text-[10px] text-[var(--color-text-muted)] truncate max-w-40">
-                            {att.name}
+                          <div className="flex text-[10px] text-[var(--color-text-muted)]">
+                            <span className="truncate max-w-40">{att.name}</span>
+                            {typeof att.size === "number" && <span className="shrink-0 whitespace-pre">{` • ${formatSize(att.size)}`}</span>}
                           </div>
                         </div>
                         <button
@@ -12252,7 +12047,7 @@ export function TaskChat({
                 .map((item, offset) => {
                   const renderIndex = turn.renderStart + offset;
                   return (
-                    <Fragment key={renderItemKey(item)}>
+                    <Fragment key={renderItemKey(item, prependedMessages)}>
                       {renderChatItem(renderIndex, item)}
                     </Fragment>
                   );
@@ -12271,6 +12066,7 @@ export function TaskChat({
             }}
             onItemsRendered={handleItemsRendered}
             onLayoutChange={handleBottomOriginLayoutChange}
+            onReachStart={earlierState === "waiting" ? loadEarlierTurns : undefined}
           />
           ) : (
             <div
@@ -12285,7 +12081,7 @@ export function TaskChat({
               <div ref={directListContentRef} className="chat-selection-layout min-h-full">
                 <TaskChatVirtuosoHeader context={virtuosoContext} />
                 {renderItems.map((item, idx) => (
-                  <Fragment key={renderItemKey(item)}>
+                  <Fragment key={renderItemKey(item, prependedMessages)}>
                     {renderChatItem(idx, item)}
                   </Fragment>
                 ))}
@@ -12904,7 +12700,7 @@ function ContentResourceCard({
               block.description,
               block.mime_type,
               typeof block.size === "number"
-                ? `${Math.max(1, Math.round(block.size / 1024))} KB`
+                ? formatSize(block.size)
                 : "",
             ]
               .filter(Boolean)
@@ -13006,15 +12802,18 @@ function AgentContentBlocks({
           return <Fragment key={index}>{renderText(block.text, index)}</Fragment>;
         }
         if (block.type === "image") {
-          if (!block.data) return <OmittedMedia key={index} label={block.label || "Agent image"} />;
-          const src = `data:${block.mime_type};base64,${block.data}`;
+          const omitted = <OmittedMedia key={index} label={block.label || "Agent image"} />;
+          if (!block.data && !block.src) return omitted;
           return (
-            <img
+            <StoredImage
               key={index}
-              src={src}
+              data={block.data}
+              mimeType={block.mime_type}
+              src={block.src}
+              fallback={omitted}
               alt={block.label || contentResourceName(block.uri || "", "Agent image")}
               className="max-h-[420px] max-w-full rounded-xl border border-[color-mix(in_srgb,var(--color-border)_70%,transparent)] object-contain shadow-sm cursor-pointer hover:opacity-95"
-              onClick={() => onImageClick?.(src)}
+              onOpen={onImageClick}
             />
           );
         }
@@ -13235,16 +13034,23 @@ const MessageItem = memo(function MessageItem({
                 </div>
               )}
               {message.attachments?.map((att, i) =>
-                !att.data && (att.type === "image" || att.type === "audio") ? (
+                !att.data && !att.src && (att.type === "image" || att.type === "audio") ? (
                   <OmittedMedia key={i} label={att.label || att.type} />
-                ) : att.type === "image" && att.previewUrl ? (
+                ) : att.type === "image" && (att.previewUrl || att.src) ? (
                   <div key={i} className="group/img relative mb-2 inline-block max-w-full">
-                    <img
+                    {att.previewUrl ? <img
                       src={att.previewUrl}
                       className="max-w-full max-h-48 rounded cursor-pointer hover:opacity-90 transition-opacity"
                       onClick={() => onImageClick?.(att.previewUrl!)}
                       alt={att.label}
-                    />
+                    /> : <StoredImage
+                      mimeType={att.mimeType}
+                      src={att.src}
+                      className="max-w-full max-h-48 rounded cursor-pointer hover:opacity-90 transition-opacity"
+                      onOpen={onImageClick}
+                      alt={att.label}
+                      fallback={<OmittedMedia label={att.label || att.type} />}
+                    />}
                     {att.label && (
                       <button
                         type="button"
@@ -13278,24 +13084,24 @@ const MessageItem = memo(function MessageItem({
                     )}
                   </div>
                 ) : att.type === "resource" ? (
-                  <div key={i} className="group/res relative mb-2">
+                  <div key={i} className="group/res mb-2 flex w-full max-w-[320px] items-center rounded-xl border border-[color-mix(in_srgb,var(--color-border)_70%,transparent)] bg-[color-mix(in_srgb,var(--color-bg)_72%,transparent)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-bg)_88%,transparent)]">
                     <button
                       type="button"
                       onClick={() => att.uri && openExternalUrl(att.uri)}
-                      className="flex w-full max-w-[320px] items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-border)_70%,transparent)] bg-[color-mix(in_srgb,var(--color-bg)_72%,transparent)] px-3 py-2 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--color-bg)_88%,transparent)]"
+                      className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
                       title={att.uri ?? att.name}
                     >
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[color-mix(in_srgb,var(--color-border)_72%,transparent)] bg-[var(--color-bg-secondary)]">
                         <Paperclip className="h-4 w-4 text-[var(--color-text-muted)]" />
                       </div>
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-medium text-[var(--color-text)]">
                           {att.label || att.name}
                         </div>
                         {att.name !== att.label && (
                           <div className="text-[10px] text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
                             {att.name}{typeof att.size === "number"
-                              ? ` • ${Math.max(1, Math.round(att.size / 1024))} KB`
+                              ? ` • ${formatSize(att.size)}`
                               : ""}
                           </div>
                         )}
@@ -13306,10 +13112,11 @@ const MessageItem = memo(function MessageItem({
                       <button
                         type="button"
                         onClick={() => onInsertReference?.(att.label)}
-                        className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/res:opacity-100 hover:!bg-[var(--color-highlight)] hover:!text-white cursor-pointer select-none"
+                        className="mr-2 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--color-text-muted)] opacity-0 transition-[opacity,color,background-color] group-hover/res:opacity-100 focus-visible:opacity-100 hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text)]"
                         title={`Insert reference to ${att.label}`}
+                        aria-label={`Insert reference to ${att.label}`}
                       >
-                        {att.label}
+                        <AtSign className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
@@ -13405,6 +13212,7 @@ const MessageItem = memo(function MessageItem({
     case "session_exchange":
       return <ExpandableSessionExchange message={message}><AgentContentBlocks blocks={message.blocks} onImageClick={onImageClick} renderText={(text) => <MarkdownRenderer content={text} onFileClick={onFileClick} resolveImageUrl={resolveImageUrl} />} /></ExpandableSessionExchange>;
     case "plan_document":
+    case "moved":
       return null;
     case "child_plan":
       return <ul className="space-y-1 text-sm">{message.entries.map((entry, i) => <li key={i} className="flex gap-2"><span className="text-[var(--color-text-muted)]">{entry.status === "completed" ? "✓" : entry.status === "in_progress" ? "◐" : "○"}</span><span>{entry.content}</span></li>)}</ul>;
@@ -13696,40 +13504,6 @@ type ActionChipItem = {
   hoverText: string;
 };
 
-/** Render a diff string with +/-/@@ line coloring. Inline `<pre>` block. */
-function DiffPreview({ diff }: { diff: string }) {
-  const lines = diff.split("\n");
-  return (
-    <pre className="text-[11px] leading-[1.45] font-mono whitespace-pre-wrap break-all m-0">
-      {lines.map((line, i) => {
-        // file headers — render muted, no +/- coloring
-        const isHeader =
-          line.startsWith("+++") ||
-          line.startsWith("---") ||
-          line.startsWith("diff --git") ||
-          line.startsWith("index ");
-        const isHunk = line.startsWith("@@");
-        const isAdd = !isHeader && line.startsWith("+");
-        const isDel = !isHeader && line.startsWith("-");
-        const cls = isHunk
-          ? "text-[var(--color-text-muted)]"
-          : isHeader
-            ? "text-[var(--color-text-muted)] opacity-70"
-            : isAdd
-              ? "text-[var(--color-success)] bg-[color-mix(in_srgb,var(--color-success)_8%,transparent)]"
-              : isDel
-                ? "text-[var(--color-error)] bg-[color-mix(in_srgb,var(--color-error)_8%,transparent)]"
-                : "text-[var(--color-text)]";
-        return (
-          <span key={i} className={`block ${cls}`}>
-            {line || " "}
-          </span>
-        );
-      })}
-    </pre>
-  );
-}
-
 type ToolStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
 
 function normalizedToolStatus(status: string): ToolStatus {
@@ -13766,120 +13540,8 @@ function ToolStatusIcon({ status, className = "h-3 w-3" }: { status: ToolStatus;
   return <Circle className={`${className} text-[var(--color-text-muted)]`} />;
 }
 
-function ToolInputFields({ fields }: { fields: ToolCallInputData[] }) {
-  return (
-    <dl className="divide-y divide-[color-mix(in_srgb,var(--color-border)_55%,transparent)] overflow-hidden rounded-lg border border-[color-mix(in_srgb,var(--color-border)_60%,transparent)] bg-[var(--color-bg)]">
-      {fields.map((field, index) => {
-        const value = formatToolInputValue(field.value);
-        const multiline = value.includes("\n");
-        return (
-          <div
-            key={`${field.label}:${index}`}
-            className={
-              multiline
-                ? "px-3 py-2.5"
-                : "grid grid-cols-[96px_minmax(0,1fr)] gap-3 px-3 py-2.5"
-            }
-          >
-            <dt
-              className={`text-[11px] font-medium text-[var(--color-text-muted)] ${
-                multiline ? "mb-2" : ""
-              }`}
-            >
-              {field.label}
-            </dt>
-            <dd className="min-w-0 whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.5] text-[var(--color-text)]">
-              {value}
-            </dd>
-          </div>
-        );
-      })}
-    </dl>
-  );
-}
-
-function ToolContentBlocks({ content }: { content: ToolCallContentData[] }) {
-  return (
-    <div className="space-y-2.5">
-      {content.map((item, index) => {
-        if (item.type === "content") {
-          return (
-            <AgentContentBlocks
-              key={index}
-              blocks={[item.content]}
-              renderText={(text) => (
-                <div className="text-[12px] leading-[1.45]">
-                  {/* Agents can wrap raw terminal output in Markdown, escape codes included. */}
-                  <MarkdownRenderer content={stripAnsi(text)} />
-                </div>
-              )}
-            />
-          );
-        }
-        if (item.type === "diff") {
-          return <DiffPreview key={index} diff={item.display_text} />;
-        }
-        if (item.type === "session") return <SubagentLink key={index} sessionId={item.session_id} />;
-        const hasSnapshot = item.output !== undefined || item.exit_status !== undefined;
-        const exitLabel = item.exit_status
-          ? item.exit_status.signal
-            ? `Signal ${item.exit_status.signal}`
-            : item.exit_status.exit_code !== undefined
-              ? `Exit ${item.exit_status.exit_code}`
-              : "Exited"
-          : "Running";
-        return (
-          <div
-            key={index}
-            className="overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] text-[11px] text-[var(--color-text-muted)]"
-          >
-            <div
-              className={`flex items-center gap-2 px-2.5 py-2 ${
-                hasSnapshot
-                  ? "border-b border-[color-mix(in_srgb,var(--color-border)_55%,transparent)]"
-                  : ""
-              }`}
-            >
-              <Terminal className="h-3.5 w-3.5" />
-              <span>Terminal</span>
-              <code className="min-w-0 flex-1 truncate text-[var(--color-text)]">
-                {item.terminal_id}
-              </code>
-              {hasSnapshot && <span className="shrink-0">{exitLabel}</span>}
-            </div>
-            {!hasSnapshot && (
-              <div className="px-2.5 py-2 text-[var(--color-text-muted)]">
-                Terminal output is unavailable.
-              </div>
-            )}
-            {(item.command || item.cwd) && (
-              <div className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words px-2.5 py-1.5 font-mono" tabIndex={0}>
-                {item.command && <div>{item.command}</div>}
-                {item.cwd && <div>{item.cwd}</div>}
-              </div>
-            )}
-            {hasSnapshot && (
-              <div>
-                {item.truncated && (
-                  <div className="border-b border-[color-mix(in_srgb,var(--color-border)_45%,transparent)] px-2.5 py-1.5 text-[10px]">
-                    Earlier output truncated
-                  </div>
-                )}
-                <pre
-                  className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words px-2.5 py-2 font-mono text-[11px] leading-[1.5] text-[var(--color-text)]"
-                  dangerouslySetInnerHTML={{
-                    __html:
-                      ansiToHtml(item.output ?? "") ||
-                      (item.exit_status ? "No output" : "Waiting for output…"),
-                  }}
-                />
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
+function renderToolMedia(block: AgentContentBlock) {
+  return <AgentContentBlocks blocks={[block]} renderText={(text) => text} />;
 }
 
 /** Single clickable / expandable action chip. */
@@ -14010,29 +13672,7 @@ function ActionChipList({
       {expandedItem && (
         <div>
           {[expandedItem].map((item) => {
-            const renderMarkdown =
-              item.kind === "skill" ||
-              item.kind === "todo" ||
-              item.kind === "mcp";
             const status = normalizedToolStatus(item.status);
-            const hasInput = hasReadableToolInput(item.input);
-            const hasOutput = hasReadableToolOutput(item.output, item.content);
-            const resBody = item.output && item.output.length > 0 ? (
-              <ToolContentBlocks content={item.output} />
-            ) : renderMarkdown ? (
-              <div className="text-[12px] leading-[1.45]">
-                <MarkdownRenderer content={item.content} />
-              </div>
-            ) : (
-              <pre
-                className="m-0 whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.5] text-[var(--color-text)]"
-                dangerouslySetInnerHTML={{
-                  __html:
-                    ansiToHtml(item.content) ||
-                    (status === "running" ? "Waiting for output…" : "No additional output."),
-                }}
-              />
-            );
             return (
               <div
                 key={`${item.key}:expanded`}
@@ -14061,31 +13701,8 @@ function ActionChipList({
                     <ChevronUp className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <div className="space-y-4 px-3 py-3">
-                  {hasInput && (
-                    <section>
-                      <h4 className="mb-2 text-xs font-medium text-[var(--color-text)]">
-                        Input
-                      </h4>
-                      <ToolInputFields fields={item.input ?? []} />
-                    </section>
-                  )}
-                  {hasOutput && (
-                    <section>
-                      <h4 className="mb-2 text-xs font-medium text-[var(--color-text)]">
-                        Output
-                      </h4>
-                      <div
-                        className={`rounded-lg border px-3 py-2.5 ${
-                          status === "failed"
-                            ? "border-[color-mix(in_srgb,var(--color-warning)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-warning)_5%,var(--color-bg))]"
-                            : "border-[color-mix(in_srgb,var(--color-border)_60%,transparent)] bg-[color-mix(in_srgb,var(--color-bg-secondary)_35%,transparent)]"
-                        }`}
-                      >
-                        {resBody}
-                      </div>
-                    </section>
-                  )}
+                <div className="px-3 py-3">
+                  <ToolCallDetail status={item.status} input={item.input} output={item.output} content={item.content} renderMedia={renderToolMedia} />
                 </div>
               </div>
             );
@@ -14096,14 +13713,12 @@ function ActionChipList({
   );
 }
 
-/** Expanded timeline details reuse the same structured input/output renderers. */
+/** An expanded timeline row: its files, then the tool call itself. */
 function ToolTimelineDetails({ message, path, onFileClick }: {
   message: ToolMessage;
   path?: string;
   onFileClick?: (path: string, line?: number, mode?: "diff" | "full") => Promise<boolean>;
 }) {
-  const kind = classifyActionKind(message);
-  const markdown = kind === "skill" || kind === "mcp";
   const legacyDiff = message.output?.some((output) => output.type === "diff") ? undefined : toolTimelineLegacyDiff(message, path);
   return (
     <div className="space-y-3 py-2 text-[var(--color-text)]">
@@ -14123,30 +13738,7 @@ function ToolTimelineDetails({ message, path, onFileClick }: {
           ))}
         </div>
       )}
-      {hasReadableToolInput(message.input) && (
-        <section>
-          <h4 className="mb-2 text-xs font-medium">Input</h4>
-          <ToolInputFields fields={message.input ?? []} />
-        </section>
-      )}
-      <section>
-        <h4 className="mb-2 text-xs font-medium">Output</h4>
-        {message.output && message.output.length > 0 ? (
-          <>
-            <ToolContentBlocks content={message.output} />
-            {legacyDiff && <DiffPreview diff={legacyDiff} />}
-          </>
-        ) : legacyDiff ? (
-          <DiffPreview diff={legacyDiff} />
-        ) : markdown && message.content ? (
-          <div className="text-[12px] leading-[1.45]"><MarkdownRenderer content={message.content} /></div>
-        ) : (
-          <pre
-            className="m-0 whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.5]"
-            dangerouslySetInnerHTML={{ __html: ansiToHtml(message.content ?? "") || (normalizedToolStatus(message.status) === "running" ? "Waiting for output…" : "No additional output.") }}
-          />
-        )}
-      </section>
+      <ToolCallDetail status={message.status} input={message.input} output={message.output} content={message.content} legacyDiff={legacyDiff} renderMedia={renderToolMedia} />
     </div>
   );
 }

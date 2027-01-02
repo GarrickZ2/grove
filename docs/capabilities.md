@@ -46,6 +46,7 @@ Installed from the bundled ACP agent registry: Claude Code · Codex · Gemini CL
 - Multiple chat sessions per task
 - Create / rename / delete / switch
 - Per-chat history persisted as JSONL with turn-level compaction
+- A session opens with its latest 20 turns; scrolling up loads 20 more at a time. Each Subagent's work is stored on its own and loads when opened; images are stored as files
 - Automatic replay on WebSocket reconnect
 - Pending message queue with pause/resume across disconnects
 - Read-only observation mode when session owned by another process
@@ -58,7 +59,7 @@ Installed from the bundled ACP agent registry: Claude Code · Codex · Gemini CL
 - Multimedia attachments (image / audio / file) with labeled references
 - Shell mode (`!`) — run commands in task worktree with streaming output
 - Expandable text input
-- Drag-drop over full chat window
+- Drag-drop over full chat window; on the New page, anywhere on the page
 
 ### 2.6 Plan & Todo panels
 - **Todo panel** — structured checklist from ACP Plan notifications
@@ -95,7 +96,7 @@ Installed from the bundled ACP agent registry: Claude Code · Codex · Gemini CL
 - In the personal browser, tools that read login data (cookies, storage, network traffic, console logs, page scripts) stay off unless the user allows them in Settings. Settings can also keep agents out of the personal browser entirely
 
 **Computer tools** (in a Working Session):
-- `computer` — run any [agent-desktop](https://www.npmjs.com/package/agent-desktop) tool on the user's computer, passed through unchanged
+- `computer` — run any [agent-desktop](https://www.npmjs.com/package/agent-desktop) tool on the user's computer, passed through unchanged. It runs with `--headed`: real mouse and keyboard input, so it may move the pointer and take focus
 - `computer_help` — agent-desktop's tool list, one tool's definition, or its guides
 - Settings sets computer use to Off, Ask (each chat session asks the user in its chat before its first call) or Allow (no asking)
 - The Browser panel gives each chat session at most one Computer tab, ahead of the browser tabs, with the latest screenshot that session took, however it took it. × closes the tab until the next screenshot

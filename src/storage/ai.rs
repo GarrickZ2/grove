@@ -435,6 +435,12 @@ pub struct AudioSettingsGlobal {
     /// Min recording duration in seconds (below = discard)
     #[serde(default = "default_min_duration")]
     pub min_duration: u32,
+    /// Dictate into any app (macOS desktop).
+    #[serde(default)]
+    pub global_dictation: bool,
+    /// Silence the Mac's sound while recording.
+    #[serde(default)]
+    pub mute_while_recording: bool,
     #[serde(default)]
     pub revise_enabled: bool,
     #[serde(default)]
@@ -452,7 +458,7 @@ pub struct AudioSettingsGlobal {
 }
 
 fn default_max_duration() -> u32 {
-    60
+    300
 }
 
 fn default_min_duration() -> u32 {
@@ -476,6 +482,8 @@ impl Default for AudioSettingsGlobal {
             ptt_activation_delay_ms: default_ptt_activation_delay_ms(),
             max_duration: default_max_duration(),
             min_duration: default_min_duration(),
+            global_dictation: false,
+            mute_while_recording: false,
             revise_enabled: false,
             revise_provider: String::new(),
             revise_model: String::new(),
@@ -545,6 +553,8 @@ pub fn load_audio_global() -> AudioSettingsGlobal {
         ptt_activation_delay_ms: config.audio.ptt_activation_delay_ms,
         max_duration: config.audio.max_duration,
         min_duration: config.audio.min_duration,
+        global_dictation: config.audio.global_dictation,
+        mute_while_recording: config.audio.mute_while_recording,
         revise_enabled: config.audio.revise_enabled,
         revise_provider: config.audio.revise_provider.clone(),
         revise_model: config.audio.revise_model.clone(),
@@ -568,6 +578,8 @@ pub fn save_audio_global(data: &AudioSettingsGlobal) -> Result<()> {
     config.audio.push_to_talk_key = data.push_to_talk_key.clone();
     config.audio.max_duration = data.max_duration;
     config.audio.min_duration = data.min_duration;
+    config.audio.global_dictation = data.global_dictation;
+    config.audio.mute_while_recording = data.mute_while_recording;
     config.audio.revise_enabled = data.revise_enabled;
     config.audio.revise_provider = data.revise_provider.clone();
     config.audio.revise_model = data.revise_model.clone();

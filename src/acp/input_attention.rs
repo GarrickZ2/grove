@@ -113,6 +113,7 @@ mod tests {
         handle.update_input_attention(&AcpUpdate::SubagentEvent {
             session_id: "child".into(),
             event: Box::new(AcpUpdate::ElicitationRequest { snapshot }),
+            seq: None,
         });
         assert!(handle.has_pending_input());
         handle.pending_elicitation.lock().unwrap().take();

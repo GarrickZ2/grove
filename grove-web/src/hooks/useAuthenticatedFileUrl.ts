@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
-import { apiClient } from '../api/client';
+import { apiAt } from '../api/client';
 
 /** Load a Grove file through the signed API, then hand the browser a local URL. */
-export function useAuthenticatedFileUrl(path: string | null): { url: string | null; error: boolean } {
+export function useAuthenticatedFileUrl(path: string | null, at?: string | null): { url: string | null; error: boolean } {
   const [loaded, setLoaded] = useState<{ path: string; url: string | null; error: boolean } | null>(null);
 
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
     let objectUrl: string | null = null;
-    apiClient.getBlob(path, controller.signal).then((blob) => {
+    apiAt(at).getBlob(path, controller.signal).then((blob) => {
       if (controller.signal.aborted) return;
       objectUrl = URL.createObjectURL(blob);
       setLoaded({ path, url: objectUrl, error: false });
@@ -20,7 +20,7 @@ export function useAuthenticatedFileUrl(path: string | null): { url: string | nu
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [path]);
+  }, [path, at]);
 
   return loaded?.path === path
     ? { url: loaded.url, error: loaded.error }

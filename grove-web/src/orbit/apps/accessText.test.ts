@@ -8,6 +8,10 @@ it("says how often a function runs", () => {
   expect(text("1d")).toBe("Run refresh every day in the background");
 });
 
+it("says that an app records", () => {
+  expect(accessText({ kind: "microphone", name: "microphone", value: "microphone", state: "allowed", write: false, share: null })).toBe("Use the microphone");
+});
+
 it("says what a folder allows the app and the people it is shared with", () => {
   const films = { kind: "folder", name: "films", value: "/data/Films", state: "allowed", write: true, share: "read" } as const;
   expect(accessText(films)).toBe("Read, change and remove files in /data/Films");

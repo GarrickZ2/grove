@@ -109,7 +109,7 @@ impl Fixture {
             files: &self.temp.path().join("files"),
             reach: &store::Reachable {
                 folders: folders.to_vec(),
-                hosts: Vec::new(),
+                ..Default::default()
             },
             caller: &host::Caller::owner(),
             elevated: false,
@@ -350,7 +350,7 @@ fn an_app_lives_through_edits_and_deletion() {
         let text = json!({
             "name": name,
             "tables": { "items": { "fields": { "name": "string" } } },
-            "access": { "folders": { "docs": folder } },
+            "access": { "folders": { "docs": folder }, "microphone": true },
         });
         std::fs::write(source.join("app.json"), text.to_string()).unwrap();
     };
@@ -400,6 +400,10 @@ fn an_app_lives_through_edits_and_deletion() {
     write_manifest("Bills", &other);
     sync(id).unwrap();
     assert_eq!(access()[0].state, store::State::Declined);
+    assert_eq!(
+        (access()[1].kind, access()[1].state),
+        (store::Kind::Microphone, store::State::Allowed)
+    );
 
     delete(id).unwrap();
     assert!(!dir(id).exists());
@@ -912,7 +916,10 @@ fn folders_are_shared_as_the_user_agrees() {
     // Released without them, as every release before this was.
     assert!(ask(&reader, "read", "films", "a.txt").is_err());
     let who = ask(&reader, "who", "", "").unwrap();
-    assert_eq!(who[1], json!({ "folders": {}, "network": [] }));
+    assert_eq!(
+        who[1],
+        json!({ "folders": {}, "network": [], "commands": [] })
+    );
 
     release(id, &version(), &roles, &share_all()).unwrap();
     assert_eq!(status(id).sharing.access.len(), 3);
@@ -923,7 +930,7 @@ fn folders_are_shared_as_the_user_agrees() {
     );
     assert_eq!(
         who[1],
-        json!({ "folders": { "films": "read", "notes": "read" }, "network": ["example.com"] })
+        json!({ "folders": { "films": "read", "notes": "read" }, "network": ["example.com"], "commands": [] })
     );
     assert_eq!(ask(&reader, "read", "films", "a.txt"), Ok(json!("films")));
     assert_eq!(ask(&reader, "list", "films", ""), Ok(json!(["a.txt"])));
@@ -967,6 +974,205 @@ fn folders_are_shared_as_the_user_agrees() {
     assert!(ask(&reader, "read", "notes", "b.txt").is_ok());
     share::stop(id).unwrap();
     assert!(ask(&reader, "read", "notes", "b.txt").is_err());
+    delete(id).unwrap();
+    crate::storage::set_grove_dir_override(None);
+}
+
+#[test]
+fn group_permissions_distinguish_current_and_future_requests() {
+    let _lock = crate::storage::database::test_lock().blocking_lock();
+    let temp = tempfile::tempdir().unwrap();
+    crate::storage::set_grove_dir_override(Some(temp.path().join("grove")));
+    let app = create("Groups", "", &store::By::default()).unwrap();
+    let id = &app.id;
+    let write = |hosts: &[&str]| {
+        let manifest = json!({"name":"Groups","access":{"network":hosts,"microphone":true}});
+        std::fs::write(source_dir(id).join("app.json"), manifest.to_string()).unwrap();
+        sync(id).unwrap();
+    };
+    let network = || {
+        status(id)
+            .access
+            .into_iter()
+            .filter(|item| item.kind == store::Kind::Network)
+            .map(|item| store::Answer {
+                kind: item.kind,
+                name: item.name,
+                value: item.value,
+            })
+            .collect::<Vec<_>>()
+    };
+    let decide = |items: &[store::Answer], allow, future| {
+        store::decide_access(
+            id,
+            items,
+            allow,
+            Some(store::Group {
+                kind: store::Kind::Network,
+                future,
+            }),
+        )
+    };
+    let hosts = || store::allowed(id, &version(id).unwrap().manifest).hosts;
+    write(&["a.example.com"]);
+    let first = network();
+    decide(&first, true, false).unwrap();
+    write(&["a.example.com", "b.example.com"]);
+    assert_eq!(hosts(), ["a.example.com"]);
+    assert!(decide(&first, true, true).is_err());
+    decide(&network(), true, true).unwrap();
+    store::decide(id, &first, false).unwrap();
+    write(&["a.example.com", "b.example.com", "c.example.com"]);
+    assert_eq!(hosts(), ["b.example.com", "c.example.com"]);
+    assert!(status(id).access_groups["network"]);
+    decide(&[], false, false).unwrap();
+    write(&["d.example.com"]);
+    assert!(hosts().is_empty());
+    assert_eq!(
+        status(id).access.last().unwrap().state,
+        store::State::Allowed
+    );
+    delete(id).unwrap();
+    assert!(store::access_groups(id).is_empty());
+    crate::storage::set_grove_dir_override(None);
+}
+
+#[cfg(unix)]
+#[test]
+fn command_permissions_are_per_app_and_per_executable() {
+    let _lock = crate::storage::database::test_lock().blocking_lock();
+    let temp = tempfile::tempdir().unwrap();
+    crate::storage::set_grove_dir_override(Some(temp.path().join("grove")));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let app = create("Commands", "", &store::By::default()).unwrap();
+    let id = &app.id;
+    let source = source_dir(id);
+    let manifest = json!({
+        "name": "Commands",
+        "access": { "commands": ["/bin/echo", "sleep"] },
+        "functions": {"run": {"elevated": "Read all rows"}},
+        "roles": {"guest": {"call": ["run", "job"]}}
+    });
+    std::fs::write(source.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        source.join("server/index.js"),
+        r#"
+        export default {
+            run: (ctx, a) => ctx.exec(a.name, a.args, a.options),
+            job: (ctx, a) => ctx.job(a.id, {cancel: a.cancel}),
+            access: (ctx) => ctx.access.commands
+        }
+    "#,
+    )
+    .unwrap();
+    sync(id).unwrap();
+    let run = |name: &str, args: Value| call(id, "run", &json!({"name":name,"args":args}), "page");
+    let ask = |name: &str| {
+        let item = status(id)
+            .access
+            .into_iter()
+            .find(|item| item.name == name)
+            .unwrap();
+        assert_eq!(item.state, store::State::Declined);
+        assert!(item.share.is_none());
+        store::Answer {
+            kind: item.kind,
+            name: item.name,
+            value: item.value,
+        }
+    };
+    let echo = ask("/bin/echo");
+    let sleep = ask("sleep");
+    assert!(run("/bin/echo", json!([])).is_err());
+    let stale = store::Answer {
+        value: "/bin/sh".into(),
+        ..echo.clone()
+    };
+    assert!(store::decide(id, &[stale], true).is_err());
+    store::decide(id, std::slice::from_ref(&echo), true).unwrap();
+    assert_eq!(
+        call(id, "access", &Value::Null, "page").unwrap(),
+        json!(["/bin/echo"])
+    );
+    assert!(run("sleep", json!(["0"])).is_err());
+    assert!(run("/bin/sh", json!([])).is_err());
+    let output = run("/bin/echo", json!(["one; two", "$HOME"])).unwrap();
+    assert_eq!(output["stdout"], "one; two $HOME\n");
+    assert_eq!(output["code"], 0);
+    assert!(call_as(id, "guest", "run", &json!({"name":"/bin/echo"})).is_err());
+    assert!(call_as(id, "guest", "job", &output).is_err());
+    assert!(store::offered(id, &version(id).unwrap().manifest).is_empty());
+    store::decide(id, std::slice::from_ref(&sleep), true).unwrap();
+    let start = || {
+        call(
+            id,
+            "run",
+            &json!({
+                "name":"sleep", "args":["30"], "options":{"background":true}
+            }),
+            "schedule",
+        )
+        .unwrap()
+    };
+    let wait = |job: &Value, cancel: bool| {
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            let result = call(
+                id,
+                "job",
+                &json!({"id": job["id"], "cancel": cancel}),
+                "page",
+            )
+            .unwrap();
+            if result["state"] != "running" {
+                return result;
+            }
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let finished = call(
+        id,
+        "run",
+        &json!({
+            "name": "/bin/echo", "args": ["done"], "options": {"background": true}
+        }),
+        "page",
+    )
+    .unwrap();
+    assert_eq!(wait(&finished, false)["stdout"], "done\n");
+    assert_eq!(wait(&start(), true)["state"], "cancelled");
+    let job = start();
+    store::decide(id, &[sleep], false).unwrap();
+    assert_eq!(wait(&job, false)["state"], "cancelled");
+    assert!(run("sleep", json!(["0"])).is_err());
+    assert!(run("/bin/echo", json!([])).is_ok());
+    let group = |future| {
+        Some(store::Group {
+            kind: store::Kind::Command,
+            future,
+        })
+    };
+    let commands = status(id)
+        .access
+        .into_iter()
+        .map(|item| store::Answer {
+            kind: item.kind,
+            name: item.name,
+            value: item.value,
+        })
+        .collect::<Vec<_>>();
+    store::decide_access(id, &commands, true, group(true)).unwrap();
+    let job = start();
+    store::decide_access(id, &[], false, group(false)).unwrap();
+    assert_eq!(wait(&job, false)["state"], "cancelled");
+    assert!(run("/bin/echo", json!([])).is_err());
+    let other = create("Other", "", &store::By::default()).unwrap();
+    assert!(store::allowed(&other.id, &version(id).unwrap().manifest)
+        .commands
+        .is_empty());
+    delete(&other.id).unwrap();
     delete(id).unwrap();
     crate::storage::set_grove_dir_override(None);
 }

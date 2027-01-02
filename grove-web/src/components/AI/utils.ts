@@ -1,5 +1,3 @@
-import type { AudioSettings } from "./types";
-
 /** Languages offered as recognition hints; users can add any other by name. */
 export const voiceLanguageOptions = [
   { id: "zh", label: "Chinese", value: "Chinese" },
@@ -9,77 +7,6 @@ export const voiceLanguageOptions = [
   { id: "de", label: "German", value: "German" },
   { id: "fr", label: "French", value: "French" },
 ];
-
-export type VocabularyTab = "preferred" | "forbidden" | "replacement";
-
-export type VocabularyRow = {
-  id: string;
-  scope: "Global" | "Project";
-  scopeKey: "global" | "project";
-  from: string;
-  to: string;
-  tab: VocabularyTab;
-  index: number;
-};
-
-export function buildVocabularyRows(audio: AudioSettings): VocabularyRow[] {
-  return [
-    ...audio.preferredTermsGlobal.map((term, index) => ({
-      id: `preferred-global-${index}-${term}`,
-      scope: "Global" as const,
-      scopeKey: "global" as const,
-      from: term,
-      to: "Keep this wording",
-      tab: "preferred" as const,
-      index,
-    })),
-    ...audio.preferredTermsProject.map((term, index) => ({
-      id: `preferred-project-${index}-${term}`,
-      scope: "Project" as const,
-      scopeKey: "project" as const,
-      from: term,
-      to: "Keep this wording",
-      tab: "preferred" as const,
-      index,
-    })),
-    ...audio.forbiddenTermsGlobal.map((term, index) => ({
-      id: `forbidden-global-${index}-${term}`,
-      scope: "Global" as const,
-      scopeKey: "global" as const,
-      from: term,
-      to: "Rewrite or remove",
-      tab: "forbidden" as const,
-      index,
-    })),
-    ...audio.forbiddenTermsProject.map((term, index) => ({
-      id: `forbidden-project-${index}-${term}`,
-      scope: "Project" as const,
-      scopeKey: "project" as const,
-      from: term,
-      to: "Rewrite or remove",
-      tab: "forbidden" as const,
-      index,
-    })),
-    ...audio.replacementsGlobal.map((rule, index) => ({
-      id: `replacement-global-${index}-${rule.from}`,
-      scope: "Global" as const,
-      scopeKey: "global" as const,
-      from: rule.from,
-      to: rule.to,
-      tab: "replacement" as const,
-      index,
-    })),
-    ...audio.replacementsProject.map((rule, index) => ({
-      id: `replacement-project-${index}-${rule.from}`,
-      scope: "Project" as const,
-      scopeKey: "project" as const,
-      from: rule.from,
-      to: rule.to,
-      tab: "replacement" as const,
-      index,
-    })),
-  ];
-}
 
 /** Format a combo key shortcut (e.g. "Cmd+Shift+H") — requires modifier(s) + a non-modifier key */
 export function formatShortcut(event: KeyboardEvent): string | null {
@@ -151,6 +78,42 @@ export function formatPTTKey(event: KeyboardEvent): string | null {
 /** Get display label for a PTT key code */
 export function pttKeyLabel(code: string): string {
   return PTT_CODE_LABELS[code] ?? code;
+}
+
+// ─── A modifier pressed twice ───────────────────────────────────────────────
+
+/** "Double+AltRight": the right Option key, tapped twice. src/tray/dictation.rs reads it too. */
+const DOUBLE = "Double+";
+/** The longest a tap is held, and the longest wait for the second. */
+const TAP_MS = 300;
+const MODIFIERS = new Set(["Meta", "Control", "Alt", "Shift"]);
+
+export const doubleTap = (code: string) => DOUBLE + code;
+
+/** The key of a double tap, or null for any other shortcut. */
+export const doubleTapKey = (shortcut: string) => shortcut.startsWith(DOUBLE) ? shortcut.slice(DOUBLE.length) : null;
+
+/** Feed it every key event; it answers with the modifier's code once that was tapped twice, alone. */
+export function createDoubleTap(): (event: KeyboardEvent) => string | null {
+  let code = "";
+  let step = 0;
+  let at = 0;
+  return (event) => {
+    if (event.repeat) return null;
+    const soon = event.timeStamp - at <= TAP_MS;
+    at = event.timeStamp;
+    if (!MODIFIERS.has(event.key)) {
+      step = 0;
+    } else if (event.type === "keydown") {
+      step = step === 2 && soon && event.code === code ? 3 : 1;
+      code = event.code;
+    } else {
+      const done = step === 3 && soon && event.code === code;
+      step = step === 1 && soon && event.code === code ? 2 : 0;
+      if (done) return code;
+    }
+    return null;
+  };
 }
 
 // ─── Shortcut matching ──────────────────────────────────────────────────────

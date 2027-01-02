@@ -5,6 +5,8 @@ export type PlanDocument =
   | { type: "items"; plan_id: string; entries: PlanEntry[] }
   | { type: "markdown"; plan_id: string; content: string; /** Absolute path of the file that holds the plan. */ path?: string }
   | { type: "file"; plan_id: string; uri: string };
+/** Holds the place of a message that an earlier page of the history took over. */
+export type MovedMessage = { type: "moved" };
 export type PlanDocumentMessage = { type: "plan_document"; plan: PlanDocument };
 
 function normalizePlan(value: unknown): PlanDocument | null {

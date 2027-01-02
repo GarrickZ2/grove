@@ -48,6 +48,9 @@ input:focus-visible,button:focus-visible{outline:2px solid #10b981;outline-offse
     set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* private window */ } },
   };
   let key = store.get(slot);
+  /* microphone */
+  let stopCapture;
+  let microphone = false;
   let frame = null;
   let version = null;
   const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -78,6 +81,7 @@ input:focus-visible,button:focus-visible{outline:2px solid #10b981;outline-offse
     busy: ["Too many people at once", "Try again in a minute."],
   };
   function card(title, text) {
+    stopCapture?.();
     frame?.remove();
     frame = null;
     version = null;
@@ -139,8 +143,11 @@ input:focus-visible,button:focus-visible{outline:2px solid #10b981;outline-offse
     const fresh = document.createElement("iframe");
     fresh.title = document.title;
     fresh.setAttribute("sandbox", "allow-scripts allow-forms allow-downloads allow-same-site-none-cookies");
+    // Their own microphone, which their browser asks them about.
+    microphone = next.microphone && location.protocol === "https:";
     fresh.src = next.files + "index.html?v=" + next.version;
     fresh.addEventListener("load", () => fresh.focus());
+    stopCapture?.();
     frame?.remove();
     frame = fresh;
     at("card").hidden = true;
@@ -156,6 +163,15 @@ input:focus-visible,button:focus-visible{outline:2px solid #10b981;outline-offse
     if (!frame || event.source !== frame.contentWindow) return;
     const request = event.data;
     if (request?.grove !== "app" || typeof request.id !== "number") return;
+    if (request.type === "microphoneDevices" && event.ports.length) {
+      enumerateMicrophones(event.ports[0], microphone);
+      return;
+    }
+    if (request.type === "microphone" && event.ports.length) {
+      stopCapture?.();
+      stopCapture = captureMicrophone(event.ports[0], microphone, request.args);
+      return;
+    }
     const reply = (body) => post({ type: "reply", id: request.id, ...body });
     if (request.type === "ready") reply({ ok: { theme: theme() } });
     else if (request.type === "call") {

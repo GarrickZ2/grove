@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "build:perf": "tsc -b && vite build --mode perf",
+    "build": "tsc -b && node --max-old-space-size=6144 node_modules/vite/bin/vite.js build",
+    "build:perf": "tsc -b && node --max-old-space-size=6144 node_modules/vite/bin/vite.js build --mode perf",
     "lint": "eslint src/ --max-warnings 0",
     "preview": "vite preview",
     "test": "vitest run",

@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrbitComposer, OrbitSendOrb, OrbitStatusBar } from "./OrbitComposer";
+import { OrbitUsageRing } from "./OrbitUsageRing";
 import { OrbitSetupChip } from "./OrbitSetupChip";
 import { buildComposerStatus, type ComposerStatusInput } from "./composerStatus";
 
@@ -134,6 +135,32 @@ describe("Orbit composer", () => {
     const chip = container.querySelector<HTMLButtonElement>(".oc-setup-chip")!;
     expect(chip.textContent).toBe("Claude CodeDefaultBypass");
     expect(container.querySelector(".oc-setup-risk")?.textContent).toBe("Bypass");
+  });
+
+  it("keeps popovers inside a clipped panel as the panel narrows", () => {
+    container.style.overflowX = "hidden";
+    container.style.overflowY = "hidden";
+    container.getBoundingClientRect = () => new DOMRect(100, 100, 400, 400);
+    act(() => root.render(
+      <OrbitUsageRing
+        contextUsage={{ used: 49, size: 100, cost: null }}
+        quota={null}
+        quotaRefreshing={false}
+        onRefreshQuota={vi.fn()}
+        hasCompactCommand={false}
+        onCompact={vi.fn()}
+      />,
+    ));
+    const anchor = container.querySelector<HTMLElement>(".oc-ring-root")!;
+    anchor.getBoundingClientRect = () => new DOMRect(350, 400, 30, 30);
+    act(() => anchor.querySelector("button")!.click());
+    const pop = container.querySelector<HTMLElement>(".oc-ring-pop")!;
+    expect(pop.style.right).toBe("-72px");
+    expect(pop.style.maxHeight).toBe("280px");
+    container.getBoundingClientRect = () => new DOMRect(170, 100, 220, 400);
+    act(() => window.dispatchEvent(new Event("resize")));
+    expect(pop.style.maxWidth).toBe("196px");
+    expect(pop.style.right).toBe("2px");
   });
 
   it("lists one row per setting with its full value, opening options in a submenu", () => {

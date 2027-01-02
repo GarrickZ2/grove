@@ -15,6 +15,16 @@ type BaseQuestionDef = {
   title: string;
   description?: string;
   required?: boolean;
+  note?: TextQuestion;
+};
+
+type TextQuestion = BaseQuestionDef & {
+  type: "text" | "textarea";
+  inputType?: "text" | "email" | "url" | "date" | "datetime-local";
+  default?: string;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
 };
 
 export type FormQuestionDef =
@@ -36,14 +46,7 @@ export type FormQuestionDef =
       minItems?: number;
       maxItems?: number;
     })
-  | (BaseQuestionDef & {
-      type: "text" | "textarea";
-      inputType?: "text" | "email" | "url" | "date" | "datetime-local";
-      default?: string;
-      minLength?: number;
-      maxLength?: number;
-      pattern?: string;
-    })
+  | TextQuestion
   | (BaseQuestionDef & {
       type: "number";
       integer?: boolean;
@@ -197,22 +200,42 @@ export function elicitationToSurvey(snapshot: AcpElicitationSnapshot): AskFormDe
   return {
     title: schema.title || "Information requested",
     description: schema.description,
-    questions: foldCustomFields(questions),
+    questions: foldChoiceFields(questions, schema.properties ?? {}),
   };
 }
 
-/** Claude Agent's AskUserQuestion sends every question as two fields: the
- *  choice (`question_0`) and a free-text "Other" (`question_0_custom`). Show
- *  them as one question whose Other box answers into the second field. */
-function foldCustomFields(questions: FormQuestionDef[]): FormQuestionDef[] {
+/** A custom answer can replace a choice. A note supplements it and keeps its own field ID. */
+function foldChoiceFields(
+  questions: FormQuestionDef[],
+  properties: Record<string, Record<string, unknown>>,
+): FormQuestionDef[] {
   const byId = new Map(questions.map((question) => [question.id, question]));
+  const notes = new Map<string, TextQuestion>();
+  for (const field of questions) {
+    if (field.type !== "text" || field.required || field.inputType !== "text") continue;
+    const meta = properties[field.id]._meta as { codex?: { role?: string; questionId?: string } } | undefined;
+    const link = meta?.codex;
+    const parent = link?.role === "user_note" ? link.questionId
+      : field.id.endsWith("_note") ? field.id.slice(0, -"_note".length) : undefined;
+    if (parent && !notes.has(parent)) notes.set(parent, field);
+  }
+
   const folded = new Set<string>();
   const merged = questions.map((question) => {
     if (question.type !== "single_choice" && question.type !== "multi_choice") return question;
     const custom = byId.get(`${question.id}_custom`);
-    if (!custom || custom.type !== "text" || custom.required) return question;
-    folded.add(custom.id);
-    return { ...question, allowCustom: true, customField: custom.id };
+    const note = notes.get(question.id);
+    const choice = { ...question };
+    if (custom?.type === "text" && !custom.required) {
+      folded.add(custom.id);
+      choice.allowCustom = true;
+      choice.customField = custom.id;
+    }
+    if (note) {
+      folded.add(note.id);
+      choice.note = note;
+    }
+    return choice;
   });
   return merged.filter((question) => !folded.has(question.id));
 }
