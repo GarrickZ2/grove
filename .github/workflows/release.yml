@@ -112,7 +112,10 @@ jobs:
           key: cargo-tauri-2.10.0-${{ runner.os }}
       - name: Install Tauri CLI
         if: steps.cache-tauri.outputs.cache-hit != 'true'
-        run: cargo install tauri-cli --version "=2.10.0" --locked
+        # The Rust cache can bring the binary too, and cargo won't replace it unasked.
+        run: |
+          [ "$(cargo tauri --version 2>/dev/null)" = "tauri-cli 2.10.0" ] \
+            || cargo install tauri-cli --version "=2.10.0" --locked --force
       - name: Build (with GUI support)
         run: cargo build --release --target "$TARGET" --features gui
       - name: Package and upload the tarball
