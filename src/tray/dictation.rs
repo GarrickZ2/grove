@@ -6,6 +6,9 @@
 //! the recording; this module tells it which keys were pressed and hands the
 //! text over. Elsewhere than macOS every command says it is unsupported.
 
+// Reading keys is plain code, tested everywhere but called only on macOS.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
