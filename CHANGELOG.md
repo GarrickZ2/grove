@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.4] - 2027-01-01
+
 ### Added
 
 - **Word and PowerPoint files** — `.docx` and `.pptx` files show their pages and slides in the file preview and in Code Review.
@@ -21,11 +23,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Subagents load when opened** — The conversation shows each Subagent's name, state and latest activity. Its work loads when you open it.
 - **Smaller chat histories** — Finished tool calls are stored as one record, images as files and each Subagent's work in a file of its own. Older sessions are converted when they are opened.
 - **Tool call details look the same for every tool** — Input and Output each sit in one frame that scrolls past a set height. JSON is laid out over lines, and other text is shown as the tool returned it.
+- **Automation runs in the sidebar** — The Sessions an automation creates share one row, as in Blitz. It opens the latest run and unfolds to the earlier ones; runs that are pinned, working, unread or waiting keep their own row.
+- **Adding a source** — The repository URL or path comes first and is ready to paste into. The name, which is filled in from it, follows.
+- **Subagents by state** — The Subagents list shows the running ones first and the idle ones in a group below.
 
 ### Fixed
 
 - **Reading position** — Earlier messages loading above no longer move what you are reading.
 - **Codex usage without credits** — The usage ring no longer turns red when a Codex account has no bought credits but its plan has quota left.
+- **Apps behind a sign-in page** — An App opens in a browser or on a phone when Grove is reached through a sign-in page such as Cloudflare Access, instead of staying blank.
+- **Status after background work** — When Claude goes on by itself after its subagents report back, the Session shows as running until it is done, and Stop works. It no longer stays on “Working” for hours afterwards.
+- **Files in a message** — A file being sent shows its upload progress, and the upload goes on and the message is sent after switching to another Task. After a page reload, a message whose files were lost asks for them again instead of offering a Retry that could not work.
+- **Hours in the schedule menu** — The numbers after “Every” line up with the words beside them.
 
 ## [0.17.3] - 2026-12-29
 
@@ -57,18 +66,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A smaller Grove** — The binary no longer carries the web app's source maps or its own symbols. The source maps are attached to each GitHub Release.
 - **Release and Share without an Agent** — An App can be released from its page, with Can view and Can edit when it names no roles. Release shows when there is something to release, Share once it is released, and Take down ends the sharing. An Agent is only needed for custom roles.
 - **More calls for visitors** — A visitor to an App can make 600 calls a minute instead of 60, of which 60 may change something.
-- **Automation runs in the sidebar** — The Sessions an automation creates share one row, as in Blitz. It opens the latest run and unfolds to the earlier ones; runs that are pinned, working, unread or waiting keep their own row.
-- **Adding a source** — The repository URL or path comes first and is ready to paste into. The name, which is filled in from it, follows.
-- **Subagents by state** — The Subagents list shows the running ones first and the idle ones in a group below.
 
 ### Fixed
 
-- **Apps behind a sign-in page** — An App opens in a browser or on a phone when Grove is reached through a sign-in page such as Cloudflare Access, instead of staying blank.
-- **Status after background work** — When Claude goes on by itself after its subagents report back, the Session shows as running until it is done, and Stop works. It no longer stays on “Working” for hours afterwards.
-- **Files in a message** — A file being sent shows its upload progress, and the upload goes on and the message is sent after switching to another Task. After a page reload, a message whose files were lost asks for them again instead of offering a Retry that could not work.
 - **AI providers** — An ElevenLabs account lists its text-to-speech models beside the speech-to-text ones, and the pickers in the provider and Agent voice forms line up with the text fields.
 - **Switching the call Agent** — Settings › Call showed the previous Agent after a switch, and Sync could write its settings to the new one.
-- **Hours in the schedule menu** — The numbers after “Every” line up with the words beside them.
 - **Usage ring size** — The usage ring in the composer is as large as the buttons beside it.
 - **OpenRouter speech models** — Voice input works with the speech-to-text models on OpenRouter.
 - **Finished agents stay finished** — In the agent graph, an agent keeps its Done or Error after Grove stops its idle process or restarts, so the count and the ring show how much of the work is finished. Agents on ACP v2 show Done and Error too.
