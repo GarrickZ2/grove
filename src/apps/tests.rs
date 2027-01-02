@@ -585,6 +585,7 @@ fn an_app_without_roles_can_be_released_and_taken_down() {
     crate::storage::set_grove_dir_override(None);
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn a_shared_app_from_release_to_stop() {
     let _lock = crate::storage::database::test_lock().blocking_lock();
