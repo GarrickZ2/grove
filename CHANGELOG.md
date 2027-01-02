@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Word and PowerPoint files** — `.docx` and `.pptx` files show their pages and slides in the file preview and in Code Review.
 - **Apps can use the microphone** — An App that records says so in `app.json`. It is listed on the App's page, where you can turn it off.
+- **Global dictation** — On macOS, voice input works in any app: a small floating card records, and the text is pasted into the app in front. Turn it on under Settings › Voice input; it needs the Accessibility permission. Other audio can be muted while recording.
+- **Transcripts** — A new settings page lists what voice input wrote in the last 30 days, to search, copy or delete, with statistics by day and by app. The texts stay on this machine, and no audio is kept.
+- **Apps can run programs** — An App names the programs it needs in `app.json`. Each is off until you allow it on the App's page, and only you can use it, not the people you share the App with. Allowed programs run as you, with access to your files and the network.
 
 ### Changed
 
